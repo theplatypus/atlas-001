@@ -1,0 +1,359 @@
+<script lang="ts">
+	import maplibregl from 'maplibre-gl';
+	import 'maplibre-gl/dist/maplibre-gl.css';
+	import { onMount } from 'svelte';
+	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
+	import {
+		controlPointsToGeoJSON,
+		emptyCollection,
+		regionAdjacencyToGeoJSON,
+		regionsToGeoJSON
+	} from '$rendering/geojson.js';
+	import { ARTIFACT_REGIONS, GRAPH_REGIONS } from '$world/model/types.js';
+	import type { ControlPointId } from '$world/model/ids.js';
+
+	const DEBUG_PALETTE = [
+		'#2f5d8a',
+		'#3f8368',
+		'#8a6a2f',
+		'#7b3f6b',
+		'#356f7d',
+		'#8a4438',
+		'#4a5b93',
+		'#5f7a35'
+	];
+
+	let container: HTMLDivElement;
+	let map: maplibregl.Map | undefined;
+	let resizeObserver: ResizeObserver | undefined;
+	let onDragMove: (event: MouseEvent) => void = () => {};
+	let onDragEnd: (event: MouseEvent) => void = () => {};
+	let ready = $state(false);
+	// Reactive so the control-point source re-syncs the moment a drag ends.
+	let dragging = $state<ControlPointId | null>(null);
+
+	const regions = $derived.by(() => {
+		trackWorld();
+		return regionsToGeoJSON(editor.world);
+	});
+	const points = $derived.by(() => {
+		trackWorld();
+		return controlPointsToGeoJSON(editor.world);
+	});
+	const adjacency = $derived.by(() => {
+		trackWorld();
+		return editor.showAdjacency ? regionAdjacencyToGeoJSON(editor.world) : emptyCollection();
+	});
+	/**
+	 * The region polygons on screen were computed from an older control point
+	 * set. Until the stage re-runs, a cell can hold two points or none, so the
+	 * map has to say so rather than look authoritative.
+	 */
+	const regionsStale = $derived(
+		['dirty', 'error'].includes(editor.stateOf(ARTIFACT_REGIONS)) &&
+			editor.world.graphs.has(GRAPH_REGIONS)
+	);
+	const selectedRegion = $derived(editor.selectedRegionId);
+	const selectedPoint = $derived(editor.selectedControlPointId);
+	const neighborRegions = $derived.by(() => {
+		trackWorld();
+		const id = editor.selectedRegionId;
+		const graph = editor.world.graphs.get(GRAPH_REGIONS);
+		if (!id || !graph?.hasNode(id)) return [] as string[];
+		return graph.neighbors(id);
+	});
+
+	function debugColorExpression(): unknown {
+		const expr: unknown[] = ['match', ['get', 'debugCategory']];
+		DEBUG_PALETTE.forEach((color, index) => expr.push(index, color));
+		expr.push('#20344f');
+		return expr;
+	}
+
+	onMount(() => {
+		const extent = editor.world.metadata.extent;
+		map = new maplibregl.Map({
+			container,
+			// No external basemap: the generated world is the only source of truth.
+			style: {
+				version: 8,
+				sources: {},
+				layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#0a0f1a' } }]
+			},
+			center: [(extent.minX + extent.maxX) / 2, (extent.minY + extent.maxY) / 2],
+			zoom: 3,
+			attributionControl: false
+		});
+		map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+
+		/** Pointer position in world coordinates, valid outside the canvas too. */
+		const pointerLngLat = (event: MouseEvent): maplibregl.LngLat => {
+			const rect = map!.getCanvas().getBoundingClientRect();
+			return map!.unproject([event.clientX - rect.left, event.clientY - rect.top]);
+		};
+
+		onDragMove = (event: MouseEvent): void => {
+			if (!map || !dragging) return;
+			const source = map.getSource('control-points') as maplibregl.GeoJSONSource | undefined;
+			if (!source) return;
+			const { lng, lat } = pointerLngLat(event);
+			const data = structuredClone(points);
+			const feature = data.features.find((f) => f.id === dragging);
+			if (feature && feature.geometry.type === 'Point') {
+				feature.geometry.coordinates = [lng, lat];
+				source.setData(data as never);
+			}
+		};
+
+		onDragEnd = (event: MouseEvent): void => {
+			window.removeEventListener('mousemove', onDragMove);
+			window.removeEventListener('mouseup', onDragEnd);
+			if (!map || !dragging) return;
+			const pointId = dragging;
+			dragging = null;
+			map.dragPan.enable();
+			map.getCanvas().style.cursor = '';
+			const { lng, lat } = pointerLngLat(event);
+			// Regeneration happens on drag end, not on every mouse move. The world
+			// clamps the position to the extent, so a release far outside the map is
+			// still a well-defined edit.
+			editor.moveControlPoint(pointId, lng, lat);
+		};
+
+		// The map is created before the grid has laid the panel out, so MapLibre
+		// would keep the initial (wrong) canvas size. Track the container instead
+		// of relying on window resize events.
+		resizeObserver = new ResizeObserver(() => map?.resize());
+		resizeObserver.observe(container);
+
+		map.on('load', () => {
+			if (!map) return;
+			map.resize();
+			map.fitBounds(
+				[
+					[extent.minX, extent.minY],
+					[extent.maxX, extent.maxY]
+				],
+				{ padding: 24, duration: 0 }
+			);
+
+			map.addSource('regions', { type: 'geojson', data: regions, promoteId: 'regionId' });
+			map.addSource('adjacency', { type: 'geojson', data: adjacency });
+			map.addSource('control-points', { type: 'geojson', data: points, promoteId: 'pointId' });
+
+			map.addLayer({
+				id: 'region-fill',
+				type: 'fill',
+				source: 'regions',
+				paint: { 'fill-color': '#20344f', 'fill-opacity': 0.75 }
+			});
+			map.addLayer({
+				id: 'region-neighbor',
+				type: 'fill',
+				source: 'regions',
+				filter: ['in', ['get', 'regionId'], ['literal', []]],
+				paint: { 'fill-color': '#d98b3a', 'fill-opacity': 0.45 }
+			});
+			map.addLayer({
+				id: 'region-selected',
+				type: 'fill',
+				source: 'regions',
+				filter: ['==', ['get', 'regionId'], ''],
+				paint: { 'fill-color': '#5ac8fa', 'fill-opacity': 0.55 }
+			});
+			map.addLayer({
+				id: 'region-line',
+				type: 'line',
+				source: 'regions',
+				paint: { 'line-color': '#5b7699', 'line-width': 0.8 }
+			});
+			map.addLayer({
+				id: 'region-selected-line',
+				type: 'line',
+				source: 'regions',
+				filter: ['==', ['get', 'regionId'], ''],
+				paint: { 'line-color': '#9fe4ff', 'line-width': 2.4 }
+			});
+			map.addLayer({
+				id: 'adjacency-line',
+				type: 'line',
+				source: 'adjacency',
+				paint: { 'line-color': '#7f96b8', 'line-width': 0.6, 'line-opacity': 0.6 }
+			});
+			map.addLayer({
+				id: 'control-points',
+				type: 'circle',
+				source: 'control-points',
+				paint: {
+					'circle-radius': 4,
+					'circle-color': ['case', ['get', 'manual'], '#f0c674', '#e6edf6'],
+					'circle-stroke-color': '#0a0f1a',
+					'circle-stroke-width': 1
+				}
+			});
+			map.addLayer({
+				id: 'control-point-selected',
+				type: 'circle',
+				source: 'control-points',
+				filter: ['==', ['get', 'pointId'], ''],
+				paint: {
+					'circle-radius': 7,
+					'circle-color': 'rgba(0,0,0,0)',
+					'circle-stroke-color': '#5ac8fa',
+					'circle-stroke-width': 2
+				}
+			});
+
+			map.on('mouseenter', 'control-points', () => {
+				if (map) map.getCanvas().style.cursor = 'grab';
+			});
+			map.on('mouseleave', 'control-points', () => {
+				if (map) map.getCanvas().style.cursor = '';
+			});
+
+			map.on('click', (event) => {
+				if (!map) return;
+				const hits = map.queryRenderedFeatures(event.point, {
+					layers: ['control-points', 'region-fill']
+				});
+				const hit = hits[0];
+				if (event.originalEvent.shiftKey) {
+					editor.addControlPoint(event.lngLat.lng, event.lngLat.lat);
+					return;
+				}
+				if (!hit) {
+					editor.clearSelection();
+					return;
+				}
+				if (hit.layer.id === 'control-points') {
+					editor.selectControlPoint(hit.properties?.pointId as ControlPointId);
+				} else {
+					editor.selectRegion(hit.properties?.regionId as `rg_${string}`);
+				}
+			});
+
+			// --- control point dragging ---
+			// The drag is tracked on the window, not on the map. MapLibre only
+			// reports mouse events over its own canvas, and the panels sit right
+			// next to it: releasing the button over a panel would never end the
+			// drag, leaving the point glued to the cursor, dragPan disabled and the
+			// control-point layer frozen on its preview data for the rest of the
+			// session.
+			map.on('mousedown', 'control-points', (event) => {
+				if (!map || event.originalEvent.shiftKey) return;
+				event.preventDefault();
+				const pointId = event.features?.[0]?.properties?.pointId as ControlPointId | undefined;
+				if (!pointId) return;
+				dragging = pointId;
+				editor.selectControlPoint(pointId);
+				map.dragPan.disable();
+				map.getCanvas().style.cursor = 'grabbing';
+				window.addEventListener('mousemove', onDragMove);
+				window.addEventListener('mouseup', onDragEnd);
+			});
+
+			ready = true;
+			// Debug/test handle: lets end-to-end tests project world coordinates to
+			// screen pixels so they can click and drag exact features. Read-only as
+			// far as the world model is concerned.
+			(window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map = map;
+		});
+
+		return () => {
+			window.removeEventListener('mousemove', onDragMove);
+			window.removeEventListener('mouseup', onDragEnd);
+			delete (window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map;
+			resizeObserver?.disconnect();
+			resizeObserver = undefined;
+			map?.remove();
+			map = undefined;
+		};
+	});
+
+	function setData(id: string, data: unknown): void {
+		const source = map?.getSource(id) as maplibregl.GeoJSONSource | undefined;
+		source?.setData(data as never);
+	}
+
+	$effect(() => {
+		if (!ready) return;
+		if (!dragging) setData('control-points', points);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('regions', regions);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('adjacency', adjacency);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		const filter: maplibregl.FilterSpecification = [
+			'==',
+			['get', 'regionId'],
+			selectedRegion ?? ''
+		];
+		map.setFilter('region-selected', filter);
+		map.setFilter('region-selected-line', filter);
+		map.setFilter('region-neighbor', [
+			'in',
+			['get', 'regionId'],
+			['literal', neighborRegions]
+		] as maplibregl.FilterSpecification);
+		map.setFilter('control-point-selected', [
+			'==',
+			['get', 'pointId'],
+			selectedPoint ?? ''
+		] as maplibregl.FilterSpecification);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		map.setPaintProperty(
+			'region-fill',
+			'fill-color',
+			(editor.debugColors ? debugColorExpression() : '#20344f') as never
+		);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		map.setPaintProperty('region-fill', 'fill-opacity', regionsStale ? 0.28 : 0.75);
+		map.setPaintProperty('region-line', 'line-color', regionsStale ? '#7d6a3f' : '#5b7699');
+		map.setPaintProperty('region-line', 'line-dasharray', regionsStale ? [3, 2] : [1, 0]);
+	});
+</script>
+
+<div class="map" bind:this={container} data-testid="map"></div>
+
+{#if regionsStale}
+	<div class="stale" data-testid="stale-regions-banner" role="status">
+		<span>Regions are out of date — cells no longer match the control points.</span>
+		<button onclick={() => editor.runAll()} disabled={editor.busy}>Regenerate</button>
+	</div>
+{/if}
+
+<style>
+	.map {
+		position: absolute;
+		inset: 0;
+	}
+	.map :global(.maplibregl-ctrl-attrib) {
+		display: none;
+	}
+	.stale {
+		position: absolute;
+		top: 0.75rem;
+		left: 50%;
+		transform: translateX(-50%);
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		padding: 0.35rem 0.4rem 0.35rem 0.7rem;
+		background: rgba(10, 15, 26, 0.92);
+		border: 1px solid #7d6a3f;
+		border-radius: 4px;
+		font-size: 0.76rem;
+		color: #f0c674;
+		white-space: nowrap;
+	}
+</style>

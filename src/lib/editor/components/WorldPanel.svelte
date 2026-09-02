@@ -1,0 +1,121 @@
+<script lang="ts">
+	import { editor } from '../stores/editorStore.svelte.js';
+
+	let seedInput = $state(editor.seed);
+	let fileInput: HTMLInputElement;
+
+	function applySeed(): void {
+		const seed = seedInput.trim();
+		if (seed.length === 0) return;
+		editor.setSeed(seed);
+	}
+
+	function exportWorld(): void {
+		const blob = new Blob([editor.exportJson()], { type: 'application/json' });
+		const url = URL.createObjectURL(blob);
+		const anchor = document.createElement('a');
+		anchor.href = url;
+		anchor.download = `${editor.world.metadata.id}.world.json`;
+		anchor.click();
+		URL.revokeObjectURL(url);
+	}
+
+	async function importWorld(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		try {
+			editor.importJson(await file.text());
+			seedInput = editor.seed;
+		} catch (error) {
+			editor.bump(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		input.value = '';
+	}
+</script>
+
+<section class="panel">
+	<h2>World</h2>
+
+	<label class="seed">
+		<span>Seed</span>
+		<input
+			type="text"
+			bind:value={seedInput}
+			data-testid="seed-input"
+			onkeydown={(e) => e.key === 'Enter' && applySeed()}
+		/>
+	</label>
+	<button onclick={applySeed} data-testid="apply-seed" disabled={editor.busy}>
+		Generate new world
+	</button>
+	<p class="help">Discards the current world and runs the whole pipeline on this seed.</p>
+
+	<div class="toggles">
+		<label><input type="checkbox" bind:checked={editor.debugColors} /> Debug region colours</label>
+		<label><input type="checkbox" bind:checked={editor.showAdjacency} /> Show adjacency links</label
+		>
+	</div>
+
+	<div class="io">
+		<button onclick={exportWorld} data-testid="export-world">Export</button>
+		<button onclick={() => fileInput.click()} data-testid="import-world">Import</button>
+		<input
+			class="hidden"
+			type="file"
+			accept="application/json,.json"
+			bind:this={fileInput}
+			onchange={importWorld}
+			data-testid="import-file"
+		/>
+	</div>
+</section>
+
+<style>
+	.panel {
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+	h2 {
+		font-size: 0.8rem;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		margin: 0;
+		color: var(--muted);
+	}
+	.seed {
+		display: grid;
+		grid-template-columns: 2.6rem 1fr;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.78rem;
+	}
+	.help {
+		margin: -0.2rem 0 0.2rem;
+		font-size: 0.7rem;
+		color: var(--muted);
+	}
+	.toggles {
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		font-size: 0.78rem;
+		color: var(--muted);
+	}
+	.toggles label {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.io {
+		display: flex;
+		gap: 0.3rem;
+	}
+	.io button {
+		flex: 1;
+	}
+	.hidden {
+		display: none;
+	}
+</style>

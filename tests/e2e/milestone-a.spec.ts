@@ -1,0 +1,250 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/**
+ * Milestone A definition of done, driven through the real UI.
+ *
+ * Feature positions are projected through the live MapLibre instance rather
+ * than hard-coded, so the test asserts behaviour instead of pixel layout.
+ */
+declare global {
+	interface Window {
+		__atlas001Map: import('maplibre-gl').Map;
+	}
+}
+
+async function openApp(page: Page): Promise<void> {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+}
+
+async function generate(page: Page): Promise<void> {
+	await page.getByTestId('run-all').click();
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+}
+
+/** Screen position of a rendered feature, in CSS pixels. */
+async function featurePoint(
+	page: Page,
+	source: 'control-points' | 'regions',
+	index: number
+): Promise<{ x: number; y: number; id: string }> {
+	return page.evaluate(
+		({ source, index }) => {
+			const map = window.__atlas001Map;
+			const features = map.querySourceFeatures(source);
+			const seen = new Map<string, GeoJSON.Feature>();
+			for (const feature of features) {
+				const key = (feature.properties?.pointId ?? feature.properties?.regionId) as string;
+				if (!seen.has(key)) seen.set(key, feature as GeoJSON.Feature);
+			}
+			const keys = [...seen.keys()].sort();
+			const id = keys[index]!;
+			const feature = seen.get(id)!;
+			const position =
+				feature.geometry.type === 'Point'
+					? (feature.geometry.coordinates as [number, number])
+					: ((feature.properties!.centroidX
+							? [feature.properties!.centroidX, feature.properties!.centroidY]
+							: (feature.geometry as GeoJSON.Polygon).coordinates[0]![0]) as [number, number]);
+			const projected = map.project(position);
+			const rect = map.getCanvas().getBoundingClientRect();
+			return { x: rect.left + projected.x, y: rect.top + projected.y, id };
+		},
+		{ source, index }
+	);
+}
+
+/** Waits until MapLibre has finished re-tiling, so rendered queries are meaningful. */
+async function waitForTiles(page: Page): Promise<void> {
+	await page.waitForFunction(() => {
+		const map = window.__atlas001Map;
+		return (
+			map.loaded() &&
+			map.areTilesLoaded() &&
+			map.isSourceLoaded('regions') &&
+			map.isSourceLoaded('control-points')
+		);
+	});
+}
+
+/**
+ * Counts rendered control points that do not fall inside their own region.
+ *
+ * A Voronoi cell contains exactly one generator by construction, so anything
+ * other than zero means the two layers are showing different worlds.
+ */
+async function pointsOutsideOwnCell(page: Page): Promise<{ bad: number; total: number }> {
+	await waitForTiles(page);
+	return page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const points = new Map<string, [number, number]>();
+		for (const feature of map.querySourceFeatures('control-points')) {
+			points.set(
+				feature.properties!.pointId as string,
+				(feature.geometry as GeoJSON.Point).coordinates as [number, number]
+			);
+		}
+		let bad = 0;
+		for (const [id, coordinates] of points) {
+			const projected = map.project(coordinates);
+			const hit = map.queryRenderedFeatures([projected.x, projected.y], {
+				layers: ['region-fill']
+			})[0];
+			if (hit?.properties?.regionId !== `rg_${id.slice(3)}`) bad += 1;
+		}
+		return { bad, total: points.size };
+	});
+}
+
+test('generate, inspect, edit, regenerate, export and reload a world', async ({ page }) => {
+	await openApp(page);
+
+	// --- generate ---
+	await expect(page.getByTestId('stage-controlPoints')).toHaveAttribute('data-state', 'missing');
+	await generate(page);
+	const regionCount = await page.getByTestId('region-node-count').innerText();
+	const edgeCount = await page.getByTestId('region-edge-count').innerText();
+	expect(Number(regionCount)).toBeGreaterThan(100);
+	expect(Number(edgeCount)).toBeGreaterThan(Number(regionCount));
+
+	// --- select a region on the map, read it as a graph node ---
+	const canvas = page.getByTestId('map');
+	const box = (await canvas.boundingBox())!;
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	await expect(page.getByTestId('region-inspector')).toBeVisible();
+	const selectedRegion = await page.getByTestId('region-id').innerText();
+	const degree = Number(await page.getByTestId('region-degree').innerText());
+	expect(degree).toBeGreaterThan(2);
+	await expect(page.getByTestId('region-neighbors').locator('li')).toHaveCount(degree);
+
+	// --- selection works from the graph side too ---
+	await page.getByTestId('region-neighbors').locator('li button').first().click();
+	await expect(page.getByTestId('region-id')).not.toHaveText(selectedRegion);
+
+	// --- drag a control point, with auto-regeneration off ---
+	// Manual mode is what exercises the dirty-state machinery.
+	await page.getByTestId('live-update').uncheck();
+	const point = await featurePoint(page, 'control-points', 5);
+	await page.mouse.move(point.x, point.y);
+	await page.mouse.down();
+	await page.mouse.move(point.x + 25, point.y - 20, { steps: 8 });
+	await page.mouse.up();
+
+	await expect(page.getByTestId('status')).toContainText('Moved');
+	await expect(page.getByTestId('edit-count')).toHaveText('1');
+	// The control points are still valid; only what derives from them is dirty.
+	await expect(page.getByTestId('stage-controlPoints')).toHaveAttribute('data-state', 'valid');
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'dirty');
+	// The map itself must say its polygons are stale, not just the side panel.
+	await expect(page.getByTestId('stale-regions-banner')).toBeVisible();
+
+	// --- regenerate the dirty stage ---
+	await page.getByTestId('run-all').click();
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+	await expect(page.getByTestId('stale-regions-banner')).toBeHidden();
+
+	// --- export ---
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	const referenceRegion = await page.getByTestId('region-id').innerText();
+	const referenceNeighbors = await page.getByTestId('region-neighbors').innerText();
+	const referenceGeometries = await page.getByTestId('geometry-count').innerText();
+
+	const downloadPromise = page.waitForEvent('download');
+	await page.getByTestId('export-world').click();
+	const download = await downloadPromise;
+	const exportPath = (await download.path())!;
+
+	// --- reload and import ---
+	await openApp(page);
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'missing');
+	await page.getByTestId('import-file').setInputFiles(exportPath);
+	await expect(page.getByTestId('status')).toContainText('Loaded world');
+
+	// Same topology and geometry, without regenerating anything.
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+	await expect(page.getByTestId('region-node-count')).toHaveText(regionCount);
+	await expect(page.getByTestId('region-edge-count')).toHaveText(edgeCount);
+	await expect(page.getByTestId('geometry-count')).toHaveText(referenceGeometries);
+	await expect(page.getByTestId('edit-count')).toHaveText('1');
+
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	await expect(page.getByTestId('region-id')).toHaveText(referenceRegion);
+	expect(await page.getByTestId('region-neighbors').innerText()).toBe(referenceNeighbors);
+});
+
+test('the same seed reproduces the same world', async ({ page }) => {
+	await openApp(page);
+	await generate(page);
+	const first = await page.getByTestId('region-edge-count').innerText();
+
+	// "Generate new world" resets and runs the pipeline on its own.
+	await page.getByTestId('seed-input').fill('another-seed');
+	await page.getByTestId('apply-seed').click();
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+	const other = await page.getByTestId('region-edge-count').innerText();
+
+	await page.getByTestId('seed-input').fill('atlas-01');
+	await page.getByTestId('apply-seed').click();
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+	await expect(page.getByTestId('region-edge-count')).toHaveText(first);
+	expect(other).not.toBe(first);
+});
+
+test('auto-regeneration keeps the regions in step with a dragged point', async ({ page }) => {
+	await openApp(page);
+	await generate(page);
+	await expect(page.getByTestId('live-update')).toBeChecked();
+
+	const point = await featurePoint(page, 'control-points', 7);
+	await page.mouse.move(point.x, point.y);
+	await page.mouse.down();
+	await page.mouse.move(point.x + 25, point.y - 20, { steps: 8 });
+	await page.mouse.up();
+
+	await expect(page.getByTestId('edit-count')).toHaveText('1');
+	// No dirty state left behind, and no stale banner.
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+	await expect(page.getByTestId('stale-regions-banner')).toBeHidden();
+
+	// Every rendered control point still sits inside its own cell.
+	const mismatches = await pointsOutsideOwnCell(page);
+	expect(mismatches.total).toBeGreaterThan(100);
+	expect(mismatches.bad).toBe(0);
+});
+
+test('a drag released outside the map still ends cleanly', async ({ page }) => {
+	// Regression: the drag used to be tracked with map.on('mouseup'), which only
+	// fires over the canvas. Releasing over a side panel left the point glued to
+	// the cursor, dragPan disabled, and the control-point layer frozen on its
+	// preview data - so every later regeneration rendered one point in the wrong
+	// cell.
+	await openApp(page);
+	await generate(page);
+
+	const point = await featurePoint(page, 'control-points', 3);
+	await page.mouse.move(point.x, point.y);
+	await page.mouse.down();
+	await page.mouse.move(point.x - 60, point.y - 40, { steps: 6 });
+	// Release over the left panel, well outside the map canvas.
+	await page.mouse.move(80, 300, { steps: 6 });
+	await page.mouse.up();
+
+	// Auto-regeneration is on, so the status has already moved past "Moved";
+	// the edit log is the durable evidence that the drag committed.
+	await expect(page.getByTestId('edit-count')).toHaveText('1');
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+
+	// Map interaction is restored and the layers agree with each other again.
+	const dragPan = await page.evaluate(() => window.__atlas001Map.dragPan.isEnabled());
+	expect(dragPan).toBe(true);
+	const state = await pointsOutsideOwnCell(page);
+	expect(state.total).toBeGreaterThan(100);
+	expect(state.bad).toBe(0);
+
+	// And a fresh world still renders consistently afterwards.
+	await page.getByTestId('apply-seed').click();
+	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+	const afterReset = await pointsOutsideOwnCell(page);
+	expect(afterReset.total).toBeGreaterThan(100);
+	expect(afterReset.bad).toBe(0);
+});

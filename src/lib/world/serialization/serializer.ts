@@ -1,0 +1,125 @@
+import type { SerializedGraph } from 'graphology-types';
+import type { GeometryId, GraphId } from '../model/ids.js';
+import type { PipelineState, World, WorldMetadata } from '../model/types.js';
+import type { WorldEdit } from '../model/edits.js';
+import type { Geometry } from '../geometry/geometry.js';
+import { GraphStore } from '../graph/graphStore.js';
+import { GeometryStore } from '../geometry/geometryStore.js';
+import { FieldStore, ScalarField } from '../fields/fieldStore.js';
+import type { WorldExtent } from '../model/types.js';
+
+export const FORMAT_VERSION = 1;
+
+export interface SerializedScalarField {
+	width: number;
+	height: number;
+	extent: WorldExtent;
+	/** base64 of the little-endian Float32 buffer. */
+	data: string;
+}
+
+export interface WorldDocument {
+	formatVersion: number;
+	metadata: WorldMetadata;
+	graphs: Record<GraphId, SerializedGraph>;
+	geometries: Record<GeometryId, Geometry>;
+	fields: Record<string, SerializedScalarField>;
+	pipeline: PipelineState;
+	edits: WorldEdit[];
+	generatedBy: { app: string; exportedAt: string };
+}
+
+/**
+ * Encoding boundary.
+ *
+ * Everything in the app goes through this interface so the on-disk encoding can
+ * change (MessagePack, chunked fields, ...) without touching the world model.
+ */
+export interface WorldSerializer {
+	serialize(world: World): WorldDocument;
+	deserialize(doc: unknown): World;
+	stringify(world: World): string;
+	parse(text: string): World;
+}
+
+function encodeFloat32(data: Float32Array): string {
+	const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+	let binary = '';
+	const chunk = 0x8000;
+	for (let i = 0; i < bytes.length; i += chunk) {
+		binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+	}
+	return btoa(binary);
+}
+
+function decodeFloat32(encoded: string): Float32Array {
+	const binary = atob(encoded);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return new Float32Array(bytes.buffer);
+}
+
+export class JsonWorldSerializer implements WorldSerializer {
+	serialize(world: World): WorldDocument {
+		const fields: Record<string, SerializedScalarField> = {};
+		for (const id of world.fields.ids()) {
+			const field = world.fields.require(id);
+			fields[id] = {
+				width: field.width,
+				height: field.height,
+				extent: field.extent,
+				data: encodeFloat32(field.data)
+			};
+		}
+		return {
+			formatVersion: FORMAT_VERSION,
+			metadata: structuredClone(world.metadata),
+			graphs: world.graphs.export(),
+			geometries: world.geometries.export(),
+			fields,
+			pipeline: structuredClone(world.pipeline),
+			edits: structuredClone(world.edits),
+			generatedBy: { app: 'atlas-001', exportedAt: new Date().toISOString() }
+		};
+	}
+
+	deserialize(input: unknown): World {
+		const doc = input as WorldDocument;
+		if (!doc || typeof doc !== 'object') throw new Error('World document is not an object');
+		if (doc.formatVersion !== FORMAT_VERSION) {
+			throw new Error(
+				`Unsupported world format version ${doc.formatVersion} (expected ${FORMAT_VERSION})`
+			);
+		}
+		const fields = new FieldStore();
+		for (const [id, serialized] of Object.entries(doc.fields ?? {})) {
+			fields.set(
+				id,
+				new ScalarField({
+					width: serialized.width,
+					height: serialized.height,
+					extent: serialized.extent,
+					data: decodeFloat32(serialized.data)
+				})
+			);
+		}
+		return {
+			metadata: structuredClone(doc.metadata),
+			graphs: GraphStore.import(doc.graphs ?? {}),
+			geometries: GeometryStore.import(doc.geometries ?? {}),
+			fields,
+			pipeline: structuredClone(doc.pipeline),
+			edits: structuredClone(doc.edits ?? [])
+		};
+	}
+
+	stringify(world: World): string {
+		return JSON.stringify(this.serialize(world), null, '\t');
+	}
+
+	parse(text: string): World {
+		return this.deserialize(JSON.parse(text));
+	}
+}
+
+export const worldSerializer: WorldSerializer = new JsonWorldSerializer();

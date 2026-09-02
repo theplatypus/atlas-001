@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest';
+import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
+import {
+	artifactState,
+	invalidateDownstream,
+	orderedSteps,
+	runStale,
+	runStep
+} from '../../src/lib/world/pipeline/pipeline.js';
+import {
+	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_REGIONS,
+	GRAPH_CONTROL_POINTS,
+	GRAPH_REGIONS
+} from '../../src/lib/world/model/types.js';
+import { nextManualControlPointId } from '../../src/lib/world/model/ids.js';
+
+describe('pipeline state and invalidation', () => {
+	it('orders steps by their declared dependencies', () => {
+		expect(orderedSteps().map((s) => s.id)).toEqual(['controlPoints', 'regions']);
+	});
+
+	it('starts with every artifact missing', () => {
+		const world = createWorld({ seed: 'p' });
+		expect(artifactState(world, ARTIFACT_CONTROL_POINTS)).toBe('missing');
+		expect(artifactState(world, ARTIFACT_REGIONS)).toBe('missing');
+	});
+
+	it('marks artifacts valid once computed', async () => {
+		const world = createWorld({ seed: 'p' });
+		await runStale(world);
+		expect(artifactState(world, ARTIFACT_CONTROL_POINTS)).toBe('valid');
+		expect(artifactState(world, ARTIFACT_REGIONS)).toBe('valid');
+	});
+
+	it('dirties downstream artifacts when an upstream one changes', async () => {
+		const world = createWorld({ seed: 'p' });
+		await runStale(world);
+		invalidateDownstream(world, ARTIFACT_CONTROL_POINTS);
+		expect(artifactState(world, ARTIFACT_CONTROL_POINTS)).toBe('valid');
+		expect(artifactState(world, ARTIFACT_REGIONS)).toBe('dirty');
+	});
+
+	it('dirties the owning step and downstream when a parameter changes', async () => {
+		const world = createWorld({ seed: 'p' });
+		await runStale(world);
+		setStepParameter(world, 'controlPoints', 'count', 40);
+		expect(artifactState(world, ARTIFACT_CONTROL_POINTS)).toBe('dirty');
+		expect(artifactState(world, ARTIFACT_REGIONS)).toBe('dirty');
+		await runStale(world);
+		expect(world.graphs.require(GRAPH_CONTROL_POINTS).order).toBeLessThanOrEqual(40);
+		expect(artifactState(world, ARTIFACT_REGIONS)).toBe('valid');
+	});
+
+	it('leaves missing artifacts missing instead of dirtying them', () => {
+		const world = createWorld({ seed: 'p' });
+		invalidateDownstream(world, ARTIFACT_CONTROL_POINTS);
+		expect(artifactState(world, ARTIFACT_REGIONS)).toBe('missing');
+	});
+
+	it('records provenance for each executed step', async () => {
+		const world = createWorld({ seed: 'p' });
+		await runStale(world);
+		const provenance = world.pipeline.provenance.regions;
+		expect(provenance).toBeDefined();
+		expect(provenance!.counts.regions).toBeGreaterThan(0);
+		expect(provenance!.inputHashes[ARTIFACT_CONTROL_POINTS]).toBeTruthy();
+		expect(provenance!.parametersHash).toHaveLength(32);
+	});
+
+	it('replays manual edits after the producing step re-runs', async () => {
+		const world = createWorld({ seed: 'p' });
+		await runStale(world);
+		const pointId = nextManualControlPointId(world.metadata.counters);
+		recordEdit(world, {
+			kind: 'addControlPoint',
+			target: ARTIFACT_CONTROL_POINTS,
+			pointId,
+			x: 1,
+			y: 2
+		});
+		const movedId = 'cp_g0000' as const;
+		recordEdit(world, {
+			kind: 'moveControlPoint',
+			target: ARTIFACT_CONTROL_POINTS,
+			pointId: movedId,
+			x: -5,
+			y: -5
+		});
+
+		await runStep(world, 'controlPoints');
+		const graph = world.graphs.require(GRAPH_CONTROL_POINTS);
+		expect(graph.hasNode(pointId)).toBe(true);
+		expect(graph.getNodeAttribute(movedId, 'x')).toBe(-5);
+		expect(graph.getNodeAttribute(movedId, 'y')).toBe(-5);
+	});
+
+	it('propagates a moved control point into the region geometry', async () => {
+		const world = createWorld({ seed: 'p' });
+		await runStale(world);
+		const before = world.graphs.require(GRAPH_REGIONS).getNodeAttribute('rg_g0000', 'centroid');
+		recordEdit(world, {
+			kind: 'moveControlPoint',
+			target: ARTIFACT_CONTROL_POINTS,
+			pointId: 'cp_g0000',
+			x: 12,
+			y: 8
+		});
+		invalidateDownstream(world, ARTIFACT_CONTROL_POINTS);
+		await runStale(world);
+		const after = world.graphs.require(GRAPH_REGIONS).getNodeAttribute('rg_g0000', 'centroid');
+		expect(after).not.toEqual(before);
+	});
+});
+
+describe('manual edit clamping', () => {
+	it('keeps a point dropped outside the world strictly inside its own region', async () => {
+		const world = createWorld({ seed: 'clamp' });
+		await runStale(world);
+		recordEdit(world, {
+			kind: 'moveControlPoint',
+			target: ARTIFACT_CONTROL_POINTS,
+			pointId: 'cp_g0000',
+			x: -999,
+			y: -999
+		});
+		invalidateDownstream(world, ARTIFACT_CONTROL_POINTS);
+		await runStale(world);
+
+		const points = world.graphs.require(GRAPH_CONTROL_POINTS);
+		const x = points.getNodeAttribute('cp_g0000', 'x') as number;
+		const y = points.getNodeAttribute('cp_g0000', 'y') as number;
+		const e = world.metadata.extent;
+		expect(x).toBeGreaterThan(e.minX);
+		expect(y).toBeGreaterThan(e.minY);
+
+		// The generator must be strictly inside its own cell, not on its edge.
+		const regions = world.graphs.require(GRAPH_REGIONS);
+		const geometryId = regions.getNodeAttribute('rg_g0000', 'geometryId') as string;
+		const ring = (world.geometries.require(geometryId) as { coordinates: [number, number][][] })
+			.coordinates[0]!;
+		let inside = false;
+		for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+			const [xi, yi] = ring[i]!;
+			const [xj, yj] = ring[j]!;
+			if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+		}
+		expect(inside).toBe(true);
+	});
+});

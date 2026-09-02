@@ -1,0 +1,210 @@
+<script lang="ts">
+	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
+	import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS } from '$world/model/types.js';
+	import type { RegionId } from '$world/model/ids.js';
+
+	/**
+	 * A region is shown here as a graph node; the map shows the same region as a
+	 * polygon. Selection is shared, so the two views are two readings of one
+	 * object.
+	 */
+	const summary = $derived.by(() => {
+		trackWorld();
+		const regions = editor.world.graphs.get(GRAPH_REGIONS);
+		const points = editor.world.graphs.get(GRAPH_CONTROL_POINTS);
+		return {
+			regionNodes: regions?.order ?? 0,
+			regionEdges: regions?.size ?? 0,
+			pointNodes: points?.order ?? 0,
+			geometries: editor.world.geometries.size,
+			edits: editor.world.edits.length
+		};
+	});
+
+	const region = $derived.by(() => {
+		trackWorld();
+		const id = editor.selectedRegionId;
+		const graph = editor.world.graphs.get(GRAPH_REGIONS);
+		if (!id || !graph?.hasNode(id)) return null;
+		const attributes = graph.getNodeAttributes(id) as Record<string, unknown>;
+		const neighbors = graph.neighbors(id).map((neighborId) => ({
+			id: neighborId as RegionId,
+			area: graph.getNodeAttribute(neighborId, 'area') as number,
+			length: graph.getEdgeAttribute(graph.edge(id, neighborId)!, 'length') as number
+		}));
+		neighbors.sort((a, b) => a.id.localeCompare(b.id));
+		return { id, attributes, neighbors };
+	});
+
+	const point = $derived.by(() => {
+		trackWorld();
+		const id = editor.selectedControlPointId;
+		const graph = editor.world.graphs.get(GRAPH_CONTROL_POINTS);
+		if (!id || !graph?.hasNode(id)) return null;
+		return { id, attributes: graph.getNodeAttributes(id) as Record<string, unknown> };
+	});
+
+	function fmt(value: unknown): string {
+		if (typeof value === 'number') return value.toFixed(4).replace(/\.?0+$/, '');
+		if (Array.isArray(value)) return value.map(fmt).join(', ');
+		return String(value);
+	}
+</script>
+
+<section class="panel">
+	<h2>Graph inspector</h2>
+
+	<dl class="counts">
+		<dt>Region nodes</dt>
+		<dd data-testid="region-node-count">{summary.regionNodes}</dd>
+		<dt>Region edges</dt>
+		<dd data-testid="region-edge-count">{summary.regionEdges}</dd>
+		<dt>Control points</dt>
+		<dd data-testid="control-point-count">{summary.pointNodes}</dd>
+		<dt>Geometries</dt>
+		<dd data-testid="geometry-count">{summary.geometries}</dd>
+		<dt>Manual edits</dt>
+		<dd data-testid="edit-count">{summary.edits}</dd>
+	</dl>
+
+	{#if !region && !point}
+		<p class="hint">
+			Click a region or a control point on the map. Shift-click adds a point; drag a point to move
+			it.
+		</p>
+	{/if}
+
+	{#if point}
+		<article data-testid="point-inspector">
+			<h3>Control point <span class="mono">{point.id}</span></h3>
+			<dl>
+				{#each Object.entries(point.attributes) as [key, value] (key)}
+					<dt>{key}</dt>
+					<dd>{fmt(value)}</dd>
+				{/each}
+			</dl>
+			<div class="actions">
+				<button onclick={() => editor.toggleControlPointLock(point.id)}>
+					{point.attributes.locked ? 'Unlock' : 'Lock'}
+				</button>
+				<button onclick={() => editor.removeControlPoint(point.id)}>Remove point</button>
+			</div>
+		</article>
+	{/if}
+
+	{#if region}
+		<article data-testid="region-inspector">
+			<h3>Region <span class="mono" data-testid="region-id">{region.id}</span></h3>
+			<dl>
+				{#each Object.entries(region.attributes) as [key, value] (key)}
+					<dt>{key}</dt>
+					<dd class:mono={key === 'geometryId' || key === 'sourceControlPointId'}>{fmt(value)}</dd>
+				{/each}
+				<dt>degree</dt>
+				<dd data-testid="region-degree">{region.neighbors.length}</dd>
+			</dl>
+
+			<h4>Adjacent nodes</h4>
+			<ul class="neighbors" data-testid="region-neighbors">
+				{#each region.neighbors as neighbor (neighbor.id)}
+					<li>
+						<button onclick={() => editor.selectRegion(neighbor.id)}>
+							<span class="mono">{neighbor.id}</span>
+							<span class="meta"
+								>area {neighbor.area.toFixed(2)} · d {neighbor.length.toFixed(2)}</span
+							>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		</article>
+	{/if}
+</section>
+
+<style>
+	.panel {
+		display: flex;
+		flex-direction: column;
+		gap: 0.7rem;
+	}
+	h2 {
+		font-size: 0.8rem;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		margin: 0;
+		color: var(--muted);
+	}
+	h3 {
+		font-size: 0.85rem;
+		margin: 0 0 0.4rem;
+	}
+	h4 {
+		font-size: 0.75rem;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--muted);
+		margin: 0.6rem 0 0.3rem;
+	}
+	dl {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 0.15rem 0.6rem;
+		margin: 0;
+		font-size: 0.78rem;
+	}
+	dt {
+		color: var(--muted);
+	}
+	dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+	.counts {
+		padding-bottom: 0.5rem;
+		border-bottom: 1px solid var(--border);
+	}
+	.hint {
+		font-size: 0.78rem;
+		color: var(--muted);
+		margin: 0;
+	}
+	.mono {
+		font-family: ui-monospace, monospace;
+		font-size: 0.74rem;
+	}
+	.neighbors {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		max-height: 16rem;
+		overflow: auto;
+	}
+	.neighbors button {
+		width: 100%;
+		display: flex;
+		justify-content: space-between;
+		gap: 0.5rem;
+		text-align: left;
+		background: var(--surface);
+		border: 1px solid transparent;
+		color: var(--text);
+		padding: 0.3rem 0.45rem;
+		border-radius: 3px;
+		cursor: pointer;
+	}
+	.neighbors button:hover {
+		border-color: var(--border);
+	}
+	.meta {
+		color: var(--muted);
+		font-size: 0.7rem;
+	}
+	.actions {
+		display: flex;
+		gap: 0.3rem;
+		margin-top: 0.5rem;
+	}
+</style>
