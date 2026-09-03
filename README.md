@@ -1,8 +1,14 @@
 # atlas-001
 
-Interactive, graph-first procedural world generator. Milestone A is implemented:
-control points, Voronoi regions, region adjacency graph, dual map/graph
-inspection, pipeline invalidation and world serialization.
+Interactive, graph-first procedural world generator.
+
+Milestone A - interactive graph geography: control points, Voronoi regions,
+region adjacency graph, dual map/graph inspection, pipeline invalidation and
+world serialization.
+
+Milestone B - procedural physical world: land/ocean classification, elevation
+field, elevation raster rendering with hillshade, and off-thread field
+generation in a Web Worker.
 
 ```bash
 npm install
@@ -22,10 +28,11 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
   geometry/             GeometryStore - polygons/lines/points by id
   fields/               FieldStore + ScalarField - continuous data (TypedArrays)
   pipeline/             steps, patches, runner, invalidation, provenance
-  generation/           deterministic RNG, sampling, generation steps
+  generation/           deterministic RNG, noise, sampling, generation steps
+    height/             the height kernel and its worker boundary
   serialization/        WorldSerializer (JSON today, swappable)
 
-src/lib/rendering/      export adapters (world -> GeoJSON)
+src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
 src/lib/editor/         Svelte stores and components
 ```
 
@@ -51,8 +58,11 @@ These are enforced by review, by the type system and by tests:
 ## Pipeline
 
 ```
-controlPoints ──► regions
+controlPoints ──► regions ──► landMask ──► height
 ```
+
+`landMask` classifies regions and rasterises a low-resolution mask; `height`
+turns that mask into an elevation field and per-region elevation statistics.
 
 Each artifact carries a state: `missing`, `valid`, `dirty`, `computing`,
 `error`, `overridden`. Moving a control point leaves `controlPoints` valid and
@@ -84,6 +94,29 @@ output hashes, entity counts.
 `window.__atlas001Map` exposes the MapLibre instance for debugging and for
 end-to-end tests that need to project world coordinates to pixels.
 
+## The height boundary
+
+Terrain generation is the first stage expensive enough to matter, so it sits
+behind an explicit interface:
+
+```ts
+interface HeightGenerator {
+	generate(input: HeightInput): Promise<HeightOutput>;
+}
+```
+
+`HeightInput`/`HeightOutput` carry only numbers, plain structs and TypedArrays.
+`computeHeight` is a pure function over them, shared by the inline generator and
+the worker; buffers are transferred, never JSON-encoded, and the caller's arrays
+are copied before transfer so the world's own field can never be detached. In
+the browser the work runs in a Web Worker, in Node (unit tests) it runs inline,
+and worker construction failures fall back to inline rather than breaking.
+
+Per-region elevation statistics are computed inside the kernel rather than in a
+second pass on the calling thread: at 1024x1024 that keeps 1670 ms of the
+1672 ms step off the UI thread. This is the seam a Rust/WASM implementation
+would replace.
+
 ## Known simplifications
 
 - Region adjacency comes from the Delaunay triangulation, not from comparing
@@ -94,6 +127,14 @@ end-to-end tests that need to project world coordinates to pixels.
   Bridson can replace it behind the same signature.
 - The whole world is serialized as JSON. Field encoding is base64 and will not
   scale, which is fine until fields get large.
-- Generation runs on the main thread. The `GenerationStep` boundary already
-  takes plain values in and returns plain values out, which is the intended
-  worker (and later Rust/WASM) boundary.
+- No erosion, no hydrology: elevation is fBm plus ridged noise weighted by
+  distance to the coast. Domain warping is not implemented yet.
+- The land mask is rasterised from the analytic continent field, but a manual
+  land/ocean override stamps that region's polygon into the mask so the terrain
+  agrees with the override. An overridden region therefore has a polygon-shaped
+  coastline, which is an honest reflection of a per-region decision.
+- The elevation raster goes to MapLibre as a PNG data URL on an image source.
+  Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
+  vector regions rather than drifting near the top and bottom of the world.
+- Only the height stage runs off-thread. The land mask is cheap enough to stay
+  inline.

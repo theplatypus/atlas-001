@@ -3,7 +3,10 @@ import { nextManualControlPointId } from '$world/model/ids.js';
 import type { ArtifactState, World } from '$world/model/types.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_HEIGHT,
+	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
+	FIELD_HEIGHT,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS
 } from '$world/model/types.js';
@@ -38,7 +41,12 @@ class EditorStore {
 	selection = $state<Selection>(null);
 	busy = $state(false);
 	message = $state('Empty world. Generate the control points to begin.');
-	debugColors = $state(false);
+	/** How region polygons are coloured. */
+	baseLayer = $state<'plain' | 'land' | 'debug'>('land');
+	/** Which field is drawn underneath the regions, if any. */
+	fieldLayer = $state<'none' | 'elevation'>('elevation');
+	hillshade = $state(true);
+	showControlPoints = $state(true);
 	showAdjacency = $state(false);
 	/** Regenerate stale stages automatically after an edit (on drag end, not during). */
 	liveUpdate = $state(true);
@@ -272,6 +280,31 @@ class EditorStore {
 		this.selection = null;
 		this.bump(`Loaded world "${this.#world.metadata.name}".`);
 	}
+
+	// --- derived world data ----------------------------------------------
+
+	/** The height field, or undefined until the elevation stage has run. */
+	get heightField() {
+		this.#track();
+		return this.#world.fields.get(FIELD_HEIGHT);
+	}
+
+	/** Toggles a region between land and ocean and records it as an override. */
+	toggleRegionLand(regionId: RegionId): void {
+		const regions = this.#world.graphs.get(GRAPH_REGIONS);
+		if (!regions?.hasNode(regionId)) return;
+		const land = regions.getNodeAttribute(regionId, 'land') === true;
+		recordEdit(this.#world, {
+			kind: 'overrideRegionLandState',
+			target: ARTIFACT_LAND_MASK,
+			regionId,
+			land: !land
+		});
+		// The mask itself stays valid: the override was applied in place.
+		invalidateDownstream(this.#world, ARTIFACT_LAND_MASK);
+		this.bump(`${regionId} set to ${land ? 'ocean' : 'land'}.`);
+		if (this.liveUpdate) void this.runAll();
+	}
 }
 
 function formatCounts(counts: Record<string, number>): string {
@@ -286,4 +319,4 @@ export const editor = new EditorStore();
 export function trackWorld(): number {
 	return editor.version;
 }
-export { STEPS, ARTIFACT_CONTROL_POINTS, ARTIFACT_REGIONS };
+export { STEPS, ARTIFACT_CONTROL_POINTS, ARTIFACT_REGIONS, ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT };

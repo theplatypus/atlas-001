@@ -53,7 +53,12 @@ export function regionsToGeoJSON(world: World): FeatureCollection {
 				sourceControlPointId: attributes.sourceControlPointId,
 				area: attributes.area,
 				neighbors: graph.degree(nodeId),
-				debugCategory: debugCategory(nodeId)
+				debugCategory: debugCategory(nodeId),
+				// Undefined until the land mask / height stages have run.
+				land: attributes.land ?? null,
+				landOverridden: attributes.landOverridden === true,
+				meanElevation: attributes.elevation?.mean ?? null,
+				maxElevation: attributes.elevation?.max ?? null
 			}
 		});
 	});

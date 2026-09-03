@@ -33,7 +33,9 @@
 			length: graph.getEdgeAttribute(graph.edge(id, neighborId)!, 'length') as number
 		}));
 		neighbors.sort((a, b) => a.id.localeCompare(b.id));
-		return { id, attributes, neighbors };
+		const elevation = attributes.elevation as
+			{ min: number; mean: number; max: number } | undefined;
+		return { id, attributes, neighbors, elevation };
 	});
 
 	const point = $derived.by(() => {
@@ -47,7 +49,17 @@
 	function fmt(value: unknown): string {
 		if (typeof value === 'number') return value.toFixed(4).replace(/\.?0+$/, '');
 		if (Array.isArray(value)) return value.map(fmt).join(', ');
+		if (value && typeof value === 'object') {
+			return Object.entries(value as Record<string, unknown>)
+				.map(([k, v]) => `${k} ${fmt(v)}`)
+				.join(' · ');
+		}
 		return String(value);
+	}
+
+	/** Elevation reads better in metres than in the generic attribute formatter. */
+	function metres(value: unknown): string {
+		return typeof value === 'number' ? `${Math.round(value)} m` : '—';
 	}
 </script>
 
@@ -97,12 +109,36 @@
 			<h3>Region <span class="mono" data-testid="region-id">{region.id}</span></h3>
 			<dl>
 				{#each Object.entries(region.attributes) as [key, value] (key)}
-					<dt>{key}</dt>
-					<dd class:mono={key === 'geometryId' || key === 'sourceControlPointId'}>{fmt(value)}</dd>
+					{#if key !== 'elevation'}
+						<dt>{key}</dt>
+						<dd class:mono={key === 'geometryId' || key === 'sourceControlPointId'}>
+							{fmt(value)}
+						</dd>
+					{/if}
 				{/each}
 				<dt>degree</dt>
 				<dd data-testid="region-degree">{region.neighbors.length}</dd>
 			</dl>
+
+			{#if region.elevation}
+				<h4>Elevation</h4>
+				<dl data-testid="region-elevation">
+					<dt>min</dt>
+					<dd>{metres(region.elevation.min)}</dd>
+					<dt>mean</dt>
+					<dd data-testid="region-elevation-mean">{metres(region.elevation.mean)}</dd>
+					<dt>max</dt>
+					<dd>{metres(region.elevation.max)}</dd>
+				</dl>
+			{/if}
+
+			{#if region.attributes.land !== undefined}
+				<div class="actions">
+					<button onclick={() => editor.toggleRegionLand(region.id)} data-testid="toggle-land">
+						Set to {region.attributes.land ? 'ocean' : 'land'}
+					</button>
+				</div>
+			{/if}
 
 			<h4>Adjacent nodes</h4>
 			<ul class="neighbors" data-testid="region-neighbors">

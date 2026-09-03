@@ -30,8 +30,21 @@ export interface RegionParams extends Record<string, unknown> {
 export interface RegionAttributes {
 	sourceControlPointId: ControlPointId;
 	geometryId: string;
+	/** Polygon centroid. */
 	centroid: Position;
+	/**
+	 * The point the cell was actually generated from. Equal to the control
+	 * point unless Lloyd relaxation moved it, which is why downstream stages
+	 * must map a position to a region through this and not through the control
+	 * point or the centroid.
+	 */
+	site: Position;
 	area: number;
+	/** Set by the land mask stage. */
+	land?: boolean;
+	landOverridden?: boolean;
+	/** Set by the height stage. */
+	elevation?: { min: number; mean: number; max: number };
 }
 
 export interface RegionEdgeAttributes {
@@ -140,6 +153,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 				sourceControlPointId: cpId,
 				geometryId,
 				centroid,
+				site: [coords[i * 2]!, coords[i * 2 + 1]!],
 				area: polygonArea(polygon)
 			};
 			graph.addNode(regionId, attributes);

@@ -74,6 +74,10 @@
 								<dd class="mono">{provenance.parametersHash.slice(0, 12)}</dd>
 								<dt>Generated</dt>
 								<dd>{new Date(provenance.generatedAt).toLocaleTimeString()}</dd>
+								{#if provenance.notes?.length}
+									<dt>Ran</dt>
+									<dd data-testid={`notes-${step.id}`}>{provenance.notes.join('; ')}</dd>
+								{/if}
 							{/if}
 						</dl>
 

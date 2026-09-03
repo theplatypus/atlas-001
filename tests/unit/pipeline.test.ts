@@ -17,7 +17,12 @@ import { nextManualControlPointId } from '../../src/lib/world/model/ids.js';
 
 describe('pipeline state and invalidation', () => {
 	it('orders steps by their declared dependencies', () => {
-		expect(orderedSteps().map((s) => s.id)).toEqual(['controlPoints', 'regions']);
+		expect(orderedSteps().map((s) => s.id)).toEqual([
+			'controlPoints',
+			'regions',
+			'landMask',
+			'height'
+		]);
 	});
 
 	it('starts with every artifact missing', () => {

@@ -1,0 +1,177 @@
+import type { GenerationStep } from '../../pipeline/step.js';
+import type { GraphPatch, WorldPatch } from '../../pipeline/patch.js';
+import {
+	ARTIFACT_LAND_MASK,
+	ARTIFACT_REGIONS,
+	FIELD_LAND_MASK,
+	GRAPH_REGIONS
+} from '../../model/types.js';
+import type { WorldExtent } from '../../model/types.js';
+import { extentHeight, extentWidth } from '../../model/types.js';
+import type { RegionAttributes } from './regions.js';
+import { createNoise2D, fbm2D, smoothstep, toUnit } from '../noise.js';
+import type { Noise2D } from '../noise.js';
+
+const STEP_ID = 'landMask';
+
+export interface LandMaskParams extends Record<string, unknown> {
+	seaLevel: number;
+	noiseScale: number;
+	octaves: number;
+	persistence: number;
+	lacunarity: number;
+	continentBias: number;
+	resolution: number;
+}
+
+export interface ContinentSampler {
+	/** Continental elevation proxy in [0, 1]; compare against sea level. */
+	(x: number, y: number): number;
+}
+
+/**
+ * Continuous continent field: fBm plus a radial bias that pushes the world
+ * edges below sea level, so continents do not run off the map.
+ *
+ * Domain warping would go here once the basic model reads well.
+ */
+export function createContinentSampler(
+	noise: Noise2D,
+	extent: WorldExtent,
+	params: LandMaskParams
+): ContinentSampler {
+	const centerX = (extent.minX + extent.maxX) / 2;
+	const centerY = (extent.minY + extent.maxY) / 2;
+	const halfWidth = extentWidth(extent) / 2 || 1;
+	const halfHeight = extentHeight(extent) / 2 || 1;
+	const frequency = 1 / Math.max(params.noiseScale, 1e-6);
+
+	return (x: number, y: number): number => {
+		const raw = fbm2D(noise, x, y, {
+			octaves: params.octaves,
+			frequency,
+			persistence: params.persistence,
+			lacunarity: params.lacunarity
+		});
+		const u = (x - centerX) / halfWidth;
+		const v = (y - centerY) / halfHeight;
+		// Normalized elliptical radius: 0 at the centre, 1 at the corners.
+		const radius = Math.min(1, Math.hypot(u, v) / Math.SQRT2);
+		const edge = smoothstep(0.3, 1, radius);
+		return Math.max(0, toUnit(raw) - params.continentBias * edge);
+	};
+}
+
+/**
+ * Phase 4 - land and ocean.
+ *
+ * Produces the low-resolution `landMask` field and stamps `land` onto every
+ * region node. Regions are classified by sampling the continuous field at
+ * their generating site rather than by reading the raster, so the result does
+ * not wobble when the mask resolution changes.
+ */
+export const landMaskStep: GenerationStep<LandMaskParams> = {
+	id: STEP_ID,
+	label: 'Land mask',
+	description: 'Splits the world into land and ocean from a continental noise field.',
+	inputs: [ARTIFACT_REGIONS],
+	outputs: [ARTIFACT_LAND_MASK],
+
+	defaultParams: {
+		seaLevel: 0.42,
+		noiseScale: 22,
+		octaves: 5,
+		persistence: 0.5,
+		lacunarity: 2,
+		continentBias: 0.35,
+		resolution: 256
+	},
+
+	paramSpecs: [
+		{ key: 'seaLevel', label: 'Sea level', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{
+			key: 'noiseScale',
+			label: 'Noise scale',
+			kind: 'number',
+			min: 1,
+			max: 200,
+			step: 1,
+			help: 'World units per noise feature; larger means bigger continents.'
+		},
+		{ key: 'octaves', label: 'Octaves', kind: 'number', min: 1, max: 10, step: 1 },
+		{ key: 'persistence', label: 'Persistence', kind: 'number', min: 0.1, max: 0.9, step: 0.05 },
+		{ key: 'lacunarity', label: 'Lacunarity', kind: 'number', min: 1.2, max: 4, step: 0.1 },
+		{
+			key: 'continentBias',
+			label: 'Continent bias',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'Pushes the world edges towards ocean.'
+		},
+		{ key: 'resolution', label: 'Mask resolution', kind: 'number', min: 32, max: 1024, step: 32 }
+	],
+
+	run(world, params, context): WorldPatch {
+		const regions = world.graphs.get(GRAPH_REGIONS);
+		if (!regions || regions.order === 0) {
+			return {
+				fieldChanges: [{ kind: 'removeField', fieldId: FIELD_LAND_MASK }],
+				counts: { land: 0, ocean: 0 }
+			};
+		}
+
+		const extent = world.metadata.extent;
+		const noise = createNoise2D(context.rng.forStep(STEP_ID));
+		const sample = createContinentSampler(noise, extent, params);
+
+		// --- region classification ---
+		const graphChanges: GraphPatch[] = [];
+		let land = 0;
+		let ocean = 0;
+		regions.forEachNode((regionId, rawAttributes) => {
+			const attributes = rawAttributes as unknown as RegionAttributes;
+			const [x, y] = attributes.site ?? attributes.centroid;
+			const isLand = sample(x, y) > params.seaLevel;
+			if (isLand) land += 1;
+			else ocean += 1;
+			graphChanges.push({
+				kind: 'setNodeAttributes',
+				graphId: GRAPH_REGIONS,
+				nodeId: regionId,
+				// landOverridden is cleared here; a manual override is replayed on
+				// top of this by the pipeline.
+				attributes: { land: isLand, landOverridden: false }
+			});
+		});
+
+		// --- raster mask ---
+		const size = Math.max(8, Math.floor(params.resolution));
+		const data = new Float32Array(size * size);
+		const width = extentWidth(extent);
+		const height = extentHeight(extent);
+		for (let row = 0; row < size; row++) {
+			const y = extent.minY + ((row + 0.5) / size) * height;
+			for (let col = 0; col < size; col++) {
+				const x = extent.minX + ((col + 0.5) / size) * width;
+				data[row * size + col] = sample(x, y) > params.seaLevel ? 1 : 0;
+			}
+		}
+
+		return {
+			graphChanges,
+			fieldChanges: [
+				{
+					kind: 'setField',
+					fieldId: FIELD_LAND_MASK,
+					width: size,
+					height: size,
+					extent,
+					data
+				}
+			],
+			counts: { land, ocean }
+		};
+	}
+};

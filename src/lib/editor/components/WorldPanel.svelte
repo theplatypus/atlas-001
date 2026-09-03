@@ -51,10 +51,32 @@
 	</button>
 	<p class="help">Discards the current world and runs the whole pipeline on this seed.</p>
 
+	<h2 class="section">View</h2>
+
+	<label class="choice">
+		<span>Regions</span>
+		<select bind:value={editor.baseLayer} data-testid="base-layer">
+			<option value="land">Land / ocean</option>
+			<option value="debug">Debug colours</option>
+			<option value="plain">Plain</option>
+		</select>
+	</label>
+
+	<label class="choice">
+		<span>Field</span>
+		<select bind:value={editor.fieldLayer} data-testid="field-layer">
+			<option value="elevation">Elevation</option>
+			<option value="none">None</option>
+		</select>
+	</label>
+
 	<div class="toggles">
-		<label><input type="checkbox" bind:checked={editor.debugColors} /> Debug region colours</label>
-		<label><input type="checkbox" bind:checked={editor.showAdjacency} /> Show adjacency links</label
-		>
+		<label><input type="checkbox" bind:checked={editor.hillshade} /> Hillshade</label>
+		<label>
+			<input type="checkbox" bind:checked={editor.showControlPoints} data-testid="show-points" />
+			Control points
+		</label>
+		<label><input type="checkbox" bind:checked={editor.showAdjacency} /> Adjacency links</label>
 	</div>
 
 	<div class="io">
@@ -95,6 +117,25 @@
 		margin: -0.2rem 0 0.2rem;
 		font-size: 0.7rem;
 		color: var(--muted);
+	}
+	.section {
+		margin-top: 0.35rem;
+	}
+	.choice {
+		display: grid;
+		grid-template-columns: 3.4rem 1fr;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.78rem;
+	}
+	.choice select {
+		background: var(--surface-2);
+		border: 1px solid var(--border);
+		color: var(--text);
+		border-radius: 3px;
+		padding: 0.22rem 0.3rem;
+		font-size: 0.78rem;
+		width: 100%;
 	}
 	.toggles {
 		display: flex;

@@ -84,6 +84,38 @@ export function polygonCentroid(polygon: PolygonGeometry): Position {
 	return ringCentroid(polygon.coordinates[0] ?? []);
 }
 
+/** Even-odd point-in-ring test. Points exactly on an edge are not guaranteed. */
+export function pointInRing(ring: Position[], x: number, y: number): boolean {
+	let inside = false;
+	for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+		const a = ring[i]!;
+		const b = ring[j]!;
+		if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) {
+			inside = !inside;
+		}
+	}
+	return inside;
+}
+
+export function ringBounds(ring: Position[]): {
+	minX: number;
+	minY: number;
+	maxX: number;
+	maxY: number;
+} {
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (const [x, y] of ring) {
+		if (x < minX) minX = x;
+		if (y < minY) minY = y;
+		if (x > maxX) maxX = x;
+		if (y > maxY) maxY = y;
+	}
+	return { minX, minY, maxX, maxY };
+}
+
 /** Closes a ring if the last position does not repeat the first. */
 export function closeRing(ring: Position[]): Position[] {
 	if (ring.length === 0) return ring;

@@ -71,6 +71,7 @@ export interface StepProvenance {
 	inputHashes: Record<ArtifactId, string>;
 	outputHashes: Record<ArtifactId, string>;
 	counts: Record<string, number>;
+	notes: string[];
 }
 
 export interface ArtifactRecord {
@@ -107,3 +108,9 @@ export const GRAPH_REGIONS: GraphId = 'regions';
 
 export const ARTIFACT_CONTROL_POINTS: ArtifactId = 'controlPoints';
 export const ARTIFACT_REGIONS: ArtifactId = 'regions';
+export const ARTIFACT_LAND_MASK: ArtifactId = 'landMask';
+export const ARTIFACT_HEIGHT: ArtifactId = 'height';
+
+/** Field ids. A field artifact and its field share an id by convention. */
+export const FIELD_LAND_MASK = 'landMask';
+export const FIELD_HEIGHT = 'height';

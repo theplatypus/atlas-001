@@ -1,0 +1,58 @@
+import type { WorldExtent } from '../../model/types.js';
+
+/**
+ * The height generation boundary.
+ *
+ * Everything crossing it is a plain number, a plain struct or a TypedArray:
+ * no Graphology instances, no stores, no framework objects. That is what makes
+ * it safe to move behind a Web Worker today and behind Rust/WASM later without
+ * touching the calling code.
+ */
+export interface HeightParams extends Record<string, unknown> {
+	resolution: number;
+	maxElevation: number;
+	maxDepth: number;
+	noiseScale: number;
+	octaves: number;
+	persistence: number;
+	lacunarity: number;
+	ridgeWeight: number;
+	coastFalloff: number;
+	shelfWidth: number;
+}
+
+export interface HeightInput {
+	seed: string;
+	extent: WorldExtent;
+	/** Land mask grid, 1 for land and 0 for ocean. */
+	landMask: Float32Array;
+	landMaskWidth: number;
+	landMaskHeight: number;
+	params: HeightParams;
+	/**
+	 * Region generating sites as x,y pairs. Every grid cell is attributed to the
+	 * nearest site, so the per-region statistics are computed here rather than
+	 * in a second pass over the grid on the calling thread.
+	 */
+	sites: Float64Array;
+}
+
+export interface HeightOutput {
+	data: Float32Array;
+	width: number;
+	height: number;
+	min: number;
+	max: number;
+	computeMs: number;
+	/** Per-site elevation aggregates, indexed as the input sites. */
+	regionMin: Float32Array;
+	regionMean: Float32Array;
+	regionMax: Float32Array;
+}
+
+export interface HeightGenerator {
+	generate(input: HeightInput): Promise<HeightOutput>;
+	/** Human-readable label for the pipeline panel: "web worker" or "main thread". */
+	readonly label: string;
+	dispose?(): void;
+}

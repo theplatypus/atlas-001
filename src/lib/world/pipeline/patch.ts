@@ -44,6 +44,8 @@ export interface WorldPatch {
 	invalidates?: ArtifactId[];
 	/** Free-form counters recorded in the step provenance (node counts, ...). */
 	counts?: Record<string, number>;
+	/** Short human-readable facts about the run, shown in the pipeline panel. */
+	notes?: string[];
 }
 
 export const EMPTY_PATCH: WorldPatch = {};

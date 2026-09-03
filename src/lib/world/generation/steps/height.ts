@@ -1,0 +1,157 @@
+import type { GenerationStep } from '../../pipeline/step.js';
+import type { GraphPatch, WorldPatch } from '../../pipeline/patch.js';
+import {
+	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_HEIGHT,
+	ARTIFACT_LAND_MASK,
+	ARTIFACT_REGIONS,
+	FIELD_HEIGHT,
+	FIELD_LAND_MASK,
+	GRAPH_REGIONS
+} from '../../model/types.js';
+import type { RegionAttributes } from './regions.js';
+import { getHeightGenerator } from '../height/generator.js';
+import type { HeightParams } from '../height/types.js';
+
+const STEP_ID = 'height';
+
+export type { HeightParams };
+
+/**
+ * Phase 5 - elevation field.
+ *
+ * The field itself is produced behind the `HeightGenerator` boundary, which
+ * runs in a Web Worker in the browser and inline everywhere else. This step
+ * only marshals plain values across that boundary and folds the result back
+ * into the world: it contains no terrain maths of its own.
+ */
+export const heightStep: GenerationStep<HeightParams> = {
+	id: STEP_ID,
+	label: 'Elevation',
+	description: 'Generates the height field and summarises elevation per region.',
+	inputs: [ARTIFACT_CONTROL_POINTS, ARTIFACT_REGIONS, ARTIFACT_LAND_MASK],
+	outputs: [ARTIFACT_HEIGHT],
+
+	defaultParams: {
+		resolution: 256,
+		maxElevation: 2600,
+		maxDepth: 4200,
+		noiseScale: 9,
+		octaves: 6,
+		persistence: 0.5,
+		lacunarity: 2,
+		ridgeWeight: 0.55,
+		coastFalloff: 6,
+		shelfWidth: 5
+	},
+
+	paramSpecs: [
+		{
+			key: 'resolution',
+			label: 'Resolution',
+			kind: 'number',
+			min: 32,
+			max: 1024,
+			step: 32,
+			help: 'Grid side length. Cost grows with the square of this value.'
+		},
+		{
+			key: 'maxElevation',
+			label: 'Max elevation (m)',
+			kind: 'number',
+			min: 100,
+			max: 9000,
+			step: 100
+		},
+		{ key: 'maxDepth', label: 'Max depth (m)', kind: 'number', min: 100, max: 11000, step: 100 },
+		{ key: 'noiseScale', label: 'Noise scale', kind: 'number', min: 1, max: 100, step: 1 },
+		{ key: 'octaves', label: 'Octaves', kind: 'number', min: 1, max: 10, step: 1 },
+		{ key: 'persistence', label: 'Persistence', kind: 'number', min: 0.1, max: 0.9, step: 0.05 },
+		{ key: 'lacunarity', label: 'Lacunarity', kind: 'number', min: 1.2, max: 4, step: 0.1 },
+		{
+			key: 'ridgeWeight',
+			label: 'Ridge weight',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'Blends rolling fBm towards sharp ridged crests.'
+		},
+		{
+			key: 'coastFalloff',
+			label: 'Coast falloff',
+			kind: 'number',
+			min: 0.5,
+			max: 30,
+			step: 0.5,
+			help: 'World units over which land rises from the shore.'
+		},
+		{ key: 'shelfWidth', label: 'Shelf width', kind: 'number', min: 0.5, max: 30, step: 0.5 }
+	],
+
+	async run(world, params, context): Promise<WorldPatch> {
+		const landMask = world.fields.get(FIELD_LAND_MASK);
+		const regions = world.graphs.get(GRAPH_REGIONS);
+		if (!landMask || !regions || regions.order === 0) {
+			return {
+				fieldChanges: [{ kind: 'removeField', fieldId: FIELD_HEIGHT }],
+				counts: { cells: 0 }
+			};
+		}
+
+		// Sites are ordered by sorted region id so the aggregates coming back can
+		// be mapped straight onto the region nodes.
+		const regionIds = regions.nodes().slice().sort();
+		const sites = new Float64Array(regionIds.length * 2);
+		regionIds.forEach((regionId, index) => {
+			const attributes = regions.getNodeAttributes(regionId) as unknown as RegionAttributes;
+			const [x, y] = attributes.site ?? attributes.centroid;
+			sites[index * 2] = x;
+			sites[index * 2 + 1] = y;
+		});
+
+		const generator = getHeightGenerator();
+		const output = await generator.generate({
+			seed: context.seedNamespace,
+			extent: world.metadata.extent,
+			landMask: landMask.data,
+			landMaskWidth: landMask.width,
+			landMaskHeight: landMask.height,
+			params,
+			sites
+		});
+
+		const graphChanges: GraphPatch[] = regionIds.map((regionId, index) => ({
+			kind: 'setNodeAttributes' as const,
+			graphId: GRAPH_REGIONS,
+			nodeId: regionId,
+			attributes: {
+				elevation: {
+					min: output.regionMin[index]!,
+					mean: output.regionMean[index]!,
+					max: output.regionMax[index]!
+				}
+			}
+		}));
+
+		return {
+			fieldChanges: [
+				{
+					kind: 'setField',
+					fieldId: FIELD_HEIGHT,
+					width: output.width,
+					height: output.height,
+					extent: world.metadata.extent,
+					data: output.data
+				}
+			],
+			graphChanges,
+			counts: {
+				cells: output.width * output.height,
+				minElevation: Math.round(output.min),
+				maxElevation: Math.round(output.max)
+			},
+			notes: [`computed on the ${generator.label} in ${output.computeMs} ms`]
+		};
+	}
+};

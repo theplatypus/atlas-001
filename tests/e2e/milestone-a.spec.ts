@@ -19,7 +19,13 @@ async function openApp(page: Page): Promise<void> {
 
 async function generate(page: Page): Promise<void> {
 	await page.getByTestId('run-all').click();
-	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+	// Wait for the whole pipeline, not just the regions: later stages keep the
+	// store busy and would swallow the next interaction.
+	for (const stage of ['controlPoints', 'regions', 'landMask', 'height']) {
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
+			timeout: 30_000
+		});
+	}
 }
 
 /** Screen position of a rendered feature, in CSS pixels. */
@@ -28,6 +34,7 @@ async function featurePoint(
 	source: 'control-points' | 'regions',
 	index: number
 ): Promise<{ x: number; y: number; id: string }> {
+	await waitForTiles(page);
 	return page.evaluate(
 		({ source, index }) => {
 			const map = window.__atlas001Map;

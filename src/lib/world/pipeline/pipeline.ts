@@ -139,7 +139,8 @@ export async function runStep(
 			parametersHash: digestJson(params),
 			inputHashes,
 			outputHashes,
-			counts
+			counts,
+			notes: patch.notes ?? []
 		};
 		return { stepId, durationMs, counts, replayedEdits };
 	} catch (error) {

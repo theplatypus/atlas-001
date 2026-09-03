@@ -10,6 +10,7 @@
 		regionsToGeoJSON
 	} from '$rendering/geojson.js';
 	import { ARTIFACT_REGIONS, GRAPH_REGIONS } from '$world/model/types.js';
+	import { renderElevationImage } from '$rendering/fieldImage.js';
 	import type { ControlPointId } from '$world/model/ids.js';
 
 	const DEBUG_PALETTE = [
@@ -22,6 +23,8 @@
 		'#4a5b93',
 		'#5f7a35'
 	];
+
+	const ELEVATION_LAYER = 'elevation-raster';
 
 	let container: HTMLDivElement;
 	let map: maplibregl.Map | undefined;
@@ -53,6 +56,17 @@
 		['dirty', 'error'].includes(editor.stateOf(ARTIFACT_REGIONS)) &&
 			editor.world.graphs.has(GRAPH_REGIONS)
 	);
+	/**
+	 * The elevation raster. Rebuilt only when the field or the shading options
+	 * change - rasterising 256x256 pixels is cheap but not free.
+	 */
+	const heightImage = $derived.by(() => {
+		trackWorld();
+		if (editor.fieldLayer !== 'elevation') return undefined;
+		const field = editor.heightField;
+		if (!field) return undefined;
+		return renderElevationImage(field, { hillshade: editor.hillshade, hillshadeStrength: 1.4 });
+	});
 	const selectedRegion = $derived(editor.selectedRegionId);
 	const selectedPoint = $derived(editor.selectedControlPointId);
 	const neighborRegions = $derived.by(() => {
@@ -68,6 +82,32 @@
 		DEBUG_PALETTE.forEach((color, index) => expr.push(index, color));
 		expr.push('#20344f');
 		return expr;
+	}
+
+	/** Region fill colour for the selected base layer. */
+	function regionFillColor(): unknown {
+		if (editor.baseLayer === 'debug') return debugColorExpression();
+		if (editor.baseLayer === 'land') {
+			return [
+				'case',
+				['==', ['get', 'land'], true],
+				'#3f6b46',
+				['==', ['get', 'land'], false],
+				'#16304f',
+				'#20344f'
+			];
+		}
+		return '#20344f';
+	}
+
+	/**
+	 * Regions are drawn semi-transparent over the elevation raster so both read
+	 * at once; with no raster underneath they can be opaque.
+	 */
+	function regionFillOpacity(): number {
+		if (regionsStale) return 0.28;
+		if (editor.fieldLayer !== 'none' && heightImage) return editor.baseLayer === 'plain' ? 0 : 0.35;
+		return 0.75;
 	}
 
 	onMount(() => {
@@ -309,17 +349,56 @@
 	});
 	$effect(() => {
 		if (!ready || !map) return;
-		map.setPaintProperty(
-			'region-fill',
-			'fill-color',
-			(editor.debugColors ? debugColorExpression() : '#20344f') as never
+		map.setPaintProperty('region-fill', 'fill-color', regionFillColor() as never);
+		map.setPaintProperty('region-fill', 'fill-opacity', regionFillOpacity());
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		map.setPaintProperty('region-line', 'line-color', regionsStale ? '#7d6a3f' : '#5b7699');
+		map.setPaintProperty('region-line', 'line-dasharray', regionsStale ? [3, 2] : [1, 0]);
+	});
+	/**
+	 * The elevation raster layer is created on demand rather than seeded with a
+	 * placeholder image: a MapLibre ImageSource that fails to decode its first
+	 * image stays broken, so it must never be handed a dummy one.
+	 */
+	$effect(() => {
+		if (!ready || !map) return;
+		const image = heightImage;
+		const hasLayer = Boolean(map.getLayer(ELEVATION_LAYER));
+		if (!image) {
+			if (hasLayer) {
+				map.removeLayer(ELEVATION_LAYER);
+				map.removeSource(ELEVATION_LAYER);
+			}
+			return;
+		}
+		if (hasLayer) {
+			const source = map.getSource(ELEVATION_LAYER) as maplibregl.ImageSource;
+			source.updateImage({ url: image.dataUrl, coordinates: image.coordinates });
+			return;
+		}
+		map.addSource(ELEVATION_LAYER, {
+			type: 'image',
+			url: image.dataUrl,
+			coordinates: image.coordinates
+		});
+		map.addLayer(
+			{
+				id: ELEVATION_LAYER,
+				type: 'raster',
+				source: ELEVATION_LAYER,
+				paint: { 'raster-opacity': 1, 'raster-fade-duration': 0, 'raster-resampling': 'linear' }
+			},
+			// Always underneath the vector regions.
+			'region-fill'
 		);
 	});
 	$effect(() => {
 		if (!ready || !map) return;
-		map.setPaintProperty('region-fill', 'fill-opacity', regionsStale ? 0.28 : 0.75);
-		map.setPaintProperty('region-line', 'line-color', regionsStale ? '#7d6a3f' : '#5b7699');
-		map.setPaintProperty('region-line', 'line-dasharray', regionsStale ? [3, 2] : [1, 0]);
+		const visibility = editor.showControlPoints ? 'visible' : 'none';
+		map.setLayoutProperty('control-points', 'visibility', visibility);
+		map.setLayoutProperty('control-point-selected', 'visibility', visibility);
 	});
 </script>
 

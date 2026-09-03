@@ -1,0 +1,308 @@
+import { describe, expect, it } from 'vitest';
+import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
+import { artifactState, runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
+import {
+	ARTIFACT_HEIGHT,
+	ARTIFACT_LAND_MASK,
+	ARTIFACT_REGIONS,
+	FIELD_HEIGHT,
+	FIELD_LAND_MASK,
+	GRAPH_REGIONS
+} from '../../src/lib/world/model/types.js';
+import { computeHeight } from '../../src/lib/world/generation/height/computeHeight.js';
+import { inlineHeightGenerator } from '../../src/lib/world/generation/height/generator.js';
+import type { World } from '../../src/lib/world/model/types.js';
+
+async function buildWorld(
+	seed = 'terrain',
+	overrides: Record<string, unknown> = {}
+): Promise<World> {
+	const world = createWorld({ seed, createdAt: '2026-01-01T00:00:00.000Z' });
+	// Keep the tests quick: fewer points, coarser grids.
+	world.pipeline.stepParams.controlPoints = {
+		...world.pipeline.stepParams.controlPoints,
+		count: 60
+	};
+	world.pipeline.stepParams.landMask = {
+		...world.pipeline.stepParams.landMask,
+		resolution: 64
+	};
+	world.pipeline.stepParams.height = {
+		...world.pipeline.stepParams.height,
+		resolution: 64,
+		...overrides
+	};
+	await runStale(world);
+	return world;
+}
+
+function landRegionCount(world: World): number {
+	const regions = world.graphs.require(GRAPH_REGIONS);
+	let land = 0;
+	regions.forEachNode((_id, attributes) => {
+		if (attributes.land === true) land += 1;
+	});
+	return land;
+}
+
+describe('land mask', () => {
+	it('produces a mask field of the requested resolution holding only 0 and 1', async () => {
+		const world = await buildWorld();
+		const mask = world.fields.require(FIELD_LAND_MASK);
+		expect(mask.width).toBe(64);
+		expect(mask.height).toBe(64);
+		for (const value of mask.data) expect(value === 0 || value === 1).toBe(true);
+	});
+
+	it('classifies every region', async () => {
+		const world = await buildWorld();
+		const regions = world.graphs.require(GRAPH_REGIONS);
+		regions.forEachNode((_id, attributes) => {
+			expect(typeof attributes.land).toBe('boolean');
+		});
+		expect(landRegionCount(world)).toBeGreaterThan(0);
+		expect(landRegionCount(world)).toBeLessThan(regions.order);
+	});
+
+	it('raising the sea level never increases the amount of land', async () => {
+		const low = await buildWorld('sea');
+		const before = landRegionCount(low);
+		setStepParameter(low, 'landMask', 'seaLevel', 0.75);
+		await runStale(low);
+		expect(landRegionCount(low)).toBeLessThanOrEqual(before);
+	});
+
+	it('is deterministic for the same seed and parameters', async () => {
+		const a = await buildWorld('same');
+		const b = await buildWorld('same');
+		expect(Array.from(a.fields.require(FIELD_LAND_MASK).data)).toEqual(
+			Array.from(b.fields.require(FIELD_LAND_MASK).data)
+		);
+		expect(a.graphs.require(GRAPH_REGIONS).export()).toEqual(
+			b.graphs.require(GRAPH_REGIONS).export()
+		);
+	});
+});
+
+describe('elevation', () => {
+	it('produces a height field at the requested resolution', async () => {
+		const world = await buildWorld();
+		const height = world.fields.require(FIELD_HEIGHT);
+		expect(height.width).toBe(64);
+		expect(height.height).toBe(64);
+		expect(height.data).toBeInstanceOf(Float32Array);
+		for (const value of height.data) expect(Number.isFinite(value)).toBe(true);
+	});
+
+	it('puts land above sea level and ocean below it', async () => {
+		const world = await buildWorld();
+		const mask = world.fields.require(FIELD_LAND_MASK);
+		const height = world.fields.require(FIELD_HEIGHT);
+		let landChecked = 0;
+		let oceanChecked = 0;
+		for (let row = 0; row < height.height; row++) {
+			for (let col = 0; col < height.width; col++) {
+				const value = height.get(row, col);
+				// Sample the mask at the same world position.
+				const u = (col + 0.5) / height.width;
+				const v = (row + 0.5) / height.height;
+				const isLand = mask.get(Math.floor(v * mask.height), Math.floor(u * mask.width)) >= 0.5;
+				if (isLand) {
+					expect(value).toBeGreaterThanOrEqual(0);
+					landChecked += 1;
+				} else {
+					expect(value).toBeLessThanOrEqual(0);
+					oceanChecked += 1;
+				}
+			}
+		}
+		expect(landChecked).toBeGreaterThan(0);
+		expect(oceanChecked).toBeGreaterThan(0);
+	});
+
+	it('respects the elevation and depth limits', async () => {
+		const world = await buildWorld('limits');
+		const params = world.pipeline.stepParams.height as { maxElevation: number; maxDepth: number };
+		const [min, max] = world.fields.require(FIELD_HEIGHT).minMax();
+		expect(max).toBeLessThanOrEqual(params.maxElevation + 1e-3);
+		expect(min).toBeGreaterThanOrEqual(-params.maxDepth - 1e-3);
+	});
+
+	it('summarises elevation on every region, ordered min <= mean <= max', async () => {
+		const world = await buildWorld();
+		const regions = world.graphs.require(GRAPH_REGIONS);
+		regions.forEachNode((id, attributes) => {
+			const elevation = attributes.elevation as { min: number; mean: number; max: number };
+			expect(elevation, `region ${id}`).toBeDefined();
+			expect(elevation.min).toBeLessThanOrEqual(elevation.mean);
+			expect(elevation.mean).toBeLessThanOrEqual(elevation.max);
+		});
+	});
+
+	it('is deterministic for the same seed and parameters', async () => {
+		const a = await buildWorld('same-terrain');
+		const b = await buildWorld('same-terrain');
+		expect(Array.from(a.fields.require(FIELD_HEIGHT).data)).toEqual(
+			Array.from(b.fields.require(FIELD_HEIGHT).data)
+		);
+	});
+
+	it('changes when a terrain parameter changes', async () => {
+		const world = await buildWorld('params');
+		const before = Array.from(world.fields.require(FIELD_HEIGHT).data);
+		setStepParameter(world, 'height', 'ridgeWeight', 0.05);
+		await runStale(world);
+		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).not.toEqual(before);
+	});
+});
+
+describe('height generator boundary', () => {
+	it('crosses the boundary with plain values only', async () => {
+		const landMask = new Float32Array(16 * 16);
+		for (let i = 0; i < landMask.length; i++) landMask[i] = i % 3 === 0 ? 1 : 0;
+		const input = {
+			seed: 'boundary',
+			extent: { minX: -10, minY: -10, maxX: 10, maxY: 10 },
+			landMask,
+			landMaskWidth: 16,
+			landMaskHeight: 16,
+			sites: Float64Array.from([-5, -5, 5, 5, 0, 3]),
+			params: {
+				resolution: 32,
+				maxElevation: 1000,
+				maxDepth: 2000,
+				noiseScale: 5,
+				octaves: 4,
+				persistence: 0.5,
+				lacunarity: 2,
+				ridgeWeight: 0.5,
+				coastFalloff: 3,
+				shelfWidth: 3
+			}
+		};
+		const direct = computeHeight(input);
+		const viaGenerator = await inlineHeightGenerator.generate(input);
+		expect(Array.from(viaGenerator.data)).toEqual(Array.from(direct.data));
+		expect(viaGenerator.width).toBe(32);
+		expect(viaGenerator.height).toBe(32);
+		// Aggregates come back over the boundary as plain TypedArrays.
+		expect(viaGenerator.regionMean).toHaveLength(3);
+		for (let i = 0; i < 3; i++) {
+			expect(viaGenerator.regionMin[i]!).toBeLessThanOrEqual(viaGenerator.regionMean[i]!);
+			expect(viaGenerator.regionMean[i]!).toBeLessThanOrEqual(viaGenerator.regionMax[i]!);
+		}
+	});
+
+	it('resamples a land mask of a different resolution', () => {
+		const landMask = new Float32Array(8 * 8).fill(1);
+		const output = computeHeight({
+			seed: 'resample',
+			extent: { minX: 0, minY: 0, maxX: 10, maxY: 10 },
+			landMask,
+			landMaskWidth: 8,
+			landMaskHeight: 8,
+			sites: Float64Array.from([2, 2, 8, 8]),
+			params: {
+				resolution: 64,
+				maxElevation: 1000,
+				maxDepth: 2000,
+				noiseScale: 5,
+				octaves: 3,
+				persistence: 0.5,
+				lacunarity: 2,
+				ridgeWeight: 0.5,
+				coastFalloff: 3,
+				shelfWidth: 3
+			}
+		});
+		expect(output.data.length).toBe(64 * 64);
+		// An all-land mask must never produce ocean.
+		expect(output.min).toBeGreaterThanOrEqual(0);
+	});
+
+	it('does not detach the caller land mask buffer', async () => {
+		const world = await buildWorld('detach');
+		const mask = world.fields.require(FIELD_LAND_MASK);
+		await runStep(world, 'height');
+		expect(mask.data.length).toBeGreaterThan(0);
+	});
+});
+
+describe('terrain pipeline invalidation', () => {
+	it('dirties only what depends on the changed stage', async () => {
+		const world = await buildWorld('invalidate');
+		expect(artifactState(world, ARTIFACT_HEIGHT)).toBe('valid');
+
+		setStepParameter(world, 'height', 'octaves', 3);
+		expect(artifactState(world, ARTIFACT_REGIONS)).toBe('valid');
+		expect(artifactState(world, ARTIFACT_LAND_MASK)).toBe('valid');
+		expect(artifactState(world, ARTIFACT_HEIGHT)).toBe('dirty');
+
+		await runStale(world);
+		setStepParameter(world, 'landMask', 'seaLevel', 0.5);
+		expect(artifactState(world, ARTIFACT_REGIONS)).toBe('valid');
+		expect(artifactState(world, ARTIFACT_LAND_MASK)).toBe('dirty');
+		expect(artifactState(world, ARTIFACT_HEIGHT)).toBe('dirty');
+	});
+
+	it('cascades all the way down from the control points', async () => {
+		const world = await buildWorld('cascade');
+		setStepParameter(world, 'controlPoints', 'count', 40);
+		for (const artifact of [ARTIFACT_REGIONS, ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT]) {
+			expect(artifactState(world, artifact)).toBe('dirty');
+		}
+	});
+});
+
+describe('land overrides', () => {
+	it('flips the region, stamps the mask and survives regeneration', async () => {
+		const world = await buildWorld('override');
+		const regions = world.graphs.require(GRAPH_REGIONS);
+		// Pick an ocean region well inside the world so its cell is not a sliver.
+		const target = regions.nodes().find((id) => regions.getNodeAttribute(id, 'land') !== true)!;
+		expect(target).toBeDefined();
+
+		const mask = world.fields.require(FIELD_LAND_MASK);
+		const before = mask.data.reduce((sum, v) => sum + v, 0);
+
+		recordEdit(world, {
+			kind: 'overrideRegionLandState',
+			target: ARTIFACT_LAND_MASK,
+			regionId: target as `rg_${string}`,
+			land: true
+		});
+
+		expect(regions.getNodeAttribute(target, 'land')).toBe(true);
+		expect(regions.getNodeAttribute(target, 'landOverridden')).toBe(true);
+		// The raster now agrees with the region.
+		expect(mask.data.reduce((sum, v) => sum + v, 0)).toBeGreaterThan(before);
+
+		// Re-running the stage replays the override rather than losing it.
+		await runStep(world, 'landMask');
+		expect(world.graphs.require(GRAPH_REGIONS).getNodeAttribute(target, 'land')).toBe(true);
+		expect(world.fields.require(FIELD_LAND_MASK).data.reduce((s, v) => s + v, 0)).toBeGreaterThan(
+			before
+		);
+	});
+
+	it('makes the terrain follow the override', async () => {
+		const world = await buildWorld('override-terrain');
+		const regions = world.graphs.require(GRAPH_REGIONS);
+		const target = regions.nodes().find((id) => regions.getNodeAttribute(id, 'land') !== true)!;
+		const meanBefore = (regions.getNodeAttribute(target, 'elevation') as { mean: number }).mean;
+		expect(meanBefore).toBeLessThanOrEqual(0);
+
+		recordEdit(world, {
+			kind: 'overrideRegionLandState',
+			target: ARTIFACT_LAND_MASK,
+			regionId: target as `rg_${string}`,
+			land: true
+		});
+		await runStep(world, 'height');
+
+		const meanAfter = (
+			world.graphs.require(GRAPH_REGIONS).getNodeAttribute(target, 'elevation') as { mean: number }
+		).mean;
+		expect(meanAfter).toBeGreaterThan(meanBefore);
+	});
+});

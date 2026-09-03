@@ -51,6 +51,32 @@ describe('world serialization', () => {
 		expect(Array.from(restored.fields.require('height').data)).toEqual(Array.from(data));
 	});
 
+	it('round-trips a fully generated world including its fields', async () => {
+		const world = createWorld({ seed: 'full-pipeline' });
+		world.pipeline.stepParams.controlPoints = {
+			...world.pipeline.stepParams.controlPoints,
+			count: 40
+		};
+		world.pipeline.stepParams.landMask = { ...world.pipeline.stepParams.landMask, resolution: 32 };
+		world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, resolution: 32 };
+		await runStale(world);
+
+		const restored = worldSerializer.parse(worldSerializer.stringify(world));
+		for (const id of world.fields.ids()) {
+			expect(Array.from(restored.fields.require(id).data)).toEqual(
+				Array.from(world.fields.require(id).data)
+			);
+			expect(restored.fields.require(id).width).toBe(world.fields.require(id).width);
+		}
+		expect(restored.graphs.require(GRAPH_REGIONS).export()).toEqual(
+			world.graphs.require(GRAPH_REGIONS).export()
+		);
+		// Every stage reloads valid: nothing needs regenerating to see the world.
+		for (const artifact of Object.values(restored.pipeline.artifacts)) {
+			expect(artifact.state).toBe('valid');
+		}
+	});
+
 	it('rejects an unknown format version', () => {
 		expect(() => worldSerializer.deserialize({ formatVersion: 999 })).toThrow(
 			/Unsupported world format version/

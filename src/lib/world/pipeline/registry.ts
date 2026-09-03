@@ -2,6 +2,8 @@ import type { ArtifactId, StepId } from '../model/ids.js';
 import type { AnyGenerationStep, GenerationStep } from './step.js';
 import { controlPointsStep } from '../generation/steps/controlPoints.js';
 import { regionsStep } from '../generation/steps/regions.js';
+import { landMaskStep } from '../generation/steps/landMask.js';
+import { heightStep } from '../generation/steps/height.js';
 
 /**
  * Ordered pipeline definition.
@@ -11,7 +13,9 @@ import { regionsStep } from '../generation/steps/regions.js';
  */
 export const STEPS: AnyGenerationStep[] = [
 	controlPointsStep as unknown as AnyGenerationStep,
-	regionsStep as unknown as AnyGenerationStep
+	regionsStep as unknown as AnyGenerationStep,
+	landMaskStep as unknown as AnyGenerationStep,
+	heightStep as unknown as AnyGenerationStep
 ];
 
 export function getStep(id: StepId): AnyGenerationStep {
