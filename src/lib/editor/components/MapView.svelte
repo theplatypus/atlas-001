@@ -7,7 +7,9 @@
 		controlPointsToGeoJSON,
 		emptyCollection,
 		regionAdjacencyToGeoJSON,
-		regionsToGeoJSON
+		regionsToGeoJSON,
+		riverNodesToGeoJSON,
+		riversToGeoJSON
 	} from '$rendering/geojson.js';
 	import { ARTIFACT_REGIONS, GRAPH_REGIONS } from '$world/model/types.js';
 	import { renderElevationImage } from '$rendering/fieldImage.js';
@@ -67,6 +69,19 @@
 		if (!field) return undefined;
 		return renderElevationImage(field, { hillshade: editor.hillshade, hillshadeStrength: 1.4 });
 	});
+	const rivers = $derived.by(() => {
+		trackWorld();
+		return editor.showRivers ? riversToGeoJSON(editor.world) : emptyCollection();
+	});
+	const riverNodes = $derived.by(() => {
+		trackWorld();
+		return editor.showRivers && editor.graphMode === 'rivers'
+			? riverNodesToGeoJSON(editor.world)
+			: emptyCollection();
+	});
+	const selectedRiverEdge = $derived(editor.selectedRiverEdgeId);
+	const selectedRiverNode = $derived(editor.selectedRiverNodeId);
+	const riverPath = $derived(editor.riverPathToMouth);
 	const selectedRegion = $derived(editor.selectedRegionId);
 	const selectedPoint = $derived(editor.selectedControlPointId);
 	const neighborRegions = $derived.by(() => {
@@ -220,6 +235,98 @@
 				source: 'adjacency',
 				paint: { 'line-color': '#7f96b8', 'line-width': 0.6, 'line-opacity': 0.6 }
 			});
+			map.addSource('rivers', { type: 'geojson', data: rivers, promoteId: 'edgeId' });
+			map.addSource('river-nodes', { type: 'geojson', data: riverNodes, promoteId: 'nodeId' });
+
+			// Downstream path first so the selected segment draws on top of it.
+			map.addLayer({
+				id: 'river-path',
+				type: 'line',
+				source: 'rivers',
+				filter: ['in', ['get', 'edgeId'], ['literal', []]],
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: {
+					'line-color': '#8fe3ff',
+					'line-width': ['interpolate', ['linear'], ['zoom'], 2, 3.5, 6, 8],
+					'line-opacity': 0.5
+				}
+			});
+			map.addLayer({
+				id: 'rivers',
+				type: 'line',
+				source: 'rivers',
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: {
+					// Stream order reads better than raw discharge at map scale.
+					'line-color': '#6fb6ea',
+					// Width follows both order and zoom, so minor streams fade out
+					// when the whole world is in view instead of matting the land.
+					'line-width': [
+						'interpolate',
+						['linear'],
+						['zoom'],
+						2,
+						['interpolate', ['linear'], ['get', 'order'], 1, 0.5, 3, 1.6, 6, 3.2],
+						6,
+						['interpolate', ['linear'], ['get', 'order'], 1, 1.4, 3, 4, 6, 7]
+					]
+				}
+			});
+			map.addLayer({
+				id: 'river-selected',
+				type: 'line',
+				source: 'rivers',
+				filter: ['==', ['get', 'edgeId'], ''],
+				layout: { 'line-cap': 'round', 'line-join': 'round' },
+				paint: {
+					'line-color': '#ffd479',
+					'line-width': ['interpolate', ['linear'], ['zoom'], 2, 2.4, 6, 5]
+				}
+			});
+			map.addLayer({
+				id: 'river-nodes',
+				type: 'circle',
+				source: 'river-nodes',
+				paint: {
+					// Nodes shrink out of the way at world zoom; at close range they
+					// become the handles you click to walk the DAG.
+					'circle-radius': [
+						'interpolate',
+						['linear'],
+						['zoom'],
+						2,
+						['match', ['get', 'kind'], 'mouth', 1.8, 'junction', 1.1, 0.8],
+						6,
+						['match', ['get', 'kind'], 'mouth', 5, 'junction', 3.5, 2.5]
+					],
+					'circle-color': [
+						'match',
+						['get', 'kind'],
+						'source',
+						'#9fe4ff',
+						'junction',
+						'#ffd479',
+						'mouth',
+						'#ff9f6d',
+						'#ffffff'
+					],
+					'circle-stroke-color': '#0a0f1a',
+					'circle-stroke-width': 0.8
+				}
+			});
+			map.addLayer({
+				id: 'river-node-selected',
+				type: 'circle',
+				source: 'river-nodes',
+				filter: ['==', ['get', 'nodeId'], ''],
+				paint: {
+					'circle-radius': 6,
+					'circle-color': 'rgba(0,0,0,0)',
+					'circle-stroke-color': '#ffd479',
+					'circle-stroke-width': 2
+				}
+			});
+
 			map.addLayer({
 				id: 'control-points',
 				type: 'circle',
@@ -253,20 +360,31 @@
 
 			map.on('click', (event) => {
 				if (!map) return;
-				const hits = map.queryRenderedFeatures(event.point, {
-					layers: ['control-points', 'region-fill']
-				});
-				const hit = hits[0];
 				if (event.originalEvent.shiftKey) {
 					editor.addControlPoint(event.lngLat.lng, event.lngLat.lat);
 					return;
 				}
+				// Thin features first, then rivers, then the region underneath. A
+				// small box makes river lines clickable without pixel precision.
+				const box: [maplibregl.PointLike, maplibregl.PointLike] = [
+					[event.point.x - 4, event.point.y - 4],
+					[event.point.x + 4, event.point.y + 4]
+				];
+				const hit =
+					map.queryRenderedFeatures(box, { layers: ['control-points'] })[0] ??
+					map.queryRenderedFeatures(box, { layers: ['river-nodes'] })[0] ??
+					map.queryRenderedFeatures(box, { layers: ['rivers'] })[0] ??
+					map.queryRenderedFeatures(event.point, { layers: ['region-fill'] })[0];
 				if (!hit) {
 					editor.clearSelection();
 					return;
 				}
 				if (hit.layer.id === 'control-points') {
 					editor.selectControlPoint(hit.properties?.pointId as ControlPointId);
+				} else if (hit.layer.id === 'river-nodes') {
+					editor.selectRiverNode(hit.properties?.nodeId as string);
+				} else if (hit.layer.id === 'rivers') {
+					editor.selectRiverEdge(hit.properties?.edgeId as string);
 				} else {
 					editor.selectRegion(hit.properties?.regionId as `rg_${string}`);
 				}
@@ -326,6 +444,32 @@
 	$effect(() => {
 		if (!ready) return;
 		setData('adjacency', adjacency);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('rivers', rivers);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('river-nodes', riverNodes);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		map.setFilter('river-selected', [
+			'==',
+			['get', 'edgeId'],
+			selectedRiverEdge ?? ''
+		] as maplibregl.FilterSpecification);
+		map.setFilter('river-node-selected', [
+			'==',
+			['get', 'nodeId'],
+			selectedRiverNode ?? ''
+		] as maplibregl.FilterSpecification);
+		map.setFilter('river-path', [
+			'in',
+			['get', 'edgeId'],
+			['literal', riverPath]
+		] as maplibregl.FilterSpecification);
 	});
 	$effect(() => {
 		if (!ready || !map) return;

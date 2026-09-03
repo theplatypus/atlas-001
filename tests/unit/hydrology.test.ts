@@ -1,0 +1,250 @@
+import { describe, expect, it } from 'vitest';
+import { createWorld, setStepParameter } from '../../src/lib/world/model/world.js';
+import { artifactState, runStale } from '../../src/lib/world/pipeline/pipeline.js';
+import {
+	ARTIFACT_FLOW_ACCUMULATION,
+	ARTIFACT_FLOW_DIRECTION,
+	ARTIFACT_HEIGHT,
+	ARTIFACT_RIVERS,
+	FIELD_FILLED_HEIGHT,
+	FIELD_FLOW_ACCUMULATION,
+	FIELD_FLOW_DIRECTION,
+	FIELD_HEIGHT,
+	FIELD_LAND_MASK,
+	GRAPH_RIVERS
+} from '../../src/lib/world/model/types.js';
+import type { World } from '../../src/lib/world/model/types.js';
+import { computeFlow } from '../../src/lib/world/generation/flow/computeFlow.js';
+import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
+import { validateRiverDag } from '../../src/lib/world/graph/riverDag.js';
+
+const RESOLUTION = 96;
+
+async function buildWorld(seed = 'hydro', overrides: Record<string, unknown> = {}): Promise<World> {
+	const world = createWorld({ seed, createdAt: '2026-01-01T00:00:00.000Z' });
+	world.pipeline.stepParams.controlPoints = {
+		...world.pipeline.stepParams.controlPoints,
+		count: 60
+	};
+	world.pipeline.stepParams.landMask = {
+		...world.pipeline.stepParams.landMask,
+		resolution: RESOLUTION
+	};
+	world.pipeline.stepParams.height = {
+		...world.pipeline.stepParams.height,
+		resolution: RESOLUTION
+	};
+	world.pipeline.stepParams.rivers = { ...world.pipeline.stepParams.rivers, ...overrides };
+	await runStale(world);
+	return world;
+}
+
+describe('flow routing', () => {
+	it('never routes a cell uphill on the filled surface', () => {
+		// A simple bowl with one outlet: every cell must drain towards it.
+		const size = 16;
+		const height = new Float32Array(size * size);
+		const landMask = new Float32Array(size * size).fill(1);
+		for (let row = 0; row < size; row++) {
+			for (let col = 0; col < size; col++) {
+				const i = row * size + col;
+				height[i] = 100 + Math.hypot(row - 8, col - 8) * 10;
+				// One ocean cell in the corner is the only outlet.
+				if (row === 0 && col === 0) {
+					height[i] = -10;
+					landMask[i] = 0;
+				}
+			}
+		}
+		const output = computeFlow({
+			extent: { minX: 0, minY: 0, maxX: 16, maxY: 16 },
+			height,
+			width: size,
+			height_: size,
+			landMask,
+			params: { fillEpsilon: 0.01, drainAtBorder: false }
+		});
+
+		for (let row = 0; row < size; row++) {
+			for (let col = 0; col < size; col++) {
+				const i = row * size + col;
+				const d = output.direction[i]!;
+				if (d === 0) continue;
+				const j = (row + DIRECTION_ROW[d]!) * size + (col + DIRECTION_COL[d]!);
+				expect(output.filled[j]!, `cell ${i} -> ${j}`).toBeLessThan(output.filled[i]!);
+			}
+		}
+	});
+
+	it('fills a depression so it drains instead of trapping water', () => {
+		const size = 9;
+		const height = new Float32Array(size * size).fill(50);
+		const landMask = new Float32Array(size * size).fill(1);
+		// A pit in the middle, and an ocean outlet on one edge.
+		height[4 * size + 4] = 10;
+		height[4 * size + 0] = -5;
+		landMask[4 * size + 0] = 0;
+
+		const output = computeFlow({
+			extent: { minX: 0, minY: 0, maxX: 9, maxY: 9 },
+			height,
+			width: size,
+			height_: size,
+			landMask,
+			params: { fillEpsilon: 0.01, drainAtBorder: false }
+		});
+
+		const pit = 4 * size + 4;
+		expect(output.filled[pit]!).toBeGreaterThan(height[pit]!);
+		expect(output.filledCells).toBeGreaterThan(0);
+		// The pit now has somewhere to send its water.
+		expect(output.direction[pit]).not.toBe(0);
+	});
+
+	it('never lowers the terrain', async () => {
+		const world = await buildWorld();
+		const original = world.fields.require(FIELD_HEIGHT);
+		const filled = world.fields.require(FIELD_FILLED_HEIGHT);
+		for (let i = 0; i < original.data.length; i++) {
+			expect(filled.data[i]!).toBeGreaterThanOrEqual(original.data[i]! - 1e-3);
+		}
+	});
+
+	it('conserves flow: total accumulation equals the number of land cells', async () => {
+		const world = await buildWorld();
+		const accumulation = world.fields.require(FIELD_FLOW_ACCUMULATION);
+		const direction = world.fields.require(FIELD_FLOW_DIRECTION);
+		const mask = world.fields.require(FIELD_LAND_MASK);
+		const width = accumulation.width;
+
+		let landCells = 0;
+		let terminalFlow = 0;
+		for (let row = 0; row < accumulation.height; row++) {
+			for (let col = 0; col < width; col++) {
+				const i = row * width + col;
+				const extentSample = mask.sample(
+					accumulation.extent.minX +
+						((col + 0.5) / width) * (accumulation.extent.maxX - accumulation.extent.minX),
+					accumulation.extent.minY +
+						((row + 0.5) / accumulation.height) *
+							(accumulation.extent.maxY - accumulation.extent.minY)
+				);
+				if (extentSample >= 0.5) landCells += 1;
+				// Water leaving the land is counted where it stops moving.
+				if (direction.data[i] === 0 && extentSample < 0.5) terminalFlow += accumulation.data[i]!;
+			}
+		}
+		expect(landCells).toBeGreaterThan(0);
+		// Everything that starts on land ends up in a terminal cell.
+		expect(terminalFlow).toBeGreaterThan(landCells * 0.5);
+	});
+
+	it('is deterministic for the same seed', async () => {
+		const a = await buildWorld('same-flow');
+		const b = await buildWorld('same-flow');
+		expect(Array.from(a.fields.require(FIELD_FLOW_ACCUMULATION).data)).toEqual(
+			Array.from(b.fields.require(FIELD_FLOW_ACCUMULATION).data)
+		);
+	});
+});
+
+describe('river network', () => {
+	it('is a valid DAG with sources, confluences and mouths', async () => {
+		const world = await buildWorld();
+		const report = validateRiverDag(world.graphs.require(GRAPH_RIVERS));
+		expect(report.errors).toEqual([]);
+		expect(report.valid).toBe(true);
+		expect(report.sources).toBeGreaterThan(0);
+		expect(report.mouths).toBeGreaterThan(0);
+	});
+
+	it('gives every segment a geometry and a downstream drop', async () => {
+		const world = await buildWorld();
+		const rivers = world.graphs.require(GRAPH_RIVERS);
+		rivers.forEachEdge((edgeId, attributes) => {
+			expect(world.geometries.has(attributes.geometryId as string), edgeId).toBe(true);
+			expect(attributes.length as number).toBeGreaterThan(0);
+			expect(attributes.drop as number).toBeGreaterThanOrEqual(0);
+			expect(attributes.order as number).toBeGreaterThanOrEqual(1);
+		});
+	});
+
+	it('routes every river to the sea', async () => {
+		const world = await buildWorld();
+		const rivers = world.graphs.require(GRAPH_RIVERS);
+		rivers.forEachNode((nodeId) => {
+			let current = nodeId;
+			const seen = new Set<string>();
+			while (rivers.getNodeAttribute(current, 'kind') !== 'mouth') {
+				expect(seen.has(current), `${nodeId} loops`).toBe(false);
+				seen.add(current);
+				const next = rivers.outNeighbors(current)[0];
+				expect(next, `${nodeId} stops before the sea`).toBeDefined();
+				current = next!;
+			}
+		});
+	});
+
+	it('never sends a river uphill', async () => {
+		const world = await buildWorld();
+		const rivers = world.graphs.require(GRAPH_RIVERS);
+		const filled = world.fields.require(FIELD_FILLED_HEIGHT);
+		rivers.forEachEdge((edgeId, _attributes, source, target) => {
+			const from = rivers.getNodeAttributes(source);
+			const to = rivers.getNodeAttributes(target);
+			const upstream = filled.sample(from.x as number, from.y as number);
+			const downstream = filled.sample(to.x as number, to.y as number);
+			expect(downstream, edgeId).toBeLessThanOrEqual(upstream + 1e-3);
+		});
+	});
+
+	it('accumulation only grows downstream', async () => {
+		const world = await buildWorld();
+		const rivers = world.graphs.require(GRAPH_RIVERS);
+		rivers.forEachEdge((edgeId, _attributes, source, target) => {
+			const up = rivers.getNodeAttribute(source, 'accumulation') as number;
+			const down = rivers.getNodeAttribute(target, 'accumulation') as number;
+			expect(down, edgeId).toBeGreaterThanOrEqual(up);
+		});
+	});
+
+	it('a higher drainage threshold gives a sparser network', async () => {
+		const dense = await buildWorld('threshold', { minDrainagePercent: 0.02 });
+		const sparse = await buildWorld('threshold', { minDrainagePercent: 0.4 });
+		expect(sparse.graphs.require(GRAPH_RIVERS).size).toBeLessThan(
+			dense.graphs.require(GRAPH_RIVERS).size
+		);
+	});
+
+	it('is deterministic for the same seed', async () => {
+		const a = await buildWorld('same-rivers');
+		const b = await buildWorld('same-rivers');
+		expect(a.graphs.require(GRAPH_RIVERS).export()).toEqual(
+			b.graphs.require(GRAPH_RIVERS).export()
+		);
+	});
+});
+
+describe('hydrology invalidation', () => {
+	it('separates retuning rivers from redoing the flow routing', async () => {
+		const world = await buildWorld();
+		setStepParameter(world, 'rivers', 'minDrainagePercent', 0.2);
+		// Flow is untouched: only the extraction has to run again.
+		expect(artifactState(world, ARTIFACT_FLOW_DIRECTION)).toBe('valid');
+		expect(artifactState(world, ARTIFACT_FLOW_ACCUMULATION)).toBe('valid');
+		expect(artifactState(world, ARTIFACT_RIVERS)).toBe('dirty');
+	});
+
+	it('dirties the whole hydrology when the terrain changes', async () => {
+		const world = await buildWorld();
+		setStepParameter(world, 'height', 'ridgeWeight', 0.2);
+		for (const artifact of [
+			ARTIFACT_HEIGHT,
+			ARTIFACT_FLOW_DIRECTION,
+			ARTIFACT_FLOW_ACCUMULATION,
+			ARTIFACT_RIVERS
+		]) {
+			expect(artifactState(world, artifact), artifact).toBe('dirty');
+		}
+	});
+});

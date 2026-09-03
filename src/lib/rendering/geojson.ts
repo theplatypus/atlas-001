@@ -1,7 +1,8 @@
 import type { World } from '$world/model/types.js';
-import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS } from '$world/model/types.js';
+import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS, GRAPH_RIVERS } from '$world/model/types.js';
 import type { RegionAttributes } from '$world/generation/steps/regions.js';
 import type { ControlPointAttributes } from '$world/generation/steps/controlPoints.js';
+import type { RiverEdgeAttributes, RiverNodeAttributes } from '$world/generation/steps/rivers.js';
 import type { Geometry } from '$world/geometry/geometry.js';
 import { hashString } from '$world/generation/rng.js';
 
@@ -100,6 +101,61 @@ export function regionAdjacencyToGeoJSON(world: World): FeatureCollection {
 			id: edgeId,
 			geometry: { type: 'LineString', coordinates: [a, b] },
 			properties: { source, target }
+		});
+	});
+	return { type: 'FeatureCollection', features };
+}
+
+/**
+ * River segments as lines.
+ *
+ * One feature per DAG edge, keyed by the edge id, so a click on the map maps
+ * straight back to an edge in the graph.
+ */
+export function riversToGeoJSON(world: World): FeatureCollection {
+	const graph = world.graphs.get(GRAPH_RIVERS);
+	if (!graph) return emptyCollection();
+	const features: Feature[] = [];
+	graph.forEachEdge((edgeId, rawAttributes, source, target) => {
+		const attributes = rawAttributes as unknown as RiverEdgeAttributes;
+		const geometry = world.geometries.get(attributes.geometryId);
+		if (!geometry) return;
+		features.push({
+			type: 'Feature',
+			id: edgeId,
+			geometry,
+			properties: {
+				edgeId,
+				source,
+				target,
+				order: attributes.order,
+				accumulation: attributes.accumulation,
+				length: attributes.length,
+				slope: attributes.slope
+			}
+		});
+	});
+	return { type: 'FeatureCollection', features };
+}
+
+/** River nodes: headwaters, confluences and outlets. */
+export function riverNodesToGeoJSON(world: World): FeatureCollection {
+	const graph = world.graphs.get(GRAPH_RIVERS);
+	if (!graph) return emptyCollection();
+	const features: Feature[] = [];
+	graph.forEachNode((nodeId, rawAttributes) => {
+		const attributes = rawAttributes as unknown as RiverNodeAttributes;
+		features.push({
+			type: 'Feature',
+			id: nodeId,
+			geometry: { type: 'Point', coordinates: [attributes.x, attributes.y] },
+			properties: {
+				nodeId,
+				kind: attributes.kind,
+				order: attributes.order,
+				accumulation: attributes.accumulation,
+				elevation: attributes.elevation
+			}
 		});
 	});
 	return { type: 'FeatureCollection', features };

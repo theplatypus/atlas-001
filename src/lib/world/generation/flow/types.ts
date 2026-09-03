@@ -1,0 +1,55 @@
+import type { WorldExtent } from '../../model/types.js';
+
+/**
+ * The flow-routing boundary.
+ *
+ * Same contract as the height kernel: plain numbers, plain structs and
+ * TypedArrays only, so it runs in a worker today and could be Rust tomorrow.
+ */
+export interface FlowParams extends Record<string, unknown> {
+	/** Raise filled cells by this much per step so filled basins still drain. */
+	fillEpsilon: number;
+	/** Treat the world border as an outlet, so water can leave the map. */
+	drainAtBorder: boolean;
+}
+
+export interface FlowInput {
+	extent: WorldExtent;
+	/** Elevation grid in metres. */
+	height: Float32Array;
+	width: number;
+	height_: number;
+	/** Land mask on the same grid, 1 for land and 0 for ocean. */
+	landMask: Float32Array;
+	params: FlowParams;
+}
+
+export interface FlowOutput {
+	/** D8 code per cell: 0 for no outflow, otherwise 1-8. See DIRECTION_ROW/COL. */
+	direction: Float32Array;
+	/** Upstream cell count, including the cell itself. */
+	accumulation: Float32Array;
+	/** Depression-filled elevation; lakes are where this exceeds the input. */
+	filled: Float32Array;
+	width: number;
+	height: number;
+	/** Cells whose elevation the fill had to raise. */
+	filledCells: number;
+	maxAccumulation: number;
+	computeMs: number;
+}
+
+export interface FlowGenerator {
+	generate(input: FlowInput): Promise<FlowOutput>;
+	readonly label: string;
+	dispose?(): void;
+}
+
+/**
+ * D8 neighbour offsets, indexed by direction code.
+ *
+ * Index 0 means "no outflow" and is deliberately a zero offset so callers can
+ * index without branching.
+ */
+export const DIRECTION_ROW = [0, -1, -1, -1, 0, 0, 1, 1, 1] as const;
+export const DIRECTION_COL = [0, -1, 0, 1, -1, 1, -1, 0, 1] as const;

@@ -43,20 +43,27 @@ export class ScalarField {
 		this.data[row * this.width + col] = value;
 	}
 
-	/** Nearest-neighbour sample in normalized [0,1] grid space. */
+	/**
+	 * Nearest-neighbour sample in normalized [0,1] extent space.
+	 *
+	 * Samples sit at cell centres, matching how every generation stage writes
+	 * them: cell (row, col) covers [col/width, (col+1)/width) and is sampled at
+	 * its middle. Treating them as corner values instead would shift every field
+	 * by half a cell against the geometry drawn over it.
+	 */
 	sampleNormalized(u: number, v: number): number {
-		const col = Math.round(u * (this.width - 1));
-		const row = Math.round(v * (this.height - 1));
+		const col = Math.min(Math.max(Math.floor(u * this.width), 0), this.width - 1);
+		const row = Math.min(Math.max(Math.floor(v * this.height), 0), this.height - 1);
 		return this.get(row, col);
 	}
 
-	/** Bilinear sample in world coordinates. */
+	/** Bilinear sample in world coordinates, on the same cell-centre grid. */
 	sample(x: number, y: number): number {
 		const { minX, minY, maxX, maxY } = this.extent;
 		const u = (x - minX) / (maxX - minX || 1);
 		const v = (y - minY) / (maxY - minY || 1);
-		const fx = Math.min(Math.max(u, 0), 1) * (this.width - 1);
-		const fy = Math.min(Math.max(v, 0), 1) * (this.height - 1);
+		const fx = Math.min(Math.max(u * this.width - 0.5, 0), this.width - 1);
+		const fy = Math.min(Math.max(v * this.height - 0.5, 0), this.height - 1);
 		const x0 = Math.floor(fx);
 		const y0 = Math.floor(fy);
 		const tx = fx - x0;

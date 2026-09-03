@@ -76,6 +76,9 @@
 			<input type="checkbox" bind:checked={editor.showControlPoints} data-testid="show-points" />
 			Control points
 		</label>
+		<label>
+			<input type="checkbox" bind:checked={editor.showRivers} data-testid="show-rivers" /> Rivers
+		</label>
 		<label><input type="checkbox" bind:checked={editor.showAdjacency} /> Adjacency links</label>
 	</div>
 

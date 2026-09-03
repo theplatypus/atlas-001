@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
-	import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS } from '$world/model/types.js';
+	import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS, GRAPH_RIVERS } from '$world/model/types.js';
 	import type { RegionId } from '$world/model/ids.js';
 
 	/**
@@ -38,6 +38,43 @@
 		return { id, attributes, neighbors, elevation };
 	});
 
+	/** The selected river segment, with the nodes it runs between. */
+	const riverEdge = $derived.by(() => {
+		trackWorld();
+		const id = editor.selectedRiverEdgeId;
+		const graph = editor.world.graphs.get(GRAPH_RIVERS);
+		if (!id || !graph?.hasEdge(id)) return null;
+		const attributes = graph.getEdgeAttributes(id) as Record<string, unknown>;
+		const source = graph.source(id);
+		const target = graph.target(id);
+		return {
+			id,
+			attributes,
+			source,
+			target,
+			sourceKind: graph.getNodeAttribute(source, 'kind') as string,
+			targetKind: graph.getNodeAttribute(target, 'kind') as string,
+			upstream: graph.inEdges(source),
+			downstream: graph.outEdges(target)
+		};
+	});
+
+	const riverNode = $derived.by(() => {
+		trackWorld();
+		const id = editor.selectedRiverNodeId;
+		const graph = editor.world.graphs.get(GRAPH_RIVERS);
+		if (!id || !graph?.hasNode(id)) return null;
+		return {
+			id,
+			attributes: graph.getNodeAttributes(id) as Record<string, unknown>,
+			upstream: graph.inEdges(id),
+			downstream: graph.outEdges(id)
+		};
+	});
+
+	const pathToMouth = $derived(editor.riverPathToMouth);
+	const riverStats = $derived(editor.riverStats);
+
 	const point = $derived.by(() => {
 		trackWorld();
 		const id = editor.selectedControlPointId;
@@ -66,94 +103,199 @@
 <section class="panel">
 	<h2>Graph inspector</h2>
 
-	<dl class="counts">
-		<dt>Region nodes</dt>
-		<dd data-testid="region-node-count">{summary.regionNodes}</dd>
-		<dt>Region edges</dt>
-		<dd data-testid="region-edge-count">{summary.regionEdges}</dd>
-		<dt>Control points</dt>
-		<dd data-testid="control-point-count">{summary.pointNodes}</dd>
-		<dt>Geometries</dt>
-		<dd data-testid="geometry-count">{summary.geometries}</dd>
-		<dt>Manual edits</dt>
-		<dd data-testid="edit-count">{summary.edits}</dd>
-	</dl>
+	<div class="modes" role="group" aria-label="Graph">
+		<button
+			class:active={editor.graphMode === 'regions'}
+			data-testid="mode-regions"
+			onclick={() => (editor.graphMode = 'regions')}>Regions</button
+		>
+		<button
+			class:active={editor.graphMode === 'rivers'}
+			data-testid="mode-rivers"
+			onclick={() => (editor.graphMode = 'rivers')}>Rivers</button
+		>
+	</div>
 
-	{#if !region && !point}
-		<p class="hint">
-			Click a region or a control point on the map. Shift-click adds a point; drag a point to move
-			it.
-		</p>
-	{/if}
-
-	{#if point}
-		<article data-testid="point-inspector">
-			<h3>Control point <span class="mono">{point.id}</span></h3>
-			<dl>
-				{#each Object.entries(point.attributes) as [key, value] (key)}
-					<dt>{key}</dt>
-					<dd>{fmt(value)}</dd>
-				{/each}
+	{#if editor.graphMode === 'rivers'}
+		{#if riverStats}
+			<dl class="counts" data-testid="river-counts">
+				<dt>River nodes</dt>
+				<dd data-testid="river-node-count">{riverStats.nodes}</dd>
+				<dt>Segments</dt>
+				<dd data-testid="river-edge-count">{riverStats.edges}</dd>
+				<dt>Sources</dt>
+				<dd>{riverStats.sources}</dd>
+				<dt>Confluences</dt>
+				<dd>{riverStats.junctions}</dd>
+				<dt>Mouths</dt>
+				<dd>{riverStats.mouths}</dd>
+				<dt>Max order</dt>
+				<dd data-testid="river-max-order">{riverStats.maxOrder}</dd>
 			</dl>
-			<div class="actions">
-				<button onclick={() => editor.toggleControlPointLock(point.id)}>
-					{point.attributes.locked ? 'Unlock' : 'Lock'}
-				</button>
-				<button onclick={() => editor.removeControlPoint(point.id)}>Remove point</button>
-			</div>
-		</article>
-	{/if}
+		{:else}
+			<p class="hint">Run the river stage to build the network.</p>
+		{/if}
 
-	{#if region}
-		<article data-testid="region-inspector">
-			<h3>Region <span class="mono" data-testid="region-id">{region.id}</span></h3>
-			<dl>
-				{#each Object.entries(region.attributes) as [key, value] (key)}
-					{#if key !== 'elevation'}
+		{#if !riverEdge && !riverNode && riverStats}
+			<p class="hint">
+				Click a river on the map. Its path to the sea is highlighted, and you can walk the graph
+				upstream or downstream from here.
+			</p>
+		{/if}
+
+		{#if riverNode}
+			<article data-testid="river-node-inspector">
+				<h3>{riverNode.attributes.kind} <span class="mono">{riverNode.id}</span></h3>
+				<dl>
+					{#each Object.entries(riverNode.attributes) as [key, value] (key)}
 						<dt>{key}</dt>
-						<dd class:mono={key === 'geometryId' || key === 'sourceControlPointId'}>
-							{fmt(value)}
-						</dd>
-					{/if}
-				{/each}
-				<dt>degree</dt>
-				<dd data-testid="region-degree">{region.neighbors.length}</dd>
-			</dl>
-
-			{#if region.elevation}
-				<h4>Elevation</h4>
-				<dl data-testid="region-elevation">
-					<dt>min</dt>
-					<dd>{metres(region.elevation.min)}</dd>
-					<dt>mean</dt>
-					<dd data-testid="region-elevation-mean">{metres(region.elevation.mean)}</dd>
-					<dt>max</dt>
-					<dd>{metres(region.elevation.max)}</dd>
+						<dd>{fmt(value)}</dd>
+					{/each}
 				</dl>
-			{/if}
+			</article>
+		{/if}
 
-			{#if region.attributes.land !== undefined}
+		{#if riverEdge}
+			<article data-testid="river-edge-inspector">
+				<h3>Segment <span class="mono" data-testid="river-edge-id">{riverEdge.id}</span></h3>
+				<dl>
+					<dt>from</dt>
+					<dd class="mono">{riverEdge.source} ({riverEdge.sourceKind})</dd>
+					<dt>to</dt>
+					<dd class="mono">{riverEdge.target} ({riverEdge.targetKind})</dd>
+					<dt>order</dt>
+					<dd data-testid="river-edge-order">{riverEdge.attributes.order}</dd>
+					<dt>length</dt>
+					<dd>{fmt(riverEdge.attributes.length)}</dd>
+					<dt>drop</dt>
+					<dd>{metres(riverEdge.attributes.drop)}</dd>
+					<dt>slope</dt>
+					<dd>{fmt(riverEdge.attributes.slope)} m/unit</dd>
+					<dt>discharge proxy</dt>
+					<dd>{fmt(riverEdge.attributes.accumulation)} cells</dd>
+				</dl>
+
+				<h4>Path to the sea</h4>
+				<p class="path" data-testid="river-path-length">
+					{pathToMouth.length} segment{pathToMouth.length === 1 ? '' : 's'} downstream
+				</p>
+
+				{#if riverEdge.upstream.length}
+					<h4>Upstream</h4>
+					<ul class="neighbors" data-testid="river-upstream">
+						{#each riverEdge.upstream as edgeId (edgeId)}
+							<li>
+								<button onclick={() => editor.selectRiverEdge(edgeId)}>
+									<span class="mono">{edgeId}</span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+				{#if riverEdge.downstream.length}
+					<h4>Downstream</h4>
+					<ul class="neighbors" data-testid="river-downstream">
+						{#each riverEdge.downstream as edgeId (edgeId)}
+							<li>
+								<button onclick={() => editor.selectRiverEdge(edgeId)}>
+									<span class="mono">{edgeId}</span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</article>
+		{/if}
+	{:else}
+		<dl class="counts">
+			<dt>Region nodes</dt>
+			<dd data-testid="region-node-count">{summary.regionNodes}</dd>
+			<dt>Region edges</dt>
+			<dd data-testid="region-edge-count">{summary.regionEdges}</dd>
+			<dt>Control points</dt>
+			<dd data-testid="control-point-count">{summary.pointNodes}</dd>
+			<dt>Geometries</dt>
+			<dd data-testid="geometry-count">{summary.geometries}</dd>
+			<dt>Manual edits</dt>
+			<dd data-testid="edit-count">{summary.edits}</dd>
+		</dl>
+
+		{#if !region && !point}
+			<p class="hint">
+				Click a region or a control point on the map. Shift-click adds a point; drag a point to move
+				it.
+			</p>
+		{/if}
+
+		{#if point}
+			<article data-testid="point-inspector">
+				<h3>Control point <span class="mono">{point.id}</span></h3>
+				<dl>
+					{#each Object.entries(point.attributes) as [key, value] (key)}
+						<dt>{key}</dt>
+						<dd>{fmt(value)}</dd>
+					{/each}
+				</dl>
 				<div class="actions">
-					<button onclick={() => editor.toggleRegionLand(region.id)} data-testid="toggle-land">
-						Set to {region.attributes.land ? 'ocean' : 'land'}
+					<button onclick={() => editor.toggleControlPointLock(point.id)}>
+						{point.attributes.locked ? 'Unlock' : 'Lock'}
 					</button>
+					<button onclick={() => editor.removeControlPoint(point.id)}>Remove point</button>
 				</div>
-			{/if}
+			</article>
+		{/if}
 
-			<h4>Adjacent nodes</h4>
-			<ul class="neighbors" data-testid="region-neighbors">
-				{#each region.neighbors as neighbor (neighbor.id)}
-					<li>
-						<button onclick={() => editor.selectRegion(neighbor.id)}>
-							<span class="mono">{neighbor.id}</span>
-							<span class="meta"
-								>area {neighbor.area.toFixed(2)} · d {neighbor.length.toFixed(2)}</span
-							>
+		{#if region}
+			<article data-testid="region-inspector">
+				<h3>Region <span class="mono" data-testid="region-id">{region.id}</span></h3>
+				<dl>
+					{#each Object.entries(region.attributes) as [key, value] (key)}
+						{#if key !== 'elevation'}
+							<dt>{key}</dt>
+							<dd class:mono={key === 'geometryId' || key === 'sourceControlPointId'}>
+								{fmt(value)}
+							</dd>
+						{/if}
+					{/each}
+					<dt>degree</dt>
+					<dd data-testid="region-degree">{region.neighbors.length}</dd>
+				</dl>
+
+				{#if region.elevation}
+					<h4>Elevation</h4>
+					<dl data-testid="region-elevation">
+						<dt>min</dt>
+						<dd>{metres(region.elevation.min)}</dd>
+						<dt>mean</dt>
+						<dd data-testid="region-elevation-mean">{metres(region.elevation.mean)}</dd>
+						<dt>max</dt>
+						<dd>{metres(region.elevation.max)}</dd>
+					</dl>
+				{/if}
+
+				{#if region.attributes.land !== undefined}
+					<div class="actions">
+						<button onclick={() => editor.toggleRegionLand(region.id)} data-testid="toggle-land">
+							Set to {region.attributes.land ? 'ocean' : 'land'}
 						</button>
-					</li>
-				{/each}
-			</ul>
-		</article>
+					</div>
+				{/if}
+
+				<h4>Adjacent nodes</h4>
+				<ul class="neighbors" data-testid="region-neighbors">
+					{#each region.neighbors as neighbor (neighbor.id)}
+						<li>
+							<button onclick={() => editor.selectRegion(neighbor.id)}>
+								<span class="mono">{neighbor.id}</span>
+								<span class="meta"
+									>area {neighbor.area.toFixed(2)} · d {neighbor.length.toFixed(2)}</span
+								>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</article>
+		{/if}
 	{/if}
 </section>
 
@@ -242,5 +384,23 @@
 		display: flex;
 		gap: 0.3rem;
 		margin-top: 0.5rem;
+	}
+	.modes {
+		display: flex;
+		gap: 2px;
+	}
+	.modes button {
+		flex: 1;
+		font-size: 0.74rem;
+		padding: 0.25rem 0.4rem;
+	}
+	.modes button.active {
+		background: #24406b;
+		border-color: #3f6ea8;
+	}
+	.path {
+		margin: 0;
+		font-size: 0.78rem;
+		color: var(--muted);
 	}
 </style>

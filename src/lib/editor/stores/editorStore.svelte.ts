@@ -6,9 +6,11 @@ import {
 	ARTIFACT_HEIGHT,
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
+	ARTIFACT_RIVERS,
 	FIELD_HEIGHT,
 	GRAPH_CONTROL_POINTS,
-	GRAPH_REGIONS
+	GRAPH_REGIONS,
+	GRAPH_RIVERS
 } from '$world/model/types.js';
 import { createWorld, recordEdit, setStepParameter } from '$world/model/world.js';
 import { STEPS, getStep } from '$world/pipeline/registry.js';
@@ -22,7 +24,14 @@ import {
 import { worldSerializer } from '$world/serialization/serializer.js';
 
 export type Selection =
-	{ kind: 'region'; id: RegionId } | { kind: 'controlPoint'; id: ControlPointId } | null;
+	| { kind: 'region'; id: RegionId }
+	| { kind: 'controlPoint'; id: ControlPointId }
+	| { kind: 'riverEdge'; id: string }
+	| { kind: 'riverNode'; id: string }
+	| null;
+
+/** Which graph the inspector is currently reading. */
+export type GraphMode = 'regions' | 'rivers';
 
 export const DEFAULT_SEED = 'atlas-01';
 
@@ -48,6 +57,8 @@ class EditorStore {
 	hillshade = $state(true);
 	showControlPoints = $state(true);
 	showAdjacency = $state(false);
+	showRivers = $state(true);
+	graphMode = $state<GraphMode>('regions');
 	/** Regenerate stale stages automatically after an edit (on drag end, not during). */
 	liveUpdate = $state(true);
 
@@ -230,11 +241,26 @@ class EditorStore {
 
 	selectRegion(id: RegionId): void {
 		this.selection = { kind: 'region', id };
+		this.graphMode = 'regions';
+		this.version += 1;
+	}
+
+	/** Selecting a river switches the inspector to the river DAG. */
+	selectRiverEdge(id: string): void {
+		this.selection = { kind: 'riverEdge', id };
+		this.graphMode = 'rivers';
+		this.version += 1;
+	}
+
+	selectRiverNode(id: string): void {
+		this.selection = { kind: 'riverNode', id };
+		this.graphMode = 'rivers';
 		this.version += 1;
 	}
 
 	selectControlPoint(id: ControlPointId): void {
 		this.selection = { kind: 'controlPoint', id };
+		this.graphMode = 'regions';
 		this.version += 1;
 	}
 
@@ -281,6 +307,79 @@ class EditorStore {
 		this.bump(`Loaded world "${this.#world.metadata.name}".`);
 	}
 
+	// --- rivers ----------------------------------------------------------
+
+	get selectedRiverEdgeId(): string | null {
+		this.#track();
+		return this.selection?.kind === 'riverEdge' ? this.selection.id : null;
+	}
+
+	get selectedRiverNodeId(): string | null {
+		this.#track();
+		return this.selection?.kind === 'riverNode' ? this.selection.id : null;
+	}
+
+	/**
+	 * Every edge from the selection down to the sea.
+	 *
+	 * This is the point of holding rivers as a graph: "where does this water go"
+	 * is a walk, not a spatial query.
+	 */
+	get riverPathToMouth(): string[] {
+		this.#track();
+		const rivers = this.#world.graphs.get(GRAPH_RIVERS);
+		if (!rivers) return [];
+		const selection = this.selection;
+		let node: string | undefined;
+		const path: string[] = [];
+		if (selection?.kind === 'riverEdge' && rivers.hasEdge(selection.id)) {
+			path.push(selection.id);
+			node = rivers.target(selection.id);
+		} else if (selection?.kind === 'riverNode' && rivers.hasNode(selection.id)) {
+			node = selection.id;
+		} else {
+			return [];
+		}
+		const seen = new Set<string>();
+		while (node && !seen.has(node)) {
+			seen.add(node);
+			const next = rivers.outEdges(node)[0];
+			if (!next) break;
+			path.push(next);
+			node = rivers.target(next);
+		}
+		return path;
+	}
+
+	get riverStats() {
+		this.#track();
+		const rivers = this.#world.graphs.get(GRAPH_RIVERS);
+		if (!rivers) return undefined;
+		let sources = 0;
+		let junctions = 0;
+		let mouths = 0;
+		let maxOrder = 0;
+		let totalLength = 0;
+		rivers.forEachNode((_id, attributes) => {
+			if (attributes.kind === 'source') sources += 1;
+			else if (attributes.kind === 'junction') junctions += 1;
+			else if (attributes.kind === 'mouth') mouths += 1;
+			if ((attributes.order as number) > maxOrder) maxOrder = attributes.order as number;
+		});
+		rivers.forEachEdge((_id, attributes) => {
+			totalLength += attributes.length as number;
+		});
+		return {
+			nodes: rivers.order,
+			edges: rivers.size,
+			sources,
+			junctions,
+			mouths,
+			maxOrder,
+			totalLength
+		};
+	}
+
 	// --- derived world data ----------------------------------------------
 
 	/** The height field, or undefined until the elevation stage has run. */
@@ -319,4 +418,11 @@ export const editor = new EditorStore();
 export function trackWorld(): number {
 	return editor.version;
 }
-export { STEPS, ARTIFACT_CONTROL_POINTS, ARTIFACT_REGIONS, ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT };
+export {
+	STEPS,
+	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_REGIONS,
+	ARTIFACT_LAND_MASK,
+	ARTIFACT_HEIGHT,
+	ARTIFACT_RIVERS
+};

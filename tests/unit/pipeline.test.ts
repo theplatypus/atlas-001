@@ -21,7 +21,9 @@ describe('pipeline state and invalidation', () => {
 			'controlPoints',
 			'regions',
 			'landMask',
-			'height'
+			'height',
+			'flow',
+			'rivers'
 		]);
 	});
 

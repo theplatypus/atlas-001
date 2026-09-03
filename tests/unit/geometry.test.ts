@@ -52,6 +52,16 @@ describe('scalar field sampling', () => {
 		data: Float32Array.from([0, 1, 2, 3])
 	});
 
+	it('samples at cell centres, not grid corners', () => {
+		// Every generation stage writes cell-centre samples; reading them as
+		// corner values would shift the whole field by half a cell.
+		expect(field.sample(0.25, 0.25)).toBe(0);
+		expect(field.sample(0.75, 0.25)).toBe(1);
+		expect(field.sample(0.25, 0.75)).toBe(2);
+		expect(field.sample(0.75, 0.75)).toBe(3);
+		expect(field.sampleNormalized(0.25, 0.75)).toBe(2);
+	});
+
 	it('reads by row/column with clamping', () => {
 		expect(field.get(0, 0)).toBe(0);
 		expect(field.get(1, 1)).toBe(3);

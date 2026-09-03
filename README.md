@@ -10,6 +10,11 @@ Milestone B - procedural physical world: land/ocean classification, elevation
 field, elevation raster rendering with hillshade, and off-thread field
 generation in a Web Worker.
 
+Milestone C - hydrological world: depression filling, D8 flow routing and
+accumulation, a validated river DAG with Strahler stream order, river rendering,
+and a graph inspector that switches between the region graph and the river
+network.
+
 ```bash
 npm install
 npm run dev        # editor on http://localhost:5173
@@ -24,12 +29,13 @@ npm run lint       # eslint + prettier
 ```
 src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
   model/                ids, extents, metadata, edits, world factory
-  graph/                GraphStore (graphology) - relational structure
+  graph/                GraphStore (graphology), river DAG validation
   geometry/             GeometryStore - polygons/lines/points by id
   fields/               FieldStore + ScalarField - continuous data (TypedArrays)
   pipeline/             steps, patches, runner, invalidation, provenance
   generation/           deterministic RNG, noise, sampling, generation steps
     height/             the height kernel and its worker boundary
+    flow/               the flow-routing kernel and its worker boundary
   serialization/        WorldSerializer (JSON today, swappable)
 
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
@@ -58,11 +64,14 @@ These are enforced by review, by the type system and by tests:
 ## Pipeline
 
 ```
-controlPoints ──► regions ──► landMask ──► height
+controlPoints ──► regions ──► landMask ──► height ──► flow ──► rivers
 ```
 
 `landMask` classifies regions and rasterises a low-resolution mask; `height`
-turns that mask into an elevation field and per-region elevation statistics.
+turns that mask into an elevation field and per-region elevation statistics;
+`flow` fills depressions and routes water; `rivers` extracts the network. Flow
+routing and river extraction are separate stages on purpose, so retuning what
+counts as a river does not redo the expensive fill and accumulation.
 
 Each artifact carries a state: `missing`, `valid`, `dirty`, `computing`,
 `error`, `overridden`. Moving a control point leaves `controlPoints` valid and
@@ -93,6 +102,24 @@ output hashes, entity counts.
 
 `window.__atlas001Map` exposes the MapLibre instance for debugging and for
 end-to-end tests that need to project world coordinates to pixels.
+
+## Rivers as a graph
+
+Water is the clearest case for the graph-first model. The flow field says where
+each cell drains; the river network says what that _means_. Cells carrying
+enough upstream area become river cells, and the places where the network
+changes shape - headwaters, confluences, outlets - become nodes, with the runs
+between them as edges carrying length, drop, slope, discharge proxy and Strahler
+order.
+
+The result is a directed forest of in-trees rooted at the mouths, and it is
+validated explicitly before it is handed back: directed, acyclic, at most one
+outflow per node, every path ending at a mouth. `validateRiverDag` returns the
+failures rather than throwing, and the stage turns them into an artifact error.
+
+Clicking a river on the map selects its edge and highlights the whole path to
+the sea. That question - "where does this water go" - is a walk over the graph,
+not a spatial query, which is the point.
 
 ## The height boundary
 
@@ -143,5 +170,15 @@ would replace.
 - The elevation raster goes to MapLibre as a PNG data URL on an image source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
-- Only the height stage runs off-thread. The land mask is cheap enough to stay
-  inline.
+- Only the height and flow stages run off-thread. The land mask and river
+  extraction are cheap enough to stay inline.
+- Flow routing is D8: each cell sends all its water to a single neighbour. That
+  makes crisp single-thread channels, at the cost of the more diffuse drainage a
+  multiple-flow-direction algorithm would give on flat ground.
+- Depression filling is priority-flood with an epsilon gradient, so former
+  basins drain rather than becoming lakes. The filled surface is kept as a field
+  (`filledHeight`); where it exceeds the terrain is where lakes would go once
+  there is a stage for them.
+- Field samples sit at cell centres, and `ScalarField.sample` reads them that
+  way. Treating them as corner values shifts every field half a cell against the
+  geometry drawn over it.
