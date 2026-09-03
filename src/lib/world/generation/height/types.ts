@@ -19,6 +19,18 @@ export interface HeightParams extends Record<string, unknown> {
 	ridgeWeight: number;
 	coastFalloff: number;
 	shelfWidth: number;
+	/** Contrast between calm and mountainous provinces; 0 makes terrain uniform. */
+	reliefVariation: number;
+	/** Size of those provinces, in world units. */
+	reliefScale: number;
+	/** Exponent on normalised land height; above 1 broadens lowlands. */
+	redistribution: number;
+	/** How strongly calm provinces are quantised into plateaus. */
+	terraceStrength: number;
+	terraceSteps: number;
+	/** Domain warping, which stops ranges from looking like isotropic noise. */
+	warpStrength: number;
+	warpScale: number;
 }
 
 export interface HeightInput {

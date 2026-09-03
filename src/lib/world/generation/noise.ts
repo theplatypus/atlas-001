@@ -144,6 +144,21 @@ export function mix(a: number, b: number, t: number): number {
 	return a + (b - a) * t;
 }
 
+/**
+ * Quantises a value into flat treads joined by steep risers.
+ *
+ * This is what produces plateaus: without it every point of the terrain sits on
+ * some slope, because noise is continuous everywhere.
+ */
+export function terrace(value: number, steps: number, strength: number): number {
+	if (strength <= 0 || steps < 2) return value;
+	const scaled = value * steps;
+	const index = Math.floor(scaled);
+	const fraction = scaled - index;
+	const stepped = (index + smoothstep(0.4, 0.75, fraction)) / steps;
+	return clamp(mix(value, stepped, strength), 0, 1);
+}
+
 /** Map roughly-[-1,1] noise into [0,1]. */
 export function toUnit(value: number): number {
 	return clamp((value + 1) * 0.5, 0, 1);

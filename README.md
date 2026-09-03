@@ -127,8 +127,15 @@ would replace.
   Bridson can replace it behind the same signature.
 - The whole world is serialized as JSON. Field encoding is base64 and will not
   scale, which is fine until fields get large.
-- No erosion, no hydrology: elevation is fBm plus ridged noise weighted by
-  distance to the coast. Domain warping is not implemented yet.
+- No erosion, no hydrology yet. Elevation comes from a province mask (how calm
+  or mountainous a place is), fBm blended towards ridged noise, a redistribution
+  exponent and terracing, with a short coastal ramp that only takes elevation to
+  zero at the shore. Tuning it is a matter of the `height` stage parameters:
+  `reliefVariation` and `reliefScale` decide whether plains and ranges are
+  distinct places, `redistribution` broadens lowlands, `terraceStrength` and
+  `terraceSteps` cut plateaus, and `warpStrength` breaks up the isotropic look
+  of raw noise. Setting relief variation, terracing, warp and redistribution to
+  their neutral values gives back uniform terrain everywhere.
 - The land mask is rasterised from the analytic continent field, but a manual
   land/ocean override stamps that region's polygon into the mask so the terrain
   agrees with the override. An overridden region therefore has a polygon-shaped

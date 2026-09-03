@@ -1,5 +1,14 @@
 import { Delaunay } from 'd3-delaunay';
-import { createNoise2D, fbm2D, mix, ridged2D, smoothstep, toUnit } from '../noise.js';
+import {
+	clamp,
+	createNoise2D,
+	fbm2D,
+	mix,
+	ridged2D,
+	smoothstep,
+	terrace,
+	toUnit
+} from '../noise.js';
 import { signedCoastDistance } from '../distanceField.js';
 import { rngFromString } from '../rng.js';
 import type { HeightInput, HeightOutput } from './types.js';
@@ -7,9 +16,19 @@ import type { HeightInput, HeightOutput } from './types.js';
 /**
  * Phase 5 terrain, as a pure function.
  *
- * fBm for the broad relief, ridged noise for crests, and a coastline weighting
- * that takes elevation to zero at the shore from both sides so land and sea
- * meet continuously. No erosion: that is a later stage.
+ * The shape of a point comes from four things rather than one:
+ *
+ *   province     a low-frequency mask deciding whether this part of the world
+ *                is calm or mountainous, so plains and ranges are different
+ *                places rather than the same recipe everywhere
+ *   relief       fBm blended towards ridged noise, weighted by the province
+ *   redistribution  an exponent that broadens lowlands and makes peaks rare
+ *   terracing    flat treads with steep risers, applied where the province is
+ *                calm, which is what actually produces plateaus
+ *
+ * The coastal ramp only takes elevation to zero at the shore; its reach varies
+ * with the province so the interior is not a dome centred on the landmass.
+ * No erosion: that is a later stage.
  *
  * This module is imported by both the inline generator and the worker, so it
  * must stay free of DOM and world-model dependencies.
@@ -39,6 +58,16 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		persistence: params.persistence,
 		lacunarity: params.lacunarity
 	};
+	// Provinces are deliberately coarse and low-octave: this field decides what
+	// kind of terrain a place is, not what it looks like in detail.
+	const provinceParams = {
+		octaves: 3,
+		frequency: 1 / Math.max(params.reliefScale, 1e-6),
+		persistence: 0.5,
+		lacunarity: 2
+	};
+	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
+	const warpStrength = Math.max(0, params.warpStrength);
 
 	const data = new Float32Array(size * size);
 	let min = Infinity;
@@ -62,16 +91,54 @@ export function computeHeight(input: HeightInput): HeightOutput {
 			const i = row * size + col;
 			const x = extent.minX + ((col + 0.5) / size) * worldWidth;
 			const distance = coast[i]!;
+			// Warping the sample position, not the output, keeps the field
+			// continuous while breaking up the isotropic look of raw fBm.
+			const wx = warpStrength ? x + warpStrength * noise(x * warpFrequency, y * warpFrequency) : x;
+			const wy = warpStrength
+				? y + warpStrength * noise(x * warpFrequency + 31.4, y * warpFrequency - 17.2)
+				: y;
+
 			let value: number;
 			if (distance >= 0) {
-				const inland = smoothstep(0, Math.max(params.coastFalloff, 1e-6), distance);
-				const rolling = toUnit(fbm2D(noise, x, y, fbmParams));
-				const crests = ridged2D(noise, x + 1000, y - 1000, fbmParams);
-				const relief = mix(rolling, crests, params.ridgeWeight);
-				value = params.maxElevation * inland * (0.15 + 0.85 * relief);
+				// Raw fBm clusters around its midpoint, so a straight mask would make
+				// every province mildly average and none of them genuinely calm.
+				// Stretching the middle of the range apart gives distinct provinces.
+				const province = smoothstep(
+					0.32,
+					0.68,
+					toUnit(fbm2D(noise, wx + 700, wy - 700, provinceParams))
+				);
+				// A calm province keeps little of the relief amplitude.
+				const roughness = mix(1 - params.reliefVariation, 1, province);
+				// Mountainous coasts rise quickly, plains coasts run inland flat.
+				const falloff = Math.max(params.coastFalloff * mix(1.6, 0.4, province), 1e-6);
+				const inland = smoothstep(0, falloff, distance);
+
+				// Persistence, not just amplitude, follows the province.
+				//
+				// With persistence 0.5 and lacunarity 2 every octave contributes
+				// the same amount of *slope* (amplitude halves as frequency
+				// doubles), so scaling the summed relief down cannot flatten
+				// anything: the fine octaves put the slope straight back. Damping
+				// persistence in calm provinces removes the fine detail itself,
+				// which is what leaves genuinely flat ground behind.
+				const localParams = { ...fbmParams, persistence: params.persistence * roughness };
+				const rolling = toUnit(fbm2D(noise, wx, wy, localParams));
+				const crests = ridged2D(noise, wx + 1000, wy - 1000, localParams);
+				// Ridges only form where the province is rough.
+				const relief = mix(rolling, crests, params.ridgeWeight * province) * roughness;
+
+				let normalized = clamp(0.15 + 0.85 * relief, 0, 1);
+				normalized = Math.pow(normalized, Math.max(params.redistribution, 1e-6));
+				normalized = terrace(
+					normalized,
+					params.terraceSteps,
+					params.terraceStrength * (1 - province)
+				);
+				value = params.maxElevation * inland * normalized;
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
-				const basin = toUnit(fbm2D(noise, x - 500, y + 500, fbmParams));
+				const basin = toUnit(fbm2D(noise, wx - 500, wy + 500, fbmParams));
 				value = -params.maxDepth * offshore * (0.35 + 0.65 * basin);
 			}
 			data[i] = value;

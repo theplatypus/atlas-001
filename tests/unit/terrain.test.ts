@@ -177,7 +177,14 @@ describe('height generator boundary', () => {
 				lacunarity: 2,
 				ridgeWeight: 0.5,
 				coastFalloff: 3,
-				shelfWidth: 3
+				shelfWidth: 3,
+				reliefVariation: 0.7,
+				reliefScale: 20,
+				redistribution: 1.5,
+				terraceStrength: 0.3,
+				terraceSteps: 5,
+				warpStrength: 2,
+				warpScale: 15
 			}
 		};
 		const direct = computeHeight(input);
@@ -212,7 +219,14 @@ describe('height generator boundary', () => {
 				lacunarity: 2,
 				ridgeWeight: 0.5,
 				coastFalloff: 3,
-				shelfWidth: 3
+				shelfWidth: 3,
+				reliefVariation: 0.7,
+				reliefScale: 20,
+				redistribution: 1.5,
+				terraceStrength: 0.3,
+				terraceSteps: 5,
+				warpStrength: 2,
+				warpScale: 15
 			}
 		});
 		expect(output.data.length).toBe(64 * 64);

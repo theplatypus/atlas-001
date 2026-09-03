@@ -41,8 +41,15 @@ export const heightStep: GenerationStep<HeightParams> = {
 		persistence: 0.5,
 		lacunarity: 2,
 		ridgeWeight: 0.55,
-		coastFalloff: 6,
-		shelfWidth: 5
+		coastFalloff: 2.5,
+		shelfWidth: 5,
+		reliefVariation: 0.7,
+		reliefScale: 26,
+		redistribution: 1.6,
+		terraceStrength: 0.35,
+		terraceSteps: 5,
+		warpStrength: 2.5,
+		warpScale: 20
 	},
 
 	paramSpecs: [
@@ -86,7 +93,54 @@ export const heightStep: GenerationStep<HeightParams> = {
 			step: 0.5,
 			help: 'World units over which land rises from the shore.'
 		},
-		{ key: 'shelfWidth', label: 'Shelf width', kind: 'number', min: 0.5, max: 30, step: 0.5 }
+		{ key: 'shelfWidth', label: 'Shelf width', kind: 'number', min: 0.5, max: 30, step: 0.5 },
+		{
+			key: 'reliefVariation',
+			label: 'Relief variation',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'Contrast between calm and mountainous provinces. 0 gives uniform terrain everywhere.'
+		},
+		{
+			key: 'reliefScale',
+			label: 'Province scale',
+			kind: 'number',
+			min: 2,
+			max: 120,
+			step: 1,
+			help: 'Size of those provinces, in world units.'
+		},
+		{
+			key: 'redistribution',
+			label: 'Redistribution',
+			kind: 'number',
+			min: 0.4,
+			max: 3,
+			step: 0.1,
+			help: 'Exponent on land height. Above 1 broadens plains and makes peaks rarer.'
+		},
+		{
+			key: 'terraceStrength',
+			label: 'Terracing',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'Quantises calm provinces into plateaus with flat tops.'
+		},
+		{ key: 'terraceSteps', label: 'Terrace steps', kind: 'number', min: 2, max: 20, step: 1 },
+		{
+			key: 'warpStrength',
+			label: 'Domain warp',
+			kind: 'number',
+			min: 0,
+			max: 15,
+			step: 0.5,
+			help: 'Displaces the sampling position so ranges stop looking like plain noise.'
+		},
+		{ key: 'warpScale', label: 'Warp scale', kind: 'number', min: 2, max: 120, step: 1 }
 	],
 
 	async run(world, params, context): Promise<WorldPatch> {
