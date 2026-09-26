@@ -140,7 +140,11 @@ output hashes, entity counts.
   no longer match the control points.
 - "Size" picks a bounded region, a larger continent, or a whole planet. "Shape"
   switches between the flat map and a globe; on a globe only the hemisphere
-  facing you can be clicked, which is what you would expect.
+  facing you can be clicked, which is what you would expect. A planet is framed
+  from far enough away to be seen whole rather than fitted to its bounds, which
+  would put the camera on its surface.
+- Both side panels collapse with the handles at the edges of the map, and start
+  collapsed when the window is too narrow for three columns.
 - Click a region or a control point to select it; the graph inspector shows the
   node, its attributes and its adjacent nodes. Clicking a neighbour in the
   inspector re-selects it on the map, so selection is bidirectional.

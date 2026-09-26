@@ -274,3 +274,52 @@ test('a drag released outside the map still ends cleanly', async ({ page }) => {
 	expect(afterReset.total).toBeGreaterThan(100);
 	expect(afterReset.bad).toBe(0);
 });
+
+test('side panels collapse so the map keeps usable width', async ({ page }) => {
+	// Regression: with fixed 20rem/22rem panels the map was squeezed to a sliver
+	// on a narrow window - below about 1100px it disappeared entirely.
+	await page.setViewportSize({ width: 900, height: 800 });
+	await openApp(page);
+
+	const mapWidth = async (): Promise<number> =>
+		(await page.getByTestId('map').boundingBox())!.width;
+
+	// Too narrow for three columns, so the panels start out of the way.
+	expect(await mapWidth()).toBeGreaterThan(700);
+	await expect(page.getByTestId('toggle-left-panel')).toHaveAttribute('aria-expanded', 'false');
+
+	// They can still be opened, and the map gives up only part of its width.
+	await page.getByTestId('toggle-left-panel').click();
+	await expect(page.getByTestId('toggle-left-panel')).toHaveAttribute('aria-expanded', 'true');
+	await expect(page.getByTestId('seed-input')).toBeVisible();
+	const withPanel = await mapWidth();
+	expect(withPanel).toBeGreaterThan(400);
+	expect(withPanel).toBeLessThan(900);
+
+	await page.getByTestId('toggle-left-panel').click();
+	expect(await mapWidth()).toBeGreaterThan(700);
+});
+
+test('a planet fits the pane when switched to the globe', async ({ page }) => {
+	await openApp(page);
+	await page.getByTestId('world-size').selectOption('planet');
+	await page.getByTestId('apply-seed').click();
+	await expect(page.getByTestId('stage-rivers')).toHaveAttribute('data-state', 'valid', {
+		timeout: 40_000
+	});
+
+	await page.getByTestId('projection').selectOption('true');
+	// Fitting the bounds of a whole planet would put the camera on its surface;
+	// the globe has to be framed from far enough away to be seen whole.
+	const framed = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const container = map.getContainer();
+		return {
+			zoom: map.getZoom(),
+			diameter: 512 * 2 ** map.getZoom(),
+			shortest: Math.min(container.clientWidth, container.clientHeight)
+		};
+	});
+	expect(framed.diameter).toBeLessThanOrEqual(framed.shortest);
+	expect(framed.diameter).toBeGreaterThan(framed.shortest * 0.5);
+});

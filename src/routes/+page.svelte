@@ -4,10 +4,27 @@
 	import GraphInspector from '$editor/components/GraphInspector.svelte';
 	import WorldPanel from '$editor/components/WorldPanel.svelte';
 	import { editor } from '$editor/stores/editorStore.svelte.js';
+	import { onMount } from 'svelte';
+
+	/**
+	 * Both panels are heavy, and with fixed widths they squeezed the map down to
+	 * a sliver on a narrow window - the map would disappear entirely below about
+	 * 1100px. They collapse instead, and start collapsed when there is not enough
+	 * room for all three columns.
+	 */
+	let leftOpen = $state(true);
+	let rightOpen = $state(true);
+
+	onMount(() => {
+		if (window.innerWidth < 1100) {
+			leftOpen = false;
+			rightOpen = false;
+		}
+	});
 </script>
 
-<div class="app">
-	<aside class="left">
+<div class="app" class:left-closed={!leftOpen} class:right-closed={!rightOpen}>
+	<aside class="left" aria-hidden={!leftOpen}>
 		<WorldPanel />
 		<hr />
 		<PipelinePanel />
@@ -15,10 +32,28 @@
 
 	<main>
 		<MapView />
+		<button
+			class="handle handle-left"
+			data-testid="toggle-left-panel"
+			aria-expanded={leftOpen}
+			title={leftOpen ? 'Hide the world and pipeline panel' : 'Show the world and pipeline panel'}
+			onclick={() => (leftOpen = !leftOpen)}
+		>
+			{leftOpen ? '‹' : '›'}
+		</button>
+		<button
+			class="handle handle-right"
+			data-testid="toggle-right-panel"
+			aria-expanded={rightOpen}
+			title={rightOpen ? 'Hide the graph inspector' : 'Show the graph inspector'}
+			onclick={() => (rightOpen = !rightOpen)}
+		>
+			{rightOpen ? '›' : '‹'}
+		</button>
 		<p class="status" data-testid="status">{editor.message}</p>
 	</main>
 
-	<aside class="right">
+	<aside class="right" aria-hidden={!rightOpen}>
 		<GraphInspector />
 	</aside>
 </div>
@@ -26,7 +61,12 @@
 <style>
 	.app {
 		display: grid;
-		grid-template-columns: 20rem 1fr 22rem;
+		/* Panels give way to the map as the window narrows, rather than holding a
+		   fixed width and starving it. */
+		grid-template-columns:
+			clamp(15rem, 21vw, 20rem)
+			minmax(0, 1fr)
+			clamp(15rem, 23vw, 22rem);
 		height: 100vh;
 	}
 	aside {
@@ -48,8 +88,52 @@
 		margin: 0;
 		width: 100%;
 	}
+	.app.left-closed {
+		grid-template-columns: 0 minmax(0, 1fr) clamp(15rem, 23vw, 22rem);
+	}
+	.app.right-closed {
+		grid-template-columns: clamp(15rem, 21vw, 20rem) minmax(0, 1fr) 0;
+	}
+	.app.left-closed.right-closed {
+		grid-template-columns: 0 minmax(0, 1fr) 0;
+	}
+	.app.left-closed > .left,
+	.app.right-closed > .right {
+		padding: 0;
+		border: none;
+		overflow: hidden;
+	}
 	main {
 		position: relative;
+	}
+	.handle {
+		position: absolute;
+		top: 0.75rem;
+		z-index: 2;
+		width: 1.25rem;
+		height: 2.25rem;
+		padding: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: rgba(10, 15, 26, 0.85);
+		border: 1px solid var(--border);
+		color: var(--muted);
+		font-size: 0.9rem;
+		line-height: 1;
+	}
+	.handle:hover {
+		color: var(--text);
+	}
+	.handle-left {
+		left: 0;
+		border-left: none;
+		border-radius: 0 4px 4px 0;
+	}
+	.handle-right {
+		right: 0;
+		border-right: none;
+		border-radius: 4px 0 0 4px;
 	}
 	.status {
 		position: absolute;

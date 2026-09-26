@@ -11,7 +11,7 @@
 		riverNodesToGeoJSON,
 		riversToGeoJSON
 	} from '$rendering/geojson.js';
-	import { ARTIFACT_REGIONS, GRAPH_REGIONS } from '$world/model/types.js';
+	import { ARTIFACT_REGIONS, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
 	import { renderElevationImage } from '$rendering/fieldImage.js';
 	import type { ControlPointId } from '$world/model/ids.js';
 
@@ -125,8 +125,24 @@
 		return 0.75;
 	}
 
-	/** Fits the view to the world, whatever size it is now. */
+	/**
+	 * Frames the world, whatever size and shape it is now.
+	 *
+	 * Fitting the bounds of a whole planet on a globe puts the camera right up
+	 * against the surface, because the extent is the entire sphere. A planet
+	 * wants to be seen from far enough away to be a planet.
+	 */
 	function fitWorld(target: maplibregl.Map, extent: typeof editor.world.metadata.extent): void {
+		if (editor.globeView && spansGlobe(extent)) {
+			// A globe is as wide as the tile grid at the current zoom, so the zoom
+			// that fits it is derived from the pane rather than hard-coded - it has
+			// to work in a narrow side-by-side window as well as a wide one.
+			const container = target.getContainer();
+			const shortest = Math.min(container.clientWidth, container.clientHeight);
+			const zoom = Math.max(0, Math.log2((shortest * 0.85) / 512));
+			target.jumpTo({ center: [0, 0], zoom });
+			return;
+		}
 		target.fitBounds(
 			[
 				[extent.minX, extent.minY],
@@ -577,7 +593,9 @@
 		// size actually changed, otherwise every edit would yank the view back
 		// from wherever the user had panned to.
 		const extent = editor.extent;
-		const key = `${extent.minX},${extent.minY},${extent.maxX},${extent.maxY}`;
+		// Switching between flat and globe reframes too: the two need very
+		// different cameras for the same world.
+		const key = `${extent.minX},${extent.minY},${extent.maxX},${extent.maxY},${editor.globeView}`;
 		if (key === fittedExtent) return;
 		fittedExtent = key;
 		fitWorld(map, extent);
