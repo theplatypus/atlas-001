@@ -1,15 +1,8 @@
 import { Delaunay } from 'd3-delaunay';
-import {
-	clamp,
-	createNoise2D,
-	fbm2D,
-	mix,
-	ridged2D,
-	smoothstep,
-	terrace,
-	toUnit
-} from '../noise.js';
+import { clamp, mix, smoothstep, terrace, toUnit } from '../noise.js';
+import { createSurfaceNoise } from '../surfaceNoise.js';
 import { signedCoastDistance } from '../distanceField.js';
+import { gridGeometry } from '../gridGeometry.js';
 import { rngFromString } from '../rng.js';
 import type { HeightInput, HeightOutput } from './types.js';
 
@@ -43,14 +36,26 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	// The land mask is resampled to the terrain resolution before the distance
 	// transform so the coastline is measured at the resolution we render at.
 	const mask = resampleMask(input, size);
+	const grid = gridGeometry(extent, size, size);
 	const coast = signedCoastDistance(mask, {
 		width: size,
 		height: size,
-		cellWidth: worldWidth / size,
-		cellHeight: worldHeight / size
+		cellWidth: grid.cellWidth,
+		cellHeight: grid.cellHeight,
+		wrapX: grid.wrapX
 	});
 
-	const noise = createNoise2D(rngFromString(`${input.seed}::height`));
+	// Separate noise channels instead of offsetting the sample position. On a
+	// sphere an offset is a rotation, not an independent field, so decorrelation
+	// has to come from the seed.
+	const channel = (name: string) =>
+		createSurfaceNoise(rngFromString(`${input.seed}::height::${name}`), extent);
+	const reliefNoise = channel('relief');
+	const crestNoise = channel('crests');
+	const provinceNoise = channel('province');
+	const basinNoise = channel('basin');
+	const warpX = channel('warpX');
+	const warpY = channel('warpY');
 	const frequency = 1 / Math.max(params.noiseScale, 1e-6);
 	const fbmParams = {
 		octaves: params.octaves,
@@ -93,21 +98,15 @@ export function computeHeight(input: HeightInput): HeightOutput {
 			const distance = coast[i]!;
 			// Warping the sample position, not the output, keeps the field
 			// continuous while breaking up the isotropic look of raw fBm.
-			const wx = warpStrength ? x + warpStrength * noise(x * warpFrequency, y * warpFrequency) : x;
-			const wy = warpStrength
-				? y + warpStrength * noise(x * warpFrequency + 31.4, y * warpFrequency - 17.2)
-				: y;
+			const wx = warpStrength ? x + warpStrength * warpX.raw(x, y, warpFrequency) : x;
+			const wy = warpStrength ? y + warpStrength * warpY.raw(x, y, warpFrequency) : y;
 
 			let value: number;
 			if (distance >= 0) {
 				// Raw fBm clusters around its midpoint, so a straight mask would make
 				// every province mildly average and none of them genuinely calm.
 				// Stretching the middle of the range apart gives distinct provinces.
-				const province = smoothstep(
-					0.32,
-					0.68,
-					toUnit(fbm2D(noise, wx + 700, wy - 700, provinceParams))
-				);
+				const province = smoothstep(0.32, 0.68, toUnit(provinceNoise.fbm(wx, wy, provinceParams)));
 				// A calm province keeps little of the relief amplitude.
 				const roughness = mix(1 - params.reliefVariation, 1, province);
 				// Mountainous coasts rise quickly, plains coasts run inland flat.
@@ -123,8 +122,8 @@ export function computeHeight(input: HeightInput): HeightOutput {
 				// persistence in calm provinces removes the fine detail itself,
 				// which is what leaves genuinely flat ground behind.
 				const localParams = { ...fbmParams, persistence: params.persistence * roughness };
-				const rolling = toUnit(fbm2D(noise, wx, wy, localParams));
-				const crests = ridged2D(noise, wx + 1000, wy - 1000, localParams);
+				const rolling = toUnit(reliefNoise.fbm(wx, wy, localParams));
+				const crests = crestNoise.ridged(wx, wy, localParams);
 				// Ridges only form where the province is rough.
 				const relief = mix(rolling, crests, params.ridgeWeight * province) * roughness;
 
@@ -138,7 +137,7 @@ export function computeHeight(input: HeightInput): HeightOutput {
 				value = params.maxElevation * inland * normalized;
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
-				const basin = toUnit(fbm2D(noise, wx - 500, wy + 500, fbmParams));
+				const basin = toUnit(basinNoise.fbm(wx, wy, fbmParams));
 				value = -params.maxDepth * offshore * (0.35 + 0.65 * basin);
 			}
 			data[i] = value;

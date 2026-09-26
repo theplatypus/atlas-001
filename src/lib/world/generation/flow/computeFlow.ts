@@ -23,22 +23,25 @@ export function computeFlow(input: FlowInput): FlowOutput {
 	const width = input.width;
 	const height = input.height_;
 	const cells = width * height;
-	const { extent, params } = input;
+	const { params, geometry } = input;
+	const { wrapX, cellWidth, cellHeight } = geometry;
 
-	const cellWidth = (extent.maxX - extent.minX) / width;
-	const cellHeight = (extent.maxY - extent.minY) / height;
-	const diagonal = Math.hypot(cellWidth, cellHeight);
-	const stepLength = [
-		0,
-		diagonal,
-		cellHeight,
-		diagonal,
-		cellWidth,
-		cellWidth,
-		diagonal,
-		cellHeight,
-		diagonal
-	];
+	/**
+	 * Length of a D8 step taken from a given row, in world units.
+	 *
+	 * Cell width varies by row because a degree of longitude covers less ground
+	 * towards the poles, and a diagonal step spans two rows, so it uses the mean
+	 * of their widths.
+	 */
+	const stepLength = (row: number, d: number): number => {
+		const dRow = DIRECTION_ROW[d]!;
+		const dCol = DIRECTION_COL[d]!;
+		if (dCol === 0) return cellHeight;
+		const here = cellWidth[row]!;
+		if (dRow === 0) return here;
+		const dx = (here + (cellWidth[row + dRow] ?? here)) / 2;
+		return Math.hypot(dx, cellHeight);
+	};
 
 	const filled = priorityFlood(input, width, height);
 	let filledCells = 0;
@@ -56,10 +59,10 @@ export function computeFlow(input: FlowInput): FlowOutput {
 			let bestSlope = 0;
 			for (let d = 1; d <= 8; d++) {
 				const nr = row + DIRECTION_ROW[d]!;
-				const nc = col + DIRECTION_COL[d]!;
-				if (nr < 0 || nc < 0 || nr >= height || nc >= width) continue;
+				const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
+				if (nr < 0 || nc < 0 || nr >= height) continue;
 				const j = nr * width + nc;
-				const slope = (filled[i]! - filled[j]!) / stepLength[d]!;
+				const slope = (filled[i]! - filled[j]!) / stepLength(row, d);
 				if (slope > bestSlope) {
 					bestSlope = slope;
 					best = d;
@@ -86,8 +89,8 @@ export function computeFlow(input: FlowInput): FlowOutput {
 		const row = (i / width) | 0;
 		const col = i % width;
 		const nr = row + DIRECTION_ROW[d]!;
-		const nc = col + DIRECTION_COL[d]!;
-		if (nr < 0 || nc < 0 || nr >= height || nc >= width) continue;
+		const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
+		if (nr < 0 || nc < 0 || nr >= height) continue;
 		accumulation[nr * width + nc] = accumulation[nr * width + nc]! + accumulation[i]!;
 	}
 	for (let i = 0; i < cells; i++) {
@@ -127,9 +130,12 @@ function priorityFlood(input: FlowInput, width: number, height: number): Float32
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
 			const isOcean = input.landMask[i]! < 0.5;
-			const isBorder =
-				input.params.drainAtBorder &&
-				(row === 0 || col === 0 || row === height - 1 || col === width - 1);
+			// With a wrapped grid the left and right columns are interior, so only
+			// the poles can act as an edge outlet.
+			const atEdge = input.geometry.wrapX
+				? row === 0 || row === height - 1
+				: row === 0 || col === 0 || row === height - 1 || col === width - 1;
+			const isBorder = input.params.drainAtBorder && atEdge;
 			if (isOcean || isBorder) {
 				filled[i] = input.height[i]!;
 				visited[i] = 1;
@@ -147,8 +153,8 @@ function priorityFlood(input: FlowInput, width: number, height: number): Float32
 		const level = filled[i]!;
 		for (let d = 1; d <= 8; d++) {
 			const nr = row + DIRECTION_ROW[d]!;
-			const nc = col + DIRECTION_COL[d]!;
-			if (nr < 0 || nc < 0 || nr >= height || nc >= width) continue;
+			const nc = wrapColumn(col + DIRECTION_COL[d]!, width, input.geometry.wrapX);
+			if (nr < 0 || nc < 0 || nr >= height) continue;
 			const j = nr * width + nc;
 			if (visited[j]) continue;
 			visited[j] = 1;
@@ -162,6 +168,13 @@ function priorityFlood(input: FlowInput, width: number, height: number): Float32
 		if (!Number.isFinite(filled[i]!)) filled[i] = input.height[i]!;
 	}
 	return filled;
+}
+
+/** Column of a horizontal neighbour: wrapped, or -1 when off the grid. */
+export function wrapColumn(col: number, width: number, wrapX: boolean): number {
+	if (col >= 0 && col < width) return col;
+	if (!wrapX) return -1;
+	return (col + width) % width;
 }
 
 /** Binary min-heap over cell indices, keyed by elevation. */

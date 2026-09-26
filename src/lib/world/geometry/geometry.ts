@@ -84,6 +84,29 @@ export function polygonCentroid(polygon: PolygonGeometry): Position {
 	return ringCentroid(polygon.coordinates[0] ?? []);
 }
 
+/**
+ * Area of a ring interpreted as a spherical polygon, in square degrees.
+ *
+ * The planar area of a lon/lat ring is a projection artifact: the same number
+ * of square degrees covers far less ground near the poles. This is the exact
+ * spherical formula, scaled so that a small polygon at the equator matches its
+ * planar area.
+ *
+ * The ring must be continuous - vertices may run past +-180 - rather than split
+ * at the antimeridian.
+ */
+export function ringSphericalArea(ring: Position[]): number {
+	const toRad = Math.PI / 180;
+	let total = 0;
+	for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+		const a = ring[j]!;
+		const b = ring[i]!;
+		total += (b[0] - a[0]) * toRad * (2 + Math.sin(a[1] * toRad) + Math.sin(b[1] * toRad));
+	}
+	// Steradians, converted to square degrees of arc.
+	return (Math.abs(total) / 2) * (180 / Math.PI) ** 2;
+}
+
 /** Even-odd point-in-ring test. Points exactly on an edge are not guaranteed. */
 export function pointInRing(ring: Position[], x: number, y: number): boolean {
 	let inside = false;

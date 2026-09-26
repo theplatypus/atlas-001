@@ -15,6 +15,7 @@ import {
 } from '../../src/lib/world/model/types.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { computeFlow } from '../../src/lib/world/generation/flow/computeFlow.js';
+import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
 import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
 import { validateRiverDag } from '../../src/lib/world/graph/riverDag.js';
 
@@ -56,13 +57,15 @@ describe('flow routing', () => {
 				}
 			}
 		}
+		const extent = { minX: 0, minY: 0, maxX: 16, maxY: 16 };
 		const output = computeFlow({
-			extent: { minX: 0, minY: 0, maxX: 16, maxY: 16 },
+			extent,
 			height,
 			width: size,
 			height_: size,
 			landMask,
-			params: { fillEpsilon: 0.01, drainAtBorder: false }
+			params: { fillEpsilon: 0.01, drainAtBorder: false },
+			geometry: gridGeometry(extent, size, size)
 		});
 
 		for (let row = 0; row < size; row++) {
@@ -85,13 +88,15 @@ describe('flow routing', () => {
 		height[4 * size + 0] = -5;
 		landMask[4 * size + 0] = 0;
 
+		const extent = { minX: 0, minY: 0, maxX: 9, maxY: 9 };
 		const output = computeFlow({
-			extent: { minX: 0, minY: 0, maxX: 9, maxY: 9 },
+			extent,
 			height,
 			width: size,
 			height_: size,
 			landMask,
-			params: { fillEpsilon: 0.01, drainAtBorder: false }
+			params: { fillEpsilon: 0.01, drainAtBorder: false },
+			geometry: gridGeometry(extent, size, size)
 		});
 
 		const pit = 4 * size + 4;

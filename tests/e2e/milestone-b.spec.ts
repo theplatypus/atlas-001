@@ -79,6 +79,12 @@ test('exposes elevation statistics on a selected region', async ({ page }) => {
 	await openApp(page);
 	await generateWorld(page);
 
+	// Rivers sit on top of the regions and take the click, so hide them - and
+	// wait for them to leave the tiles - to make this unambiguous.
+	await page.getByTestId('show-rivers').uncheck();
+	await page.waitForFunction(
+		() => window.__atlas001Map.querySourceFeatures('rivers').length === 0
+	);
 	const box = (await page.getByTestId('map').boundingBox())!;
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 	await expect(page.getByTestId('region-inspector')).toBeVisible();

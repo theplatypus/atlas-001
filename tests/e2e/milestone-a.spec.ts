@@ -17,6 +17,21 @@ async function openApp(page: Page): Promise<void> {
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 }
 
+/**
+ * Hides the river layer and waits for it to actually leave the tiles.
+ *
+ * Rivers are drawn over the regions and are clickable, so a region click is
+ * ambiguous while they are visible. Unchecking the box is not enough on its
+ * own: the source data is re-tiled asynchronously, and a click landing in that
+ * window still hits the old river geometry.
+ */
+async function hideRivers(page: Page): Promise<void> {
+	await page.getByTestId('show-rivers').uncheck();
+	await page.waitForFunction(
+		() => window.__atlas001Map.querySourceFeatures('rivers').length === 0
+	);
+}
+
 async function generate(page: Page): Promise<void> {
 	await page.getByTestId('run-all').click();
 	// Wait for the whole pipeline, not just the regions: later stages keep the
@@ -115,6 +130,7 @@ test('generate, inspect, edit, regenerate, export and reload a world', async ({ 
 	expect(Number(edgeCount)).toBeGreaterThan(Number(regionCount));
 
 	// --- select a region on the map, read it as a graph node ---
+	await hideRivers(page);
 	const canvas = page.getByTestId('map');
 	const box = (await canvas.boundingBox())!;
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -174,6 +190,9 @@ test('generate, inspect, edit, regenerate, export and reload a world', async ({ 
 	await expect(page.getByTestId('geometry-count')).toHaveText(referenceGeometries);
 	await expect(page.getByTestId('edit-count')).toHaveText('1');
 
+	// The reload reset the view toggles, so hide the rivers again before
+	// clicking the same spot.
+	await hideRivers(page);
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 	await expect(page.getByTestId('region-id')).toHaveText(referenceRegion);
 	expect(await page.getByTestId('region-neighbors').innerText()).toBe(referenceNeighbors);

@@ -1,6 +1,7 @@
 import type { ControlPointId, RegionId, StepId } from '$world/model/ids.js';
 import { nextManualControlPointId } from '$world/model/ids.js';
-import type { ArtifactState, World } from '$world/model/types.js';
+import type { ArtifactState, World, WorldExtent } from '$world/model/types.js';
+import { spansGlobe } from '$world/model/types.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
 	ARTIFACT_HEIGHT,
@@ -12,7 +13,7 @@ import {
 	GRAPH_REGIONS,
 	GRAPH_RIVERS
 } from '$world/model/types.js';
-import { createWorld, recordEdit, setStepParameter } from '$world/model/world.js';
+import { WORLD_PRESETS, createWorld, recordEdit, setStepParameter } from '$world/model/world.js';
 import { STEPS, getStep } from '$world/pipeline/registry.js';
 import {
 	artifactState,
@@ -59,6 +60,10 @@ class EditorStore {
 	showAdjacency = $state(false);
 	showRivers = $state(true);
 	graphMode = $state<GraphMode>('regions');
+	/** Render on a sphere rather than a flat map. */
+	globeView = $state(false);
+	/** Id of the size preset the next world will be built at. */
+	worldPreset = $state<string>('region');
 	/** Regenerate stale stages automatically after an edit (on drag end, not during). */
 	liveUpdate = $state(true);
 
@@ -108,8 +113,8 @@ class EditorStore {
 	 * doubles as a reset. It runs the pipeline straight away: asking for a new
 	 * world and getting a blank map is not a useful outcome.
 	 */
-	async newWorld(seed: string): Promise<void> {
-		this.#world = createWorld({ seed });
+	async newWorld(seed: string, extent?: WorldExtent): Promise<void> {
+		this.#world = createWorld({ seed, extent: extent ?? this.presetExtent });
 		this.selection = null;
 		this.bump(`New world from seed "${seed}" — generating…`);
 		await this.runAll();
@@ -117,6 +122,22 @@ class EditorStore {
 
 	setSeed(seed: string): void {
 		void this.newWorld(seed);
+	}
+
+	get presetExtent(): WorldExtent {
+		const preset = WORLD_PRESETS.find((p) => p.id === this.worldPreset);
+		return preset?.extent ?? WORLD_PRESETS[0]!.extent;
+	}
+
+	get extent(): WorldExtent {
+		this.#track();
+		return this.#world.metadata.extent;
+	}
+
+	/** True when the current world wraps in longitude. */
+	get isPlanet(): boolean {
+		this.#track();
+		return spansGlobe(this.#world.metadata.extent);
 	}
 
 	// --- pipeline --------------------------------------------------------

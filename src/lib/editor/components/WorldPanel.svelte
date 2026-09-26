@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { WORLD_PRESETS } from '$world/model/world.js';
 
 	let seedInput = $state(editor.seed);
 	let fileInput: HTMLInputElement;
@@ -46,6 +47,15 @@
 			onkeydown={(e) => e.key === 'Enter' && applySeed()}
 		/>
 	</label>
+	<label class="choice">
+		<span>Size</span>
+		<select bind:value={editor.worldPreset} data-testid="world-size">
+			{#each WORLD_PRESETS as preset (preset.id)}
+				<option value={preset.id}>{preset.label}</option>
+			{/each}
+		</select>
+	</label>
+
 	<button onclick={applySeed} data-testid="apply-seed" disabled={editor.busy}>
 		Generate new world
 	</button>
@@ -67,6 +77,14 @@
 		<select bind:value={editor.fieldLayer} data-testid="field-layer">
 			<option value="elevation">Elevation</option>
 			<option value="none">None</option>
+		</select>
+	</label>
+
+	<label class="choice">
+		<span>Shape</span>
+		<select bind:value={editor.globeView} data-testid="projection">
+			<option value={false}>Flat map</option>
+			<option value={true}>Globe</option>
 		</select>
 	</label>
 

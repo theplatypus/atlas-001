@@ -13,6 +13,7 @@ import {
 } from '../../model/types.js';
 import { getFlowGenerator } from '../flow/generator.js';
 import type { FlowParams } from '../flow/types.js';
+import { gridGeometry } from '../gridGeometry.js';
 
 const STEP_ID = 'flow';
 
@@ -82,7 +83,8 @@ export const flowStep: GenerationStep<FlowParams> = {
 			width: height.width,
 			height_: height.height,
 			landMask: mask,
-			params
+			params,
+			geometry: gridGeometry(world.metadata.extent, height.width, height.height)
 		});
 
 		const extent = world.metadata.extent;

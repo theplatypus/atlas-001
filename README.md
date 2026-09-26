@@ -10,6 +10,9 @@ Milestone B - procedural physical world: land/ocean classification, elevation
 field, elevation raster rendering with hillshade, and off-thread field
 generation in a Web Worker.
 
+Worlds can be a bounded region or a whole planet that wraps in longitude, and
+can be viewed as a flat map or on a globe.
+
 Milestone C - hydrological world: depression filling, D8 flow routing and
 accumulation, a validated river DAG with Strahler stream order, river rendering,
 and a graph inspector that switches between the region graph and the river
@@ -41,6 +44,53 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
 src/lib/editor/         Svelte stores and components
 ```
+
+## Regions and planets
+
+World coordinates are geographic: x is longitude, y is latitude. Whether a world
+wraps is derived from its extent rather than stored - a world spanning the full
+360 degrees is a planet, anything narrower is a region with real edges - so
+there is no second source of truth and no format change.
+
+Everything that measures or walks the surface accounts for this:
+
+- **Noise** is sampled on an actual sphere in 3D for a planet, on a sphere of
+  radius 180/pi so one unit of arc is one degree and `noiseScale` means the same
+  thing in both worlds. A seam at the antimeridian and the smearing of features
+  into spokes at the poles are both artifacts of treating lon/lat as a plane;
+  neither can happen on a sphere, because a sphere has no edge.
+- **Voronoi cells** are built from three copies of the generators - one world
+  left, the originals, one right - so a cell at the antimeridian is bounded by
+  its true neighbour rather than by the edge of the map. Only the middle copy is
+  kept, and neighbours are folded back onto the generator they copy.
+- **Control points** are drawn with latitude distributed by its sine, which
+  spreads them evenly over the surface. Sampling latitude uniformly instead
+  bunches them at the poles, where the ground is narrow.
+- **Grids** (land mask, elevation, flow) wrap in longitude, and cell width is
+  computed per row: a degree of longitude covers half as much ground at 60
+  degrees of latitude as at the equator. Distances, flow routing and river
+  lengths all use that, and river lengths are great-circle.
+- **Region area** is reported twice: `area` is the planar polygon area in square
+  degrees, a property of the shape; `surfaceArea` is the exact spherical area
+  and is the one to use for anything physical.
+
+### What a planet still approximates
+
+- Nothing is modelled above 85 degrees, so a planet has a small unmapped cap at
+  each pole. That limit comes from Mercator, which the flat view still uses.
+- The Voronoi diagram is computed in the lon/lat plane, so cell _boundaries_ are
+  equidistant in that metric rather than by great circle. Equal-area sampling
+  means the cells come out roughly equal-area on the sphere anyway, but their
+  shapes are not a true spherical Voronoi diagram.
+- Flow treats the top and bottom rows as boundaries rather than routing across
+  the poles.
+
+Fixing those properly means generating on a sphere - a spherical Delaunay
+triangulation and a cube-sphere or HEALPix field grid - which would change the
+geometry the Voronoi stage emits and the container fields live in. The graph
+layer would not change: regions, rivers, adjacency, the pipeline, edits and
+serialization are topology and attributes, and none of them are projection
+aware.
 
 ## Architectural invariants
 
@@ -88,6 +138,9 @@ output hashes, entity counts.
   regeneration: edits then only mark downstream stages dirty, and the map dims
   the region fills, dashes their borders and shows a banner saying the polygons
   no longer match the control points.
+- "Size" picks a bounded region, a larger continent, or a whole planet. "Shape"
+  switches between the flat map and a globe; on a globe only the hemisphere
+  facing you can be clicked, which is what you would expect.
 - Click a region or a control point to select it; the graph inspector shows the
   node, its attributes and its adjacent nodes. Clicking a neighbour in the
   inspector re-selects it on the map, so selection is bidirectional.

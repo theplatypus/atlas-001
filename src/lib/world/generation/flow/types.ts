@@ -13,6 +13,15 @@ export interface FlowParams extends Record<string, unknown> {
 	drainAtBorder: boolean;
 }
 
+/** Geometry of the grid the flow is routed over. */
+export interface FlowGeometry {
+	/** Longitude wraps: the first and last columns are neighbours. */
+	wrapX: boolean;
+	/** Cell width per row, already corrected for latitude. */
+	cellWidth: Float64Array;
+	cellHeight: number;
+}
+
 export interface FlowInput {
 	extent: WorldExtent;
 	/** Elevation grid in metres. */
@@ -22,6 +31,7 @@ export interface FlowInput {
 	/** Land mask on the same grid, 1 for land and 0 for ocean. */
 	landMask: Float32Array;
 	params: FlowParams;
+	geometry: FlowGeometry;
 }
 
 export interface FlowOutput {

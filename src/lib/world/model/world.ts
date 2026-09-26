@@ -12,6 +12,20 @@ import { digestString } from '../generation/rng.js';
 
 export const DEFAULT_EXTENT: WorldExtent = { minX: -30, minY: -20, maxX: 30, maxY: 20 };
 
+/** A whole planet: the full sphere, minus the last few degrees Mercator cannot show. */
+export const GLOBE_EXTENT: WorldExtent = { minX: -180, minY: -85, maxX: 180, maxY: 85 };
+
+/** Ready-made world sizes offered in the editor. */
+export const WORLD_PRESETS: { id: string; label: string; extent: WorldExtent }[] = [
+	{ id: 'region', label: 'Region (60 x 40)', extent: DEFAULT_EXTENT },
+	{
+		id: 'continent',
+		label: 'Continent (120 x 80)',
+		extent: { minX: -60, minY: -40, maxX: 60, maxY: 40 }
+	},
+	{ id: 'planet', label: 'Planet (whole globe)', extent: GLOBE_EXTENT }
+];
+
 /** Target of parameter edits: no step outputs it, so it is never replayed. */
 export const PARAMS_ARTIFACT = '@params';
 

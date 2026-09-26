@@ -125,6 +125,17 @@
 		return 0.75;
 	}
 
+	/** Fits the view to the world, whatever size it is now. */
+	function fitWorld(target: maplibregl.Map, extent: typeof editor.world.metadata.extent): void {
+		target.fitBounds(
+			[
+				[extent.minX, extent.minY],
+				[extent.maxX, extent.maxY]
+			],
+			{ padding: 24, duration: 0 }
+		);
+	}
+
 	onMount(() => {
 		const extent = editor.world.metadata.extent;
 		map = new maplibregl.Map({
@@ -184,13 +195,7 @@
 		map.on('load', () => {
 			if (!map) return;
 			map.resize();
-			map.fitBounds(
-				[
-					[extent.minX, extent.minY],
-					[extent.maxX, extent.maxY]
-				],
-				{ padding: 24, duration: 0 }
-			);
+			fitWorld(map, extent);
 
 			map.addSource('regions', { type: 'geojson', data: regions, promoteId: 'regionId' });
 			map.addSource('adjacency', { type: 'geojson', data: adjacency });
@@ -537,6 +542,45 @@
 			// Always underneath the vector regions.
 			'region-fill'
 		);
+	});
+	/**
+	 * Projection and world size are view-level concerns, so they are applied
+	 * after the map exists rather than baked into its construction.
+	 */
+	$effect(() => {
+		if (!ready || !map) return;
+		const globe = editor.globeView;
+		map.setProjection({ type: globe ? 'globe' : 'mercator' });
+		// In globe mode the background layer is the surface of the sphere, so it
+		// should read as deep ocean; on a flat map it is the void around the
+		// world and stays dark.
+		map.setPaintProperty('background', 'background-color', globe ? '#15365c' : '#0a0f1a');
+		// The background layer becomes the surface of the sphere in globe mode,
+		// and the sky gives it an atmosphere to sit in.
+		map.setSky(
+			globe
+				? {
+						'sky-color': '#05080f',
+						'horizon-color': '#22405f',
+						'fog-color': '#05080f',
+						'sky-horizon-blend': 0.5,
+						'atmosphere-blend': 0.7
+					}
+				: { 'atmosphere-blend': 0 }
+		);
+	});
+	let fittedExtent = '';
+	$effect(() => {
+		if (!ready || !map) return;
+		// A new world can be a different size, so refit rather than leave the
+		// camera pointing at where the old one used to be - but only when the
+		// size actually changed, otherwise every edit would yank the view back
+		// from wherever the user had panned to.
+		const extent = editor.extent;
+		const key = `${extent.minX},${extent.minY},${extent.maxX},${extent.maxY}`;
+		if (key === fittedExtent) return;
+		fittedExtent = key;
+		fitWorld(map, extent);
 	});
 	$effect(() => {
 		if (!ready || !map) return;

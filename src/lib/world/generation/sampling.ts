@@ -1,5 +1,5 @@
 import type { WorldExtent } from '../model/types.js';
-import { extentArea, extentHeight, extentWidth } from '../model/types.js';
+import { arcDistance, extentArea, extentHeight, extentWidth, spansGlobe } from '../model/types.js';
 import type { Rng } from './rng.js';
 
 export interface SampleOptions {
@@ -23,14 +23,38 @@ export interface SampleOptions {
  */
 export function sampleSpacedPoints(rng: Rng, options: SampleOptions): [number, number][] {
 	const { extent, count, attemptsPerPoint, margin } = options;
-	const minX = extent.minX + margin;
+	const wraps = spansGlobe(extent);
+	// A planet has no left or right edge to keep away from.
+	const marginX = wraps ? 0 : margin;
+	const minX = extent.minX + marginX;
 	const minY = extent.minY + margin;
-	const maxX = extent.maxX - margin;
+	const maxX = extent.maxX - marginX;
 	const maxY = extent.maxY - margin;
 	if (count <= 0 || maxX <= minX || maxY <= minY) return [];
 
 	const spacing = options.minSpacing > 0 ? options.minSpacing : defaultSpacing(extent, count);
 	const spacingSq = spacing * spacing;
+
+	/**
+	 * Latitude drawn so points are spread evenly over the surface.
+	 *
+	 * Sampling latitude uniformly puts as many points in the narrow band near a
+	 * pole as in the wide one at the equator, so a planet ends up with its
+	 * generators bunched at the top and bottom. Drawing the sine of the latitude
+	 * uniformly instead gives an equal-area spread.
+	 */
+	const toRad = Math.PI / 180;
+	const sinLow = Math.sin(minY * toRad);
+	const sinHigh = Math.sin(maxY * toRad);
+	const drawLatitude = (): number =>
+		wraps ? Math.asin(rng.range(sinLow, sinHigh)) / toRad : rng.range(minY, maxY);
+
+	// On a sphere, separation is measured along the surface, and two points
+	// either side of the antimeridian are neighbours.
+	const tooClose = (ax: number, ay: number, bx: number, by: number): boolean =>
+		wraps
+			? arcDistance(ax, ay, bx, by) < spacing
+			: (bx - ax) * (bx - ax) + (by - ay) * (by - ay) < spacingSq;
 
 	// Uniform grid accelerator: one cell is at least `spacing` wide, so only the
 	// 3x3 neighbourhood of a candidate can hold a conflicting point.
@@ -45,19 +69,26 @@ export function sampleSpacedPoints(rng: Rng, options: SampleOptions): [number, n
 	for (let i = 0; i < count; i++) {
 		for (let attempt = 0; attempt < attemptsPerPoint; attempt++) {
 			const x = rng.range(minX, maxX);
-			const y = rng.range(minY, maxY);
+			const y = drawLatitude();
 			const cx = Math.min(cols - 1, Math.floor((x - minX) / cellW));
 			const cy = Math.min(rows - 1, Math.floor((y - minY) / cellH));
 			let ok = true;
+			// Near the poles a cell is far narrower than `spacing` in longitude,
+			// so the 3x3 neighbourhood is widened to cover the same ground.
+			const reach = wraps
+				? Math.min(cols, Math.ceil(1 / Math.max(Math.cos((y * Math.PI) / 180), 1e-3)))
+				: 1;
 			for (let dy = -1; dy <= 1 && ok; dy++) {
-				for (let dx = -1; dx <= 1 && ok; dx++) {
-					const nx = cx + dx;
+				for (let dx = -reach; dx <= reach && ok; dx++) {
 					const ny = cy + dy;
-					if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+					if (ny < 0 || ny >= rows) continue;
+					let nx = cx + dx;
+					if (nx < 0 || nx >= cols) {
+						if (!wraps) continue;
+						nx = ((nx % cols) + cols) % cols;
+					}
 					for (const p of grid.get(cellKey(nx, ny)) ?? []) {
-						const ddx = p[0] - x;
-						const ddy = p[1] - y;
-						if (ddx * ddx + ddy * ddy < spacingSq) {
+						if (tooClose(p[0], p[1], x, y)) {
 							ok = false;
 							break;
 						}

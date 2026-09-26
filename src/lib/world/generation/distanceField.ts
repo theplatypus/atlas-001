@@ -11,9 +11,18 @@ const INF = 1e20;
 export interface DistanceOptions {
 	width: number;
 	height: number;
-	/** World size of one cell, so distances come out in world units. */
-	cellWidth: number;
+	/**
+	 * Width of one cell per row, so distances come out in world units.
+	 *
+	 * Per row rather than a single number because a degree of longitude covers
+	 * less ground the further it is from the equator: at 60 degrees a cell is
+	 * half as wide as one on the equator. Passing a scalar keeps the old
+	 * behaviour for anything that is genuinely a flat grid.
+	 */
+	cellWidth: number | Float64Array;
 	cellHeight: number;
+	/** Treat column 0 and the last column as neighbours. */
+	wrapX?: boolean;
 }
 
 /**
@@ -25,43 +34,58 @@ export function chamferDistance(
 	isSeed: (index: number) => boolean,
 	options: DistanceOptions
 ): Float32Array {
-	const { width, height, cellWidth, cellHeight } = options;
-	const dx = cellWidth;
+	const { width, height, cellHeight, wrapX = false } = options;
+	const widthAt = (row: number): number =>
+		typeof options.cellWidth === 'number' ? options.cellWidth : options.cellWidth[row]!;
 	const dy = cellHeight;
-	const dd = Math.hypot(cellWidth, cellHeight);
 	const dist = new Float32Array(width * height);
 
 	for (let i = 0; i < dist.length; i++) dist[i] = isSeed(i) ? 0 : INF;
 
-	// Forward pass: up-left neighbourhood.
-	for (let row = 0; row < height; row++) {
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			let best = dist[i]!;
-			if (best === 0) continue;
-			if (col > 0) best = Math.min(best, dist[i - 1]! + dx);
-			if (row > 0) {
-				best = Math.min(best, dist[i - width]! + dy);
-				if (col > 0) best = Math.min(best, dist[i - width - 1]! + dd);
-				if (col < width - 1) best = Math.min(best, dist[i - width + 1]! + dd);
-			}
-			dist[i] = best;
-		}
-	}
+	// Column of a horizontal neighbour, or -1 when there is none.
+	const shift = (col: number, by: number): number => {
+		const next = col + by;
+		if (next >= 0 && next < width) return next;
+		if (!wrapX) return -1;
+		return (next + width) % width;
+	};
 
-	// Backward pass: down-right neighbourhood.
-	for (let row = height - 1; row >= 0; row--) {
-		for (let col = width - 1; col >= 0; col--) {
-			const i = row * width + col;
-			let best = dist[i]!;
-			if (best === 0) continue;
-			if (col < width - 1) best = Math.min(best, dist[i + 1]! + dx);
-			if (row < height - 1) {
-				best = Math.min(best, dist[i + width]! + dy);
-				if (col > 0) best = Math.min(best, dist[i + width - 1]! + dd);
-				if (col < width - 1) best = Math.min(best, dist[i + width + 1]! + dd);
-			}
-			dist[i] = best;
+	const relax = (row: number, col: number, forward: boolean): void => {
+		const i = row * width + col;
+		let best = dist[i]!;
+		if (best === 0) return;
+		const dx = widthAt(row);
+		const side = forward ? -1 : 1;
+		const near = shift(col, side);
+		if (near >= 0) best = Math.min(best, dist[row * width + near]! + dx);
+
+		const otherRow = forward ? row - 1 : row + 1;
+		if (otherRow >= 0 && otherRow < height) {
+			// The diagonal step spans two rows, so it uses the mean of their widths.
+			const dxDiag = (dx + widthAt(otherRow)) / 2;
+			const dd = Math.hypot(dxDiag, dy);
+			const base = otherRow * width;
+			best = Math.min(best, dist[base + col]! + dy);
+			const left = shift(col, -1);
+			const right = shift(col, 1);
+			if (left >= 0) best = Math.min(best, dist[base + left]! + dd);
+			if (right >= 0) best = Math.min(best, dist[base + right]! + dd);
+		}
+		dist[i] = best;
+	};
+
+	// Two passes are exact on an open grid, where information only ever flows
+	// one way. A wrapped grid lets a distance travel round the world, so the
+	// pair is repeated to carry values across the seam.
+	const rounds = wrapX ? 2 : 1;
+	for (let round = 0; round < rounds; round++) {
+		// Forward pass: up-left neighbourhood.
+		for (let row = 0; row < height; row++) {
+			for (let col = 0; col < width; col++) relax(row, col, true);
+		}
+		// Backward pass: down-right neighbourhood.
+		for (let row = height - 1; row >= 0; row--) {
+			for (let col = width - 1; col >= 0; col--) relax(row, col, false);
 		}
 	}
 

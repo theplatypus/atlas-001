@@ -9,8 +9,9 @@ import {
 import type { WorldExtent } from '../../model/types.js';
 import { extentHeight, extentWidth } from '../../model/types.js';
 import type { RegionAttributes } from './regions.js';
-import { createNoise2D, fbm2D, smoothstep, toUnit } from '../noise.js';
-import type { Noise2D } from '../noise.js';
+import { smoothstep, toUnit } from '../noise.js';
+import { createSurfaceNoise } from '../surfaceNoise.js';
+import type { SurfaceNoise } from '../surfaceNoise.js';
 
 const STEP_ID = 'landMask';
 
@@ -36,7 +37,7 @@ export interface ContinentSampler {
  * Domain warping would go here once the basic model reads well.
  */
 export function createContinentSampler(
-	noise: Noise2D,
+	noise: SurfaceNoise,
 	extent: WorldExtent,
 	params: LandMaskParams
 ): ContinentSampler {
@@ -46,13 +47,18 @@ export function createContinentSampler(
 	const halfHeight = extentHeight(extent) / 2 || 1;
 	const frequency = 1 / Math.max(params.noiseScale, 1e-6);
 
+	// A planet has no edge to push continents away from, so the radial bias only
+	// applies to a bounded region.
+	const bounded = !noise.spherical;
+
 	return (x: number, y: number): number => {
-		const raw = fbm2D(noise, x, y, {
+		const raw = noise.fbm(x, y, {
 			octaves: params.octaves,
 			frequency,
 			persistence: params.persistence,
 			lacunarity: params.lacunarity
 		});
+		if (!bounded) return Math.max(0, toUnit(raw));
 		const u = (x - centerX) / halfWidth;
 		const v = (y - centerY) / halfHeight;
 		// Normalized elliptical radius: 0 at the centre, 1 at the corners.
@@ -108,7 +114,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			min: 0,
 			max: 1,
 			step: 0.05,
-			help: 'Pushes the world edges towards ocean.'
+			help: 'Pushes the world edges towards ocean. No effect on a planet, which has no edge.'
 		},
 		{ key: 'resolution', label: 'Mask resolution', kind: 'number', min: 32, max: 1024, step: 32 }
 	],
@@ -123,7 +129,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		}
 
 		const extent = world.metadata.extent;
-		const noise = createNoise2D(context.rng.forStep(STEP_ID));
+		const noise = createSurfaceNoise(context.rng.forStep(STEP_ID), extent);
 		const sample = createContinentSampler(noise, extent, params);
 
 		// --- region classification ---

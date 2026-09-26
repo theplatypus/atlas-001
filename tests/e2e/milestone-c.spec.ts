@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 
 declare global {
@@ -177,4 +178,77 @@ test('runs flow routing in a web worker', async ({ page }) => {
 	await generateWorld(page);
 	await openStage(page, 'flow');
 	await expect(page.getByTestId('notes-flow')).toContainText('web worker');
+});
+
+test('generates a planet that wraps, and renders it on a globe', async ({ page }) => {
+	await openApp(page);
+	await page.getByTestId('world-size').selectOption('planet');
+	await page.getByTestId('projection').selectOption('true');
+	await generateWorld(page);
+
+	// The map is actually on a sphere.
+	const projection = await page.evaluate(
+		() => (window.__atlas001Map.getProjection() as { type: string }).type
+	);
+	expect(projection).toBe('globe');
+
+	// Regions join up across the antimeridian instead of being cut there. The
+	// rendered tiles normalise coordinates back into range, so this has to be
+	// checked against the world itself rather than what MapLibre is drawing.
+	const downloadPromise = page.waitForEvent('download');
+	await page.getByTestId('export-world').click();
+	const exported = JSON.parse(await readFile((await (await downloadPromise).path())!, 'utf8')) as {
+		geometries: Record<string, { type: string; coordinates: number[][][] }>;
+	};
+	const straddling = Object.values(exported.geometries).filter((geometry) => {
+		if (geometry.type !== 'Polygon') return false;
+		const lons = geometry.coordinates[0]!.map((position) => position[0]!);
+		return Math.min(...lons) < -180 || Math.max(...lons) > 180;
+	}).length;
+	expect(straddling).toBeGreaterThan(0);
+
+	// Editing still works on a sphere: projection round-trips and hit testing
+	// finds the region it should.
+	const interaction = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const view = map.getCenter();
+		const centroidOf = (feature: GeoJSON.Feature): [number, number] => {
+			const ring = (feature.geometry as GeoJSON.Polygon).coordinates[0]!;
+			let x = 0;
+			let y = 0;
+			for (const position of ring) {
+				x += position[0]!;
+				y += position[1]!;
+			}
+			return [x / ring.length, y / ring.length];
+		};
+		// Only the hemisphere facing the camera can be clicked: a point on the far
+		// side still projects to the screen, but unprojecting there lands on the
+		// near surface instead. So test with a region the viewer can actually see.
+		let feature = map.querySourceFeatures('regions')[0]! as GeoJSON.Feature;
+		let best = Infinity;
+		for (const candidate of map.querySourceFeatures('regions')) {
+			const [lon, lat] = centroidOf(candidate as GeoJSON.Feature);
+			const distance = Math.hypot(lon - view.lng, lat - view.lat);
+			if (distance < best) {
+				best = distance;
+				feature = candidate as GeoJSON.Feature;
+			}
+		}
+		const centre = centroidOf(feature);
+		const projected = map.project(centre);
+		const back = map.unproject([projected.x, projected.y]);
+		const hit = map.queryRenderedFeatures([projected.x, projected.y], {
+			layers: ['region-fill']
+		})[0];
+		return {
+			driftLon: Math.abs(back.lng - centre[0]),
+			driftLat: Math.abs(back.lat - centre[1]),
+			expected: feature.properties!.regionId as string,
+			got: hit?.properties?.regionId as string | undefined
+		};
+	});
+	expect(interaction.driftLon).toBeLessThan(0.01);
+	expect(interaction.driftLat).toBeLessThan(0.01);
+	expect(interaction.got).toBe(interaction.expected);
 });

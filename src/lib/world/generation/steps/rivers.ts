@@ -14,6 +14,9 @@ import {
 	GRAPH_RIVERS
 } from '../../model/types.js';
 import { DIRECTION_COL, DIRECTION_ROW } from '../flow/types.js';
+import { wrapColumn } from '../flow/computeFlow.js';
+import { gridGeometry } from '../gridGeometry.js';
+import { arcDistance } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
 import { computeStrahlerOrders, validateRiverDag } from '../../graph/riverDag.js';
 
@@ -126,13 +129,14 @@ export const riversStep: GenerationStep<RiverParams> = {
 			if (landMask.sample(x, y) < 0.5) continue;
 			isRiver[i] = 1;
 		}
+		const grid = gridGeometry(extent, width, gridHeight);
 		for (let i = 0; i < cells; i++) {
 			if (!isRiver[i]) continue;
 			const d = direction.data[i]!;
 			if (d === 0) continue;
 			const row = ((i / width) | 0) + DIRECTION_ROW[d]!;
-			const col = (i % width) + DIRECTION_COL[d]!;
-			if (row < 0 || col < 0 || row >= gridHeight || col >= width) continue;
+			const col = wrapColumn((i % width) + DIRECTION_COL[d]!, width, grid.wrapX);
+			if (row < 0 || col < 0 || row >= gridHeight) continue;
 			downstream[i] = row * width + col;
 		}
 
@@ -177,8 +181,6 @@ export const riversStep: GenerationStep<RiverParams> = {
 		for (const index of kindOf.keys()) addNode(index);
 
 		// --- trace each run between two nodes into one edge ---
-		const cellWidth = spanX / width;
-		const cellHeight = spanY / gridHeight;
 		let traced = 0;
 		for (const [start, kind] of kindOf) {
 			if (kind === 'mouth') continue;
@@ -195,14 +197,18 @@ export const riversStep: GenerationStep<RiverParams> = {
 			const end = path[path.length - 1]!;
 			if (!kindOf.has(end)) continue;
 
-			const positions = path.map(positionOf);
+			// A river that crosses the antimeridian jumps from +180 to -180 in raw
+			// coordinates, which would draw a line all the way round the world.
+			// Keeping the path continuous - letting it run past +-180 - is how
+			// GeoJSON consumers expect to receive it.
+			const positions = unwrapPath(path.map(positionOf), grid.wrapX, spanX);
 			let length = 0;
-			for (let i = 1; i < path.length; i++) {
-				const from = path[i - 1]!;
-				const to = path[i]!;
-				const dRow = ((to / width) | 0) - ((from / width) | 0);
-				const dCol = (to % width) - (from % width);
-				length += Math.hypot(dCol * cellWidth, dRow * cellHeight);
+			for (let i = 1; i < positions.length; i++) {
+				const from = positions[i - 1]!;
+				const to = positions[i]!;
+				// Great-circle rather than planar, so a river at high latitude is
+				// not reported as longer than the same river at the equator.
+				length += arcDistance(from[0], from[1], to[0], to[1]);
 			}
 			const drop = Math.max(0, height.data[start]! - height.data[end]!);
 			const from = nodeId(start);
@@ -255,6 +261,21 @@ export const riversStep: GenerationStep<RiverParams> = {
 		};
 	}
 };
+
+/** Removes +-360 jumps so a path that crosses the seam stays one continuous line. */
+function unwrapPath(positions: Position[], wraps: boolean, span: number): Position[] {
+	if (!wraps || positions.length < 2) return positions;
+	const out: Position[] = [positions[0]!];
+	for (let i = 1; i < positions.length; i++) {
+		const previous = out[i - 1]!;
+		const [x, y] = positions[i]!;
+		let adjusted = x;
+		while (adjusted - previous[0] > span / 2) adjusted -= span;
+		while (previous[0] - adjusted > span / 2) adjusted += span;
+		out.push([adjusted, y]);
+	}
+	return out;
+}
 
 /** Chaikin corner cutting; endpoints are preserved so nodes stay put. */
 function chaikin(points: Position[], iterations: number): Position[] {

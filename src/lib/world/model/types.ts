@@ -30,6 +30,60 @@ export function extentArea(e: WorldExtent): number {
 	return extentWidth(e) * extentHeight(e);
 }
 
+/**
+ * Whether the world wraps all the way round in longitude.
+ *
+ * Derived from the extent rather than stored, so no format change is needed and
+ * there is no second source of truth to keep in step. A world that spans the
+ * full 360 degrees is a planet: its noise, its Voronoi cells and its rivers all
+ * have to join up across the antimeridian. Anything narrower is a region with
+ * real edges.
+ */
+export function spansGlobe(e: WorldExtent): boolean {
+	return extentWidth(e) >= 360 - 1e-9;
+}
+
+/**
+ * How much a degree of longitude shrinks at a given latitude.
+ *
+ * World coordinates are geographic: x is longitude and y is latitude. A degree
+ * of latitude is the same distance everywhere, but a degree of longitude is
+ * only that distance at the equator and shrinks to nothing at the poles.
+ * Distances, areas and flow routing all have to account for that, otherwise
+ * high latitudes come out stretched and their hydrology is wrong.
+ *
+ * Clamped away from zero so polar rows stay usable rather than collapsing.
+ */
+export function lonScale(latitude: number): number {
+	return Math.max(Math.cos((latitude * Math.PI) / 180), 1e-3);
+}
+
+/** Great-circle distance in degrees of arc, for geographic world coordinates. */
+export function arcDistance(ax: number, ay: number, bx: number, by: number): number {
+	const toRad = Math.PI / 180;
+	const lat1 = ay * toRad;
+	const lat2 = by * toRad;
+	const dLat = (by - ay) * toRad;
+	const dLon = (bx - ax) * toRad;
+	const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+	return (2 * Math.asin(Math.min(1, Math.sqrt(h))) * 180) / Math.PI;
+}
+
+/** Shortest signed longitude difference, taking the wrap into account. */
+export function lonDelta(from: number, to: number): number {
+	let delta = to - from;
+	while (delta > 180) delta -= 360;
+	while (delta < -180) delta += 360;
+	return delta;
+}
+
+/** Brings a longitude back into [minX, minX + 360). */
+export function wrapLongitude(x: number, e: WorldExtent): number {
+	const span = extentWidth(e);
+	if (span <= 0) return x;
+	return ((((x - e.minX) % span) + span) % span) + e.minX;
+}
+
 export function clampToExtent(e: WorldExtent, x: number, y: number): [number, number] {
 	return [Math.min(Math.max(x, e.minX), e.maxX), Math.min(Math.max(y, e.minY), e.maxY)];
 }
