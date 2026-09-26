@@ -3,6 +3,7 @@ import { clamp } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
 import { wrapColumn } from '../flow/computeFlow.js';
+import { latitudeTemperature } from './insolation.js';
 import type { ClimateInput, ClimateOutput } from './types.js';
 
 /**
@@ -39,17 +40,15 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 	};
 
 	// --- temperature ---
+	// The latitude profile comes from the annual sunlight the axial tilt
+	// produces, flattened by however much heat the planet moves poleward. Built
+	// once, because normalising it means integrating over the sphere.
+	const seaLevelTemperature = latitudeTemperature(params);
 	let minTemperature = Infinity;
 	let maxTemperature = -Infinity;
 	for (let row = 0; row < height; row++) {
 		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
-		// Cosine of latitude, which is how insolation actually falls off: broad
-		// warm tropics and a steep mid-latitude gradient. Using 1 - sin instead
-		// looks similar at the ends but is far too cold in between - it puts 45
-		// degrees below freezing.
-		const warmth = Math.max(0, Math.cos((latitude * Math.PI) / 180));
-		const base =
-			params.poleTemperature + (params.equatorTemperature - params.poleTemperature) * warmth;
+		const base = seaLevelTemperature(latitude);
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
 			const longitude = extent.minX + ((col + 0.5) / width) * spanX;
@@ -160,6 +159,8 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 		width,
 		height,
 		temperatureRange: [finite(minTemperature), finite(maxTemperature)],
+		equatorTemperature: seaLevelTemperature(0),
+		poleTemperature: seaLevelTemperature(90),
 		moistureRange: [finite(minMoisture), finite(maxMoisture)],
 		regionTemperature,
 		regionMoisture,

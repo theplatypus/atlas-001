@@ -21,8 +21,9 @@ import {
 import type { World } from '../../src/lib/world/model/types.js';
 
 const PARAMS: ClimateParams = {
-	equatorTemperature: 28,
-	poleTemperature: -25,
+	meanTemperature: 14,
+	axialTilt: 23.4,
+	heatTransport: 0.2,
 	lapseRate: 6.5,
 	temperatureNoise: 0,
 	temperatureNoiseScale: 30,
@@ -84,10 +85,12 @@ describe('temperature', () => {
 		const polar = at(80);
 		expect(equator).toBeGreaterThan(mid);
 		expect(mid).toBeGreaterThan(polar);
-		// The mid latitudes must stay habitable: a curve that puts 45 degrees
+		// The mid latitudes must stay habitable: a profile that puts 45 degrees
 		// below freezing makes half the world tundra.
 		expect(mid).toBeGreaterThan(5);
-		expect(equator).toBeCloseTo(PARAMS.equatorTemperature, 0);
+		// Earth-like settings should land near Earth's observed equator.
+		expect(equator).toBeGreaterThan(24);
+		expect(equator).toBeLessThan(32);
 	});
 
 	it('falls with altitude at the given lapse rate', () => {

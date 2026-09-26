@@ -8,10 +8,24 @@ import type { GridGeometry } from '../gridGeometry.js';
  * and TypedArrays only.
  */
 export interface ClimateParams extends Record<string, unknown> {
-	/** Mean temperature at the equator at sea level, in Celsius. */
-	equatorTemperature: number;
-	/** Mean temperature at the poles at sea level, in Celsius. */
-	poleTemperature: number;
+	/** Global mean temperature in Celsius: solar output and greenhouse together. */
+	meanTemperature: number;
+	/**
+	 * Axial tilt in degrees, which sets the equator-to-pole contrast.
+	 *
+	 * Annual sunlight per latitude follows from the obliquity alone, so this is
+	 * the physical control on the gradient rather than a pair of end points
+	 * chosen by hand. Above 54.7 degrees the poles receive more sun than the
+	 * equator and the gradient inverts.
+	 */
+	axialTilt: number;
+	/**
+	 * How much the atmosphere and oceans even the gradient out, from 0 to 1.
+	 *
+	 * 0 leaves every latitude at its own radiative equilibrium; 1 is a planet
+	 * circulating so vigorously it is the same temperature everywhere.
+	 */
+	heatTransport: number;
 	/** Cooling with altitude, in Celsius per kilometre. */
 	lapseRate: number;
 	/** Amplitude of the noise that breaks up the latitude bands, in Celsius. */
@@ -56,6 +70,9 @@ export interface ClimateOutput {
 	width: number;
 	height: number;
 	temperatureRange: [number, number];
+	/** Sea-level temperature the chosen tilt and transport imply. */
+	equatorTemperature: number;
+	poleTemperature: number;
 	moistureRange: [number, number];
 	/** Per-site means, indexed as the input sites. */
 	regionTemperature: Float32Array;

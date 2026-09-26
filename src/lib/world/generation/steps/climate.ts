@@ -37,8 +37,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 	outputs: [ARTIFACT_TEMPERATURE, ARTIFACT_MOISTURE],
 
 	defaultParams: {
-		equatorTemperature: 28,
-		poleTemperature: -25,
+		meanTemperature: 14,
+		axialTilt: 23.4,
+		heatTransport: 0.2,
 		lapseRate: 6.5,
 		temperatureNoise: 2.5,
 		temperatureNoiseScale: 30,
@@ -201,7 +202,13 @@ export const climateStep: GenerationStep<ClimateParams> = {
 				maxTemperature: Math.round(output.temperatureRange[1]),
 				maxRainfall: Math.round(output.moistureRange[1])
 			},
-			notes: [`computed on the ${generator.label} in ${output.computeMs} ms`]
+			notes: [
+				// A physical parameterisation is only usable if you can see what it
+				// produced, so the derived end points are reported back.
+				`sea level ${Math.round(output.equatorTemperature)}°C at the equator, ` +
+					`${Math.round(output.poleTemperature)}°C at the poles`,
+				`computed on the ${generator.label} in ${output.computeMs} ms`
+			]
 		};
 	}
 };

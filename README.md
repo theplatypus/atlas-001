@@ -204,11 +204,38 @@ end-to-end tests that need to project world coordinates to pixels.
 
 ## Climate
 
-Temperature is a latitude gradient cooled by altitude and roughened by a little
-noise. The gradient follows the cosine of latitude, which is how insolation
-actually falls off; `1 - sin` looks similar at the equator and the poles but is
-far too cold in between - it puts 45 degrees below freezing and makes half the
-world tundra.
+Temperature comes from how much sunlight each latitude receives over a year,
+which is not a free choice: it follows from the planet's **axial tilt**. Expanded
+in Legendre polynomials, the annual-mean insolation is
+
+```
+S(lat) / S_mean = 1 + s2 * P2(sin lat)      s2 = (5/16) * (3 sin^2(tilt) - 2)
+```
+
+Earth's 23.44 degrees gives s2 = -0.477, the value quoted in the energy-balance
+literature, and an equator-to-pole insolation ratio of 2.37 against an observed
+2.4. The shape of that expression is the interesting part:
+
+| tilt | s2     | consequence                                   |
+| ---- | ------ | --------------------------------------------- |
+| 0    | -0.625 | the steepest gradient a planet can have       |
+| 23.4 | -0.477 | Earth                                         |
+| 54.7 | 0      | every latitude receives the same annual total |
+| 90   | +0.313 | the poles receive _more_ than the equator     |
+
+Each latitude is then placed at its radiative equilibrium - temperature goes as
+the fourth root of sunlight - and **heat transport** blends that towards the
+global mean: 0 leaves every band in local balance, 1 is a planet circulating so
+vigorously it is isothermal. Earth sits near 0.2. **Mean temperature** sets the
+overall level, standing in for solar output and greenhouse together, and is held
+fixed as the gradient changes so retuning the contrast does not drag the whole
+world warmer.
+
+So the three temperature parameters are physical rather than chosen end points,
+and the consequences fall out rather than being dialled in: tilt a planet past
+54.7 degrees and its poles really do come out warmer than its equator. The stage
+reports the sea-level equator and pole temperatures it ended up with, because a
+physical parameterisation is only usable if you can see what it produced.
 
 Moisture is **advected rather than measured**. Air enters from upwind carrying
 whatever it picked up over water and drops a share of it on every land cell it
