@@ -59,7 +59,11 @@ export function regionsToGeoJSON(world: World): FeatureCollection {
 				land: attributes.land ?? null,
 				landOverridden: attributes.landOverridden === true,
 				meanElevation: attributes.elevation?.mean ?? null,
-				maxElevation: attributes.elevation?.max ?? null
+				maxElevation: attributes.elevation?.max ?? null,
+				// Undefined until the climate and biome stages have run.
+				biome: attributes.biome ?? null,
+				temperatureMean: attributes.temperatureMean ?? null,
+				moistureMean: attributes.moistureMean ?? null
 			}
 		});
 	});

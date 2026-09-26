@@ -67,6 +67,7 @@
 		<span>Regions</span>
 		<select bind:value={editor.baseLayer} data-testid="base-layer">
 			<option value="land">Land / ocean</option>
+			<option value="biome">Biomes</option>
 			<option value="debug">Debug colours</option>
 			<option value="plain">Plain</option>
 		</select>
@@ -76,6 +77,9 @@
 		<span>Field</span>
 		<select bind:value={editor.fieldLayer} data-testid="field-layer">
 			<option value="elevation">Elevation</option>
+			<option value="temperature">Temperature</option>
+			<option value="moisture">Moisture</option>
+			<option value="biomes">Biomes</option>
 			<option value="none">None</option>
 		</select>
 	</label>

@@ -60,6 +60,11 @@ export interface RegionAttributes {
 	landOverridden?: boolean;
 	/** Set by the height stage. */
 	elevation?: { min: number; mean: number; max: number };
+	/** Set by the climate stage. */
+	temperatureMean?: number;
+	moistureMean?: number;
+	/** Set by the biome stage. */
+	biome?: string;
 }
 
 export interface RegionEdgeAttributes {

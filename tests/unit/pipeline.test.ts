@@ -23,7 +23,9 @@ describe('pipeline state and invalidation', () => {
 			'landMask',
 			'height',
 			'flow',
-			'rivers'
+			'rivers',
+			'climate',
+			'biomes'
 		]);
 	});
 
@@ -87,19 +89,20 @@ describe('pipeline state and invalidation', () => {
 			y: 2
 		});
 		const movedId = 'cp_g0000' as const;
+		// Inside the default extent, which is centred on 30 degrees north.
 		recordEdit(world, {
 			kind: 'moveControlPoint',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId: movedId,
 			x: -5,
-			y: -5
+			y: 20
 		});
 
 		await runStep(world, 'controlPoints');
 		const graph = world.graphs.require(GRAPH_CONTROL_POINTS);
 		expect(graph.hasNode(pointId)).toBe(true);
 		expect(graph.getNodeAttribute(movedId, 'x')).toBe(-5);
-		expect(graph.getNodeAttribute(movedId, 'y')).toBe(-5);
+		expect(graph.getNodeAttribute(movedId, 'y')).toBe(20);
 	});
 
 	it('propagates a moved control point into the region geometry', async () => {
@@ -111,7 +114,7 @@ describe('pipeline state and invalidation', () => {
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId: 'cp_g0000',
 			x: 12,
-			y: 8
+			y: 38
 		});
 		invalidateDownstream(world, ARTIFACT_CONTROL_POINTS);
 		await runStale(world);

@@ -14,11 +14,14 @@ const mercatorY = (lat: number): number => Math.log(Math.tan(Math.PI / 4 + (lat 
 const inverseMercatorY = (y: number): number =>
 	((Math.atan(Math.exp(y)) - Math.PI / 4) * 360) / Math.PI;
 
-export interface ElevationRampStop {
-	/** Elevation in metres. */
+export interface RampStop {
+	/** Field value at which this colour applies. */
 	at: number;
 	color: [number, number, number];
 }
+
+/** Kept for readability at the call sites that deal in metres. */
+export type ElevationRampStop = RampStop;
 
 /** Deep water through shelf, lowland, upland, rock and snow. */
 export const ELEVATION_RAMP: ElevationRampStop[] = [
@@ -34,7 +37,28 @@ export const ELEVATION_RAMP: ElevationRampStop[] = [
 	{ at: 3200, color: [236, 238, 242] }
 ];
 
-function sampleRamp(stops: ElevationRampStop[], value: number): [number, number, number] {
+/** Cold through temperate to hot, in degrees Celsius. */
+export const TEMPERATURE_RAMP: RampStop[] = [
+	{ at: -40, color: [40, 50, 110] },
+	{ at: -20, color: [60, 110, 180] },
+	{ at: -5, color: [120, 180, 215] },
+	{ at: 5, color: [205, 225, 210] },
+	{ at: 15, color: [235, 215, 130] },
+	{ at: 25, color: [225, 140, 70] },
+	{ at: 35, color: [175, 45, 40] }
+];
+
+/** Arid through to saturated, in millimetres of annual rainfall. */
+export const MOISTURE_RAMP: RampStop[] = [
+	{ at: 0, color: [190, 160, 110] },
+	{ at: 200, color: [214, 196, 140] },
+	{ at: 600, color: [180, 200, 120] },
+	{ at: 1200, color: [96, 170, 130] },
+	{ at: 2200, color: [42, 124, 150] },
+	{ at: 3500, color: [24, 70, 130] }
+];
+
+export function sampleRamp(stops: RampStop[], value: number): [number, number, number] {
 	const first = stops[0]!;
 	if (value <= first.at) return first.color;
 	for (let i = 1; i < stops.length; i++) {
@@ -57,10 +81,14 @@ export interface FieldImageOptions {
 	/** Output size in pixels; defaults to the field resolution. */
 	width?: number;
 	height?: number;
-	/** Blend a Lambert shade computed from the field gradient. */
+	/** Blend a Lambert shade computed from the relief gradient. */
 	hillshade?: boolean;
 	/** Exaggeration applied to the gradient before shading. */
 	hillshadeStrength?: number;
+	/** Field to take the relief from; defaults to the field being drawn. */
+	reliefField?: ScalarField;
+	/** Sample rather than interpolate: for classifications such as biomes. */
+	discrete?: boolean;
 }
 
 export interface FieldImage {
@@ -77,8 +105,21 @@ export interface FieldImage {
  *
  * Returns undefined when there is no canvas (server-side or a test runner).
  */
-export function renderElevationImage(
+/**
+ * How a field value becomes a colour.
+ *
+ * Passed in rather than switched on inside, so a new layer is a ramp and a
+ * label rather than another branch in the renderer.
+ */
+export type Colorizer = (value: number) => [number, number, number];
+
+export function rampColorizer(stops: RampStop[]): Colorizer {
+	return (value) => sampleRamp(stops, value);
+}
+
+export function renderFieldImage(
 	field: ScalarField,
+	colorize: Colorizer,
 	options: FieldImageOptions = {}
 ): FieldImage | undefined {
 	const width = Math.max(1, options.width ?? field.width);
@@ -96,17 +137,29 @@ export function renderElevationImage(
 	const pixels = image.data;
 	const hillshade = options.hillshade ?? false;
 	const strength = options.hillshadeStrength ?? 1;
+	// Relief can be shaded from a different field: a biome or temperature map
+	// still reads better with the terrain under it.
+	const relief = options.reliefField ?? field;
+	// A classification has no meaningful midpoint between two values, so it is
+	// sampled rather than interpolated.
+	const read = options.discrete
+		? (lon: number, lat: number) =>
+				field.sampleNormalized(
+					(lon - field.extent.minX) / (field.extent.maxX - field.extent.minX),
+					(lat - field.extent.minY) / (field.extent.maxY - field.extent.minY)
+				)
+		: (lon: number, lat: number) => field.sample(lon, lat);
 
 	for (let row = 0; row < height; row++) {
 		const t = (row + 0.5) / height;
 		const lat = inverseMercatorY(topMercator + (bottomMercator - topMercator) * t);
 		for (let col = 0; col < width; col++) {
 			const lon = minX + ((col + 0.5) / width) * (maxX - minX);
-			const elevation = field.sample(lon, lat);
-			let [r, g, b] = sampleRamp(ELEVATION_RAMP, elevation);
+			const value = read(lon, lat);
+			let [r, g, b] = colorize(value);
 
-			if (hillshade && elevation > 0) {
-				const shade = lambertShade(field, lon, lat, strength);
+			if (hillshade && relief.sample(lon, lat) > 0) {
+				const shade = lambertShade(relief, lon, lat, strength);
 				r = Math.round(r * shade);
 				g = Math.round(g * shade);
 				b = Math.round(b * shade);
@@ -160,4 +213,12 @@ function createCanvas(width: number, height: number): HTMLCanvasElement | undefi
 	canvas.width = width;
 	canvas.height = height;
 	return canvas;
+}
+
+/** Elevation, with the ramp this renderer was originally written for. */
+export function renderElevationImage(
+	field: ScalarField,
+	options: FieldImageOptions = {}
+): FieldImage | undefined {
+	return renderFieldImage(field, rampColorizer(ELEVATION_RAMP), options);
 }

@@ -2,6 +2,8 @@
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS, GRAPH_RIVERS } from '$world/model/types.js';
 	import type { RegionId } from '$world/model/ids.js';
+	import { biomeById } from '$world/biome/biomes.js';
+	import type { BiomeId } from '$world/biome/biomes.js';
 
 	/**
 	 * A region is shown here as a graph node; the map shows the same region as a
@@ -35,7 +37,16 @@
 		neighbors.sort((a, b) => a.id.localeCompare(b.id));
 		const elevation = attributes.elevation as
 			{ min: number; mean: number; max: number } | undefined;
-		return { id, attributes, neighbors, elevation };
+		// Present only once the climate stage has run.
+		const climate =
+			attributes.temperatureMean === undefined
+				? undefined
+				: {
+						temperature: attributes.temperatureMean as number,
+						moisture: attributes.moistureMean as number,
+						biome: attributes.biome as BiomeId | undefined
+					};
+		return { id, attributes, neighbors, elevation, climate };
 	});
 
 	/** The selected river segment, with the nodes it runs between. */
@@ -250,7 +261,7 @@
 				<h3>Region <span class="mono" data-testid="region-id">{region.id}</span></h3>
 				<dl>
 					{#each Object.entries(region.attributes) as [key, value] (key)}
-						{#if key !== 'elevation'}
+						{#if key !== 'elevation' && key !== 'temperatureMean' && key !== 'moistureMean' && key !== 'biome'}
 							<dt>{key}</dt>
 							<dd class:mono={key === 'geometryId' || key === 'sourceControlPointId'}>
 								{fmt(value)}
@@ -270,6 +281,28 @@
 						<dd data-testid="region-elevation-mean">{metres(region.elevation.mean)}</dd>
 						<dt>max</dt>
 						<dd>{metres(region.elevation.max)}</dd>
+					</dl>
+				{/if}
+
+				{#if region.climate}
+					<h4>Climate</h4>
+					<dl data-testid="region-climate">
+						<dt>temperature</dt>
+						<dd data-testid="region-temperature">{region.climate.temperature.toFixed(1)} °C</dd>
+						<dt>rainfall</dt>
+						<dd data-testid="region-moisture">{Math.round(region.climate.moisture)} mm</dd>
+						{#if region.climate.biome}
+							<dt>biome</dt>
+							<dd data-testid="region-biome">
+								<span
+									class="swatch"
+									style="background: rgb({biomeById(region.climate.biome as BiomeId).color.join(
+										','
+									)})"
+								></span>
+								{biomeById(region.climate.biome as BiomeId).label}
+							</dd>
+						{/if}
 					</dl>
 				{/if}
 
@@ -349,6 +382,14 @@
 	.mono {
 		font-family: ui-monospace, monospace;
 		font-size: 0.74rem;
+	}
+	.swatch {
+		display: inline-block;
+		width: 0.6rem;
+		height: 0.6rem;
+		border-radius: 2px;
+		margin-right: 0.3rem;
+		vertical-align: -1px;
 	}
 	.neighbors {
 		list-style: none;

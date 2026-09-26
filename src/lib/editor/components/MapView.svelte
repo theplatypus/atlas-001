@@ -12,7 +12,14 @@
 		riversToGeoJSON
 	} from '$rendering/geojson.js';
 	import { ARTIFACT_REGIONS, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
-	import { renderElevationImage } from '$rendering/fieldImage.js';
+	import {
+		ELEVATION_RAMP,
+		MOISTURE_RAMP,
+		TEMPERATURE_RAMP,
+		rampColorizer,
+		renderFieldImage
+	} from '$rendering/fieldImage.js';
+	import { BIOMES, biomeByIndex } from '$world/biome/biomes.js';
 	import type { ControlPointId } from '$world/model/ids.js';
 
 	const DEBUG_PALETTE = [
@@ -64,10 +71,26 @@
 	 */
 	const heightImage = $derived.by(() => {
 		trackWorld();
-		if (editor.fieldLayer !== 'elevation') return undefined;
-		const field = editor.heightField;
-		if (!field) return undefined;
-		return renderElevationImage(field, { hillshade: editor.hillshade, hillshadeStrength: 1.4 });
+		const layer = editor.fieldLayer;
+		const field = editor.shownField;
+		if (layer === 'none' || !field) return undefined;
+		// Every layer is shaded by the terrain, not by itself: a temperature or
+		// biome map reads far better with the relief showing through.
+		const options = {
+			hillshade: editor.hillshade,
+			hillshadeStrength: 1.4,
+			reliefField: editor.heightField,
+			discrete: layer === 'biomes'
+		};
+		const colorize =
+			layer === 'temperature'
+				? rampColorizer(TEMPERATURE_RAMP)
+				: layer === 'moisture'
+					? rampColorizer(MOISTURE_RAMP)
+					: layer === 'biomes'
+						? (value: number) => biomeByIndex(value).color
+						: rampColorizer(ELEVATION_RAMP);
+		return renderFieldImage(field, colorize, options);
 	});
 	const rivers = $derived.by(() => {
 		trackWorld();
@@ -116,6 +139,16 @@
 
 	/** Region fill colour for the selected base layer. */
 	function regionFillColor(): unknown {
+		if (editor.baseLayer === 'biome') {
+			// One colour per biome, matching the raster palette so the vector and
+			// the field agree.
+			const expr: unknown[] = ['match', ['get', 'biome']];
+			for (const biome of BIOMES) {
+				expr.push(biome.id, `rgb(${biome.color.join(',')})`);
+			}
+			expr.push('#20344f');
+			return expr;
+		}
 		if (editor.baseLayer === 'debug') return debugColorExpression();
 		if (editor.baseLayer === 'land') {
 			return [

@@ -10,6 +10,9 @@ Milestone B - procedural physical world: land/ocean classification, elevation
 field, elevation raster rendering with hillshade, and off-thread field
 generation in a Web Worker.
 
+Milestone D - ecological world: temperature and moisture fields, biome
+classification per cell and per region, and selectable climate layers.
+
 Worlds can be a bounded region or a whole planet that wraps in longitude, and
 can be viewed as a flat map or on a globe.
 
@@ -148,7 +151,8 @@ These are enforced by review, by the type system and by tests:
 ## Pipeline
 
 ```
-controlPoints ──► regions ──► landMask ──► height ──► flow ──► rivers
+controlPoints ──► regions ──► landMask ──► height ──┬─► flow ──► rivers
+                                                    └─► climate ──► biomes
 ```
 
 `landMask` classifies regions and rasterises a low-resolution mask; `height`
@@ -179,6 +183,10 @@ output hashes, entity counts.
   would put the camera on its surface.
 - Both side panels collapse with the handles at the edges of the map, and start
   collapsed when the window is too narrow for three columns.
+- "Field" switches the raster between elevation, temperature, moisture and
+  biomes; every layer is shaded by the terrain relief, so a climate map still
+  reads as geography. "Regions" can colour the polygons by biome, using the same
+  palette as the raster.
 - Click a region or a control point to select it; the graph inspector shows the
   node, its attributes and its adjacent nodes. Clicking a neighbour in the
   inspector re-selects it on the map, so selection is bidirectional.
@@ -193,6 +201,42 @@ output hashes, entity counts.
 
 `window.__atlas001Map` exposes the MapLibre instance for debugging and for
 end-to-end tests that need to project world coordinates to pixels.
+
+## Climate
+
+Temperature is a latitude gradient cooled by altitude and roughened by a little
+noise. The gradient follows the cosine of latitude, which is how insolation
+actually falls off; `1 - sin` looks similar at the equator and the poles but is
+far too cold in between - it puts 45 degrees below freezing and makes half the
+world tundra.
+
+Moisture is **advected rather than measured**. Air enters from upwind carrying
+whatever it picked up over water and drops a share of it on every land cell it
+crosses, more where the ground climbs. That one rule produces the three things a
+distance-to-ocean model cannot: wet windward coasts, dry interiors, and rain
+shadows behind mountains. Prevailing winds are banded like the real atmosphere -
+trades, westerlies, polar easterlies - so which coast is the wet one depends on
+latitude.
+
+Two details matter for correctness:
+
+- Drying is expressed per degree of arc travelled and per kilometre climbed,
+  never per cell, so the climate does not change when the resolution does.
+- Only climbing _above_ the highest ground the air has already crossed wrings
+  out more moisture. Without that, every bump in the terrain dries the air a
+  little and a continent's interior ends up at zero rainfall however gentle the
+  coefficients are.
+
+Biomes are a deterministic lookup on temperature and rainfall - a Whittaker
+diagram. Elevation does not appear in it: the lapse rate has already cooled high
+ground, so a mountain becomes tundra and then ice on its own rather than through
+a second rule that could disagree with the temperature field. The same lookup
+runs per cell for the map and per region from that region's mean climate, so a
+region's biome always agrees with the numbers shown beside it.
+
+The default region is centred on 30 degrees north rather than the equator. A
+world sitting on the equator can only ever be tropical, whatever the parameters
+say.
 
 ## Rivers as a graph
 
@@ -261,7 +305,11 @@ would replace.
 - The elevation raster goes to MapLibre as a PNG data URL on an image source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
-- Only the height and flow stages run off-thread. The land mask and river
+- Climate is a single zonal pass: no seasons, no meridional transport, no
+  feedback between moisture and temperature. It is a plausible-looking heuristic,
+  not a conservation model - the water dropped as rain is not balanced against
+  the moisture removed from the air.
+- Only the height, flow and climate stages run off-thread. The land mask and river
   extraction are cheap enough to stay inline.
 - Flow routing is D8: each cell sends all its water to a single neighbour. That
   makes crisp single-thread channels, at the cost of the more diffuse drainage a

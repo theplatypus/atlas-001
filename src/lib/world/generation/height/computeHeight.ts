@@ -3,6 +3,7 @@ import { clamp, mix, smoothstep, terrace, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { signedCoastDistance } from '../distanceField.js';
 import { fieldDimensions, gridGeometry, usableOctaves } from '../gridGeometry.js';
+import { resampleNearest } from '../resample.js';
 import { rngFromString } from '../rng.js';
 import type { HeightInput, HeightOutput } from './types.js';
 
@@ -37,7 +38,13 @@ export function computeHeight(input: HeightInput): HeightOutput {
 
 	// The land mask is resampled to the terrain resolution before the distance
 	// transform so the coastline is measured at the resolution we render at.
-	const mask = resampleMask(input, gridWidth, gridHeight);
+	const mask = resampleNearest(
+		input.landMask,
+		input.landMaskWidth,
+		input.landMaskHeight,
+		gridWidth,
+		gridHeight
+	);
 	const grid = gridGeometry(extent, gridWidth, gridHeight);
 	const coast = signedCoastDistance(mask, {
 		width: gridWidth,
@@ -184,25 +191,4 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		regionMean,
 		regionMax
 	};
-}
-
-/** Nearest-neighbour resample of the land mask onto the terrain grid. */
-function resampleMask(input: HeightInput, width: number, height: number): Float32Array {
-	const { landMask, landMaskWidth, landMaskHeight } = input;
-	if (landMaskWidth === width && landMaskHeight === height) return landMask;
-	const out = new Float32Array(width * height);
-	for (let row = 0; row < height; row++) {
-		const sourceRow = Math.min(
-			landMaskHeight - 1,
-			Math.floor(((row + 0.5) / height) * landMaskHeight)
-		);
-		for (let col = 0; col < width; col++) {
-			const sourceCol = Math.min(
-				landMaskWidth - 1,
-				Math.floor(((col + 0.5) / width) * landMaskWidth)
-			);
-			out[row * width + col] = landMask[sourceRow * landMaskWidth + sourceCol]!;
-		}
-	}
-	return out;
 }

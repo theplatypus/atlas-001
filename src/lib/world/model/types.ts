@@ -168,6 +168,9 @@ export const ARTIFACT_HEIGHT: ArtifactId = 'height';
 export const ARTIFACT_FLOW_DIRECTION: ArtifactId = 'flowDirection';
 export const ARTIFACT_FLOW_ACCUMULATION: ArtifactId = 'flowAccumulation';
 export const ARTIFACT_RIVERS: ArtifactId = 'rivers';
+export const ARTIFACT_TEMPERATURE: ArtifactId = 'temperature';
+export const ARTIFACT_MOISTURE: ArtifactId = 'moisture';
+export const ARTIFACT_BIOMES: ArtifactId = 'biomes';
 
 /** Field ids. A field artifact and its field share an id by convention. */
 export const FIELD_LAND_MASK = 'landMask';
@@ -175,3 +178,6 @@ export const FIELD_HEIGHT = 'height';
 export const FIELD_FLOW_DIRECTION = 'flowDirection';
 export const FIELD_FLOW_ACCUMULATION = 'flowAccumulation';
 export const FIELD_FILLED_HEIGHT = 'filledHeight';
+export const FIELD_TEMPERATURE = 'temperature';
+export const FIELD_MOISTURE = 'moisture';
+export const FIELD_BIOME = 'biomes';

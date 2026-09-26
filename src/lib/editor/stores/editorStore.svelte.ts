@@ -8,7 +8,10 @@ import {
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
 	ARTIFACT_RIVERS,
+	FIELD_BIOME,
 	FIELD_HEIGHT,
+	FIELD_MOISTURE,
+	FIELD_TEMPERATURE,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS
@@ -52,9 +55,9 @@ class EditorStore {
 	busy = $state(false);
 	message = $state('Empty world. Generate the control points to begin.');
 	/** How region polygons are coloured. */
-	baseLayer = $state<'plain' | 'land' | 'debug'>('land');
+	baseLayer = $state<'plain' | 'land' | 'biome' | 'debug'>('land');
 	/** Which field is drawn underneath the regions, if any. */
-	fieldLayer = $state<'none' | 'elevation'>('elevation');
+	fieldLayer = $state<'none' | 'elevation' | 'temperature' | 'moisture' | 'biomes'>('elevation');
 	hillshade = $state(true);
 	showControlPoints = $state(true);
 	showAdjacency = $state(false);
@@ -407,6 +410,23 @@ class EditorStore {
 	get heightField() {
 		this.#track();
 		return this.#world.fields.get(FIELD_HEIGHT);
+	}
+
+	/** The field the current view is showing, if it has been generated. */
+	get shownField() {
+		this.#track();
+		switch (this.fieldLayer) {
+			case 'elevation':
+				return this.#world.fields.get(FIELD_HEIGHT);
+			case 'temperature':
+				return this.#world.fields.get(FIELD_TEMPERATURE);
+			case 'moisture':
+				return this.#world.fields.get(FIELD_MOISTURE);
+			case 'biomes':
+				return this.#world.fields.get(FIELD_BIOME);
+			default:
+				return undefined;
+		}
 	}
 
 	/** Toggles a region between land and ocean and records it as an override. */

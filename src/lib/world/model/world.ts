@@ -11,7 +11,15 @@ import { applyEditToWorld } from './applyEdit.js';
 import { digestString } from '../generation/rng.js';
 import { extentArea, extentHeight, extentWidth } from './types.js';
 
-export const DEFAULT_EXTENT: WorldExtent = { minX: -30, minY: -20, maxX: 30, maxY: 20 };
+/**
+ * Default region: 60 by 40 degrees, centred on 30 degrees north.
+ *
+ * Centred away from the equator on purpose. Climate follows latitude, so a
+ * world sitting on the equator can only ever be tropical - it would never show
+ * a temperate forest or a taiga whatever the parameters said. This band runs
+ * from the subtropics into the cool temperate zone.
+ */
+export const DEFAULT_EXTENT: WorldExtent = { minX: -30, minY: 10, maxX: 30, maxY: 50 };
 
 /** A whole planet: the full sphere, minus the last few degrees Mercator cannot show. */
 export const GLOBE_EXTENT: WorldExtent = { minX: -180, minY: -85, maxX: 180, maxY: 85 };
@@ -22,7 +30,7 @@ export const WORLD_PRESETS: { id: string; label: string; extent: WorldExtent }[]
 	{
 		id: 'continent',
 		label: 'Continent (120 x 80)',
-		extent: { minX: -60, minY: -40, maxX: 60, maxY: 40 }
+		extent: { minX: -60, minY: -10, maxX: 60, maxY: 70 }
 	},
 	{ id: 'planet', label: 'Planet (whole globe)', extent: GLOBE_EXTENT }
 ];
