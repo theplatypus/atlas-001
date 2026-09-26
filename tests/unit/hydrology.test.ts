@@ -214,8 +214,8 @@ describe('river network', () => {
 	});
 
 	it('a higher drainage threshold gives a sparser network', async () => {
-		const dense = await buildWorld('threshold', { minDrainagePercent: 0.02 });
-		const sparse = await buildWorld('threshold', { minDrainagePercent: 0.4 });
+		const dense = await buildWorld('threshold', { minCatchment: 0.5 });
+		const sparse = await buildWorld('threshold', { minCatchment: 8 });
 		expect(sparse.graphs.require(GRAPH_RIVERS).size).toBeLessThan(
 			dense.graphs.require(GRAPH_RIVERS).size
 		);
@@ -233,7 +233,7 @@ describe('river network', () => {
 describe('hydrology invalidation', () => {
 	it('separates retuning rivers from redoing the flow routing', async () => {
 		const world = await buildWorld();
-		setStepParameter(world, 'rivers', 'minDrainagePercent', 0.2);
+		setStepParameter(world, 'rivers', 'minCatchment', 5);
 		// Flow is untouched: only the extraction has to run again.
 		expect(artifactState(world, ARTIFACT_FLOW_DIRECTION)).toBe('valid');
 		expect(artifactState(world, ARTIFACT_FLOW_ACCUMULATION)).toBe('valid');

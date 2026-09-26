@@ -25,8 +25,15 @@ const STEP_ID = 'rivers';
 export const RIVER_GEOMETRY_PREFIX = 'geo_rvs_';
 
 export interface RiverParams extends Record<string, unknown> {
-	/** Upstream area a cell needs before it counts as a river, in % of the grid. */
-	minDrainagePercent: number;
+	/**
+	 * Catchment a cell needs before it counts as a river, in square degrees.
+	 *
+	 * A physical area rather than a share of the grid: a share of the grid gives
+	 * any world the same number of rivers whatever its size, so a planet ends up
+	 * with a handful of enormous ones. A fixed catchment gives a consistent
+	 * river density, and is independent of resolution as well.
+	 */
+	minCatchment: number;
 	/** Chaikin smoothing passes applied to the traced cell path. */
 	smoothing: number;
 }
@@ -78,17 +85,17 @@ export const riversStep: GenerationStep<RiverParams> = {
 	],
 	outputs: [ARTIFACT_RIVERS],
 
-	defaultParams: { minDrainagePercent: 0.05, smoothing: 2 },
+	defaultParams: { minCatchment: 1.2, smoothing: 2 },
 
 	paramSpecs: [
 		{
-			key: 'minDrainagePercent',
-			label: 'Min drainage (%)',
+			key: 'minCatchment',
+			label: 'Min catchment (deg²)',
 			kind: 'number',
-			min: 0.005,
-			max: 2,
-			step: 0.005,
-			help: 'Upstream area needed to start a river, as a share of the grid. Lower means denser networks.'
+			min: 0.05,
+			max: 50,
+			step: 0.05,
+			help: 'Catchment needed to start a river. Lower means denser networks. Independent of world size and resolution.'
 		},
 		{ key: 'smoothing', label: 'Smoothing passes', kind: 'number', min: 0, max: 4, step: 1 }
 	],
@@ -117,7 +124,11 @@ export const riversStep: GenerationStep<RiverParams> = {
 			extent.minY + ((((index / width) | 0) + 0.5) / gridHeight) * spanY
 		];
 
-		const threshold = Math.max(2, (params.minDrainagePercent / 100) * cells);
+		// Convert the catchment area into a cell count for this particular grid.
+		// Cell area varies by latitude, so use the mean: a threshold that shifted
+		// with latitude would make rivers arbitrarily rarer towards the poles.
+		const meanCellArea = (spanX * spanY) / cells;
+		const threshold = Math.max(2, params.minCatchment / meanCellArea);
 
 		// --- which cells carry a river, and where each one drains to ---
 		const isRiver = new Uint8Array(cells);
@@ -257,7 +268,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 				mouths: report.mouths,
 				maxOrder: report.maxOrder
 			},
-			notes: [`threshold ${Math.round(threshold)} cells of upstream area`]
+			notes: [
+				`${params.minCatchment} deg² catchment is ${Math.round(threshold)} cells on this grid`
+			]
 		};
 	}
 };

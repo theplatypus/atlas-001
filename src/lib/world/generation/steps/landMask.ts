@@ -12,6 +12,7 @@ import type { RegionAttributes } from './regions.js';
 import { smoothstep, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import type { SurfaceNoise } from '../surfaceNoise.js';
+import { fieldDimensions, usableOctaves } from '../gridGeometry.js';
 
 const STEP_ID = 'landMask';
 
@@ -116,7 +117,15 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			step: 0.05,
 			help: 'Pushes the world edges towards ocean. No effect on a planet, which has no edge.'
 		},
-		{ key: 'resolution', label: 'Mask resolution', kind: 'number', min: 32, max: 1024, step: 32 }
+		{
+			key: 'resolution',
+			label: 'Mask resolution',
+			kind: 'number',
+			min: 32,
+			max: 2048,
+			step: 32,
+			help: 'Cells along the longer axis; the other follows the world aspect ratio.'
+		}
 	],
 
 	run(world, params, context): WorldPatch {
@@ -130,7 +139,14 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 
 		const extent = world.metadata.extent;
 		const noise = createSurfaceNoise(context.rng.forStep(STEP_ID), extent);
-		const sample = createContinentSampler(noise, extent, params);
+		// Octaves finer than the raster can hold would only add aliasing.
+		const maskDims = fieldDimensions(extent, params.resolution);
+		const cellSize = Math.max(
+			extentWidth(extent) / maskDims.width,
+			extentHeight(extent) / maskDims.height
+		);
+		const octaves = usableOctaves(params.octaves, params.noiseScale, params.lacunarity, cellSize);
+		const sample = createContinentSampler(noise, extent, { ...params, octaves });
 
 		// --- region classification ---
 		const graphChanges: GraphPatch[] = [];
@@ -153,15 +169,15 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		});
 
 		// --- raster mask ---
-		const size = Math.max(8, Math.floor(params.resolution));
-		const data = new Float32Array(size * size);
+		const dims = fieldDimensions(extent, params.resolution);
+		const data = new Float32Array(dims.width * dims.height);
 		const width = extentWidth(extent);
 		const height = extentHeight(extent);
-		for (let row = 0; row < size; row++) {
-			const y = extent.minY + ((row + 0.5) / size) * height;
-			for (let col = 0; col < size; col++) {
-				const x = extent.minX + ((col + 0.5) / size) * width;
-				data[row * size + col] = sample(x, y) > params.seaLevel ? 1 : 0;
+		for (let row = 0; row < dims.height; row++) {
+			const y = extent.minY + ((row + 0.5) / dims.height) * height;
+			for (let col = 0; col < dims.width; col++) {
+				const x = extent.minX + ((col + 0.5) / dims.width) * width;
+				data[row * dims.width + col] = sample(x, y) > params.seaLevel ? 1 : 0;
 			}
 		}
 
@@ -171,13 +187,17 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 				{
 					kind: 'setField',
 					fieldId: FIELD_LAND_MASK,
-					width: size,
-					height: size,
+					width: dims.width,
+					height: dims.height,
 					extent,
 					data
 				}
 			],
-			counts: { land, ocean }
+			counts: { land, ocean },
+			notes:
+				octaves < params.octaves
+					? [`${octaves} of ${params.octaves} octaves used; the rest are finer than a cell`]
+					: []
 		};
 	}
 };

@@ -45,6 +45,40 @@ src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
 src/lib/editor/         Svelte stores and components
 ```
 
+## Detail scales with the world
+
+Everything that decides how much detail a world has used to be an absolute
+number - 256 cells, 180 control points, 0.05% of the grid for a river - so a
+world covering twenty-five times the area got the same budget spread twenty-five
+times thinner. Cells went from 0.23 degrees across on a region to 1.4 on a
+planet, and there were 2.6 regions per thousand square degrees instead of 75.
+
+Those quantities are now densities, and the defaults for any world size are
+derived from them:
+
+- Grid resolution counts cells along the _longer_ axis, and the other follows
+  the world's aspect ratio. A square grid over a 360x170 world spent as many
+  rows on 170 degrees of latitude as columns on 360 of longitude.
+- The default resolution and control point count are computed from the extent so
+  cell size and region density stay constant. Both are capped so a planet cannot
+  silently ask for a gigapixel field.
+- Rivers start from a catchment measured in square degrees rather than a share
+  of the grid, which makes river density independent of both world size and
+  resolution.
+- Continent size grows with the world, sub-linearly. This one is not a density -
+  a continent is a continent whatever window you view it through - but the
+  region default of 22 degrees turns a planet into a sponge of sixteen small
+  landmasses.
+- Octaves are clamped to what the grid can represent. An octave whose features
+  are finer than two cells cannot be sampled, so it contributed aliasing rather
+  than detail while still costing a noise evaluation per cell. The pipeline
+  panel reports when octaves were dropped.
+
+Constant detail density means a planet genuinely has tens of thousands of
+streams where a region has hundreds, so rivers are drawn by stream order: at
+world zoom only the major systems, dropping to every headwater as you zoom in.
+The data always holds all of it - this is purely what the map chooses to show.
+
 ## Regions and planets
 
 World coordinates are geographic: x is longitude, y is latitude. Whether a world

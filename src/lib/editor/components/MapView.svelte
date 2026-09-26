@@ -79,6 +79,21 @@
 			? riverNodesToGeoJSON(editor.world)
 			: emptyCollection();
 	});
+	/**
+	 * Smallest stream order worth drawing when the whole world is in view.
+	 *
+	 * Detail density is constant across world sizes, so a planet genuinely has
+	 * tens of thousands of streams where a region has hundreds. Drawing every
+	 * headwater at planet zoom mats the land in blue and says nothing. The data
+	 * keeps all of it; the map shows what is legible, and the threshold drops as
+	 * you zoom in. A small network is never filtered.
+	 */
+	const orderFloor = $derived.by(() => {
+		const segments = editor.riverStats?.edges ?? 0;
+		if (segments > 8000) return 3;
+		if (segments > 2500) return 2;
+		return 1;
+	});
 	const selectedRiverEdge = $derived(editor.selectedRiverEdgeId);
 	const selectedRiverNode = $derived(editor.selectedRiverNodeId);
 	const riverPath = $derived(editor.riverPathToMouth);
@@ -469,6 +484,23 @@
 	$effect(() => {
 		if (!ready) return;
 		setData('rivers', rivers);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		const floor = orderFloor;
+		const atLeast = (order: number): unknown =>
+			order <= 1 ? 1 : ['case', ['>=', ['get', 'order'], order], 1, 0];
+		// A zoom expression has to be the outermost one in MapLibre, so the step
+		// over zoom wraps the per-feature test rather than the other way round.
+		map.setPaintProperty('rivers', 'line-opacity', [
+			'step',
+			['zoom'],
+			atLeast(floor),
+			4,
+			atLeast(floor - 1),
+			6,
+			atLeast(1)
+		] as never);
 	});
 	$effect(() => {
 		if (!ready) return;

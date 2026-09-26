@@ -9,6 +9,7 @@ import type { World, WorldExtent } from './types.js';
 import type { WorldEdit, WorldEditDraft } from './edits.js';
 import { applyEditToWorld } from './applyEdit.js';
 import { digestString } from '../generation/rng.js';
+import { extentArea, extentHeight, extentWidth } from './types.js';
 
 export const DEFAULT_EXTENT: WorldExtent = { minX: -30, minY: -20, maxX: 30, maxY: 20 };
 
@@ -29,6 +30,49 @@ export const WORLD_PRESETS: { id: string; label: string; extent: WorldExtent }[]
 /** Target of parameter edits: no step outputs it, so it is never replayed. */
 export const PARAMS_ARTIFACT = '@params';
 
+/**
+ * Detail density, expressed per unit of world.
+ *
+ * Everything that describes how much detail a world has used to be an absolute
+ * number - 256 cells, 180 control points - so a world covering twenty-five
+ * times the area got the same budget spread twenty-five times thinner. These
+ * are the region defaults restated as densities, and the defaults for any world
+ * size are derived from them.
+ */
+const DEGREES_PER_CELL = 60 / 256;
+const CONTROL_POINTS_PER_SQUARE_DEGREE = 180 / 2400;
+
+/** Kept finite so a planet does not silently ask for a gigapixel field. */
+const MAX_RESOLUTION = 1536;
+const MAX_CONTROL_POINTS = 4000;
+
+/** Grid resolution that gives this world the same cell size as a region. */
+export function defaultResolutionFor(extent: WorldExtent): number {
+	const longest = Math.max(extentWidth(extent), extentHeight(extent));
+	const cells = Math.round(longest / DEGREES_PER_CELL / 32) * 32;
+	return Math.max(64, Math.min(MAX_RESOLUTION, cells));
+}
+
+/**
+ * Continent size for a world of this extent, in degrees.
+ *
+ * Unlike resolution and point count this is not a density: a continent is a
+ * continent whatever window you view it through. But the region default of 22
+ * degrees makes a planet into a sponge of sixteen small landmasses, so the
+ * default grows with the world - sub-linearly, so a planet gets a handful of
+ * large continents rather than a scaled-up copy of a region.
+ */
+export function defaultContinentScaleFor(extent: WorldExtent): number {
+	const longest = Math.max(extentWidth(extent), extentHeight(extent));
+	return Math.round(22 * Math.pow(Math.max(longest, 1) / 60, 0.6));
+}
+
+/** Control point count that gives this world the same region density. */
+export function defaultControlPointsFor(extent: WorldExtent): number {
+	const points = Math.round(extentArea(extent) * CONTROL_POINTS_PER_SQUARE_DEGREE);
+	return Math.max(20, Math.min(MAX_CONTROL_POINTS, points));
+}
+
 export interface CreateWorldOptions {
 	seed: string;
 	name?: string;
@@ -39,6 +83,24 @@ export interface CreateWorldOptions {
 export function createWorld(options: CreateWorldOptions): World {
 	const extent = options.extent ?? DEFAULT_EXTENT;
 	const createdAt = options.createdAt ?? new Date().toISOString();
+	const pipeline = createPipelineState();
+
+	// Detail parameters are sized to the world rather than left at the region
+	// defaults, so a bigger world gets more of everything instead of the same
+	// amount stretched thinner. They stay ordinary parameters: the pipeline
+	// panel can override any of them.
+	const resolution = defaultResolutionFor(extent);
+	pipeline.stepParams.controlPoints = {
+		...pipeline.stepParams.controlPoints,
+		count: defaultControlPointsFor(extent)
+	};
+	pipeline.stepParams.landMask = {
+		...pipeline.stepParams.landMask,
+		resolution,
+		noiseScale: defaultContinentScaleFor(extent)
+	};
+	pipeline.stepParams.height = { ...pipeline.stepParams.height, resolution };
+
 	return {
 		metadata: {
 			// Derived from the seed so the same seed yields the same world identity.
@@ -52,7 +114,7 @@ export function createWorld(options: CreateWorldOptions): World {
 		graphs: new GraphStore(),
 		geometries: new GeometryStore(),
 		fields: new FieldStore(),
-		pipeline: createPipelineState(),
+		pipeline,
 		edits: []
 	};
 }

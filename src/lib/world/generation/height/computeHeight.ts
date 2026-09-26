@@ -2,7 +2,7 @@ import { Delaunay } from 'd3-delaunay';
 import { clamp, mix, smoothstep, terrace, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { signedCoastDistance } from '../distanceField.js';
-import { gridGeometry } from '../gridGeometry.js';
+import { fieldDimensions, gridGeometry, usableOctaves } from '../gridGeometry.js';
 import { rngFromString } from '../rng.js';
 import type { HeightInput, HeightOutput } from './types.js';
 
@@ -29,17 +29,19 @@ import type { HeightInput, HeightOutput } from './types.js';
 export function computeHeight(input: HeightInput): HeightOutput {
 	const started = Date.now();
 	const { extent, params } = input;
-	const size = Math.max(8, Math.floor(params.resolution));
+	const dims = fieldDimensions(extent, params.resolution);
+	const gridWidth = dims.width;
+	const gridHeight = dims.height;
 	const worldWidth = extent.maxX - extent.minX;
 	const worldHeight = extent.maxY - extent.minY;
 
 	// The land mask is resampled to the terrain resolution before the distance
 	// transform so the coastline is measured at the resolution we render at.
-	const mask = resampleMask(input, size);
-	const grid = gridGeometry(extent, size, size);
+	const mask = resampleMask(input, gridWidth, gridHeight);
+	const grid = gridGeometry(extent, gridWidth, gridHeight);
 	const coast = signedCoastDistance(mask, {
-		width: size,
-		height: size,
+		width: gridWidth,
+		height: gridHeight,
 		cellWidth: grid.cellWidth,
 		cellHeight: grid.cellHeight,
 		wrapX: grid.wrapX
@@ -57,8 +59,12 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	const warpX = channel('warpX');
 	const warpY = channel('warpY');
 	const frequency = 1 / Math.max(params.noiseScale, 1e-6);
+	// Octaves finer than two cells cannot be represented by this grid: they add
+	// aliasing rather than detail, and cost a noise evaluation per cell to do it.
+	const cellSize = Math.max(worldWidth / gridWidth, worldHeight / gridHeight);
+	const octaves = usableOctaves(params.octaves, params.noiseScale, params.lacunarity, cellSize);
 	const fbmParams = {
-		octaves: params.octaves,
+		octaves,
 		frequency,
 		persistence: params.persistence,
 		lacunarity: params.lacunarity
@@ -66,7 +72,7 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	// Provinces are deliberately coarse and low-octave: this field decides what
 	// kind of terrain a place is, not what it looks like in detail.
 	const provinceParams = {
-		octaves: 3,
+		octaves: Math.min(3, octaves),
 		frequency: 1 / Math.max(params.reliefScale, 1e-6),
 		persistence: 0.5,
 		lacunarity: 2
@@ -74,7 +80,7 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
 	const warpStrength = Math.max(0, params.warpStrength);
 
-	const data = new Float32Array(size * size);
+	const data = new Float32Array(gridWidth * gridHeight);
 	let min = Infinity;
 	let max = -Infinity;
 
@@ -90,11 +96,11 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	const delaunay = siteCount > 0 ? new Delaunay(input.sites) : undefined;
 	let hint = 0;
 
-	for (let row = 0; row < size; row++) {
-		const y = extent.minY + ((row + 0.5) / size) * worldHeight;
-		for (let col = 0; col < size; col++) {
-			const i = row * size + col;
-			const x = extent.minX + ((col + 0.5) / size) * worldWidth;
+	for (let row = 0; row < gridHeight; row++) {
+		const y = extent.minY + ((row + 0.5) / gridHeight) * worldHeight;
+		for (let col = 0; col < gridWidth; col++) {
+			const i = row * gridWidth + col;
+			const x = extent.minX + ((col + 0.5) / gridWidth) * worldWidth;
 			const distance = coast[i]!;
 			// Warping the sample position, not the output, keeps the field
 			// continuous while breaking up the isotropic look of raw fBm.
@@ -168,8 +174,9 @@ export function computeHeight(input: HeightInput): HeightOutput {
 
 	return {
 		data,
-		width: size,
-		height: size,
+		width: gridWidth,
+		height: gridHeight,
+		octaves,
 		min: Number.isFinite(min) ? min : 0,
 		max: Number.isFinite(max) ? max : 0,
 		computeMs: Date.now() - started,
@@ -179,22 +186,22 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	};
 }
 
-/** Nearest-neighbour resample of the land mask onto a size x size grid. */
-function resampleMask(input: HeightInput, size: number): Float32Array {
+/** Nearest-neighbour resample of the land mask onto the terrain grid. */
+function resampleMask(input: HeightInput, width: number, height: number): Float32Array {
 	const { landMask, landMaskWidth, landMaskHeight } = input;
-	if (landMaskWidth === size && landMaskHeight === size) return landMask;
-	const out = new Float32Array(size * size);
-	for (let row = 0; row < size; row++) {
+	if (landMaskWidth === width && landMaskHeight === height) return landMask;
+	const out = new Float32Array(width * height);
+	for (let row = 0; row < height; row++) {
 		const sourceRow = Math.min(
 			landMaskHeight - 1,
-			Math.floor(((row + 0.5) / size) * landMaskHeight)
+			Math.floor(((row + 0.5) / height) * landMaskHeight)
 		);
-		for (let col = 0; col < size; col++) {
+		for (let col = 0; col < width; col++) {
 			const sourceCol = Math.min(
 				landMaskWidth - 1,
-				Math.floor(((col + 0.5) / size) * landMaskWidth)
+				Math.floor(((col + 0.5) / width) * landMaskWidth)
 			);
-			out[row * size + col] = landMask[sourceRow * landMaskWidth + sourceCol]!;
+			out[row * width + col] = landMask[sourceRow * landMaskWidth + sourceCol]!;
 		}
 	}
 	return out;

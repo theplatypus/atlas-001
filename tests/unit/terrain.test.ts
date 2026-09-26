@@ -49,8 +49,10 @@ describe('land mask', () => {
 	it('produces a mask field of the requested resolution holding only 0 and 1', async () => {
 		const world = await buildWorld();
 		const mask = world.fields.require(FIELD_LAND_MASK);
+		// Resolution counts cells along the longer axis; the default world is
+		// 60x40, so the grid follows that aspect rather than being square.
 		expect(mask.width).toBe(64);
-		expect(mask.height).toBe(64);
+		expect(mask.height).toBe(Math.round((64 * 40) / 60));
 		for (const value of mask.data) expect(value === 0 || value === 1).toBe(true);
 	});
 
@@ -89,7 +91,7 @@ describe('elevation', () => {
 		const world = await buildWorld();
 		const height = world.fields.require(FIELD_HEIGHT);
 		expect(height.width).toBe(64);
-		expect(height.height).toBe(64);
+		expect(height.height).toBe(Math.round((64 * 40) / 60));
 		expect(height.data).toBeInstanceOf(Float32Array);
 		for (const value of height.data) expect(Number.isFinite(value)).toBe(true);
 	});

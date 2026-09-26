@@ -58,9 +58,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 			label: 'Resolution',
 			kind: 'number',
 			min: 32,
-			max: 1024,
+			max: 2048,
 			step: 32,
-			help: 'Grid side length. Cost grows with the square of this value.'
+			help: 'Cells along the longer axis; the other follows the world aspect ratio.'
 		},
 		{
 			key: 'maxElevation',
@@ -205,7 +205,12 @@ export const heightStep: GenerationStep<HeightParams> = {
 				minElevation: Math.round(output.min),
 				maxElevation: Math.round(output.max)
 			},
-			notes: [`computed on the ${generator.label} in ${output.computeMs} ms`]
+			notes: [
+				`${output.width}x${output.height} grid, computed on the ${generator.label} in ${output.computeMs} ms`,
+				...(output.octaves < params.octaves
+					? [`${output.octaves} of ${params.octaves} octaves used; the rest are finer than a cell`]
+					: [])
+			]
 		};
 	}
 };

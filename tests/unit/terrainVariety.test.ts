@@ -5,7 +5,10 @@ import { FIELD_HEIGHT, FIELD_LAND_MASK } from '../../src/lib/world/model/types.j
 import { signedCoastDistance } from '../../src/lib/world/generation/distanceField.js';
 import type { World } from '../../src/lib/world/model/types.js';
 
-const RESOLUTION = 128;
+// High enough that the grid can represent most of the terrain octaves: below
+// about 128 cells the Nyquist clamp drops the fine detail the province
+// mechanism uses to tell rough ground from calm, and the contrast narrows.
+const RESOLUTION = 192;
 
 async function buildWorld(overrides: Record<string, unknown> = {}): Promise<World> {
 	const world = createWorld({ seed: 'variety', createdAt: '2026-01-01T00:00:00.000Z' });
@@ -35,25 +38,27 @@ interface TerrainStats {
 function analyse(world: World): TerrainStats {
 	const height = world.fields.require(FIELD_HEIGHT);
 	const rawMask = world.fields.require(FIELD_LAND_MASK);
-	const size = height.width;
+	// Grids follow the world aspect ratio, so width and height differ.
+	const width = height.width;
+	const rows = height.height;
 
-	const mask = new Float32Array(size * size);
-	for (let row = 0; row < size; row++) {
-		for (let col = 0; col < size; col++) {
-			mask[row * size + col] = rawMask.get(
-				Math.floor(((row + 0.5) / size) * rawMask.height),
-				Math.floor(((col + 0.5) / size) * rawMask.width)
+	const mask = new Float32Array(width * rows);
+	for (let row = 0; row < rows; row++) {
+		for (let col = 0; col < width; col++) {
+			mask[row * width + col] = rawMask.get(
+				Math.floor(((row + 0.5) / rows) * rawMask.height),
+				Math.floor(((col + 0.5) / width) * rawMask.width)
 			);
 		}
 	}
 
 	const extent = world.metadata.extent;
-	const cellWidth = (extent.maxX - extent.minX) / size;
+	const cellWidth = (extent.maxX - extent.minX) / width;
 	const distance = signedCoastDistance(mask, {
-		width: size,
-		height: size,
+		width,
+		height: rows,
 		cellWidth,
-		cellHeight: (extent.maxY - extent.minY) / size
+		cellHeight: (extent.maxY - extent.minY) / rows
 	});
 
 	const distances: number[] = [];
@@ -81,18 +86,26 @@ function analyse(world: World): TerrainStats {
 	const slopeAt = (i: number): number =>
 		Math.hypot(
 			height.data[i + 1]! - height.data[i - 1]!,
-			height.data[i + size]! - height.data[i - size]!
+			height.data[i + width]! - height.data[i - width]!
 		) / 2;
 
 	const blockSlopes: number[] = [];
 	const cellSlopes: number[] = [];
-	for (let blockRow = 0; blockRow < size / block; blockRow++) {
-		for (let blockCol = 0; blockCol < size / block; blockCol++) {
+	for (let blockRow = 0; blockRow < rows / block; blockRow++) {
+		for (let blockCol = 0; blockCol < width / block; blockCol++) {
 			let sum = 0;
 			let count = 0;
-			for (let row = blockRow * block + 1; row < (blockRow + 1) * block - 1; row++) {
-				for (let col = blockCol * block + 1; col < (blockCol + 1) * block - 1; col++) {
-					const i = row * size + col;
+			for (
+				let row = blockRow * block + 1;
+				row < Math.min((blockRow + 1) * block - 1, rows - 1);
+				row++
+			) {
+				for (
+					let col = blockCol * block + 1;
+					col < Math.min((blockCol + 1) * block - 1, width - 1);
+					col++
+				) {
+					const i = row * width + col;
 					if (mask[i]! < 0.5) continue;
 					const slope = slopeAt(i);
 					sum += slope;

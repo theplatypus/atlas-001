@@ -9,6 +9,7 @@ import type { WorldExtent } from '../../model/types.js';
  * touching the calling code.
  */
 export interface HeightParams extends Record<string, unknown> {
+	/** Cells along the longer axis; the other follows the world aspect ratio. */
 	resolution: number;
 	maxElevation: number;
 	maxDepth: number;
@@ -56,6 +57,8 @@ export interface HeightOutput {
 	min: number;
 	max: number;
 	computeMs: number;
+	/** Octaves actually used, after clamping to what the grid can represent. */
+	octaves: number;
 	/** Per-site elevation aggregates, indexed as the input sites. */
 	regionMin: Float32Array;
 	regionMean: Float32Array;
