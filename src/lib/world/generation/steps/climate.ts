@@ -52,14 +52,32 @@ export const climateStep: GenerationStep<ClimateParams> = {
 
 	paramSpecs: [
 		{
-			key: 'equatorTemperature',
-			label: 'Equator (°C)',
+			key: 'meanTemperature',
+			label: 'Mean temperature (°C)',
 			kind: 'number',
-			min: -10,
+			min: -30,
 			max: 50,
-			step: 1
+			step: 0.5,
+			help: 'Whole-planet average: solar output and greenhouse effect together. Sets the level, not the contrast.'
 		},
-		{ key: 'poleTemperature', label: 'Pole (°C)', kind: 'number', min: -60, max: 20, step: 1 },
+		{
+			key: 'axialTilt',
+			label: 'Axial tilt (°)',
+			kind: 'number',
+			min: 0,
+			max: 90,
+			step: 0.1,
+			help: 'Obliquity, which sets the equator-to-pole gradient. 0 is the steepest, 54.7 is flat, and above that the poles are warmer than the equator. Earth is 23.4.'
+		},
+		{
+			key: 'heatTransport',
+			label: 'Heat transport',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'How far the atmosphere and oceans even the gradient out. 0 leaves each latitude at its own radiative equilibrium, 1 is the same temperature everywhere. Earth is near 0.2.'
+		},
 		{
 			key: 'lapseRate',
 			label: 'Lapse rate (°C/km)',
@@ -75,49 +93,61 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 10,
-			step: 0.5
+			step: 0.5,
+			help: 'Breaks the latitude bands up so the isotherms are not straight lines.'
 		},
 		{
 			key: 'temperatureNoiseScale',
-			label: 'Temp noise scale',
+			label: 'Temp noise scale (°)',
 			kind: 'number',
 			min: 2,
 			max: 200,
 			step: 1
 		},
 		{
-			key: 'maxPrecipitation',
-			label: 'Max rainfall (mm)',
+			key: 'baseRainfall',
+			label: 'Base rainfall (mm/yr)',
 			kind: 'number',
-			min: 500,
-			max: 8000,
-			step: 100
+			min: 100,
+			max: 4000,
+			step: 50,
+			help: 'What saturated air drops over flat land in a year.'
 		},
 		{
-			key: 'rainfallRate',
-			label: 'Rainfall rate',
-			kind: 'number',
-			min: 0.01,
-			max: 0.5,
-			step: 0.01,
-			help: 'Share of its moisture an air mass drops per cell of flat land. Higher means drier interiors.'
-		},
-		{
-			key: 'orographicRate',
-			label: 'Orographic rate',
+			key: 'orographicRainfall',
+			label: 'Orographic rainfall (mm/km)',
 			kind: 'number',
 			min: 0,
-			max: 4,
-			step: 0.1,
-			help: 'Extra rainfall per kilometre of climb. This is what creates rain shadows.'
+			max: 4000,
+			step: 50,
+			help: 'Extra rain per kilometre the air climbs. This is what soaks windward slopes.'
 		},
 		{
-			key: 'evaporationRate',
-			label: 'Evaporation rate',
+			key: 'dryingPerDegree',
+			label: 'Drying per degree',
 			kind: 'number',
-			min: 0.01,
+			min: 0,
+			max: 0.3,
+			step: 0.005,
+			help: 'Share of its moisture an air mass loses per degree of arc over land. Higher means drier interiors.'
+		},
+		{
+			key: 'orographicDrying',
+			label: 'Orographic drying (/km)',
+			kind: 'number',
+			min: 0,
+			max: 2,
+			step: 0.05,
+			help: 'Extra moisture lost per kilometre of climb, which is what leaves a rain shadow behind a range.'
+		},
+		{
+			key: 'evaporationPerDegree',
+			label: 'Evaporation per degree',
+			kind: 'number',
+			min: 0,
 			max: 1,
-			step: 0.01
+			step: 0.01,
+			help: 'How quickly air picks moisture back up crossing water.'
 		}
 	],
 
