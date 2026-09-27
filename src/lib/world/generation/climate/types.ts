@@ -26,8 +26,16 @@ export interface ClimateParams extends Record<string, unknown> {
 	 * circulating so vigorously it is the same temperature everywhere.
 	 */
 	heatTransport: number;
-	/** Cooling with altitude, in Celsius per kilometre. */
+	/** Cooling with altitude, in Celsius per kilometre, for air of average humidity. */
 	lapseRate: number;
+	/**
+	 * How much of the relief a cell is too coarse to resolve the climate feels.
+	 *
+	 * 0 puts every place at its cell's average elevation exactly, which turns
+	 * biome boundaries on a mountain into contour lines. 1 lets the temperature
+	 * wander by the full spread of the surrounding relief.
+	 */
+	microclimate: number;
 	/** Amplitude of the noise that breaks up the latitude bands, in Celsius. */
 	temperatureNoise: number;
 	/** Size of that noise, in world units. */
@@ -62,6 +70,14 @@ export interface ClimateParams extends Record<string, unknown> {
 	orographicDrying: number;
 	/** How quickly air takes moisture back up over water, per degree of arc. */
 	evaporationPerDegree: number;
+	/**
+	 * How far moisture is mixed across latitudes, in degrees of arc.
+	 *
+	 * The wind pass walks each row of the grid on its own, which no air mass
+	 * does. 0 leaves every latitude carrying a rainfall history its neighbours
+	 * never share, and the result combs the map into east-west streaks.
+	 */
+	moistureMixing: number;
 
 	// --- seasons ---
 	/** Orbital eccentricity: 0 is a circle, Earth is 0.0167. */

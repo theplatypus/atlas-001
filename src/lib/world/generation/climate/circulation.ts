@@ -1,3 +1,5 @@
+import { smoothstep } from '../noise.js';
+
 /**
  * The two things that decide how much rain a latitude gets, beyond how far it
  * is from the sea.
@@ -94,4 +96,34 @@ const ENERGETIC_EXPONENT = 2.5 / 7;
 
 export function moistureSupply(celsius: number): number {
 	return Math.pow(saturationRatio(celsius), ENERGETIC_EXPONENT);
+}
+
+/**
+ * Environmental lapse rate at a place, from how wet the air over it is.
+ *
+ * Air cools as it rises because it expands, at about 9.8 C/km while it stays
+ * dry. Once it is saturated, condensing water gives back latent heat as fast
+ * as expansion takes it away, and the rate falls to nearer 4.5. Real air sits
+ * between the two, so the environmental rate over a rainforest is close to 5
+ * and over a desert closer to 8.5.
+ *
+ * Treating it as one number everywhere has a consequence that shows up on the
+ * map rather than in a number: with a single rate, temperature becomes an
+ * exact linear function of height, so every biome boundary on a mountain is a
+ * contour line and the slopes come out in clean rings. Letting the rate follow
+ * the rainfall breaks that, and breaks it in the right direction - a wet
+ * windward slope keeps its warmth further up and carries its forest higher
+ * than the dry side of the same ridge.
+ *
+ * @param nominal the world's lapse rate parameter, quoted for average air
+ * @param precipitation annual rainfall at this place, mm
+ */
+const TYPICAL_LAPSE = 6.5;
+const DRY_LAPSE = 8.5;
+const MOIST_LAPSE = 5;
+
+export function localLapseRate(nominal: number, precipitation: number): number {
+	const wetness = smoothstep(150, 1800, precipitation);
+	const rate = DRY_LAPSE + (MOIST_LAPSE - DRY_LAPSE) * wetness;
+	return (nominal * rate) / TYPICAL_LAPSE;
 }

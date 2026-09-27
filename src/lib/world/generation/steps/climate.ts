@@ -40,10 +40,11 @@ export const climateStep: GenerationStep<ClimateParams> = {
 	outputs: [ARTIFACT_TEMPERATURE, ARTIFACT_MOISTURE],
 
 	defaultParams: {
-		meanTemperature: 14,
+		meanTemperature: 16,
 		axialTilt: 23.4,
-		heatTransport: 0.2,
+		heatTransport: 0.4,
 		lapseRate: 6.5,
+		microclimate: 0.5,
 		temperatureNoise: 2.5,
 		temperatureNoiseScale: 30,
 		baseRainfall: 2200,
@@ -52,9 +53,10 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		dryingPerDegree: 0.02,
 		orographicDrying: 0.3,
 		evaporationPerDegree: 0.15,
+		moistureMixing: 1.5,
 		eccentricity: 0.0167,
 		perihelion: 283,
-		seasonalDamping: 12,
+		seasonalDamping: 9,
 		oceanHeatDepth: 60,
 		landHeatDepth: 4,
 		maritimeReach: 2.5
@@ -86,7 +88,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			min: 0,
 			max: 1,
 			step: 0.05,
-			help: 'How far the atmosphere and oceans even the gradient out. 0 leaves each latitude at its own radiative equilibrium, 1 is the same temperature everywhere. Earth is near 0.2.'
+			help: 'How far the atmosphere and oceans even the gradient out. 0 leaves each latitude at its own radiative equilibrium, 1 is the same temperature everywhere. Fitted to Earth’s observed profile this lands near a third.'
 		},
 		{
 			key: 'lapseRate',
@@ -96,6 +98,15 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			max: 15,
 			step: 0.5,
 			help: 'How fast it cools with altitude. This is what puts ice on mountains.'
+		},
+		{
+			key: 'microclimate',
+			label: 'Microclimate',
+			kind: 'number',
+			min: 0,
+			max: 2,
+			step: 0.1,
+			help: 'How much of the hillside a map cell is too coarse to show the climate feels. 0 makes every biome boundary on a mountain an exact contour line; higher values roughen them.'
 		},
 		{
 			key: 'temperatureNoise',
@@ -167,6 +178,15 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			max: 1,
 			step: 0.01,
 			help: 'How quickly air picks moisture back up crossing water.'
+		},
+		{
+			key: 'moistureMixing',
+			label: 'Moisture mixing (°)',
+			kind: 'number',
+			min: 0,
+			max: 10,
+			step: 0.25,
+			help: 'How far eddies mix air across latitudes. 0 leaves each row of the map to carry its own rainfall history, which shows as east-west streaks.'
 		},
 		{
 			key: 'eccentricity',

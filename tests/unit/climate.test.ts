@@ -21,10 +21,11 @@ import {
 import type { World } from '../../src/lib/world/model/types.js';
 
 const PARAMS: ClimateParams = {
-	meanTemperature: 14,
+	meanTemperature: 16,
 	axialTilt: 23.4,
-	heatTransport: 0.2,
+	heatTransport: 0.4,
 	lapseRate: 6.5,
+	microclimate: 0.5,
 	temperatureNoise: 0,
 	temperatureNoiseScale: 30,
 	baseRainfall: 2200,
@@ -33,9 +34,10 @@ const PARAMS: ClimateParams = {
 	dryingPerDegree: 0.02,
 	orographicDrying: 0.3,
 	evaporationPerDegree: 0.15,
+	moistureMixing: 1.5,
 	eccentricity: 0.0167,
 	perihelion: 283,
-	seasonalDamping: 12,
+	seasonalDamping: 9,
 	oceanHeatDepth: 60,
 	landHeatDepth: 4,
 	maritimeReach: 2.5
@@ -100,9 +102,12 @@ describe('temperature', () => {
 		expect(equator).toBeLessThan(32);
 	});
 
-	it('falls with altitude at the given lapse rate', () => {
-		const output = computeClimate(ridgeInput(30));
+	it('falls with altitude, faster through dry air than wet', () => {
+		// Rising air cools at about 9.8 C/km while it stays dry and nearer 4.5
+		// once it is condensing, so the rate is not one number: the same ridge
+		// cools its windward side gently and its leeward side hard.
 		const input = ridgeInput(30);
+		const output = computeClimate(input);
 		let flat = -1;
 		let peak = -1;
 		for (let col = 0; col < input.width; col++) {
@@ -110,9 +115,33 @@ describe('temperature', () => {
 			if (input.height[col]! < 200) flat = col;
 			if (peak < 0 || input.height[col]! > input.height[peak]!) peak = col;
 		}
-		const drop = output.temperature[flat]! - output.temperature[peak]!;
 		const climbKm = (input.height[peak]! - input.height[flat]!) / 1000;
-		expect(drop).toBeCloseTo(PARAMS.lapseRate * climbKm, 1);
+		const rate = (output.temperature[flat]! - output.temperature[peak]!) / climbKm;
+		expect(rate).toBeGreaterThan(3);
+		expect(rate).toBeLessThan(11);
+	});
+
+	it('cools dry ground faster than wet ground over the same climb', () => {
+		// At 50 degrees, under the rising branch of the circulation - at 30 the
+		// subtropical ridge suppresses the rain and both sides come out dry.
+		const wet = computeClimate(ridgeInput(50));
+		const dry = (() => {
+			const input = ridgeInput(50);
+			return computeClimate({
+				...input,
+				params: { ...input.params, baseRainfall: 120, orographicRainfall: 0 }
+			});
+		})();
+		const input = ridgeInput(50);
+		let flat = -1;
+		let peak = -1;
+		for (let col = 0; col < input.width; col++) {
+			if (input.landMask[col]! < 0.5) continue;
+			if (input.height[col]! < 200) flat = col;
+			if (peak < 0 || input.height[col]! > input.height[peak]!) peak = col;
+		}
+		const drop = (o: typeof wet) => o.temperature[flat]! - o.temperature[peak]!;
+		expect(drop(dry)).toBeGreaterThan(drop(wet) * 1.2);
 	});
 });
 
@@ -464,5 +493,130 @@ describe('rainfall calibration', () => {
 		const land: number[] = [];
 		for (let i = 0; i < output.width; i++) if (mask[i]! >= 0.5) land.push(output.moisture[i]!);
 		expect(land[0]!).toBeGreaterThan(land[land.length - 1]! * 1.5);
+	});
+});
+
+describe('moisture mixing across latitudes', () => {
+	/**
+	 * A continent crossed by a ridge that is tall on one row and low on the next.
+	 *
+	 * Each row of the wind pass is walked on its own, so the two kinds of row
+	 * are wrung out by different amounts and carry that difference the whole
+	 * way downwind, however far from the ridge they get. That is what combs a
+	 * map into east-west streaks, and real terrain differs between neighbouring
+	 * latitudes exactly like this.
+	 */
+	function staggeredRidge(overrides: Partial<ClimateParams> = {}): ClimateInput {
+		const width = 200;
+		const gridHeight = 24;
+		const extent = { minX: -60, minY: 38, maxX: 60, maxY: 50 };
+		const height = new Float32Array(width * gridHeight);
+		const landMask = new Float32Array(width * gridHeight);
+		for (let row = 0; row < gridHeight; row++) {
+			const crest = row % 2 === 0 ? 2600 : 1400;
+			for (let col = 0; col < width; col++) {
+				const i = row * width + col;
+				if (col < width * 0.3) continue;
+				landMask[i] = 1;
+				height[i] = col >= 90 && col < 100 ? crest : 150;
+			}
+		}
+		return {
+			seed: 'mixing-test',
+			extent,
+			height,
+			landMask,
+			width,
+			gridHeight,
+			geometry: gridGeometry(extent, width, gridHeight),
+			params: { ...PARAMS, temperatureNoise: 0, ...overrides },
+			sites: new Float64Array(0)
+		};
+	}
+
+	/** Mean step between vertical neighbours against horizontal ones. */
+	function anisotropy(output: { moisture: Float32Array; width: number; height: number }): number {
+		let meridional = 0;
+		let zonal = 0;
+		let samples = 0;
+		for (let row = 0; row < output.height - 1; row++) {
+			for (let col = 120; col < output.width - 1; col++) {
+				const i = row * output.width + col;
+				meridional += Math.abs(output.moisture[i + output.width]! - output.moisture[i]!);
+				zonal += Math.abs(output.moisture[i + 1]! - output.moisture[i]!);
+				samples += 1;
+			}
+		}
+		void samples;
+		return meridional / Math.max(zonal, 1e-9);
+	}
+
+	it('combs the map into streaks when the mixing is switched off', () => {
+		// The defect this exists to remove: downwind of the ridge, neighbouring
+		// latitudes differ far more than neighbouring longitudes do.
+		expect(anisotropy(computeClimate(staggeredRidge({ moistureMixing: 0 })))).toBeGreaterThan(4);
+	});
+
+	it('mostly removes them once latitudes are allowed to mix', () => {
+		// Mostly, not entirely: this ridge changes height by more than a
+		// kilometre between every pair of neighbouring rows, which is harsher
+		// than any real terrain, so some difference should survive.
+		const streaked = anisotropy(computeClimate(staggeredRidge({ moistureMixing: 0 })));
+		const mixed = anisotropy(computeClimate(staggeredRidge()));
+		expect(mixed).toBeLessThan(2);
+		expect(streaked / mixed).toBeGreaterThan(3);
+	});
+
+	it('moves water about without creating or destroying it', () => {
+		// A blur must not change how much rain the world gets, only where it is.
+		const dry = computeClimate(staggeredRidge({ moistureMixing: 0 }));
+		const mixed = computeClimate(staggeredRidge());
+		const total = (o: typeof dry) => {
+			let sum = 0;
+			for (let i = 0; i < o.moisture.length; i++) sum += o.moisture[i]!;
+			return sum;
+		};
+		expect(total(mixed) / total(dry)).toBeCloseTo(1, 1);
+	});
+
+	it('leaves the rain shadow standing', () => {
+		// Mixing runs across latitudes only, so it must not soften the windward
+		// and leeward contrast the wind pass exists to produce.
+		const output = computeClimate(staggeredRidge());
+		const row = 10 * output.width;
+		expect(output.moisture[row + 80]!).toBeGreaterThan(output.moisture[row + 150]! * 1.5);
+	});
+});
+
+describe('microclimate', () => {
+	it('leaves flat ground exactly as it was', () => {
+		// Keyed to the local relief, so a plain has nothing to vary by and a
+		// coastline keeps the temperature it was measured at.
+		const flat = () => {
+			const input = ridgeInput(40);
+			return computeClimate({ ...input, height: new Float32Array(input.width).fill(150) });
+		};
+		const without = computeClimate({
+			...ridgeInput(40),
+			height: new Float32Array(ridgeInput(40).width).fill(150),
+			params: { ...PARAMS, temperatureNoise: 0, microclimate: 0 }
+		});
+		const with_ = flat();
+		for (let i = 0; i < with_.width; i++) {
+			expect(with_.temperature[i]!, `cell ${i}`).toBeCloseTo(without.temperature[i]!, 4);
+		}
+	});
+
+	it('roughens ground that has relief around it', () => {
+		const plain = computeClimate(ridgeInput(40));
+		const smooth = (() => {
+			const input = ridgeInput(40);
+			return computeClimate({ ...input, params: { ...input.params, microclimate: 0 } });
+		})();
+		let moved = 0;
+		for (let i = 0; i < plain.width; i++) {
+			if (Math.abs(plain.temperature[i]! - smooth.temperature[i]!) > 0.1) moved += 1;
+		}
+		expect(moved).toBeGreaterThan(0);
 	});
 });

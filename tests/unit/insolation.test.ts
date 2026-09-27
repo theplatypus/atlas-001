@@ -63,7 +63,10 @@ describe('annual-mean insolation', () => {
 });
 
 describe('latitude temperature profile', () => {
-	const earth = { meanTemperature: 14, axialTilt: EARTH_TILT, heatTransport: 0.2 };
+	// The transport that fits Earth's observed profile once the ice-albedo
+	// feedback is in the model: a weaker one leaves the poles far colder than
+	// they are, because the feedback then has the whole gradient to work on.
+	const earth = { meanTemperature: 16, axialTilt: EARTH_TILT, heatTransport: 0.4 };
 
 	it('lands near the observed profile with Earth-like settings', () => {
 		const at = latitudeTemperature(earth);

@@ -2,7 +2,7 @@ import { Delaunay } from 'd3-delaunay';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
 import { wrapColumn } from '../flow/computeFlow.js';
-import { circulationFactor, moistureSupply } from './circulation.js';
+import { circulationFactor, localLapseRate, moistureSupply } from './circulation.js';
 import { latitudeTemperature } from './insolation.js';
 import {
 	createSeasonalForcing,
@@ -42,6 +42,8 @@ import type { ClimateInput, ClimateOutput } from './types.js';
  */
 /** Temperature above which the ground is counted as growing, in Celsius. */
 const GROWING_THRESHOLD = 5;
+/** Width of the microclimate pattern, in cells. */
+const MICROCLIMATE_CELLS = 3;
 export function computeClimate(input: ClimateInput): ClimateOutput {
 	const started = Date.now();
 	const { extent, params, geometry } = input;
@@ -51,6 +53,9 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 	const spanY = extent.maxY - extent.minY;
 	const spanX = extent.maxX - extent.minX;
 
+	// Longest side of a cell, in degrees of arc: the finest thing this grid can
+	// hold, and the scale the unresolved relief lives below.
+	const cellSize = Math.max(spanX / width, spanY / height);
 	const temperature = new Float32Array(cells);
 	const summerTemperature = new Float32Array(cells);
 	const winterTemperature = new Float32Array(cells);
@@ -69,23 +74,18 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 	// The latitude profile comes from the annual sunlight the axial tilt
 	// produces, flattened by however much heat the planet moves poleward. Built
 	// once, because normalising it means integrating over the sphere.
+	// Sea level only for now. How fast it cools with height depends on how wet
+	// the air is, which the moisture pass below has not worked out yet - and it
+	// can wait, because that pass only reads the temperature over water, where
+	// there is no height to cool through.
 	const seaLevelTemperature = latitudeTemperature(params);
-	let minTemperature = Infinity;
-	let maxTemperature = -Infinity;
 	for (let row = 0; row < height; row++) {
 		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
 		const base = seaLevelTemperature(latitude);
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
 			const longitude = extent.minX + ((col + 0.5) / width) * spanX;
-			const altitudeKm = Math.max(0, input.height[i]!) / 1000;
-			const value =
-				base -
-				params.lapseRate * altitudeKm +
-				params.temperatureNoise * noise.fbm(longitude, latitude, noiseParams);
-			temperature[i] = value;
-			if (value < minTemperature) minTemperature = value;
-			if (value > maxTemperature) maxTemperature = value;
+			temperature[i] = base + params.temperatureNoise * noise.fbm(longitude, latitude, noiseParams);
 		}
 	}
 
@@ -161,10 +161,64 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 			}
 		}
 	}
+	// Eddies mix air across latitudes, and without that this pass leaves each
+	// row to carry its own rainfall history from one side of the world to the
+	// other. Two neighbouring rows whose land happens to differ - one crossing a
+	// ridge a cell earlier than the next - then end up with quite different air,
+	// and the map comes out combed into east-west streaks a single cell tall.
+	//
+	// Only across latitudes, because along the wind the field is already an
+	// integration and so already smooth; blurring that direction too would be
+	// rubbing out the rain shadows this pass exists to produce.
+	// Only the moisture. Continentality comes out of the same walk but is a
+	// geometric fact about where a cell sits, not something the air carries, so
+	// there is nothing for an eddy to mix - and smearing it would make interiors
+	// behave as though the sea were closer than it is.
+	blurRows(moisture, width, height, params.moistureMixing / Math.max(geometry.cellHeight, 1e-6));
+
 	for (let i = 0; i < cells; i++) {
 		const value = moisture[i]!;
 		if (value < minMoisture) minMoisture = value;
 		if (value > maxMoisture) maxMoisture = value;
+	}
+
+	// --- cooling with height ---
+	// Now that the rainfall is known, each place cools through its own air.
+	//
+	// The second term is what stops the map coming out as a contour map. A cell
+	// is twenty-odd kilometres across, and real ground that size is never one
+	// elevation: it spans hillside, valley floor and ridge, each with its own
+	// climate, and the single number stored here is only their average. Letting
+	// the temperature wander by about what that unresolved relief is worth gives
+	// biome boundaries the raggedness they have in life.
+	//
+	// Keyed to the local relief rather than applied flat, so it roughens
+	// mountains - which is where the banding was - and leaves plains and
+	// coastlines as smooth as they were measured to be.
+	const microclimate = createSurfaceNoise(rngFromString(`${input.seed}::microclimate`), extent);
+	const microFrequency = 1 / Math.max(MICROCLIMATE_CELLS * cellSize, 1e-6);
+	let minTemperature = Infinity;
+	let maxTemperature = -Infinity;
+	for (let row = 0; row < height; row++) {
+		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
+		for (let col = 0; col < width; col++) {
+			const i = row * width + col;
+			const altitudeKm = Math.max(0, input.height[i]!) / 1000;
+			if (altitudeKm > 0) {
+				const lapse = localLapseRate(params.lapseRate, moisture[i]!);
+				const longitude = extent.minX + ((col + 0.5) / width) * spanX;
+				const unresolved = localRelief(input.height, width, height, row, col, geometry.wrapX);
+				temperature[i] =
+					temperature[i]! -
+					lapse * altitudeKm +
+					params.microclimate *
+						lapse *
+						(unresolved / 1000) *
+						microclimate.raw(longitude, latitude, microFrequency);
+			}
+			if (temperature[i]! < minTemperature) minTemperature = temperature[i]!;
+			if (temperature[i]! > maxTemperature) maxTemperature = temperature[i]!;
+		}
 	}
 
 	// --- seasons ---
@@ -311,4 +365,67 @@ export function prevailingWind(latitude: number): 1 | -1 {
 
 function finite(value: number): number {
 	return Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Height a cell's neighbourhood spans, in metres.
+ *
+ * A stand-in for the relief the grid is too coarse to hold: where neighbouring
+ * cells differ by hundreds of metres, the ground inside any one of them does
+ * too.
+ */
+function localRelief(
+	height: Float32Array,
+	width: number,
+	gridHeight: number,
+	row: number,
+	col: number,
+	wrapX: boolean
+): number {
+	let low = Infinity;
+	let high = -Infinity;
+	for (let dr = -1; dr <= 1; dr++) {
+		const r = row + dr;
+		if (r < 0 || r >= gridHeight) continue;
+		for (let dc = -1; dc <= 1; dc++) {
+			const c = wrapColumn(col + dc, width, wrapX);
+			if (c < 0) continue;
+			const value = height[r * width + c]!;
+			if (value < low) low = value;
+			if (value > high) high = value;
+		}
+	}
+	return Number.isFinite(high - low) ? high - low : 0;
+}
+
+/**
+ * Blurs a field along the column direction only, with a Gaussian of `sigma`
+ * rows. Separable and one-dimensional, so it costs a handful of multiplies per
+ * cell and needs one scratch row rather than a second grid.
+ */
+function blurRows(field: Float32Array, width: number, height: number, sigma: number): void {
+	if (!(sigma > 0.05) || height < 3) return;
+	const radius = Math.max(1, Math.min(Math.ceil(sigma * 2.5), height - 1));
+	const kernel = new Float64Array(radius * 2 + 1);
+	let total = 0;
+	for (let k = -radius; k <= radius; k++) {
+		const weight = Math.exp(-(k * k) / (2 * sigma * sigma));
+		kernel[k + radius] = weight;
+		total += weight;
+	}
+	for (let k = 0; k < kernel.length; k++) kernel[k] = kernel[k]! / total;
+
+	const column = new Float64Array(height);
+	for (let col = 0; col < width; col++) {
+		for (let row = 0; row < height; row++) column[row] = field[row * width + col]!;
+		for (let row = 0; row < height; row++) {
+			let sum = 0;
+			for (let k = -radius; k <= radius; k++) {
+				// Clamped at the poles: there is nothing beyond them to mix with.
+				const source = Math.min(Math.max(row + k, 0), height - 1);
+				sum += column[source]! * kernel[k + radius]!;
+			}
+			field[row * width + col] = sum;
+		}
+	}
 }
