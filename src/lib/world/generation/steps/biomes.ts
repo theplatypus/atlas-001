@@ -11,6 +11,8 @@ import {
 	FIELD_LAND_MASK,
 	FIELD_MOISTURE,
 	FIELD_TEMPERATURE,
+	FIELD_TEMPERATURE_SUMMER,
+	FIELD_TEMPERATURE_WINTER,
 	GRAPH_REGIONS
 } from '../../model/types.js';
 import { BIOMES, classifyBiome, classifyBiomeIndex } from '../../biome/biomes.js';
@@ -72,10 +74,12 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 
 	run(world, params): WorldPatch {
 		const temperature = world.fields.get(FIELD_TEMPERATURE);
+		const summer = world.fields.get(FIELD_TEMPERATURE_SUMMER);
+		const winter = world.fields.get(FIELD_TEMPERATURE_WINTER);
 		const moisture = world.fields.get(FIELD_MOISTURE);
 		const landMask = world.fields.get(FIELD_LAND_MASK);
 		const regions = world.graphs.get(GRAPH_REGIONS);
-		if (!temperature || !moisture || !landMask || !regions) {
+		if (!temperature || !summer || !winter || !moisture || !landMask || !regions) {
 			return {
 				fieldChanges: [{ kind: 'removeField', fieldId: FIELD_BIOME }],
 				counts: { cells: 0 }
@@ -89,11 +93,15 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		const tally = new Map<BiomeId, number>();
 
 		for (let i = 0; i < data.length; i++) {
-			const index = classifyBiomeIndex(
-				temperature.data[i]! + params.temperatureBias,
-				moisture.data[i]! + params.moistureBias,
-				mask[i]! >= 0.5
-			);
+			// The bias shifts the whole seasonal cycle, not just the mean, so a
+			// warmer world moves the tree line rather than only the isotherms.
+			const index = classifyBiomeIndex({
+				mean: temperature.data[i]! + params.temperatureBias,
+				warmest: summer.data[i]! + params.temperatureBias,
+				coldest: winter.data[i]! + params.temperatureBias,
+				precipitation: moisture.data[i]! + params.moistureBias,
+				land: mask[i]! >= 0.5
+			});
 			data[i] = index;
 			const id = BIOMES[index]!.id;
 			tally.set(id, (tally.get(id) ?? 0) + 1);
@@ -102,11 +110,13 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		const graphChanges: GraphPatch[] = [];
 		const regionTally = new Map<BiomeId, number>();
 		regions.forEachNode((regionId, attributes) => {
-			const biome = classifyBiome(
-				(attributes.temperatureMean as number) + params.temperatureBias,
-				(attributes.moistureMean as number) + params.moistureBias,
-				attributes.land === true
-			);
+			const biome = classifyBiome({
+				mean: (attributes.temperatureMean as number) + params.temperatureBias,
+				warmest: (attributes.temperatureSummer as number) + params.temperatureBias,
+				coldest: (attributes.temperatureWinter as number) + params.temperatureBias,
+				precipitation: (attributes.moistureMean as number) + params.moistureBias,
+				land: attributes.land === true
+			});
 			regionTally.set(biome, (regionTally.get(biome) ?? 0) + 1);
 			graphChanges.push({
 				kind: 'setNodeAttributes',

@@ -4,6 +4,12 @@ import { createSurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
 import { wrapColumn } from '../flow/computeFlow.js';
 import { latitudeTemperature } from './insolation.js';
+import {
+	createSeasonalForcing,
+	equilibriumHarmonics,
+	responseTime,
+	seasonalAnomaly
+} from './seasons.js';
 import type { ClimateInput, ClimateOutput } from './types.js';
 
 /**
@@ -18,8 +24,17 @@ import type { ClimateInput, ClimateOutput } from './types.js';
  * three things a distance-to-ocean model cannot: wet windward coasts, dry
  * interiors, and rain shadows behind mountains.
  *
- * Not an atmospheric simulation: one zonal pass, no seasons, no feedback.
+ * Seasons come last, because they need the other two. The annual mean sets the
+ * level, the wind pass says how far from the sea each place is, and the
+ * seasonal pass swings the temperature about that mean by however much a
+ * surface with that much heat capacity can follow the sunlight.
+ *
+ * Not an atmospheric simulation: one zonal pass, no feedback, and in
+ * particular no snow albedo - which is why the deep continental interiors come
+ * out milder than the real Siberia.
  */
+/** Temperature above which the ground is counted as growing, in Celsius. */
+const GROWING_THRESHOLD = 5;
 export function computeClimate(input: ClimateInput): ClimateOutput {
 	const started = Date.now();
 	const { extent, params, geometry } = input;
@@ -30,6 +45,10 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 	const spanX = extent.maxX - extent.minX;
 
 	const temperature = new Float32Array(cells);
+	const summerTemperature = new Float32Array(cells);
+	const winterTemperature = new Float32Array(cells);
+	const growingSeason = new Float32Array(cells);
+	const continentality = new Float32Array(cells);
 	const moisture = new Float32Array(cells);
 	const noise = createSurfaceNoise(rngFromString(`${input.seed}::temperature`), extent);
 	const noiseParams = {
@@ -87,6 +106,10 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 			// the terrain dries the air a little and a continent's interior ends
 			// up at zero rainfall however gentle the coefficients are.
 			let crest = 0;
+			// Degrees of arc since the air was last over water. The same walk that
+			// dries the air also measures how far it is from the sea, which is
+			// what decides how hard the seasons bite here.
+			let landRun = 0;
 			for (let step = 0; step < width; step++) {
 				const col = wrapColumn(start + direction * step, width, geometry.wrapX);
 				if (col < 0) break;
@@ -100,8 +123,12 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 					const uptake = 1 - Math.exp(-params.evaporationPerDegree * stepDegrees);
 					carried = clamp(carried + (capacity - carried) * uptake, 0, 1);
 					crest = 0;
+					landRun = 0;
+					continentality[i] = 0;
 					moisture[i] = carried * params.baseRainfall;
 				} else {
+					landRun += stepDegrees;
+					continentality[i] = 1 - Math.exp(-landRun / Math.max(params.maritimeReach, 1e-6));
 					const liftKm = Math.max(0, elevation - crest) / 1000;
 					crest = Math.max(crest, elevation);
 					// Rain rate, not rain per cell: an intensity at a place, which
@@ -125,13 +152,87 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 		if (value > maxMoisture) maxMoisture = value;
 	}
 
+	// --- seasons ---
+	// The forcing is the same for every cell in a row, so its harmonics are
+	// computed once per latitude; what differs from cell to cell is only how
+	// much of that swing the surface can follow.
+	const forcing = createSeasonalForcing(params, 48, 3);
+	const samples = forcing.samples;
+	const scratch = new Float64Array(samples);
+	const harmonicCos = new Float64Array(forcing.harmonics);
+	const harmonicSin = new Float64Array(forcing.harmonics);
+	const anomaly = new Float64Array(samples);
+	const oceanTau = responseTime(params.oceanHeatDepth, params.seasonalDamping);
+	let maxSeasonalRange = 0;
+	for (let row = 0; row < height; row++) {
+		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
+		equilibriumHarmonics(
+			latitude,
+			params.axialTilt,
+			params.seasonalDamping,
+			forcing,
+			scratch,
+			harmonicCos,
+			harmonicSin
+		);
+		// Ocean cells all share one response, so it is reconstructed once a row.
+		seasonalAnomaly(harmonicCos, harmonicSin, oceanTau, forcing, anomaly);
+		let oceanHigh = -Infinity;
+		let oceanLow = Infinity;
+		for (let k = 0; k < samples; k++) {
+			if (anomaly[k]! > oceanHigh) oceanHigh = anomaly[k]!;
+			if (anomaly[k]! < oceanLow) oceanLow = anomaly[k]!;
+		}
+
+		for (let col = 0; col < width; col++) {
+			const i = row * width + col;
+			const mean = temperature[i]!;
+			if (input.landMask[i]! < 0.5) {
+				summerTemperature[i] = mean + oceanHigh;
+				winterTemperature[i] = mean + oceanLow;
+				growingSeason[i] = 0;
+				if (oceanHigh - oceanLow > maxSeasonalRange) maxSeasonalRange = oceanHigh - oceanLow;
+				continue;
+			}
+
+			// Heat capacity is what the air has been sitting over: all ocean at the
+			// coast, all land deep inland, mixed in between.
+			const inland = continentality[i]!;
+			const depth = params.oceanHeatDepth + (params.landHeatDepth - params.oceanHeatDepth) * inland;
+			seasonalAnomaly(
+				harmonicCos,
+				harmonicSin,
+				responseTime(depth, params.seasonalDamping),
+				forcing,
+				anomaly
+			);
+			let high = -Infinity;
+			let low = Infinity;
+			let growing = 0;
+			for (let k = 0; k < samples; k++) {
+				const value = mean + anomaly[k]!;
+				if (value > high) high = value;
+				if (value < low) low = value;
+				if (value >= GROWING_THRESHOLD) growing += 1;
+			}
+			summerTemperature[i] = high;
+			winterTemperature[i] = low;
+			growingSeason[i] = growing / samples;
+			if (high - low > maxSeasonalRange) maxSeasonalRange = high - low;
+		}
+	}
+
 	// --- per-region means ---
 	const siteCount = input.sites.length / 2;
 	const regionTemperature = new Float32Array(siteCount);
+	const regionSummerTemperature = new Float32Array(siteCount);
+	const regionWinterTemperature = new Float32Array(siteCount);
 	const regionMoisture = new Float32Array(siteCount);
 	if (siteCount > 0) {
 		const delaunay = new Delaunay(input.sites);
 		const sumTemperature = new Float64Array(siteCount);
+		const sumSummer = new Float64Array(siteCount);
+		const sumWinter = new Float64Array(siteCount);
 		const sumMoisture = new Float64Array(siteCount);
 		const counts = new Float64Array(siteCount);
 		let hint = 0;
@@ -142,19 +243,27 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 				hint = delaunay.find(x, y, hint);
 				const i = row * width + col;
 				sumTemperature[hint] = sumTemperature[hint]! + temperature[i]!;
+				sumSummer[hint] = sumSummer[hint]! + summerTemperature[i]!;
+				sumWinter[hint] = sumWinter[hint]! + winterTemperature[i]!;
 				sumMoisture[hint] = sumMoisture[hint]! + moisture[i]!;
 				counts[hint] = counts[hint]! + 1;
 			}
 		}
 		for (let i = 0; i < siteCount; i++) {
-			const samples = counts[i]!;
-			regionTemperature[i] = samples > 0 ? sumTemperature[i]! / samples : 0;
-			regionMoisture[i] = samples > 0 ? sumMoisture[i]! / samples : 0;
+			const cellCount = counts[i]!;
+			regionTemperature[i] = cellCount > 0 ? sumTemperature[i]! / cellCount : 0;
+			regionSummerTemperature[i] = cellCount > 0 ? sumSummer[i]! / cellCount : 0;
+			regionWinterTemperature[i] = cellCount > 0 ? sumWinter[i]! / cellCount : 0;
+			regionMoisture[i] = cellCount > 0 ? sumMoisture[i]! / cellCount : 0;
 		}
 	}
 
 	return {
 		temperature,
+		summerTemperature,
+		winterTemperature,
+		growingSeason,
+		continentality,
 		moisture,
 		width,
 		height,
@@ -162,7 +271,10 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 		equatorTemperature: seaLevelTemperature(0),
 		poleTemperature: seaLevelTemperature(90),
 		moistureRange: [finite(minMoisture), finite(maxMoisture)],
+		maxSeasonalRange,
 		regionTemperature,
+		regionSummerTemperature,
+		regionWinterTemperature,
 		regionMoisture,
 		computeMs: Date.now() - started
 	};

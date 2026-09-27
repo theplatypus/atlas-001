@@ -48,6 +48,31 @@ export interface ClimateParams extends Record<string, unknown> {
 	orographicDrying: number;
 	/** How quickly air takes moisture back up over water, per degree of arc. */
 	evaporationPerDegree: number;
+
+	// --- seasons ---
+	/** Orbital eccentricity: 0 is a circle, Earth is 0.0167. */
+	eccentricity: number;
+	/**
+	 * Solar longitude of perihelion, degrees from the northern vernal equinox.
+	 *
+	 * Decides which hemisphere is closest to the star in its summer, and so
+	 * which one gets the harsher seasons. Does nothing on a circular orbit.
+	 */
+	perihelion: number;
+	/**
+	 * Damping of a seasonal temperature anomaly, W/m^2/K.
+	 *
+	 * Larger than the radiative value quoted for climate sensitivity, because a
+	 * warm summer hemisphere also loses heat sideways to the winter one. That
+	 * transport is folded in here.
+	 */
+	seasonalDamping: number;
+	/** Depth of the ocean layer that takes part in the seasonal cycle, metres. */
+	oceanHeatDepth: number;
+	/** Heat capacity of land and the air above it, as metres of water. */
+	landHeatDepth: number;
+	/** Degrees of arc inland over which the ocean's moderating influence fades. */
+	maritimeReach: number;
 }
 
 export interface ClimateInput {
@@ -64,7 +89,16 @@ export interface ClimateInput {
 }
 
 export interface ClimateOutput {
+	/** Annual mean temperature. */
 	temperature: Float32Array;
+	/** Warmest-month mean temperature. */
+	summerTemperature: Float32Array;
+	/** Coldest-month mean temperature. */
+	winterTemperature: Float32Array;
+	/** Share of the year above the growing threshold, 0 to 1. */
+	growingSeason: Float32Array;
+	/** How far this place is from the moderating effect of the ocean, 0 to 1. */
+	continentality: Float32Array;
 	/** Annual precipitation in mm. */
 	moisture: Float32Array;
 	width: number;
@@ -74,8 +108,12 @@ export interface ClimateOutput {
 	equatorTemperature: number;
 	poleTemperature: number;
 	moistureRange: [number, number];
+	/** Widest seasonal swing anywhere on the map, in Celsius. */
+	maxSeasonalRange: number;
 	/** Per-site means, indexed as the input sites. */
 	regionTemperature: Float32Array;
+	regionSummerTemperature: Float32Array;
+	regionWinterTemperature: Float32Array;
 	regionMoisture: Float32Array;
 	computeMs: number;
 }

@@ -49,6 +49,22 @@ export const TEMPERATURE_RAMP: RampStop[] = [
 ];
 
 /** Arid through to saturated, in millimetres of annual rainfall. */
+/**
+ * Share of the year warm enough to grow, 0 to 1.
+ *
+ * Its own ramp rather than a reused one because the interesting part is the
+ * short end: the difference between two months of growing season and four is
+ * the difference between tundra and forest, and a linear grey would hide it.
+ */
+export const GROWING_SEASON_RAMP: RampStop[] = [
+	{ at: 0, color: [60, 62, 70] },
+	{ at: 0.15, color: [120, 110, 95] },
+	{ at: 0.35, color: [170, 165, 95] },
+	{ at: 0.6, color: [120, 165, 80] },
+	{ at: 0.85, color: [50, 130, 65] },
+	{ at: 1, color: [25, 95, 55] }
+];
+
 export const MOISTURE_RAMP: RampStop[] = [
 	{ at: 0, color: [190, 160, 110] },
 	{ at: 200, color: [214, 196, 140] },

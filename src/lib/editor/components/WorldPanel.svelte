@@ -77,7 +77,10 @@
 		<span>Field</span>
 		<select bind:value={editor.fieldLayer} data-testid="field-layer">
 			<option value="elevation">Elevation</option>
-			<option value="temperature">Temperature</option>
+			<option value="temperature">Temperature (annual)</option>
+			<option value="summer">Temperature (warmest month)</option>
+			<option value="winter">Temperature (coldest month)</option>
+			<option value="growingSeason">Growing season</option>
 			<option value="moisture">Moisture</option>
 			<option value="biomes">Biomes</option>
 			<option value="none">None</option>

@@ -6,10 +6,13 @@ import {
 	ARTIFACT_MOISTURE,
 	ARTIFACT_REGIONS,
 	ARTIFACT_TEMPERATURE,
+	FIELD_GROWING_SEASON,
 	FIELD_HEIGHT,
 	FIELD_LAND_MASK,
 	FIELD_MOISTURE,
 	FIELD_TEMPERATURE,
+	FIELD_TEMPERATURE_SUMMER,
+	FIELD_TEMPERATURE_WINTER,
 	GRAPH_REGIONS
 } from '../../model/types.js';
 import type { RegionAttributes } from './regions.js';
@@ -47,7 +50,13 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		orographicRainfall: 900,
 		dryingPerDegree: 0.02,
 		orographicDrying: 0.3,
-		evaporationPerDegree: 0.15
+		evaporationPerDegree: 0.15,
+		eccentricity: 0.0167,
+		perihelion: 283,
+		seasonalDamping: 12,
+		oceanHeatDepth: 60,
+		landHeatDepth: 4,
+		maritimeReach: 2.5
 	},
 
 	paramSpecs: [
@@ -148,6 +157,60 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			max: 1,
 			step: 0.01,
 			help: 'How quickly air picks moisture back up crossing water.'
+		},
+		{
+			key: 'eccentricity',
+			label: 'Eccentricity',
+			kind: 'number',
+			min: 0,
+			max: 0.5,
+			step: 0.005,
+			help: 'How stretched the orbit is. 0 is a circle; Earth is 0.0167. Makes one hemisphere’s seasons harsher than the other’s.'
+		},
+		{
+			key: 'perihelion',
+			label: 'Perihelion (°)',
+			kind: 'number',
+			min: 0,
+			max: 360,
+			step: 5,
+			help: 'Where in the year the planet passes closest to its star, measured from the northern spring equinox. Decides which hemisphere gets the short fierce summer. Does nothing on a circular orbit.'
+		},
+		{
+			key: 'seasonalDamping',
+			label: 'Seasonal damping (W/m²/K)',
+			kind: 'number',
+			min: 2,
+			max: 40,
+			step: 0.5,
+			help: 'How hard the planet resists a seasonal anomaly. Lower means wilder seasons everywhere.'
+		},
+		{
+			key: 'oceanHeatDepth',
+			label: 'Ocean mixed layer (m)',
+			kind: 'number',
+			min: 1,
+			max: 200,
+			step: 5,
+			help: 'Depth of water that takes part in the seasonal cycle. Deep water swings less and lags further behind.'
+		},
+		{
+			key: 'landHeatDepth',
+			label: 'Land heat depth (m)',
+			kind: 'number',
+			min: 0.1,
+			max: 30,
+			step: 0.5,
+			help: 'Heat capacity of the ground and the air over it, as an equivalent depth of water. Small values give continents brutal winters.'
+		},
+		{
+			key: 'maritimeReach',
+			label: 'Maritime reach (°)',
+			kind: 'number',
+			min: 0.5,
+			max: 60,
+			step: 0.5,
+			help: 'How far inland the sea keeps the seasons mild, in degrees of arc along the wind.'
 		}
 	],
 
@@ -159,6 +222,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			return {
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_TEMPERATURE },
+					{ kind: 'removeField', fieldId: FIELD_TEMPERATURE_SUMMER },
+					{ kind: 'removeField', fieldId: FIELD_TEMPERATURE_WINTER },
+					{ kind: 'removeField', fieldId: FIELD_GROWING_SEASON },
 					{ kind: 'removeField', fieldId: FIELD_MOISTURE }
 				],
 				counts: { cells: 0 }
@@ -202,6 +268,8 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			nodeId: regionId,
 			attributes: {
 				temperatureMean: output.regionTemperature[index]!,
+				temperatureSummer: output.regionSummerTemperature[index]!,
+				temperatureWinter: output.regionWinterTemperature[index]!,
 				moistureMean: output.regionMoisture[index]!
 			}
 		}));
@@ -215,6 +283,30 @@ export const climateStep: GenerationStep<ClimateParams> = {
 					height: output.height,
 					extent,
 					data: output.temperature
+				},
+				{
+					kind: 'setField',
+					fieldId: FIELD_TEMPERATURE_SUMMER,
+					width: output.width,
+					height: output.height,
+					extent,
+					data: output.summerTemperature
+				},
+				{
+					kind: 'setField',
+					fieldId: FIELD_TEMPERATURE_WINTER,
+					width: output.width,
+					height: output.height,
+					extent,
+					data: output.winterTemperature
+				},
+				{
+					kind: 'setField',
+					fieldId: FIELD_GROWING_SEASON,
+					width: output.width,
+					height: output.height,
+					extent,
+					data: output.growingSeason
 				},
 				{
 					kind: 'setField',
@@ -237,6 +329,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 				// produced, so the derived end points are reported back.
 				`sea level ${Math.round(output.equatorTemperature)}°C at the equator, ` +
 					`${Math.round(output.poleTemperature)}°C at the poles`,
+				`seasons swing up to ${Math.round(output.maxSeasonalRange)}°C`,
 				`computed on the ${generator.label} in ${output.computeMs} ms`
 			]
 		};

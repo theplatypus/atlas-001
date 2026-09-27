@@ -103,3 +103,44 @@ export function latitudeTemperature(
 		return mixed - 273.15;
 	};
 }
+
+/**
+ * Daily-mean insolation at a latitude, in units of the solar constant.
+ *
+ * This is the seasonal counterpart of the annual mean above, and the standard
+ * astronomical expression for it:
+ *
+ *     Q = (1/pi) (a/r)^2 [ H sin(phi) sin(dec) + cos(phi) cos(dec) sin(H) ]
+ *
+ * where `dec` is the solar declination, from `sin(dec) = sin(tilt) sin(L)`,
+ * and `H` is the hour angle at sunset, from `cos(H) = -tan(phi) tan(dec)`.
+ *
+ * The clamp on that last cosine is where polar day and polar night come from:
+ * when the sun never sets `H` saturates at pi, and when it never rises `H`
+ * falls to zero and the whole expression goes with it. Nothing else in the
+ * model has to know that the poles go dark for half the year.
+ *
+ * @param latitude degrees
+ * @param solarLongitude radians from the vernal equinox
+ * @param axialTilt degrees
+ * @param distanceFactor `(a/r)^2`, 1 on a circular orbit
+ */
+export function dailyInsolation(
+	latitude: number,
+	solarLongitude: number,
+	axialTilt: number,
+	distanceFactor = 1
+): number {
+	// The poles themselves are a coordinate singularity in the hour angle, so
+	// they are evaluated a sliver away from it.
+	const phi = Math.min(Math.max(latitude, -89.95), 89.95) * (Math.PI / 180);
+	const sinDeclination = Math.sin(axialTilt * (Math.PI / 180)) * Math.sin(solarLongitude);
+	const declination = Math.asin(Math.min(Math.max(sinDeclination, -1), 1));
+	const cosHourAngle = Math.min(Math.max(-Math.tan(phi) * Math.tan(declination), -1), 1);
+	const hourAngle = Math.acos(cosHourAngle);
+	const value =
+		(distanceFactor / Math.PI) *
+		(hourAngle * Math.sin(phi) * sinDeclination +
+			Math.cos(phi) * Math.cos(declination) * Math.sin(hourAngle));
+	return Math.max(0, value);
+}

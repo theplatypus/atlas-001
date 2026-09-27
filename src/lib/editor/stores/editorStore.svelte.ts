@@ -10,8 +10,11 @@ import {
 	ARTIFACT_RIVERS,
 	FIELD_BIOME,
 	FIELD_HEIGHT,
+	FIELD_GROWING_SEASON,
 	FIELD_MOISTURE,
 	FIELD_TEMPERATURE,
+	FIELD_TEMPERATURE_SUMMER,
+	FIELD_TEMPERATURE_WINTER,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS
@@ -57,7 +60,16 @@ class EditorStore {
 	/** How region polygons are coloured. */
 	baseLayer = $state<'plain' | 'land' | 'biome' | 'debug'>('land');
 	/** Which field is drawn underneath the regions, if any. */
-	fieldLayer = $state<'none' | 'elevation' | 'temperature' | 'moisture' | 'biomes'>('elevation');
+	fieldLayer = $state<
+		| 'none'
+		| 'elevation'
+		| 'temperature'
+		| 'summer'
+		| 'winter'
+		| 'growingSeason'
+		| 'moisture'
+		| 'biomes'
+	>('elevation');
 	hillshade = $state(true);
 	showControlPoints = $state(true);
 	showAdjacency = $state(false);
@@ -420,6 +432,12 @@ class EditorStore {
 				return this.#world.fields.get(FIELD_HEIGHT);
 			case 'temperature':
 				return this.#world.fields.get(FIELD_TEMPERATURE);
+			case 'summer':
+				return this.#world.fields.get(FIELD_TEMPERATURE_SUMMER);
+			case 'winter':
+				return this.#world.fields.get(FIELD_TEMPERATURE_WINTER);
+			case 'growingSeason':
+				return this.#world.fields.get(FIELD_GROWING_SEASON);
 			case 'moisture':
 				return this.#world.fields.get(FIELD_MOISTURE);
 			case 'biomes':

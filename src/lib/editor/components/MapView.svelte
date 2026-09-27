@@ -14,6 +14,7 @@
 	import { ARTIFACT_REGIONS, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
 	import {
 		ELEVATION_RAMP,
+		GROWING_SEASON_RAMP,
 		MOISTURE_RAMP,
 		TEMPERATURE_RAMP,
 		rampColorizer,
@@ -82,14 +83,19 @@
 			reliefField: editor.heightField,
 			discrete: layer === 'biomes'
 		};
+		// Summer and winter share the temperature ramp on purpose: the point of
+		// looking at them is to compare them, which a per-layer autoscale would
+		// make impossible.
 		const colorize =
-			layer === 'temperature'
+			layer === 'temperature' || layer === 'summer' || layer === 'winter'
 				? rampColorizer(TEMPERATURE_RAMP)
-				: layer === 'moisture'
-					? rampColorizer(MOISTURE_RAMP)
-					: layer === 'biomes'
-						? (value: number) => biomeByIndex(value).color
-						: rampColorizer(ELEVATION_RAMP);
+				: layer === 'growingSeason'
+					? rampColorizer(GROWING_SEASON_RAMP)
+					: layer === 'moisture'
+						? rampColorizer(MOISTURE_RAMP)
+						: layer === 'biomes'
+							? (value: number) => biomeByIndex(value).color
+							: rampColorizer(ELEVATION_RAMP);
 		return renderFieldImage(field, colorize, options);
 	});
 	const rivers = $derived.by(() => {

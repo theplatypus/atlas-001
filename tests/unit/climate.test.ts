@@ -31,7 +31,13 @@ const PARAMS: ClimateParams = {
 	orographicRainfall: 900,
 	dryingPerDegree: 0.02,
 	orographicDrying: 0.3,
-	evaporationPerDegree: 0.15
+	evaporationPerDegree: 0.15,
+	eccentricity: 0.0167,
+	perihelion: 283,
+	seasonalDamping: 12,
+	oceanHeatDepth: 60,
+	landHeatDepth: 4,
+	maritimeReach: 2.5
 };
 
 /** One row across a world: ocean, then flat land, then a ridge, then more land. */
@@ -256,3 +262,117 @@ function countBiome(world: World, biome: string): number {
 	});
 	return count;
 }
+
+describe('seasons in the climate kernel', () => {
+	it('brackets the annual mean: winter below, summer above', () => {
+		const output = computeClimate(ridgeInput(50));
+		for (let i = 0; i < output.width; i++) {
+			expect(output.winterTemperature[i]!, `cell ${i}`).toBeLessThanOrEqual(output.temperature[i]!);
+			expect(output.summerTemperature[i]!, `cell ${i}`).toBeGreaterThanOrEqual(
+				output.temperature[i]!
+			);
+		}
+	});
+
+	it('leaves the annual mean identical however the seasonal knobs move', () => {
+		// The invariant the whole seasonal layer is built on. If retuning the
+		// seasons could drag the annual mean around, the insolation gradient
+		// calibrated against it would stop meaning anything.
+		const base = computeClimate(ridgeInput(45));
+		for (const override of [
+			{ landHeatDepth: 0.5 },
+			{ oceanHeatDepth: 200 },
+			{ seasonalDamping: 4 },
+			{ maritimeReach: 40 },
+			{ eccentricity: 0.4 },
+			{ perihelion: 90 }
+		]) {
+			const input = ridgeInput(45);
+			const tweaked = computeClimate({ ...input, params: { ...input.params, ...override } });
+			for (let i = 0; i < base.width; i++) {
+				expect(tweaked.temperature[i]!, `${JSON.stringify(override)} at ${i}`).toBe(
+					base.temperature[i]!
+				);
+			}
+		}
+	});
+
+	it('swings harder inland than on the coast', () => {
+		const output = computeClimate(ridgeInput(50, 400));
+		const mask = ridgeInput(50, 400).landMask;
+		let coast = -1;
+		let interior = -1;
+		for (let i = 0; i < output.width; i++) {
+			if (mask[i]! < 0.5) continue;
+			if (coast < 0) coast = i;
+			interior = i;
+		}
+		// The wind at 50 degrees blows east, so the far side of the continent is
+		// the one that has been away from the sea longest.
+		const coastal = output.summerTemperature[coast]! - output.winterTemperature[coast]!;
+		const inland = output.summerTemperature[interior]! - output.winterTemperature[interior]!;
+		expect(inland).toBeGreaterThan(coastal * 1.5);
+	});
+
+	it('shortens the growing season towards the poles', () => {
+		let previous = Infinity;
+		for (const latitude of [10, 35, 50, 65, 80]) {
+			const output = computeClimate(ridgeInput(latitude));
+			let total = 0;
+			let cells = 0;
+			const mask = ridgeInput(latitude).landMask;
+			for (let i = 0; i < output.width; i++) {
+				if (mask[i]! < 0.5) continue;
+				total += output.growingSeason[i]!;
+				cells += 1;
+			}
+			const season = total / cells;
+			expect(season, `at ${latitude} degrees`).toBeLessThanOrEqual(previous);
+			expect(season).toBeGreaterThanOrEqual(0);
+			expect(season).toBeLessThanOrEqual(1);
+			previous = season;
+		}
+	});
+
+	it('counts the whole year as growing in the tropics and none of it on an ice cap', () => {
+		const tropics = computeClimate(ridgeInput(5));
+		expect(tropics.growingSeason[tropics.width - 1]).toBe(1);
+		const polar = computeClimate(ridgeInput(85));
+		expect(polar.growingSeason[polar.width - 1]).toBe(0);
+	});
+
+	it('reports a seasonal swing that grows with the tilt', () => {
+		let previous = 0;
+		for (const axialTilt of [0, 10, 25, 45]) {
+			const input = ridgeInput(45);
+			const output = computeClimate({ ...input, params: { ...input.params, axialTilt } });
+			expect(output.maxSeasonalRange, `tilt ${axialTilt}`).toBeGreaterThan(previous);
+			previous = output.maxSeasonalRange;
+		}
+	});
+
+	it('measures continentality from the sea along the wind, not as the crow flies', () => {
+		const input = ridgeInput(50, 400);
+		const output = computeClimate(input);
+		let previous = -1;
+		for (let i = 0; i < output.width; i++) {
+			if (input.landMask[i]! < 0.5) {
+				expect(output.continentality[i]).toBe(0);
+				continue;
+			}
+			// Westerlies at this latitude: continentality rises left to right, up
+			// to where a float can no longer tell it from saturated.
+			expect(output.continentality[i]!, `cell ${i}`).toBeGreaterThanOrEqual(previous);
+			previous = output.continentality[i]!;
+		}
+		expect(previous).toBeGreaterThan(0.9);
+
+		// And it is genuinely a gradient, not a step at the shoreline.
+		const land: number[] = [];
+		for (let i = 0; i < output.width; i++) {
+			if (input.landMask[i]! >= 0.5) land.push(output.continentality[i]!);
+		}
+		expect(land[0]!).toBeLessThan(0.2);
+		expect(land[Math.floor(land.length / 4)]!).toBeGreaterThan(land[0]!);
+	});
+});
