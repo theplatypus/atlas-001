@@ -27,8 +27,9 @@ const PARAMS: ClimateParams = {
 	lapseRate: 6.5,
 	temperatureNoise: 0,
 	temperatureNoiseScale: 30,
-	baseRainfall: 1150,
-	orographicRainfall: 900,
+	baseRainfall: 2200,
+	circulationStrength: 0.55,
+	orographicRainfall: 1700,
 	dryingPerDegree: 0.02,
 	orographicDrying: 0.3,
 	evaporationPerDegree: 0.15,
@@ -374,5 +375,94 @@ describe('seasons in the climate kernel', () => {
 		}
 		expect(land[0]!).toBeLessThan(0.2);
 		expect(land[Math.floor(land.length / 4)]!).toBeGreaterThan(land[0]!);
+	});
+});
+
+describe('rainfall calibration', () => {
+	/**
+	 * Mean rainfall over a flat continent with open ocean upwind of it.
+	 *
+	 * Built per latitude rather than reusing the ridge fixture, because the
+	 * prevailing wind reverses at 30 and 60 degrees: a continent fixed to one
+	 * side of the map has the sea upwind at some latitudes and downwind at
+	 * others, which swamps everything else being measured here.
+	 */
+	function bandRainfall(latitude: number, overrides: Partial<ClimateParams> = {}): number {
+		const width = 400;
+		const extent = { minX: -90, minY: latitude - 1, maxX: 90, maxY: latitude + 1 };
+		const height = new Float32Array(width);
+		const landMask = new Float32Array(width);
+		const downwind = prevailingWind(latitude) > 0;
+		for (let col = 0; col < width; col++) {
+			if (downwind ? col < width / 2 : col >= width / 2) continue;
+			landMask[col] = 1;
+			height[col] = 150;
+		}
+		const output = computeClimate({
+			seed: 'rainfall-band',
+			extent,
+			height,
+			landMask,
+			width,
+			gridHeight: 1,
+			geometry: gridGeometry(extent, width, 1),
+			params: { ...PARAMS, temperatureNoise: 0, ...overrides },
+			sites: new Float64Array(0)
+		});
+		let total = 0;
+		let cells = 0;
+		for (let i = 0; i < output.width; i++) {
+			if (landMask[i]! < 0.5) continue;
+			total += output.moisture[i]!;
+			cells += 1;
+		}
+		return total / cells;
+	}
+
+	/**
+	 * How deep the subtropics sit below the belts either side of them.
+	 *
+	 * A ratio rather than two comparisons, because a continent spanning fixed
+	 * longitudes is physically narrower the further from the equator it sits,
+	 * so the air crosses less ground and dries less. That confounds a direct
+	 * comparison of one latitude against another; it does not confound asking
+	 * whether 25 degrees sits below its own neighbours.
+	 */
+	function subtropicalDip(overrides: Partial<ClimateParams> = {}): number {
+		const neighbours = (bandRainfall(5, overrides) + bandRainfall(50, overrides)) / 2;
+		return bandRainfall(25, overrides) / neighbours;
+	}
+
+	it('puts the dry belt under the subtropical ridge, not at the pole', () => {
+		expect(subtropicalDip()).toBeLessThan(0.8);
+	});
+
+	it('loses the dry belt when the circulation is switched off', () => {
+		// Without it rainfall can only fall away from the equator, which is what
+		// this model used to do and why it had no desert belt at all.
+		expect(subtropicalDip({ circulationStrength: 0 })).toBeGreaterThan(0.95);
+	});
+
+	it('keeps cold seas raining rather than cutting them off', () => {
+		// The linear humidity law this replaced hit its floor at -10 C, which
+		// left polar coasts on 90 mm a year.
+		expect(bandRainfall(70)).toBeGreaterThan(150);
+	});
+
+	it('stays in the range real land rainfall occupies', () => {
+		for (const latitude of [5, 25, 45, 65, 80]) {
+			const rain = bandRainfall(latitude);
+			expect(rain, `${latitude} degrees`).toBeGreaterThan(80);
+			expect(rain, `${latitude} degrees`).toBeLessThan(4000);
+		}
+	});
+
+	it('still dries the interior and shadows the far side of a range', () => {
+		// The calibration must not have flattened the gradients it was built on.
+		const output = computeClimate(ridgeInput(45, 400));
+		const mask = ridgeInput(45, 400).landMask;
+		const land: number[] = [];
+		for (let i = 0; i < output.width; i++) if (mask[i]! >= 0.5) land.push(output.moisture[i]!);
+		expect(land[0]!).toBeGreaterThan(land[land.length - 1]! * 1.5);
 	});
 });

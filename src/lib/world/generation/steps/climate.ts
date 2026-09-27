@@ -46,8 +46,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		lapseRate: 6.5,
 		temperatureNoise: 2.5,
 		temperatureNoiseScale: 30,
-		baseRainfall: 1150,
-		orographicRainfall: 900,
+		baseRainfall: 2200,
+		circulationStrength: 0.55,
+		orographicRainfall: 1700,
 		dryingPerDegree: 0.02,
 		orographicDrying: 0.3,
 		evaporationPerDegree: 0.15,
@@ -121,6 +122,15 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			max: 4000,
 			step: 50,
 			help: 'What saturated air drops over flat land in a year.'
+		},
+		{
+			key: 'circulationStrength',
+			label: 'Overturning strength',
+			kind: 'number',
+			min: 0,
+			max: 2,
+			step: 0.05,
+			help: 'How hard the atmosphere’s cells overturn. Rising air at the equator and near 60° rains; sinking air near 30° and over the poles does not, which is where the desert belts come from. 0 removes the belts entirely.'
 		},
 		{
 			key: 'orographicRainfall',

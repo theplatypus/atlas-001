@@ -1,8 +1,8 @@
 import { Delaunay } from 'd3-delaunay';
-import { clamp } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
 import { wrapColumn } from '../flow/computeFlow.js';
+import { circulationFactor, moistureSupply } from './circulation.js';
 import { latitudeTemperature } from './insolation.js';
 import {
 	createSeasonalForcing,
@@ -23,6 +23,13 @@ import type { ClimateInput, ClimateOutput } from './types.js';
  * it crosses - more where the ground climbs. That single rule produces the
  * three things a distance-to-ocean model cannot: wet windward coasts, dry
  * interiors, and rain shadows behind mountains.
+ *
+ * Two things it cannot produce on its own, both supplied by `circulation.ts`:
+ * how much water the air could hold in the first place, which rises steeply
+ * with temperature, and whether the air over this latitude is rising or
+ * sinking. Without the second there is no subtropical desert belt and no
+ * temperate storm track, and rainfall can only fall off away from the equator,
+ * which is not the pattern Earth has.
  *
  * Seasons come last, because they need the other two. The annual mean sets the
  * level, the wind pass says how far from the sea each place is, and the
@@ -91,6 +98,10 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 	for (let row = 0; row < height; row++) {
 		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
 		const direction = prevailingWind(latitude);
+		// Rising air rains harder and so dries the air mass faster; sinking air
+		// does neither, which is why a desert's air is not actually dry - it
+		// carries its water on to rain somewhere else.
+		const overturning = circulationFactor(latitude, params.circulationStrength);
 		// Start from the upwind edge and walk with the wind.
 		const start = direction > 0 ? 0 : width - 1;
 		let carried = 0.5;
@@ -117,15 +128,16 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 				const elevation = Math.max(0, input.height[i]!);
 
 				if (input.landMask[i]! < 0.5) {
-					// Over water the air takes moisture back up, faster when warm,
-					// and forgets the ranges it crossed before.
-					const capacity = clamp((temperature[i]! + 10) / 40, 0.05, 1);
+					// Over water the air takes moisture back up towards what it could
+					// hold at this temperature, and forgets the ranges it crossed
+					// before. Warm seas load it far more heavily than cold ones.
+					const capacity = moistureSupply(temperature[i]!);
 					const uptake = 1 - Math.exp(-params.evaporationPerDegree * stepDegrees);
-					carried = clamp(carried + (capacity - carried) * uptake, 0, 1);
+					carried = Math.max(0, carried + (capacity - carried) * uptake);
 					crest = 0;
 					landRun = 0;
 					continentality[i] = 0;
-					moisture[i] = carried * params.baseRainfall;
+					moisture[i] = carried * overturning * params.baseRainfall;
 				} else {
 					landRun += stepDegrees;
 					continentality[i] = 1 - Math.exp(-landRun / Math.max(params.maritimeReach, 1e-6));
@@ -135,13 +147,16 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
 					// must not change when the grid does. The lift is therefore
 					// expressed per degree of arc travelled.
 					const liftRate = liftKm / Math.max(stepDegrees, 1e-6);
-					moisture[i] = carried * (params.baseRainfall + params.orographicRainfall * liftRate);
+					moisture[i] =
+						carried * overturning * (params.baseRainfall + params.orographicRainfall * liftRate);
 					// Decay with distance travelled and with height gained, both in
-					// units that do not depend on the resolution.
+					// units that do not depend on the resolution. The distance term
+					// carries the same overturning factor as the rainfall, because
+					// what leaves the air mass is exactly what fell out of it.
 					carried *= Math.exp(
-						-params.dryingPerDegree * stepDegrees - params.orographicDrying * liftKm
+						-params.dryingPerDegree * overturning * stepDegrees - params.orographicDrying * liftKm
 					);
-					carried = clamp(carried, 0, 1);
+					carried = Math.max(0, carried);
 				}
 			}
 		}

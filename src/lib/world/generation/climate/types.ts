@@ -32,8 +32,22 @@ export interface ClimateParams extends Record<string, unknown> {
 	temperatureNoise: number;
 	/** Size of that noise, in world units. */
 	temperatureNoiseScale: number;
-	/** Rainfall under saturated air over flat land, in mm per year. */
+	/**
+	 * Rainfall from saturated air over flat land, in mm per year.
+	 *
+	 * Quoted for air at 15 C: warmer air carries more and rains more, by the
+	 * saturation curve rather than by a separate parameter.
+	 */
 	baseRainfall: number;
+	/**
+	 * How vigorously the atmosphere overturns, setting the wet and dry belts.
+	 *
+	 * A strength of `s` makes the rising latitudes - the equator and the polar
+	 * front - about `exp(2s)` times wetter than the sinking ones under the
+	 * subtropical ridge. 0 removes the belts entirely and leaves rainfall a
+	 * function of temperature and distance from the sea alone.
+	 */
+	circulationStrength: number;
 	/** Extra rainfall per kilometre of climb, which is what makes rain shadows. */
 	orographicRainfall: number;
 	/**
