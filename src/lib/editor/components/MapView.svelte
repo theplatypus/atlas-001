@@ -4,6 +4,8 @@
 	import { onMount } from 'svelte';
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import {
+		coastlineToGeoJSON,
+		contoursToGeoJSON,
 		controlPointsToGeoJSON,
 		emptyCollection,
 		regionAdjacencyToGeoJSON,
@@ -97,6 +99,14 @@
 							? (value: number) => biomeByIndex(value).color
 							: rampColorizer(ELEVATION_RAMP);
 		return renderFieldImage(field, colorize, options);
+	});
+	const coastline = $derived.by(() => {
+		trackWorld();
+		return editor.showCoastline ? coastlineToGeoJSON(editor.world) : emptyCollection();
+	});
+	const contours = $derived.by(() => {
+		trackWorld();
+		return editor.showContours ? contoursToGeoJSON(editor.world) : emptyCollection();
 	});
 	const rivers = $derived.by(() => {
 		trackWorld();
@@ -310,6 +320,41 @@
 				source: 'adjacency',
 				paint: { 'line-color': '#7f96b8', 'line-width': 0.6, 'line-opacity': 0.6 }
 			});
+			// Contours, then the coast over them, then rivers over both: each
+			// is drawn on top of what it would cross on a printed map.
+			map.addSource('contours', { type: 'geojson', data: contours });
+			map.addLayer({
+				id: 'contour-line',
+				type: 'line',
+				source: 'contours',
+				layout: { 'line-join': 'round' },
+				paint: {
+					// Brown on land and blue at sea, as on any topographic chart.
+					'line-color': ['case', ['==', ['get', 'kind'], 'depth'], '#4f86b8', '#5b4a32'],
+					'line-opacity': ['case', ['get', 'index'], 0.7, 0.4],
+					'line-width': [
+						'interpolate',
+						['linear'],
+						['zoom'],
+						2,
+						['case', ['get', 'index'], 0.8, 0.4],
+						7,
+						['case', ['get', 'index'], 1.8, 0.9]
+					]
+				}
+			});
+			map.addSource('coastline', { type: 'geojson', data: coastline });
+			map.addLayer({
+				id: 'coastline-line',
+				type: 'line',
+				source: 'coastline',
+				filter: ['==', ['get', 'part'], 'shore'],
+				layout: { 'line-join': 'round', 'line-cap': 'round' },
+				paint: {
+					'line-color': '#0d2238',
+					'line-width': ['interpolate', ['linear'], ['zoom'], 1, 0.6, 4, 1.2, 8, 2.4]
+				}
+			});
 			map.addSource('rivers', { type: 'geojson', data: rivers, promoteId: 'edgeId' });
 			map.addSource('river-nodes', { type: 'geojson', data: riverNodes, promoteId: 'nodeId' });
 
@@ -519,6 +564,14 @@
 	$effect(() => {
 		if (!ready) return;
 		setData('adjacency', adjacency);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('coastline', coastline);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('contours', contours);
 	});
 	$effect(() => {
 		if (!ready) return;

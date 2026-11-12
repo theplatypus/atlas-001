@@ -1,5 +1,13 @@
 import type { World } from '$world/model/types.js';
-import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS, GRAPH_RIVERS } from '$world/model/types.js';
+import {
+	GRAPH_COASTLINE,
+	GRAPH_CONTOURS,
+	GRAPH_CONTROL_POINTS,
+	GRAPH_REGIONS,
+	GRAPH_RIVERS
+} from '$world/model/types.js';
+import type { LandmassAttributes } from '$world/generation/steps/coastline.js';
+import type { ContourAttributes } from '$world/generation/steps/contours.js';
 import type { RegionAttributes } from '$world/generation/steps/regions.js';
 import type { ControlPointAttributes } from '$world/generation/steps/controlPoints.js';
 import type { RiverEdgeAttributes, RiverNodeAttributes } from '$world/generation/steps/rivers.js';
@@ -159,6 +167,67 @@ export function riverNodesToGeoJSON(world: World): FeatureCollection {
 				order: attributes.order,
 				accumulation: attributes.accumulation,
 				elevation: attributes.elevation
+			}
+		});
+	});
+	return { type: 'FeatureCollection', features };
+}
+
+/**
+ * Shorelines, one feature per landmass, and the land itself as polygons.
+ *
+ * Both in one collection, told apart by `part`, so a fill and a line layer can
+ * share one source. The fill is what a future export or hit test reads; the
+ * line is what is drawn, because it leaves out the stretches where land was
+ * only closed along the edge of the world.
+ */
+export function coastlineToGeoJSON(world: World): FeatureCollection {
+	const graph = world.graphs.get(GRAPH_COASTLINE);
+	if (!graph) return emptyCollection();
+	const features: Feature[] = [];
+	graph.forEachNode((landmassId, raw) => {
+		const attributes = raw as unknown as LandmassAttributes;
+		const land = world.geometries.get(attributes.geometryId);
+		const shore = world.geometries.get(attributes.shoreGeometryId);
+		const properties = { landmassId, area: attributes.area, lakes: attributes.lakes };
+		if (land) {
+			features.push({
+				type: 'Feature',
+				id: `${landmassId}/land`,
+				geometry: land,
+				properties: { ...properties, part: 'land' }
+			});
+		}
+		if (shore) {
+			features.push({
+				type: 'Feature',
+				id: `${landmassId}/shore`,
+				geometry: shore,
+				properties: { ...properties, part: 'shore' }
+			});
+		}
+	});
+	return { type: 'FeatureCollection', features };
+}
+
+/** Contour lines, one feature per level, carrying the level and whether it is an index line. */
+export function contoursToGeoJSON(world: World): FeatureCollection {
+	const graph = world.graphs.get(GRAPH_CONTOURS);
+	if (!graph) return emptyCollection();
+	const features: Feature[] = [];
+	graph.forEachNode((contourId, raw) => {
+		const attributes = raw as unknown as ContourAttributes;
+		const geometry = world.geometries.get(attributes.geometryId);
+		if (!geometry) return;
+		features.push({
+			type: 'Feature',
+			id: contourId,
+			geometry,
+			properties: {
+				contourId,
+				level: attributes.level,
+				kind: attributes.kind,
+				index: attributes.index
 			}
 		});
 	});

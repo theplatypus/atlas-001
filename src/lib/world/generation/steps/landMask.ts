@@ -4,6 +4,7 @@ import {
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
 	FIELD_LAND_MASK,
+	FIELD_LAND_POTENTIAL,
 	GRAPH_REGIONS
 } from '../../model/types.js';
 import type { WorldExtent } from '../../model/types.js';
@@ -132,7 +133,10 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		const regions = world.graphs.get(GRAPH_REGIONS);
 		if (!regions || regions.order === 0) {
 			return {
-				fieldChanges: [{ kind: 'removeField', fieldId: FIELD_LAND_MASK }],
+				fieldChanges: [
+					{ kind: 'removeField', fieldId: FIELD_LAND_MASK },
+					{ kind: 'removeField', fieldId: FIELD_LAND_POTENTIAL }
+				],
 				counts: { land: 0, ocean: 0 }
 			};
 		}
@@ -171,13 +175,19 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		// --- raster mask ---
 		const dims = fieldDimensions(extent, params.resolution);
 		const data = new Float32Array(dims.width * dims.height);
+		// The value the mask thresholds, kept rather than thrown away: it says
+		// not only which side of the coast a cell is on but how far, which is
+		// what lets the coastline stage place the shore between cells.
+		const potential = new Float32Array(dims.width * dims.height);
 		const width = extentWidth(extent);
 		const height = extentHeight(extent);
 		for (let row = 0; row < dims.height; row++) {
 			const y = extent.minY + ((row + 0.5) / dims.height) * height;
 			for (let col = 0; col < dims.width; col++) {
 				const x = extent.minX + ((col + 0.5) / dims.width) * width;
-				data[row * dims.width + col] = sample(x, y) > params.seaLevel ? 1 : 0;
+				const above = sample(x, y) - params.seaLevel;
+				potential[row * dims.width + col] = above;
+				data[row * dims.width + col] = above > 0 ? 1 : 0;
 			}
 		}
 
@@ -191,6 +201,14 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 					height: dims.height,
 					extent,
 					data
+				},
+				{
+					kind: 'setField',
+					fieldId: FIELD_LAND_POTENTIAL,
+					width: dims.width,
+					height: dims.height,
+					extent,
+					data: potential
 				}
 			],
 			counts: { land, ocean },

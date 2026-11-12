@@ -13,6 +13,13 @@ generation in a Web Worker.
 Milestone D - ecological world: temperature and moisture fields, biome
 classification per cell and per region, and selectable climate layers.
 
+Vector coastline and contours - the land as polygons with lakes cut out, its
+shoreline, and contour lines above and below sea level, traced from the fields
+by marching squares. Derived artifacts: the fields stay canonical. The coast is
+traced from the continuous field the land mask thresholds, so it falls between
+cells instead of round them, and agrees with the mask cell for cell. Landmasses
+are graph nodes; pieces split by the antimeridian are joined by a `seam` edge.
+
 Worlds can be a bounded region or a whole planet that wraps in longitude, and
 can be viewed as a flat map or on a globe.
 
@@ -42,6 +49,7 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
   generation/           deterministic RNG, noise, sampling, generation steps
     height/             the height kernel and its worker boundary
     flow/               the flow-routing kernel and its worker boundary
+    vector/             marching squares: field -> polygons and contour lines
   serialization/        WorldSerializer (JSON today, swappable)
 
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)

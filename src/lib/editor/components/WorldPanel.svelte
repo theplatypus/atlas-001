@@ -104,6 +104,12 @@
 		<label>
 			<input type="checkbox" bind:checked={editor.showRivers} data-testid="show-rivers" /> Rivers
 		</label>
+		<label>
+			<input type="checkbox" bind:checked={editor.showCoastline} data-testid="show-coastline" /> Coastline
+		</label>
+		<label>
+			<input type="checkbox" bind:checked={editor.showContours} data-testid="show-contours" /> Contours
+		</label>
 		<label><input type="checkbox" bind:checked={editor.showAdjacency} /> Adjacency links</label>
 	</div>
 

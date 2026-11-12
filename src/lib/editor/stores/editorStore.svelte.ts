@@ -74,6 +74,10 @@ class EditorStore {
 	showControlPoints = $state(true);
 	showAdjacency = $state(false);
 	showRivers = $state(true);
+	/** The traced shoreline: crisp at any zoom, where the raster is blocks. */
+	showCoastline = $state(true);
+	/** Contour lines; off by default, since they compete with the colour ramps. */
+	showContours = $state(false);
 	graphMode = $state<GraphMode>('regions');
 	/** Render on a sphere rather than a flat map. */
 	globeView = $state(false);

@@ -16,12 +16,28 @@ import {
 import { nextManualControlPointId } from '../../src/lib/world/model/ids.js';
 
 describe('pipeline state and invalidation', () => {
+	it('runs every step after the steps that produce its inputs', () => {
+		const order = orderedSteps();
+		const position = new Map(order.map((step, index) => [step.id, index]));
+		for (const step of order) {
+			for (const input of step.inputs) {
+				const producer = order.find((other) => other.outputs.includes(input));
+				expect(producer, `${step.id} needs ${input}`).toBeDefined();
+				expect(position.get(producer!.id)!, `${producer!.id} before ${step.id}`).toBeLessThan(
+					position.get(step.id)!
+				);
+			}
+		}
+	});
+
 	it('orders steps by their declared dependencies', () => {
 		expect(orderedSteps().map((s) => s.id)).toEqual([
 			'controlPoints',
 			'regions',
 			'landMask',
 			'height',
+			'coastline',
+			'contours',
 			'flow',
 			'rivers',
 			'climate',

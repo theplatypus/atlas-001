@@ -160,6 +160,8 @@ export type ReadonlyWorld = Readonly<World>;
 export const GRAPH_CONTROL_POINTS: GraphId = 'controlPoints';
 export const GRAPH_REGIONS: GraphId = 'regions';
 export const GRAPH_RIVERS: GraphId = 'rivers';
+export const GRAPH_COASTLINE: GraphId = 'coastline';
+export const GRAPH_CONTOURS: GraphId = 'contours';
 
 export const ARTIFACT_CONTROL_POINTS: ArtifactId = 'controlPoints';
 export const ARTIFACT_REGIONS: ArtifactId = 'regions';
@@ -168,12 +170,20 @@ export const ARTIFACT_HEIGHT: ArtifactId = 'height';
 export const ARTIFACT_FLOW_DIRECTION: ArtifactId = 'flowDirection';
 export const ARTIFACT_FLOW_ACCUMULATION: ArtifactId = 'flowAccumulation';
 export const ARTIFACT_RIVERS: ArtifactId = 'rivers';
+export const ARTIFACT_COASTLINE: ArtifactId = 'coastline';
+export const ARTIFACT_CONTOURS: ArtifactId = 'contours';
 export const ARTIFACT_TEMPERATURE: ArtifactId = 'temperature';
 export const ARTIFACT_MOISTURE: ArtifactId = 'moisture';
 export const ARTIFACT_BIOMES: ArtifactId = 'biomes';
 
 /** Field ids. A field artifact and its field share an id by convention. */
 export const FIELD_LAND_MASK = 'landMask';
+/**
+ * The continuous field the land mask thresholds: positive on land, negative at
+ * sea, zero at the coast. Produced alongside the mask so the coast can be
+ * traced where it actually is rather than round blocks of the mask.
+ */
+export const FIELD_LAND_POTENTIAL = 'landPotential';
 export const FIELD_HEIGHT = 'height';
 export const FIELD_FLOW_DIRECTION = 'flowDirection';
 export const FIELD_FLOW_ACCUMULATION = 'flowAccumulation';
