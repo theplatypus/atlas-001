@@ -173,7 +173,11 @@ controlPoints ──► regions ──► landMask ──► height ──┬─
                                                     └─► climate ──► biomes
 ```
 
-`landMask` classifies regions and rasterises a low-resolution mask; `height`
+`landMask` classifies each region as land or sea and draws the mask from those
+decisions, so the regions - and the control points that make them - shape the
+continents: fewer points give chunkier land, and dragging one moves the coast.
+"Region influence" blends back towards the plain noise coast, and "coast
+roughness" bends region borders into headlands and inlets. `height`
 turns that mask into an elevation field and per-region elevation statistics;
 `flow` fills depressions and routes water; `rivers` extracts the network. Flow
 routing and river extraction are separate stages on purpose, so retuning what
@@ -343,10 +347,11 @@ would replace.
   `terraceSteps` cut plateaus, and `warpStrength` breaks up the isotropic look
   of raw noise. Setting relief variation, terracing, warp and redistribution to
   their neutral values gives back uniform terrain everywhere.
-- The land mask is rasterised from the analytic continent field, but a manual
-  land/ocean override stamps that region's polygon into the mask so the terrain
-  agrees with the override. An overridden region therefore has a polygon-shaped
-  coastline, which is an honest reflection of a per-region decision.
+- The land mask is drawn from the region polygons, with their borders bent by
+  noise so the coast does not trace them exactly. A manual land/ocean override
+  stamps that region's own, unbent polygon into the mask, so an overridden
+  region keeps a polygon-shaped coastline, an honest reflection of a
+  per-region decision.
 - The elevation raster goes to MapLibre as a PNG data URL on an image source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
