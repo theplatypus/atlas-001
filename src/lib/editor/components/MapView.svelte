@@ -2,6 +2,7 @@
 	import maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onMount } from 'svelte';
+	import { renderPlaceDetails } from '../placeDetails.js';
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import {
 		biomeColor,
@@ -46,11 +47,31 @@
 	let container: HTMLDivElement;
 	let map: maplibregl.Map | undefined;
 	let resizeObserver: ResizeObserver | undefined;
+	const detailsPopup = new maplibregl.Popup({
+		closeButton: true,
+		closeOnClick: true,
+		maxWidth: '280px',
+		className: 'place-details-popup'
+	});
+	/** Escape lets go of the selection and closes the details. */
+	const onKeyDown = (event: KeyboardEvent): void => {
+		if (event.key !== 'Escape') return;
+		const target = event.target as HTMLElement | null;
+		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+		editor.clearSelection();
+		detailsPopup.remove();
+	};
 	let onDragMove: (event: MouseEvent) => void = () => {};
 	let onDragEnd: (event: MouseEvent) => void = () => {};
 	let ready = $state(false);
 	// Reactive so the control-point source re-syncs the moment a drag ends.
-	let dragging = $state<ControlPointId | null>(null);
+	/**
+	 * What is being dragged: a control point or a river node. Its layer's source
+	 * is frozen on preview data while the drag lasts.
+	 */
+	let dragging = $state<{ kind: 'point' | 'riverNode'; id: string } | null>(null);
+	/** Where the drag started, so a click that never moved records no edit. */
+	let dragOrigin: { x: number; y: number } | null = null;
 
 	const regions = $derived.by(() => {
 		trackWorld();
@@ -270,11 +291,12 @@
 
 		onDragMove = (event: MouseEvent): void => {
 			if (!map || !dragging) return;
-			const source = map.getSource('control-points') as maplibregl.GeoJSONSource | undefined;
+			const sourceId = dragging.kind === 'point' ? 'control-points' : 'river-nodes';
+			const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
 			if (!source) return;
 			const { lng, lat } = pointerLngLat(event);
-			const data = structuredClone(points);
-			const feature = data.features.find((f) => f.id === dragging);
+			const data = structuredClone(dragging.kind === 'point' ? points : riverNodes);
+			const feature = data.features.find((f) => f.id === dragging!.id);
 			if (feature && feature.geometry.type === 'Point') {
 				feature.geometry.coordinates = [lng, lat];
 				source.setData(data as never);
@@ -285,15 +307,27 @@
 			window.removeEventListener('mousemove', onDragMove);
 			window.removeEventListener('mouseup', onDragEnd);
 			if (!map || !dragging) return;
-			const pointId = dragging;
+			const { kind, id } = dragging;
 			dragging = null;
 			map.dragPan.enable();
 			map.getCanvas().style.cursor = '';
+			// A press and release in place is a click, handled - and toggled - by
+			// the click handler. Only a real drag is an edit.
+			const moved =
+				dragOrigin !== null &&
+				Math.hypot(event.clientX - dragOrigin.x, event.clientY - dragOrigin.y) > 3;
+			dragOrigin = null;
+			if (!moved) return;
 			const { lng, lat } = pointerLngLat(event);
 			// Regeneration happens on drag end, not on every mouse move. The world
 			// clamps the position to the extent, so a release far outside the map is
 			// still a well-defined edit.
-			editor.moveControlPoint(pointId, lng, lat);
+			if (kind === 'point') {
+				editor.moveControlPoint(id as ControlPointId, lng, lat);
+				editor.selectControlPoint(id as ControlPointId);
+			} else {
+				editor.moveRiverNode(id, lng, lat);
+			}
 		};
 
 		// The map is created before the grid has laid the panel out, so MapLibre
@@ -583,23 +617,38 @@
 					[event.point.x - 4, event.point.y - 4],
 					[event.point.x + 4, event.point.y + 4]
 				];
+				// In the river view a river node beats a control point on the same
+				// pixel, as it does for dragging.
+				const pointsFirst = editor.graphMode !== 'rivers';
 				const hit =
-					map.queryRenderedFeatures(box, { layers: ['control-points'] })[0] ??
+					(pointsFirst
+						? map.queryRenderedFeatures(box, { layers: ['control-points'] })[0]
+						: undefined) ??
 					map.queryRenderedFeatures(box, { layers: ['river-nodes'] })[0] ??
+					map.queryRenderedFeatures(box, { layers: ['control-points'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['rivers'] })[0] ??
 					map.queryRenderedFeatures(event.point, { layers: ['region-fill'] })[0];
 				if (!hit) {
 					editor.clearSelection();
 					return;
 				}
+				// Clicking what is already selected lets it go.
 				if (hit.layer.id === 'control-points') {
-					editor.selectControlPoint(hit.properties?.pointId as ControlPointId);
+					const id = hit.properties?.pointId as ControlPointId;
+					if (editor.isSelected('controlPoint', id)) editor.clearSelection();
+					else editor.selectControlPoint(id);
 				} else if (hit.layer.id === 'river-nodes') {
-					editor.selectRiverNode(hit.properties?.nodeId as string);
+					const id = hit.properties?.nodeId as string;
+					if (editor.isSelected('riverNode', id)) editor.clearSelection();
+					else editor.selectRiverNode(id);
 				} else if (hit.layer.id === 'rivers') {
-					editor.selectRiverEdge(hit.properties?.edgeId as string);
+					const id = hit.properties?.edgeId as string;
+					if (editor.isSelected('riverEdge', id)) editor.clearSelection();
+					else editor.selectRiverEdge(id);
 				} else {
-					editor.selectRegion(hit.properties?.regionId as `rg_${string}`);
+					const id = hit.properties?.regionId as `rg_${string}`;
+					if (editor.isSelected('region', id)) editor.clearSelection();
+					else editor.selectRegion(id);
 				}
 			});
 
@@ -610,17 +659,54 @@
 			// drag, leaving the point glued to the cursor, dragPan disabled and the
 			// control-point layer frozen on its preview data for the rest of the
 			// session.
-			map.on('mousedown', 'control-points', (event) => {
-				if (!map || event.originalEvent.shiftKey) return;
-				event.preventDefault();
-				const pointId = event.features?.[0]?.properties?.pointId as ControlPointId | undefined;
-				if (!pointId) return;
-				dragging = pointId;
-				editor.selectControlPoint(pointId);
+			const startDrag = (kind: 'point' | 'riverNode', id: string, event: MouseEvent): void => {
+				if (!map) return;
+				dragging = { kind, id };
+				dragOrigin = { x: event.clientX, y: event.clientY };
 				map.dragPan.disable();
 				map.getCanvas().style.cursor = 'grabbing';
 				window.addEventListener('mousemove', onDragMove);
 				window.addEventListener('mouseup', onDragEnd);
+			};
+			map.on('mousedown', 'control-points', (event) => {
+				if (!map || event.originalEvent.shiftKey) return;
+				// A river node under the same pixel wins: it is only drawn in the
+				// river view, where it is what the user is working on.
+				const box: [maplibregl.PointLike, maplibregl.PointLike] = [
+					[event.point.x - 4, event.point.y - 4],
+					[event.point.x + 4, event.point.y + 4]
+				];
+				if (
+					map.getLayer('river-nodes') &&
+					map.queryRenderedFeatures(box, { layers: ['river-nodes'] }).length > 0
+				) {
+					return;
+				}
+				event.preventDefault();
+				const pointId = event.features?.[0]?.properties?.pointId as ControlPointId | undefined;
+				if (pointId) startDrag('point', pointId, event.originalEvent);
+			});
+			// River nodes are only drawn in the river view, so only draggable there.
+			map.on('mousedown', 'river-nodes', (event) => {
+				if (!map) return;
+				event.preventDefault();
+				const nodeId = event.features?.[0]?.properties?.nodeId as string | undefined;
+				if (nodeId) startDrag('riverNode', nodeId, event.originalEvent);
+			});
+			map.on('mouseenter', 'river-nodes', () => {
+				if (map && !dragging) map.getCanvas().style.cursor = 'grab';
+			});
+			map.on('mouseleave', 'river-nodes', () => {
+				if (map && !dragging) map.getCanvas().style.cursor = '';
+			});
+
+			// Right click: everything the world knows about the place under the
+			// cursor, from the data rather than from what happens to be drawn.
+			map.on('contextmenu', (event) => {
+				if (!map) return;
+				event.preventDefault();
+				const details = editor.describeAt(event.lngLat.lng, event.lngLat.lat);
+				detailsPopup.setLngLat(event.lngLat).setDOMContent(renderPlaceDetails(details)).addTo(map);
 			});
 
 			ready = true;
@@ -630,7 +716,10 @@
 			(window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map = map;
 		});
 
+		window.addEventListener('keydown', onKeyDown);
 		return () => {
+			window.removeEventListener('keydown', onKeyDown);
+			detailsPopup.remove();
 			window.removeEventListener('mousemove', onDragMove);
 			window.removeEventListener('mouseup', onDragEnd);
 			delete (window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map;
@@ -648,7 +737,7 @@
 
 	$effect(() => {
 		if (!ready) return;
-		if (!dragging) setData('control-points', points);
+		if (dragging?.kind !== 'point') setData('control-points', points);
 	});
 	$effect(() => {
 		if (!ready) return;
@@ -710,7 +799,20 @@
 	});
 	$effect(() => {
 		if (!ready) return;
-		setData('river-nodes', riverNodes);
+		if (dragging?.kind !== 'riverNode') setData('river-nodes', riverNodes);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		const shown = editor.showRegions ? 'visible' : 'none';
+		for (const layer of [
+			'region-fill',
+			'region-neighbor',
+			'region-selected',
+			'region-line',
+			'region-selected-line'
+		]) {
+			map.setLayoutProperty(layer, 'visibility', shown);
+		}
 	});
 	$effect(() => {
 		if (!ready || !map) return;
@@ -878,5 +980,45 @@
 		font-size: 0.76rem;
 		color: #f0c674;
 		white-space: nowrap;
+	}
+
+	/* The details popup lives outside this component's DOM, so its styles are global. */
+	:global(.place-details-popup .maplibregl-popup-content) {
+		background: #101826;
+		color: #d8e2f0;
+		border: 1px solid #2a3a52;
+		border-radius: 6px;
+		padding: 10px 12px;
+		font-size: 12px;
+		box-shadow: 0 6px 20px rgb(0 0 0 / 0.45);
+	}
+	:global(.place-details-popup .maplibregl-popup-tip) {
+		border-top-color: #2a3a52;
+		border-bottom-color: #2a3a52;
+	}
+	:global(.place-details-popup .maplibregl-popup-close-button) {
+		color: #8fa3bf;
+	}
+	:global(.place-details h4) {
+		margin: 6px 0 4px;
+		font-size: 12px;
+		color: #9fe4ff;
+	}
+	:global(.place-details h4:first-child) {
+		margin-top: 0;
+	}
+	:global(.place-details dl) {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 2px 10px;
+		margin: 0;
+	}
+	:global(.place-details dt) {
+		color: #8fa3bf;
+	}
+	:global(.place-details dd) {
+		margin: 0;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
 	}
 </style>

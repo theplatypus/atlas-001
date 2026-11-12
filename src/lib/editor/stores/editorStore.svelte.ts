@@ -1,4 +1,8 @@
 import type { ControlPointId, RegionId, StepId } from '$world/model/ids.js';
+import { GEOMETRY_DETAIL, matchingDetail } from '../geometryDetail.js';
+import type { GeometryDetail } from '../geometryDetail.js';
+import { describePlace } from '../describe.js';
+import type { PlaceDetails } from '../describe.js';
 import { nextManualControlPointId } from '$world/model/ids.js';
 import type { ArtifactState, World, WorldExtent } from '$world/model/types.js';
 import { spansGlobe } from '$world/model/types.js';
@@ -72,6 +76,8 @@ class EditorStore {
 	>('elevation');
 	hillshade = $state(true);
 	showControlPoints = $state(true);
+	/** Region fills and borders; hidden, the map shows only the land beneath. */
+	showRegions = $state(true);
 	showAdjacency = $state(false);
 	showRivers = $state(true);
 	/** The traced shoreline: crisp at any zoom, where the raster is blocks. */
@@ -197,6 +203,20 @@ class EditorStore {
 		if (this.liveUpdate) void this.runAll();
 	}
 
+	/** The geometry detail preset the current parameters match, or 'custom'. */
+	get geometryDetail(): GeometryDetail | 'custom' {
+		return matchingDetail((step) => this.paramsOf(step));
+	}
+
+	/** Sets every stage parameter a detail preset covers, then regenerates once. */
+	setGeometryDetail(level: GeometryDetail): void {
+		const preset = GEOMETRY_DETAIL[level];
+		for (const [step, key, value] of preset.settings)
+			setStepParameter(this.#world, step, key, value);
+		this.bump(`Geometry detail: ${preset.label.toLowerCase()}.`);
+		if (this.liveUpdate) void this.runAll();
+	}
+
 	resetParams(stepId: StepId): void {
 		const step = getStep(stepId);
 		for (const [key, value] of Object.entries(step.defaultParams)) {
@@ -219,6 +239,23 @@ class EditorStore {
 	}
 
 	// --- editing ---------------------------------------------------------
+
+	/**
+	 * Moves a river node and bends the reaches that meet it. Nothing is
+	 * derived from the rivers, so nothing needs regenerating: the edit is
+	 * applied in place, and replayed whenever the rivers are rebuilt.
+	 */
+	moveRiverNode(nodeId: string, x: number, y: number): void {
+		recordEdit(this.#world, { kind: 'moveRiverNode', target: ARTIFACT_RIVERS, nodeId, x, y });
+		this.selection = { kind: 'riverNode', id: nodeId };
+		this.bump(`Moved river node ${nodeId}.`);
+	}
+
+	/** Everything the world knows about one place, for the details popup. */
+	describeAt(lon: number, lat: number): PlaceDetails {
+		this.#track();
+		return describePlace(this.#world, lon, lat);
+	}
 
 	moveControlPoint(pointId: ControlPointId, x: number, y: number): void {
 		recordEdit(this.#world, {
@@ -302,6 +339,11 @@ class EditorStore {
 		this.selection = { kind: 'controlPoint', id };
 		this.graphMode = 'regions';
 		this.version += 1;
+	}
+
+	/** Whether this exact thing is what is selected, so clicking it again can let it go. */
+	isSelected(kind: NonNullable<Selection>['kind'], id: string): boolean {
+		return this.selection?.kind === kind && this.selection.id === id;
 	}
 
 	clearSelection(): void {

@@ -38,6 +38,8 @@ export interface RegionParams extends Record<string, unknown> {
 	 * share of the room each border has. 0 keeps the straight diagram.
 	 */
 	curvature: number;
+	/** Points along each curved border, counting both ends: how finely it is drawn. */
+	borderPoints: number;
 }
 
 export interface RegionAttributes {
@@ -97,7 +99,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 	inputs: [ARTIFACT_CONTROL_POINTS],
 	outputs: [ARTIFACT_REGIONS],
 
-	defaultParams: { relaxation: 0, clipMargin: 0, curvature: 0.45 },
+	defaultParams: { relaxation: 0, clipMargin: 0, curvature: 0.45, borderPoints: 8 },
 
 	paramSpecs: [
 		{
@@ -118,6 +120,15 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			max: 0.9,
 			step: 0.05,
 			help: 'How far borders bow away from straight lines. 0 keeps the straight Voronoi cells.'
+		},
+		{
+			key: 'borderPoints',
+			label: 'Border points',
+			kind: 'number',
+			min: 2,
+			max: 16,
+			step: 1,
+			help: 'Points along each curved border. More is smoother and heavier.'
 		}
 	],
 
@@ -207,6 +218,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 						},
 						regionIdForControlPoint(cpId),
 						Math.max(0, params.curvature),
+						Math.max(2, Math.round(params.borderPoints)),
 						context.seedNamespace
 					)
 				)
@@ -298,6 +310,7 @@ function curveBorders(
 	regionOf: (raw: number) => RegionId | null,
 	selfRegion: RegionId,
 	curvature: number,
+	samples: number,
 	seed: string
 ): Position[] {
 	const points = delaunay.points;
@@ -330,7 +343,7 @@ function curveBorders(
 		if (across < 0 || best > 1e-6 * Math.max(1, ownDistance)) continue;
 		const other = regionOf(across);
 		if (!other) continue;
-		const curve = borderCurve(p, q, selfRegion, own, other, site(across), curvature, seed);
+		const curve = borderCurve(p, q, selfRegion, own, other, site(across), curvature, samples, seed);
 		out.push(...curve);
 	}
 	return out;
@@ -350,6 +363,7 @@ function borderCurve(
 	regionB: RegionId,
 	siteB: Position,
 	curvature: number,
+	pointCount: number,
 	seed: string
 ): Position[] {
 	const [first, firstSite, second, secondSite] =
@@ -378,8 +392,8 @@ function borderCurve(
 	const c1 = control(1 / 3);
 	const c2 = control(2 / 3);
 	const samples: Position[] = [];
-	for (let n = 1; n < BORDER_SAMPLES; n++) {
-		const t = n / BORDER_SAMPLES;
+	for (let n = 1; n < pointCount; n++) {
+		const t = n / pointCount;
 		const u = 1 - t;
 		samples.push([
 			u * u * u * e1[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * e2[0],
@@ -388,9 +402,6 @@ function borderCurve(
 	}
 	return forward ? samples : samples.reverse();
 }
-
-/** Points per curved border, counting both ends. */
-const BORDER_SAMPLES = 8;
 
 /**
  * How far a curve may bow from the edge at parameter t towards a site before

@@ -46,6 +46,21 @@ export interface OverrideRegionLandState extends WorldEditBase {
 	land: boolean;
 }
 
+/**
+ * Moves a river node - a source, confluence or mouth - and bends every reach
+ * that meets it to follow.
+ *
+ * Hydrology is not rerun: this is a cartographic edit on top of what flow
+ * routing found, replayed whenever the rivers are regenerated. If that node no
+ * longer exists after a regeneration, the edit simply does nothing.
+ */
+export interface MoveRiverNode extends WorldEditBase {
+	kind: 'moveRiverNode';
+	nodeId: string;
+	x: number;
+	y: number;
+}
+
 export interface SetStepParameter extends WorldEditBase {
 	kind: 'setStepParameter';
 	stepId: StepId;
@@ -59,6 +74,7 @@ export type WorldEdit =
 	| RemoveControlPoint
 	| SetControlPointLock
 	| OverrideRegionLandState
+	| MoveRiverNode
 	| SetStepParameter;
 
 export type WorldEditKind = WorldEdit['kind'];

@@ -1,0 +1,171 @@
+import { expect, test, type Page } from '@playwright/test';
+
+declare global {
+	interface Window {
+		__atlas001Map: import('maplibre-gl').Map;
+	}
+}
+
+async function generateWorld(page: Page): Promise<void> {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await page.getByTestId('apply-seed').click();
+	for (const stage of ['regions', 'rivers', 'biomeMap']) {
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
+			timeout: 40_000
+		});
+	}
+	await page.waitForFunction(() => window.__atlas001Map.loaded(), undefined, {
+		timeout: 20_000
+	});
+}
+
+/**
+ * Screen position inside a land region near the middle of the map: its control
+ * point, which always lies inside it. The point layer is hidden first so the
+ * click lands on the region rather than on the point.
+ */
+async function landPoint(page: Page): Promise<{ x: number; y: number }> {
+	// Read before hiding: a source whose layers are all hidden stops being
+	// queryable.
+	const point = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const rect = map.getCanvas().getBoundingClientRect();
+		const centre = { x: rect.width / 2, y: rect.height / 2 };
+		const landPoints = new Set(
+			map
+				.querySourceFeatures('regions')
+				.filter((f) => f.properties?.land === true)
+				.map((f) => f.properties!.sourceControlPointId as string)
+		);
+		const best = map
+			.querySourceFeatures('control-points')
+			.filter((f) => landPoints.has(f.properties?.pointId as string))
+			.map((f) => map.project((f.geometry as GeoJSON.Point).coordinates as [number, number]))
+			.filter((p) => p.x > 40 && p.y > 40 && p.x < rect.width - 40 && p.y < rect.height - 40)
+			.sort(
+				(a, b) =>
+					Math.hypot(a.x - centre.x, a.y - centre.y) - Math.hypot(b.x - centre.x, b.y - centre.y)
+			)[0]!;
+		return { x: rect.left + best.x, y: rect.top + best.y };
+	});
+	await page.getByTestId('show-points').uncheck();
+	await page.getByTestId('show-rivers').uncheck();
+	return point;
+}
+
+const selectedRegion = (page: Page) =>
+	page.evaluate(() => {
+		const filter = window.__atlas001Map.getFilter('region-selected') as unknown[];
+		return filter[2] as string;
+	});
+
+test('clicking a selected region again lets it go, and so does Escape', async ({ page }) => {
+	await generateWorld(page);
+	const point = await landPoint(page);
+
+	await page.mouse.click(point.x, point.y);
+	await expect.poll(() => selectedRegion(page)).not.toBe('');
+	await page.mouse.click(point.x, point.y);
+	await expect.poll(() => selectedRegion(page)).toBe('');
+
+	await page.mouse.click(point.x, point.y);
+	await expect.poll(() => selectedRegion(page)).not.toBe('');
+	await page.keyboard.press('Escape');
+	await expect.poll(() => selectedRegion(page)).toBe('');
+});
+
+test('right click shows what the world knows about the place', async ({ page }) => {
+	await generateWorld(page);
+	const point = await landPoint(page);
+	await page.mouse.click(point.x, point.y, { button: 'right' });
+	const details = page.getByTestId('place-details');
+	await expect(details).toBeVisible();
+	await expect(details).toContainText('Elevation');
+	await expect(details).toContainText('Region');
+	await expect(details).toContainText('Landmass');
+	await page.keyboard.press('Escape');
+	await expect(details).toBeHidden();
+});
+
+test('regions can be hidden', async ({ page }) => {
+	await generateWorld(page);
+	const visibility = () =>
+		page.evaluate(() => window.__atlas001Map.getLayoutProperty('region-line', 'visibility'));
+	expect(await visibility()).not.toBe('none');
+	await page.getByTestId('show-regions').uncheck();
+	await expect.poll(visibility).toBe('none');
+	await page.getByTestId('show-regions').check();
+	await expect.poll(visibility).not.toBe('none');
+});
+
+test('one control sets how finely every vector feature is drawn', async ({ page }) => {
+	await generateWorld(page);
+	const detail = page.getByTestId('geometry-detail');
+	await expect(detail).toHaveValue('standard');
+	const vertices = () =>
+		page.evaluate(() =>
+			window.__atlas001Map
+				.querySourceFeatures('coastline')
+				.filter((f) => f.properties?.part === 'shore')
+				.reduce((n, f) => n + (f.geometry as GeoJSON.MultiLineString).coordinates.flat().length, 0)
+		);
+	await page.waitForFunction(
+		() => window.__atlas001Map.querySourceFeatures('coastline').length > 0
+	);
+	const standard = await vertices();
+	await detail.selectOption('coarse');
+	await expect(page.getByTestId('stage-coastline')).toHaveAttribute('data-state', 'valid', {
+		timeout: 40_000
+	});
+	await expect.poll(vertices, { timeout: 20_000 }).toBeLessThan(standard);
+	await expect(detail).toHaveValue('coarse');
+});
+
+test('a river node can be dragged, and the rivers bend to follow it', async ({ page }) => {
+	await generateWorld(page);
+	await page.getByTestId('mode-rivers').click();
+	await page.waitForFunction(
+		() => window.__atlas001Map.querySourceFeatures('river-nodes').length > 0
+	);
+	const node = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const rect = map.getCanvas().getBoundingClientRect();
+		const all = map.queryRenderedFeatures({ layers: ['river-nodes'] }).map((f) => ({
+			id: f.properties!.nodeId as string,
+			kind: f.properties!.kind as string,
+			p: map.project((f.geometry as GeoJSON.Point).coordinates as [number, number])
+		}));
+		// A junction with no other node within reach of the cursor, so the drag
+		// can only pick up the one the test means.
+		const found = all.find(
+			({ id, kind, p }) =>
+				kind === 'junction' &&
+				p.x > 80 &&
+				p.y > 80 &&
+				p.x < rect.width - 80 &&
+				p.y < rect.height - 80 &&
+				all.every((o) => o.id === id || Math.hypot(o.p.x - p.x, o.p.y - p.y) > 14)
+		)!;
+		return { id: found.id, x: rect.left + found.p.x, y: rect.top + found.p.y };
+	});
+	await page.mouse.move(node.x, node.y);
+	await page.mouse.down();
+	await page.mouse.move(node.x + 30, node.y + 20, { steps: 8 });
+	await page.mouse.up();
+
+	await expect
+		.poll(() =>
+			page.evaluate(({ id, x, y }) => {
+				const map = window.__atlas001Map;
+				const feature = map
+					.querySourceFeatures('river-nodes')
+					.find((f) => f.properties?.nodeId === id);
+				if (!feature) return 0;
+				const p = map.project((feature.geometry as GeoJSON.Point).coordinates as [number, number]);
+				const rect = map.getCanvas().getBoundingClientRect();
+				return Math.hypot(rect.left + p.x - x, rect.top + p.y - y);
+			}, node)
+		)
+		.toBeGreaterThan(25);
+});

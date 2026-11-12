@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { GEOMETRY_DETAIL } from '../geometryDetail.js';
+	import type { GeometryDetail } from '../geometryDetail.js';
 	import { editor } from '../stores/editorStore.svelte.js';
 	import { WORLD_PRESETS } from '$world/model/world.js';
 
@@ -88,6 +90,24 @@
 	</label>
 
 	<label class="choice">
+		<span>Detail</span>
+		<select
+			value={editor.geometryDetail}
+			onchange={(e) => editor.setGeometryDetail(e.currentTarget.value as GeometryDetail)}
+			data-testid="geometry-detail"
+		>
+			{#each Object.entries(GEOMETRY_DETAIL) as [level, preset] (level)}
+				<option value={level}>{preset.label}</option>
+			{/each}
+			{#if editor.geometryDetail === 'custom'}<option value="custom" disabled>Custom</option>{/if}
+		</select>
+	</label>
+	<p class="help">
+		How finely coastlines, relief, biomes, rivers and borders are drawn. Finer is smoother and
+		heavier.
+	</p>
+
+	<label class="choice">
 		<span>Shape</span>
 		<select bind:value={editor.globeView} data-testid="projection">
 			<option value={false}>Flat map</option>
@@ -100,6 +120,9 @@
 		<label>
 			<input type="checkbox" bind:checked={editor.showControlPoints} data-testid="show-points" />
 			Control points
+		</label>
+		<label>
+			<input type="checkbox" bind:checked={editor.showRegions} data-testid="show-regions" /> Regions
 		</label>
 		<label>
 			<input type="checkbox" bind:checked={editor.showRivers} data-testid="show-rivers" /> Rivers

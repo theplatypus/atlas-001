@@ -3,11 +3,15 @@ import {
 	FIELD_LAND_MASK,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS,
-	clampInsideExtent
+	GRAPH_RIVERS,
+	arcDistance,
+	clampInsideExtent,
+	spansGlobe
 } from './types.js';
 import type { WorldEdit } from './edits.js';
 import type { PolygonGeometry, Position } from '../geometry/geometry.js';
 import { pointInRing, ringBounds } from '../geometry/geometry.js';
+import { quantize } from '../geometry/simplify.js';
 import type { RegionId } from './ids.js';
 
 /**
@@ -93,6 +97,8 @@ export function applyEditToWorld(world: World, edit: WorldEdit): boolean {
 			stampLandMask(world, edit.regionId, edit.land);
 			return true;
 		}
+		case 'moveRiverNode':
+			return moveRiverNode(world, edit.nodeId, edit.x, edit.y);
 		case 'setStepParameter': {
 			const params = world.pipeline.stepParams[edit.stepId] ?? {};
 			params[edit.key] = edit.value;
@@ -100,4 +106,63 @@ export function applyEditToWorld(world: World, edit: WorldEdit): boolean {
 			return true;
 		}
 	}
+}
+
+/**
+ * Moves a river node and bends the reaches that meet it.
+ *
+ * Each reach takes the whole move at the node and none at its far end, eased
+ * between, so a long reach bends gently along its length and the node it
+ * leads to stays where it is. Lengths and slopes are updated to match.
+ */
+function moveRiverNode(world: World, nodeId: string, x: number, y: number): boolean {
+	const graph = world.graphs.get(GRAPH_RIVERS);
+	if (!graph?.hasNode(nodeId)) return false;
+	const { extent } = world.metadata;
+	const [nx, ny] = clampInsideExtent(extent, x, y);
+	const ox = graph.getNodeAttribute(nodeId, 'x') as number;
+	const oy = graph.getNodeAttribute(nodeId, 'y') as number;
+	let dx = nx - ox;
+	const dy = ny - oy;
+	// On a planet the shortest way round may cross the seam.
+	const span = extent.maxX - extent.minX;
+	if (spansGlobe(extent)) dx = ((((dx + span / 2) % span) + span) % span) - span / 2;
+
+	graph.forEachEdge(nodeId, (edgeId, attributes, source) => {
+		const geometryId = attributes.geometryId as string;
+		const line = world.geometries.get(geometryId);
+		if (!line || line.type !== 'LineString') return;
+		// Ordered so the moved node is first, whichever end of the reach it is.
+		const atStart = source === nodeId;
+		const points = atStart ? line.coordinates : [...line.coordinates].reverse();
+		const along = [0];
+		for (let i = 1; i < points.length; i++) {
+			along.push(
+				along[i - 1]! +
+					Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1])
+			);
+		}
+		const total = along[along.length - 1]! || 1;
+		const moved: Position[] = points.map(([px, py], i) => {
+			const t = 1 - along[i]! / total;
+			const weight = t * t * (3 - 2 * t);
+			return [px + dx * weight, py + dy * weight];
+		});
+		const coordinates = quantize(atStart ? moved : moved.reverse());
+		world.geometries.set(geometryId, { type: 'LineString', coordinates });
+
+		let length = 0;
+		for (let i = 1; i < coordinates.length; i++) {
+			length += arcDistance(
+				coordinates[i - 1]![0],
+				coordinates[i - 1]![1],
+				coordinates[i]![0],
+				coordinates[i]![1]
+			);
+		}
+		const drop = attributes.drop as number;
+		graph.mergeEdgeAttributes(edgeId, { length, slope: length > 0 ? drop / length : 0 });
+	});
+	graph.mergeNodeAttributes(nodeId, { x: nx, y: ny, moved: true });
+	return true;
 }

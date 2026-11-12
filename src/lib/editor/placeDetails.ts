@@ -1,0 +1,71 @@
+import type { PlaceDetails } from './describe.js';
+
+/**
+ * The right-click details as DOM, for a map popup.
+ *
+ * Built from nodes rather than an HTML string, so nothing in the world - a
+ * name a user typed, one day - can be read as markup.
+ */
+export function renderPlaceDetails(details: PlaceDetails): HTMLElement {
+	const root = document.createElement('div');
+	root.className = 'place-details';
+	root.dataset.testid = 'place-details';
+
+	const heading = (text: string) => {
+		const h = document.createElement('h4');
+		h.textContent = text;
+		root.append(h);
+	};
+	const rows = (entries: Array<[string, string | undefined]>) => {
+		const dl = document.createElement('dl');
+		for (const [label, value] of entries) {
+			if (value === undefined) continue;
+			const dt = document.createElement('dt');
+			dt.textContent = label;
+			const dd = document.createElement('dd');
+			dd.textContent = value;
+			dl.append(dt, dd);
+		}
+		if (dl.childElementCount > 0) root.append(dl);
+	};
+	const n = (value: number | undefined, unit: string, digits = 0) =>
+		value === undefined || !Number.isFinite(value) ? undefined : `${value.toFixed(digits)} ${unit}`;
+
+	const latitude = `${Math.abs(details.lat).toFixed(2)}°${details.lat >= 0 ? 'N' : 'S'}`;
+	const longitude = `${Math.abs(details.lon).toFixed(2)}°${details.lon >= 0 ? 'E' : 'W'}`;
+	heading(`${latitude} ${longitude}`);
+	const { here } = details;
+	rows([
+		['Elevation', n(here.elevation, 'm')],
+		['Biome', here.biome],
+		['Temperature', n(here.temperature, '°C', 1)],
+		[
+			'Seasons',
+			here.summer !== undefined && here.winter !== undefined
+				? `${here.winter.toFixed(0)} to ${here.summer.toFixed(0)} °C`
+				: undefined
+		],
+		['Rainfall', n(here.rainfall, 'mm/yr')],
+		['Growing season', n(here.growingMonths, 'months', 1)]
+	]);
+
+	if (details.region) {
+		const r = details.region;
+		heading(`Region ${r.id}`);
+		rows([
+			['Kind', r.land ? 'Land' : 'Sea'],
+			['Biome', r.biome],
+			['Mean elevation', n(r.elevation, 'm')],
+			['Mean temperature', n(r.temperature, '°C', 1)],
+			['Mean rainfall', n(r.rainfall, 'mm/yr')],
+			['Area', `${Math.round(r.areaKm2).toLocaleString()} km²`]
+		]);
+	}
+	if (details.body) {
+		heading(
+			details.body.kind === 'land' ? `Landmass ${details.body.id}` : `Water ${details.body.id}`
+		);
+		rows([['Area', `${Math.round(details.body.areaKm2).toLocaleString()} km²`]]);
+	}
+	return root;
+}

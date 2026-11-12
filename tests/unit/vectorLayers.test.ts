@@ -16,6 +16,7 @@ import type { ReliefAttributes } from '../../src/lib/world/generation/steps/reli
 import type { BiomeShapeAttributes } from '../../src/lib/world/generation/steps/biomeMap.js';
 import { BIOME_INDEX } from '../../src/lib/world/biome/biomes.js';
 import type { RiverNodeAttributes } from '../../src/lib/world/generation/steps/rivers.js';
+import { riversStep } from '../../src/lib/world/generation/steps/rivers.js';
 
 async function generate(
 	seed: string,
@@ -189,8 +190,9 @@ describe('river geometry', () => {
 		world.graphs.get(GRAPH_RIVERS)!.forEachEdge((_e, a) => {
 			bytes += JSON.stringify(world.geometries.get(a.geometryId as string)).length;
 		});
-		// It was 24 MB before simplification and rounding.
-		expect(bytes).toBeLessThan(4 * 1024 * 1024);
+		// It was 24 MB before simplification and rounding. Meanders cost about
+		// a megabyte back, since a curve cannot be simplified to a straight line.
+		expect(bytes).toBeLessThan(5 * 1024 * 1024);
 	}, 60000);
 
 	it('still starts and ends every reach on its nodes', async () => {
@@ -205,5 +207,38 @@ describe('river geometry', () => {
 			const last = line[line.length - 1]!;
 			expect(Math.hypot(last[0] - to.x, last[1] - to.y)).toBeLessThan(1e-5);
 		});
+	});
+
+	it('lets small streams wander instead of running dead straight', async () => {
+		// Sinuosity: the length of a reach against the straight line between its
+		// ends. Flow routing alone gives the smallest streams long straight
+		// runs; meanders should make them measurably longer than that.
+		const sinuosity = async (meander: number) => {
+			const world = await generate('meander', [['rivers', 'meander', meander]]);
+			const graph = world.graphs.get(GRAPH_RIVERS)!;
+			let ratio = 0;
+			let reaches = 0;
+			graph.forEachEdge((_e, a) => {
+				if ((a.order as number) !== 1) return;
+				const line = (world.geometries.get(a.geometryId as string) as { coordinates: Position[] })
+					.coordinates;
+				let path = 0;
+				for (let i = 1; i < line.length; i++) {
+					path += Math.hypot(line[i]![0] - line[i - 1]![0], line[i]![1] - line[i - 1]![1]);
+				}
+				const chord = Math.hypot(
+					line[line.length - 1]![0] - line[0]![0],
+					line[line.length - 1]![1] - line[0]![1]
+				);
+				if (chord > 0) {
+					ratio += path / chord;
+					reaches += 1;
+				}
+			});
+			return ratio / reaches;
+		};
+		const straight = await sinuosity(0);
+		const wandering = await sinuosity(riversStep.defaultParams.meander);
+		expect(wandering).toBeGreaterThan(straight * 1.03);
 	});
 });

@@ -24,6 +24,12 @@ they meet without gaps. Region borders are curves shared exactly by both cells.
 Stored coordinates are simplified and rounded to about a metre, which took a
 planet's geometry from 29 MB to 10 MB.
 
+Editing - drag control points to reshape regions, and in the river view drag
+river nodes to bend the rivers that meet them; both are replayable edits that
+survive regeneration. Click something selected to let it go, or press Escape.
+Right-click anywhere for what the world knows about that place. Regions can be
+hidden, and one Detail control sets how finely every vector feature is drawn.
+
 Worlds can be a bounded region or a whole planet that wraps in longitude, and
 can be viewed as a flat map or on a globe.
 
