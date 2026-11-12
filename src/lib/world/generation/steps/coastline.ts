@@ -11,6 +11,8 @@ import {
 } from '../../model/types.js';
 import { ringSphericalArea } from '../../geometry/geometry.js';
 import type { Position } from '../../geometry/geometry.js';
+import { quantize } from '../../geometry/simplify.js';
+import type { ScalarField } from '../../fields/scalarField.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { traceAreas } from '../vector/contour.js';
 
@@ -22,16 +24,22 @@ export interface CoastlineParams extends Record<string, unknown> {
 	simplify: number;
 }
 
-export interface LandmassAttributes {
-	/** The land, as a polygon with its lakes cut out. */
+/** A body of land or water: what the coastline separates. */
+export interface CoastlineNodeAttributes {
+	kind: 'land' | 'water';
+	/** The body, as a polygon with whatever it encloses cut out. */
 	geometryId: string;
-	/** Its shoreline, without the stretches closed along the edge of the world. */
-	shoreGeometryId: string;
+	/**
+	 * Land only: its shoreline, without the stretches closed along the edge of
+	 * the world. Water's shore is the same line, so it is not stored twice.
+	 */
+	shoreGeometryId?: string;
 	/** Surface area on the sphere, in square degrees of arc. */
 	area: number;
-	/** Shoreline length, in degrees of arc. */
+	/** Shoreline length, in degrees of arc; 0 for water. */
 	shoreLength: number;
-	lakes: number;
+	/** What is cut out of it: lakes in land, islands in water. */
+	holes: number;
 	vertices: number;
 }
 
@@ -102,117 +110,148 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 			};
 		}
 
-		// A world saved before the potential was kept has only the mask; its
-		// coast is traced between cell centres, which is correct if blockier.
 		const extent = world.metadata.extent;
 		const { width, height: rows } = landMask;
-		const potential = world.fields.get(FIELD_LAND_POTENTIAL);
-		const usable = potential && potential.width === width && potential.height === rows;
-		const signed = new Float32Array(width * rows);
-		for (let i = 0; i < signed.length; i++) {
-			const value = usable ? potential.data[i]! : landMask.data[i]! - 0.5;
-			signed[i] =
-				landMask.data[i]! >= 0.5
-					? Math.max(value, AGREEMENT_MARGIN)
-					: Math.min(value, -AGREEMENT_MARGIN);
-		}
+		const signed = signedLandField(landMask, world.fields.get(FIELD_LAND_POTENTIAL));
 
 		const cellSize = Math.max(
 			(extent.maxX - extent.minX) / width,
 			(extent.maxY - extent.minY) / rows
 		);
-		const polygons = traceAreas(
+		const grid = {
+			values: signed,
+			width,
+			height: rows,
+			extent,
+			wrapX: gridGeometry(extent, width, rows).wrapX
+		};
+		const tolerance = Math.max(0, params.simplify) * cellSize;
+		// Water is traced from the same values with the sign turned over, which
+		// puts every crossing in exactly the same place: the two sets of polygons
+		// meet along the coast with no gap and no overlap, so either can be drawn
+		// over the other and the shore stays where it is.
+		const negated = signed.map((value) => -value);
+		const bodies = [
+			{ kind: 'land' as const, prefix: 'lm', polygons: traceAreas(grid, 0, tolerance) },
 			{
-				values: signed,
-				width,
-				height: rows,
-				extent,
-				wrapX: gridGeometry(extent, width, rows).wrapX
-			},
-			0,
-			Math.max(0, params.simplify) * cellSize
-		);
+				kind: 'water' as const,
+				prefix: 'wb',
+				polygons: traceAreas({ ...grid, values: negated }, 0, tolerance)
+			}
+		];
 
 		const graph = new Graph({ type: 'undirected' });
 		const geometryChanges: GeometryPatch[] = [removeAll];
 		const taken = new Set<string>();
-		const seamLatitudes = new Map<string, { west: Set<number>; east: Set<number> }>();
+		const seamLatitudes = new Map<string, { kind: string; west: Set<number>; east: Set<number> }>();
 		let lakes = 0;
 		let vertices = 0;
 
-		for (const polygon of polygons) {
-			// Named after the cell holding its southernmost point, which moves
-			// only if that stretch of coast does.
-			const col = Math.floor(
-				((polygon.anchor[0] - extent.minX) / (extent.maxX - extent.minX)) * width
-			);
-			const row = Math.floor(
-				((polygon.anchor[1] - extent.minY) / (extent.maxY - extent.minY)) * rows
-			);
-			let id = `lm_r${Math.min(row, rows - 1)}c${Math.min(col, width - 1)}`;
-			for (let n = 2; taken.has(id); n++) id = `lm_r${row}c${col}_${n}`;
-			taken.add(id);
+		for (const { kind, prefix, polygons } of bodies) {
+			for (const polygon of polygons) {
+				// Named after the cell holding its southernmost point, which moves
+				// only if that stretch of coast does.
+				const col = Math.floor(
+					((polygon.anchor[0] - extent.minX) / (extent.maxX - extent.minX)) * width
+				);
+				const row = Math.floor(
+					((polygon.anchor[1] - extent.minY) / (extent.maxY - extent.minY)) * rows
+				);
+				let id = `${prefix}_r${Math.min(row, rows - 1)}c${Math.min(col, width - 1)}`;
+				for (let n = 2; taken.has(id); n++) id = `${prefix}_r${row}c${col}_${n}`;
+				taken.add(id);
 
-			const geometryId = `${COASTLINE_GEOMETRY_PREFIX}land/${id}`;
-			const shoreGeometryId = `${COASTLINE_GEOMETRY_PREFIX}shore/${id}`;
-			geometryChanges.push(
-				{
+				const geometryId = `${COASTLINE_GEOMETRY_PREFIX}${kind}/${id}`;
+				geometryChanges.push({
 					kind: 'setGeometry',
 					geometryId,
-					geometry: { type: 'Polygon', coordinates: polygon.rings }
-				},
-				{
-					kind: 'setGeometry',
-					geometryId: shoreGeometryId,
-					geometry: { type: 'MultiLineString', coordinates: polygon.shores }
+					geometry: { type: 'Polygon', coordinates: polygon.rings.map(quantize) }
+				});
+				const [outer, ...holes] = polygon.rings;
+				const attributes: CoastlineNodeAttributes = {
+					kind,
+					geometryId,
+					area:
+						ringSphericalArea(outer!) -
+						holes.reduce((sum, hole) => sum + ringSphericalArea(hole), 0),
+					shoreLength: 0,
+					holes: holes.length,
+					vertices: polygon.rings.reduce((n, ring) => n + ring.length, 0)
+				};
+				if (kind === 'land') {
+					attributes.shoreGeometryId = `${COASTLINE_GEOMETRY_PREFIX}shore/${id}`;
+					attributes.shoreLength = polygon.shores.reduce((sum, line) => sum + lineLength(line), 0);
+					geometryChanges.push({
+						kind: 'setGeometry',
+						geometryId: attributes.shoreGeometryId,
+						geometry: { type: 'MultiLineString', coordinates: polygon.shores.map(quantize) }
+					});
+					lakes += holes.length;
 				}
-			);
+				graph.addNode(id, attributes);
+				vertices += attributes.vertices;
 
-			const [outer, ...holes] = polygon.rings;
-			const area =
-				ringSphericalArea(outer!) - holes.reduce((sum, hole) => sum + ringSphericalArea(hole), 0);
-			const attributes: LandmassAttributes = {
-				geometryId,
-				shoreGeometryId,
-				area,
-				shoreLength: polygon.shores.reduce((sum, line) => sum + lineLength(line), 0),
-				lakes: holes.length,
-				vertices: polygon.rings.reduce((n, ring) => n + ring.length, 0)
-			};
-			graph.addNode(id, attributes);
-			lakes += holes.length;
-			vertices += attributes.vertices;
-
-			seamLatitudes.set(id, {
-				west: new Set(outer!.filter(([x]) => x === extent.minX).map(([, y]) => y)),
-				east: new Set(outer!.filter(([x]) => x === extent.maxX).map(([, y]) => y))
-			});
+				seamLatitudes.set(id, {
+					kind,
+					west: new Set(outer!.filter(([x]) => x === extent.minX).map(([, y]) => y)),
+					east: new Set(outer!.filter(([x]) => x === extent.maxX).map(([, y]) => y))
+				});
+			}
 		}
 
-		// Pieces of one landmass meet at the seam at exactly the same latitudes,
-		// because both sides are traced from the same values there.
+		// Pieces of one body meet at the seam at exactly the same latitudes,
+		// because both sides are traced from the same values there. Only like
+		// with like: a land piece and the sea beside it share those latitudes
+		// too, since the coast crosses the seam between them.
 		const pieces = [...seamLatitudes];
-		for (const [westId, { west }] of pieces) {
+		for (const [westId, { kind, west }] of pieces) {
 			if (west.size === 0) continue;
-			for (const [eastId, { east }] of pieces) {
-				if (eastId === westId || graph.hasEdge(westId, eastId)) continue;
-				if ([...west].some((y) => east.has(y))) {
+			for (const [eastId, other] of pieces) {
+				if (eastId === westId || other.kind !== kind || graph.hasEdge(westId, eastId)) continue;
+				if ([...west].some((y) => other.east.has(y))) {
 					graph.addEdgeWithKey(`${westId}__${eastId}`, westId, eastId, { kind: 'seam' });
 				}
 			}
 		}
 
-		const count = graph.order;
+		const count = graph.filterNodes((_id, a) => a.kind === 'land').length;
+		const waters = graph.order - count;
 		return {
 			graphChanges: [{ kind: 'replaceGraph', graphId: GRAPH_COASTLINE, graph: graph.export() }],
 			geometryChanges,
-			counts: { landmasses: count, lakes, vertices },
+			counts: { landmasses: count, waterBodies: waters, lakes, vertices },
 			notes: [
 				`${count} landmass${count === 1 ? '' : 'es'}, ${lakes} lake${lakes === 1 ? '' : 's'}, ${vertices} vertices`
 			]
 		};
 	}
 };
+
+/**
+ * The field the coast is traced from: positive on land, negative at sea, its
+ * sign the mask's in every cell, its zero where the land potential crosses
+ * sea level.
+ *
+ * Exported because anything that must meet the coast exactly - biome fills,
+ * sea ice - has to be cut along this same field, or it will miss the coast by
+ * the width of the disagreement.
+ *
+ * A world saved before the potential was kept has only the mask; its coast is
+ * traced between cell centres instead, which is correct if blockier.
+ */
+export function signedLandField(landMask: ScalarField, potential?: ScalarField): Float32Array {
+	const usable =
+		potential && potential.width === landMask.width && potential.height === landMask.height;
+	const signed = new Float32Array(landMask.data.length);
+	for (let i = 0; i < signed.length; i++) {
+		const value = usable ? potential.data[i]! : landMask.data[i]! - 0.5;
+		signed[i] =
+			landMask.data[i]! >= 0.5
+				? Math.max(value, AGREEMENT_MARGIN)
+				: Math.min(value, -AGREEMENT_MARGIN);
+	}
+	return signed;
+}
 
 function lineLength(line: Position[]): number {
 	let length = 0;

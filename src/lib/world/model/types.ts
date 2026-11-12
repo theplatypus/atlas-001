@@ -162,6 +162,8 @@ export const GRAPH_REGIONS: GraphId = 'regions';
 export const GRAPH_RIVERS: GraphId = 'rivers';
 export const GRAPH_COASTLINE: GraphId = 'coastline';
 export const GRAPH_CONTOURS: GraphId = 'contours';
+export const GRAPH_RELIEF: GraphId = 'relief';
+export const GRAPH_BIOME_MAP: GraphId = 'biomeMap';
 
 export const ARTIFACT_CONTROL_POINTS: ArtifactId = 'controlPoints';
 export const ARTIFACT_REGIONS: ArtifactId = 'regions';
@@ -172,6 +174,8 @@ export const ARTIFACT_FLOW_ACCUMULATION: ArtifactId = 'flowAccumulation';
 export const ARTIFACT_RIVERS: ArtifactId = 'rivers';
 export const ARTIFACT_COASTLINE: ArtifactId = 'coastline';
 export const ARTIFACT_CONTOURS: ArtifactId = 'contours';
+export const ARTIFACT_RELIEF: ArtifactId = 'relief';
+export const ARTIFACT_BIOME_MAP: ArtifactId = 'biomeMap';
 export const ARTIFACT_TEMPERATURE: ArtifactId = 'temperature';
 export const ARTIFACT_MOISTURE: ArtifactId = 'moisture';
 export const ARTIFACT_BIOMES: ArtifactId = 'biomes';

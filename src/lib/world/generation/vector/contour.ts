@@ -1,6 +1,7 @@
 import type { WorldExtent } from '../../model/types.js';
 import { pointInRing, ringSignedArea } from '../../geometry/geometry.js';
 import type { Position } from '../../geometry/geometry.js';
+import { simplifyPolyline } from '../../geometry/simplify.js';
 
 /**
  * Marching squares over a world grid: the lines where a field crosses a value,
@@ -300,83 +301,6 @@ function sides(p: Position, extent: WorldExtent): number {
 	);
 }
 
-/**
- * Douglas-Peucker with fixed anchors.
- *
- * Anchors are kept whatever the tolerance: the ends of an open line, and the
- * points where a closed shape meets the world's edge, so that simplifying a
- * shape can never pull it away from the seam or the map border it was closed
- * along.
- */
-function simplify(
-	points: Position[],
-	closed: boolean,
-	tolerance: number,
-	anchor: (i: number) => boolean
-): Position[] {
-	const n = points.length;
-	if (tolerance <= 0 || n < (closed ? 4 : 3)) return points;
-	const keep = new Uint8Array(n);
-	const anchors: number[] = [];
-	for (let i = 0; i < n; i++) if (anchor(i)) anchors.push(i);
-	if (!closed) {
-		keep[0] = 1;
-		keep[n - 1] = 1;
-		if (!anchors.includes(0)) anchors.unshift(0);
-		if (!anchors.includes(n - 1)) anchors.push(n - 1);
-	} else if (anchors.length < 2) {
-		// A ring with one anchor or none: keep that anchor, or the start, and
-		// add the point farthest from it, so the ring has two fixed extremes to
-		// simplify between.
-		const base = anchors[0] ?? 0;
-		let far = base;
-		let best = -1;
-		for (let i = 0; i < n; i++) {
-			const d = (points[i]![0] - points[base]![0]) ** 2 + (points[i]![1] - points[base]![1]) ** 2;
-			if (d > best) {
-				best = d;
-				far = i;
-			}
-		}
-		anchors.length = 0;
-		anchors.push(Math.min(base, far), Math.max(base, far));
-	}
-	for (const a of anchors) keep[a] = 1;
-
-	const spans: Array<[number, number]> = [];
-	for (let k = 0; k < anchors.length - 1; k++) spans.push([anchors[k]!, anchors[k + 1]!]);
-	if (closed) spans.push([anchors[anchors.length - 1]!, anchors[0]! + n]);
-
-	const at = (i: number): Position => points[i % n]!;
-	while (spans.length > 0) {
-		const [from, to] = spans.pop()!;
-		if (to - from < 2) continue;
-		const [ax, ay] = at(from);
-		const [bx, by] = at(to);
-		const dx = bx - ax;
-		const dy = by - ay;
-		const length = Math.hypot(dx, dy);
-		let worst = -1;
-		let index = -1;
-		for (let i = from + 1; i < to; i++) {
-			const [px, py] = at(i);
-			const distance =
-				length > 0
-					? Math.abs(dy * (px - ax) - dx * (py - ay)) / length
-					: Math.hypot(px - ax, py - ay);
-			if (distance > worst) {
-				worst = distance;
-				index = i;
-			}
-		}
-		if (worst > tolerance) {
-			keep[index % n] = 1;
-			spans.push([from, index], [index, to]);
-		}
-	}
-	return points.filter((_, i) => keep[i]);
-}
-
 export interface TracedPolygon {
 	/** Outer ring first, counter-clockwise; holes after it, clockwise. Rings repeat their first point last. */
 	rings: Position[][];
@@ -400,8 +324,31 @@ export interface TracedPolygon {
  * @param tolerance simplification, in degrees; 0 keeps every crossing
  */
 export function traceAreas(grid: ContourGrid, level: number, tolerance: number): TracedPolygon[] {
-	const lattice = new Lattice(grid, true);
-	const rings = (traceLattice(lattice, [level]).get(level) ?? [])
+	return traceAreaLevels(grid, [level], tolerance).get(level) ?? [];
+}
+
+/**
+ * `traceAreas` at many levels, in one pass over the grid.
+ *
+ * The areas above each level, not the bands between them: drawn from the
+ * lowest level up, each covers the one before it except where the ground is
+ * lower, which is how a stack of them becomes a banded relief map.
+ */
+export function traceAreaLevels(
+	grid: ContourGrid,
+	levels: readonly number[],
+	tolerance: number
+): Map<number, TracedPolygon[]> {
+	const out = new Map<number, TracedPolygon[]>();
+	for (const [level, chains] of traceLattice(new Lattice(grid, true), levels)) {
+		out.set(level, assemble(chains, grid.extent, tolerance));
+	}
+	return out;
+}
+
+/** Closed chains at one level, nested into polygons with holes and simplified. */
+function assemble(chains: Chain[], extent: WorldExtent, tolerance: number): TracedPolygon[] {
+	const rings = chains
 		.filter((chain) => chain.closed && chain.positions.length >= 3)
 		.map((chain) => chain.positions);
 
@@ -420,7 +367,7 @@ export function traceAreas(grid: ContourGrid, level: number, tolerance: number):
 	});
 	// One probe per ring, preferring a vertex off the world's edge: rings can
 	// run along the same stretch of edge, but never share an interior crossing.
-	const probes = rings.map((ring) => ring.find((p) => sides(p, grid.extent) === 0) ?? ring[0]!);
+	const probes = rings.map((ring) => ring.find((p) => sides(p, extent) === 0) ?? ring[0]!);
 	const contains = (outer: number, inner: number): boolean => {
 		const a = bounds[outer]!;
 		const b = bounds[inner]!;
@@ -433,11 +380,11 @@ export function traceAreas(grid: ContourGrid, level: number, tolerance: number):
 	);
 
 	const simplified = rings.map((ring) =>
-		simplify(ring, true, tolerance, (i) => {
-			const here = sides(ring[i]!, grid.extent);
+		simplifyPolyline(ring, true, tolerance, (i) => {
+			const here = sides(ring[i]!, extent);
 			if (here === 0) return false;
-			const before = sides(ring[(i - 1 + ring.length) % ring.length]!, grid.extent);
-			const after = sides(ring[(i + 1) % ring.length]!, grid.extent);
+			const before = sides(ring[(i - 1 + ring.length) % ring.length]!, extent);
+			const after = sides(ring[(i + 1) % ring.length]!, extent);
 			// Mid-run along an edge is free to go; where the shape meets or
 			// leaves the edge, or turns a corner of the world, is not.
 			return (before & here & after) === 0;
@@ -460,7 +407,7 @@ export function traceAreas(grid: ContourGrid, level: number, tolerance: number):
 			if (p[1] < anchor[1] || (p[1] === anchor[1] && p[0] < anchor[0])) anchor = p;
 		polygons.push({
 			rings: ringsOut.map(closeLoop),
-			shores: ringsOut.flatMap((ring) => shoreline(ring, grid.extent)),
+			shores: ringsOut.flatMap((ring) => shoreline(ring, extent)),
 			anchor
 		});
 	});
@@ -526,7 +473,7 @@ export function traceLines(
 			chains
 				.filter((chain) => chain.positions.length >= 2)
 				.map((chain) => {
-					const line = simplify(chain.positions, chain.closed, tolerance, () => false);
+					const line = simplifyPolyline(chain.positions, chain.closed, tolerance);
 					return chain.closed ? closeLoop(line) : line;
 				})
 		);

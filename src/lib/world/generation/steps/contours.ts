@@ -9,6 +9,7 @@ import {
 } from '../../model/types.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { traceLines } from '../vector/contour.js';
+import { quantize } from '../../geometry/simplify.js';
 
 const STEP_ID = 'contours';
 export const CONTOUR_GEOMETRY_PREFIX = 'contours/';
@@ -158,7 +159,7 @@ export const contoursStep: GenerationStep<ContourParams> = {
 			geometryChanges.push({
 				kind: 'setGeometry',
 				geometryId,
-				geometry: { type: 'MultiLineString', coordinates: lines }
+				geometry: { type: 'MultiLineString', coordinates: lines.map(quantize) }
 			});
 			vertices += count;
 		}

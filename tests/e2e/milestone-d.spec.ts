@@ -55,9 +55,11 @@ test('the same geography can be read under every climate layer', async ({ page }
 	await generateWorld(page);
 
 	// Each layer draws the same world through a different lens, so each must
-	// produce a different image rather than silently falling back to elevation.
+	// produce a different picture rather than silently falling back to
+	// elevation. Continuous climate fields are colour rasters; relief and
+	// biomes are vector shapes, with the raster reduced to shading over them.
 	const fingerprints = new Map<string, string>();
-	for (const layer of ['elevation', 'temperature', 'moisture', 'biomes']) {
+	for (const layer of ['temperature', 'moisture']) {
 		await page.getByTestId('field-layer').selectOption(layer);
 		await expect
 			.poll(async () => (await rasterFingerprint(page)).colours, { timeout: 15_000 })
@@ -66,6 +68,30 @@ test('the same geography can be read under every climate layer', async ({ page }
 		fingerprints.set(layer, top);
 	}
 	expect(new Set(fingerprints.values()).size).toBe(fingerprints.size);
+
+	for (const [layer, source] of [
+		['elevation', 'relief'],
+		['biomes', 'biome-map']
+	] as const) {
+		await page.getByTestId('field-layer').selectOption(layer);
+		await expect
+			.poll(
+				async () =>
+					page.evaluate(
+						(id) =>
+							new Set(
+								window.__atlas001Map.querySourceFeatures(id).map((f) => f.properties?.color)
+							).size,
+						source
+					),
+				{ timeout: 15_000 }
+			)
+			.toBeGreaterThan(3);
+		// The raster is shading only: black and white at varying strength.
+		await expect
+			.poll(async () => (await rasterFingerprint(page)).colours, { timeout: 15_000 })
+			.toBeLessThanOrEqual(2);
+	}
 
 	// Turning the field off leaves the vector world behind.
 	await page.getByTestId('field-layer').selectOption('none');

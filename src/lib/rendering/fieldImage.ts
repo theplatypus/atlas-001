@@ -203,6 +203,68 @@ export function renderFieldImage(
 	};
 }
 
+/** Most pixels the shade overlay may use, whatever the size of the world. */
+const SHADE_PIXEL_BUDGET = 2_500_000;
+
+/**
+ * Shading alone, as a translucent overlay: dark where slopes face away from
+ * the light, pale where they face it, clear on flat ground and at sea.
+ *
+ * For drawing over vector relief. Colour comes from the sharp bands beneath;
+ * this adds only the light, which is a continuous quantity and so belongs in a
+ * raster. Multiplying a colour by the shade, as the full raster does, and
+ * laying black or white over it at the matching opacity come to the same
+ * thing, which is why the two renderings read alike.
+ */
+export function renderShadeImage(relief: ScalarField, strength = 1.4): FieldImage | undefined {
+	// Drawn finer than the grid. Height is sampled bilinearly, so the extra
+	// pixels follow the interpolated slope and ridges stop showing as rows of
+	// cells; capped so a planet stays a few million pixels.
+	const scale = Math.max(
+		1,
+		Math.min(3, Math.sqrt(SHADE_PIXEL_BUDGET / (relief.width * relief.height)))
+	);
+	const width = Math.round(relief.width * scale);
+	const height = Math.round(relief.height * scale);
+	const canvas = createCanvas(width, height);
+	if (!canvas) return undefined;
+	const context = canvas.getContext('2d');
+	if (!context) return undefined;
+
+	const { minX, minY, maxX, maxY } = relief.extent;
+	const topMercator = mercatorY(maxY);
+	const bottomMercator = mercatorY(minY);
+	const image = context.createImageData(width, height);
+	const pixels = image.data;
+	for (let row = 0; row < height; row++) {
+		const t = (row + 0.5) / height;
+		const lat = inverseMercatorY(topMercator + (bottomMercator - topMercator) * t);
+		for (let col = 0; col < width; col++) {
+			const lon = minX + ((col + 0.5) / width) * (maxX - minX);
+			const i = (row * width + col) * 4;
+			if (relief.sample(lon, lat) <= 0) continue;
+			const shade = lambertShade(relief, lon, lat, strength);
+			const light = shade > 1;
+			pixels[i] = light ? 255 : 0;
+			pixels[i + 1] = light ? 255 : 0;
+			pixels[i + 2] = light ? 255 : 0;
+			pixels[i + 3] = Math.round(255 * Math.min(0.6, light ? (shade - 1) * 1.2 : 1 - shade));
+		}
+	}
+	context.putImageData(image, 0, 0);
+	return {
+		dataUrl: canvas.toDataURL('image/png'),
+		width,
+		height,
+		coordinates: [
+			[minX, maxY],
+			[maxX, maxY],
+			[maxX, minY],
+			[minX, minY]
+		]
+	};
+}
+
 /**
  * Lambert shading from the local gradient, light from the north-west.
  *

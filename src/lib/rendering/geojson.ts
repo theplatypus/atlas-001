@@ -1,13 +1,20 @@
 import type { World } from '$world/model/types.js';
 import {
+	GRAPH_BIOME_MAP,
 	GRAPH_COASTLINE,
 	GRAPH_CONTOURS,
+	GRAPH_RELIEF,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS
 } from '$world/model/types.js';
-import type { LandmassAttributes } from '$world/generation/steps/coastline.js';
+import type { CoastlineNodeAttributes } from '$world/generation/steps/coastline.js';
 import type { ContourAttributes } from '$world/generation/steps/contours.js';
+import { RELIEF_LEVELS } from '$world/generation/steps/relief.js';
+import type { ReliefAttributes } from '$world/generation/steps/relief.js';
+import { ELEVATION_RAMP, sampleRamp } from './fieldImage.js';
+import type { BiomeShapeAttributes } from '$world/generation/steps/biomeMap.js';
+import { biomeById } from '$world/biome/biomes.js';
 import type { RegionAttributes } from '$world/generation/steps/regions.js';
 import type { ControlPointAttributes } from '$world/generation/steps/controlPoints.js';
 import type { RiverEdgeAttributes, RiverNodeAttributes } from '$world/generation/steps/rivers.js';
@@ -174,34 +181,36 @@ export function riverNodesToGeoJSON(world: World): FeatureCollection {
 }
 
 /**
- * Shorelines, one feature per landmass, and the land itself as polygons.
+ * Land and water as polygons, and the shoreline between them as lines.
  *
- * Both in one collection, told apart by `part`, so a fill and a line layer can
- * share one source. The fill is what a future export or hit test reads; the
- * line is what is drawn, because it leaves out the stretches where land was
- * only closed along the edge of the world.
+ * All in one collection, told apart by `part` ('land', 'water', 'shore'), so
+ * fill and line layers can share one source. The shore is what is stroked,
+ * because it leaves out the stretches where a body was only closed along the
+ * edge of the world.
  */
 export function coastlineToGeoJSON(world: World): FeatureCollection {
 	const graph = world.graphs.get(GRAPH_COASTLINE);
 	if (!graph) return emptyCollection();
 	const features: Feature[] = [];
-	graph.forEachNode((landmassId, raw) => {
-		const attributes = raw as unknown as LandmassAttributes;
-		const land = world.geometries.get(attributes.geometryId);
-		const shore = world.geometries.get(attributes.shoreGeometryId);
-		const properties = { landmassId, area: attributes.area, lakes: attributes.lakes };
-		if (land) {
+	graph.forEachNode((bodyId, raw) => {
+		const attributes = raw as unknown as CoastlineNodeAttributes;
+		const properties = { bodyId, area: attributes.area, holes: attributes.holes };
+		const body = world.geometries.get(attributes.geometryId);
+		if (body) {
 			features.push({
 				type: 'Feature',
-				id: `${landmassId}/land`,
-				geometry: land,
-				properties: { ...properties, part: 'land' }
+				id: `${bodyId}/${attributes.kind}`,
+				geometry: body,
+				properties: { ...properties, part: attributes.kind }
 			});
 		}
+		const shore = attributes.shoreGeometryId
+			? world.geometries.get(attributes.shoreGeometryId)
+			: undefined;
 		if (shore) {
 			features.push({
 				type: 'Feature',
-				id: `${landmassId}/shore`,
+				id: `${bodyId}/shore`,
 				geometry: shore,
 				properties: { ...properties, part: 'shore' }
 			});
@@ -228,6 +237,103 @@ export function contoursToGeoJSON(world: World): FeatureCollection {
 				level: attributes.level,
 				kind: attributes.kind,
 				index: attributes.index
+			}
+		});
+	});
+	return { type: 'FeatureCollection', features };
+}
+
+function hex([r, g, b]: [number, number, number]): string {
+	return `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * Colour of the band starting at `level`: the elevation ramp at the middle of
+ * the band, so the tint matches the raster it replaces band for band.
+ */
+export function reliefBandColor(level: number): string {
+	const levels = [...RELIEF_LEVELS, 0].sort((a, b) => a - b);
+	const next = levels.find((l) => l > level);
+	const middle = next === undefined ? level + 500 : (level + next) / 2;
+	return hex(sampleRamp(ELEVATION_RAMP, middle));
+}
+
+/**
+ * Banded relief: a base under everything, then the ground above each level.
+ *
+ * Each feature carries its level - for `fill-sort-key`, so higher ground draws
+ * over lower - and its colour. Sea level is not here: it is the land polygon
+ * of the coastline, drawn between the sea bands and the land bands, so the
+ * relief meets the sea exactly where the coastline says.
+ */
+export function reliefToGeoJSON(world: World): FeatureCollection {
+	const graph = world.graphs.get(GRAPH_RELIEF);
+	if (!graph) return emptyCollection();
+	const { minX, minY, maxX, maxY } = world.metadata.extent;
+	const lowest = RELIEF_LEVELS[0]!;
+	const features: Feature[] = [
+		{
+			type: 'Feature',
+			id: 'relief/base',
+			geometry: {
+				type: 'Polygon',
+				coordinates: [
+					[
+						[minX, minY],
+						[maxX, minY],
+						[maxX, maxY],
+						[minX, maxY],
+						[minX, minY]
+					]
+				]
+			},
+			properties: {
+				level: lowest - 1000,
+				kind: 'depth',
+				color: hex(sampleRamp(ELEVATION_RAMP, lowest - 1000))
+			}
+		}
+	];
+	graph.forEachNode((reliefId, raw) => {
+		const attributes = raw as unknown as ReliefAttributes;
+		const geometry = world.geometries.get(attributes.geometryId);
+		if (!geometry) return;
+		features.push({
+			type: 'Feature',
+			id: reliefId,
+			geometry,
+			properties: {
+				level: attributes.level,
+				kind: attributes.level < 0 ? 'depth' : 'elevation',
+				color: reliefBandColor(attributes.level)
+			}
+		});
+	});
+	return { type: 'FeatureCollection', features };
+}
+
+/** Colour of a biome, as the map draws it. */
+export function biomeColor(id: Parameters<typeof biomeById>[0]): string {
+	return hex(biomeById(id).color);
+}
+
+/** Biome shapes, one feature per biome, carrying its colour and whether it is land or sea ice. */
+export function biomeMapToGeoJSON(world: World): FeatureCollection {
+	const graph = world.graphs.get(GRAPH_BIOME_MAP);
+	if (!graph) return emptyCollection();
+	const features: Feature[] = [];
+	graph.forEachNode((shapeId, raw) => {
+		const attributes = raw as unknown as BiomeShapeAttributes;
+		const geometry = world.geometries.get(attributes.geometryId);
+		if (!geometry) return;
+		features.push({
+			type: 'Feature',
+			id: shapeId,
+			geometry,
+			properties: {
+				biome: attributes.biome,
+				kind: attributes.kind,
+				color: biomeColor(attributes.biome)
 			}
 		});
 	});

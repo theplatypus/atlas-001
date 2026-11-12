@@ -4,8 +4,12 @@
 	import { onMount } from 'svelte';
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import {
+		biomeColor,
+		biomeMapToGeoJSON,
 		coastlineToGeoJSON,
 		contoursToGeoJSON,
+		reliefBandColor,
+		reliefToGeoJSON,
 		controlPointsToGeoJSON,
 		emptyCollection,
 		regionAdjacencyToGeoJSON,
@@ -20,7 +24,8 @@
 		MOISTURE_RAMP,
 		TEMPERATURE_RAMP,
 		rampColorizer,
-		renderFieldImage
+		renderFieldImage,
+		renderShadeImage
 	} from '$rendering/fieldImage.js';
 	import { BIOMES, biomeByIndex } from '$world/biome/biomes.js';
 	import type { ControlPointId } from '$world/model/ids.js';
@@ -72,11 +77,22 @@
 	 * The elevation raster. Rebuilt only when the field or the shading options
 	 * change - rasterising 256x256 pixels is cheap but not free.
 	 */
+	/**
+	 * Layers drawn as vector shapes rather than a colour raster. For these the
+	 * raster carries only the shading, laid translucently over sharp shapes.
+	 */
+	const vectorLayer = $derived(
+		editor.fieldLayer === 'elevation' ? 'relief' : editor.fieldLayer === 'biomes' ? 'biomes' : null
+	);
 	const heightImage = $derived.by(() => {
 		trackWorld();
 		const layer = editor.fieldLayer;
 		const field = editor.shownField;
 		if (layer === 'none' || !field) return undefined;
+		if (vectorLayer) {
+			const relief = editor.heightField;
+			return editor.hillshade && relief ? renderShadeImage(relief) : undefined;
+		}
 		// Every layer is shaded by the terrain, not by itself: a temperature or
 		// biome map reads far better with the relief showing through.
 		const options = {
@@ -100,9 +116,19 @@
 							: rampColorizer(ELEVATION_RAMP);
 		return renderFieldImage(field, colorize, options);
 	});
+	// Always built: the land and water in it are the fills vector layers stand
+	// on, whether or not the shoreline itself is being stroked.
 	const coastline = $derived.by(() => {
 		trackWorld();
-		return editor.showCoastline ? coastlineToGeoJSON(editor.world) : emptyCollection();
+		return coastlineToGeoJSON(editor.world);
+	});
+	const relief = $derived.by(() => {
+		trackWorld();
+		return vectorLayer === 'relief' ? reliefToGeoJSON(editor.world) : emptyCollection();
+	});
+	const biomeMap = $derived.by(() => {
+		trackWorld();
+		return vectorLayer === 'biomes' ? biomeMapToGeoJSON(editor.world) : emptyCollection();
 	});
 	const contours = $derived.by(() => {
 		trackWorld();
@@ -185,6 +211,10 @@
 	 */
 	function regionFillOpacity(): number {
 		if (regionsStale) return 0.28;
+		// Vector relief and biomes already draw land, sea and biome exactly; a
+		// whole-cell tint on top would contradict the coast they trace. Only the
+		// debug colours, which say something they do not, stay.
+		if (vectorLayer && editor.baseLayer !== 'debug') return 0;
 		if (editor.fieldLayer !== 'none' && heightImage) return editor.baseLayer === 'plain' ? 0 : 0.35;
 		return 0.75;
 	}
@@ -277,6 +307,70 @@
 			map.resize();
 			fitWorld(map, extent);
 
+			// Vector relief at the very bottom: the sea bands, the land as the
+			// coastline traced it, then the land bands over it, each sorted so
+			// higher ground covers lower. The shading raster goes in above these.
+			map.addSource('relief', { type: 'geojson', data: relief });
+			map.addSource('coastline', { type: 'geojson', data: coastline });
+			map.addLayer({
+				id: 'relief-sea',
+				type: 'fill',
+				source: 'relief',
+				filter: ['==', ['get', 'kind'], 'depth'],
+				layout: { 'fill-sort-key': ['get', 'level'] },
+				paint: { 'fill-color': ['get', 'color'] }
+			});
+			map.addLayer({
+				id: 'relief-land-base',
+				type: 'fill',
+				source: 'coastline',
+				filter: ['==', ['get', 'part'], 'land'],
+				layout: { visibility: 'none' },
+				paint: { 'fill-color': reliefBandColor(0) }
+			});
+			map.addLayer({
+				id: 'relief-land',
+				type: 'fill',
+				source: 'relief',
+				filter: ['==', ['get', 'kind'], 'elevation'],
+				layout: { 'fill-sort-key': ['get', 'level'] },
+				paint: { 'fill-color': ['get', 'color'] }
+			});
+			// Biomes in the same place, shown instead of relief: land biomes, run
+			// a little out to sea, then the water drawn over them so they stop
+			// exactly at the coast, then sea ice on the water. The land under
+			// them only shows through hairline gaps where three biomes meet.
+			map.addSource('biome-map', { type: 'geojson', data: biomeMap });
+			map.addLayer({
+				id: 'biome-land-base',
+				type: 'fill',
+				source: 'coastline',
+				filter: ['==', ['get', 'part'], 'land'],
+				layout: { visibility: 'none' },
+				paint: { 'fill-color': biomeColor('grassland') }
+			});
+			map.addLayer({
+				id: 'biome-land',
+				type: 'fill',
+				source: 'biome-map',
+				filter: ['==', ['get', 'kind'], 'land'],
+				paint: { 'fill-color': ['get', 'color'] }
+			});
+			map.addLayer({
+				id: 'biome-water',
+				type: 'fill',
+				source: 'coastline',
+				filter: ['==', ['get', 'part'], 'water'],
+				layout: { visibility: 'none' },
+				paint: { 'fill-color': biomeColor('ocean') }
+			});
+			map.addLayer({
+				id: 'biome-ice',
+				type: 'fill',
+				source: 'biome-map',
+				filter: ['==', ['get', 'kind'], 'ice'],
+				paint: { 'fill-color': ['get', 'color'] }
+			});
 			map.addSource('regions', { type: 'geojson', data: regions, promoteId: 'regionId' });
 			map.addSource('adjacency', { type: 'geojson', data: adjacency });
 			map.addSource('control-points', { type: 'geojson', data: points, promoteId: 'pointId' });
@@ -343,7 +437,6 @@
 					]
 				}
 			});
-			map.addSource('coastline', { type: 'geojson', data: coastline });
 			map.addLayer({
 				id: 'coastline-line',
 				type: 'line',
@@ -568,6 +661,27 @@
 	$effect(() => {
 		if (!ready) return;
 		setData('coastline', coastline);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('relief', relief);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('biome-map', biomeMap);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		const reliefShown = vectorLayer === 'relief' ? 'visible' : 'none';
+		map.setLayoutProperty('relief-land-base', 'visibility', reliefShown);
+		const biomesShown = vectorLayer === 'biomes' ? 'visible' : 'none';
+		map.setLayoutProperty('biome-land-base', 'visibility', biomesShown);
+		map.setLayoutProperty('biome-water', 'visibility', biomesShown);
+		map.setLayoutProperty(
+			'coastline-line',
+			'visibility',
+			editor.showCoastline ? 'visible' : 'none'
+		);
 	});
 	$effect(() => {
 		if (!ready) return;

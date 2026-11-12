@@ -1,0 +1,209 @@
+import { describe, expect, it } from 'vitest';
+import { createWorld, GLOBE_EXTENT, setStepParameter } from '../../src/lib/world/model/world.js';
+import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
+import {
+	FIELD_BIOME,
+	FIELD_HEIGHT,
+	FIELD_LAND_MASK,
+	GRAPH_BIOME_MAP,
+	GRAPH_RELIEF,
+	GRAPH_RIVERS
+} from '../../src/lib/world/model/types.js';
+import type { World } from '../../src/lib/world/model/types.js';
+import { ringSignedArea } from '../../src/lib/world/geometry/geometry.js';
+import type { Geometry, Position } from '../../src/lib/world/geometry/geometry.js';
+import type { ReliefAttributes } from '../../src/lib/world/generation/steps/relief.js';
+import type { BiomeShapeAttributes } from '../../src/lib/world/generation/steps/biomeMap.js';
+import { BIOME_INDEX } from '../../src/lib/world/biome/biomes.js';
+import type { RiverNodeAttributes } from '../../src/lib/world/generation/steps/rivers.js';
+
+async function generate(
+	seed: string,
+	settings: Array<[string, string, number]> = [],
+	extent?: typeof GLOBE_EXTENT
+): Promise<World> {
+	const world = createWorld(extent ? { seed, extent } : { seed });
+	for (const [step, key, value] of settings) setStepParameter(world, step, key, value);
+	await runStale(world);
+	return world;
+}
+
+/** Every ring of a polygon or multipolygon. */
+function rings(geometry: Geometry): Position[][] {
+	if (geometry.type === 'Polygon') return geometry.coordinates;
+	if (geometry.type === 'MultiPolygon') return geometry.coordinates.flat();
+	return [];
+}
+
+/**
+ * Which cell centres of a grid fall inside a shape, by even-odd scanline.
+ * Shapes here never overlap themselves, so even-odd is membership.
+ */
+function inside(world: World, geometry: Geometry, width: number, height: number): Uint8Array {
+	const { extent } = world.metadata;
+	const edges = rings(geometry).flatMap((ring) =>
+		ring.slice(1).map((b, i) => [ring[i]!, b] as const)
+	);
+	const out = new Uint8Array(width * height);
+	for (let r = 0; r < height; r++) {
+		const y = extent.minY + ((r + 0.5) / height) * (extent.maxY - extent.minY);
+		const xs: number[] = [];
+		for (const [a, b] of edges) {
+			if (a[1] > y !== b[1] > y) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+		}
+		xs.sort((p, q) => p - q);
+		let next = 0;
+		let within = false;
+		for (let c = 0; c < width; c++) {
+			const x = extent.minX + ((c + 0.5) / width) * (extent.maxX - extent.minX);
+			while (next < xs.length && xs[next]! < x) {
+				within = !within;
+				next += 1;
+			}
+			out[r * width + c] = within ? 1 : 0;
+		}
+	}
+	return out;
+}
+
+function area(geometry: Geometry): number {
+	return rings(geometry).reduce((sum, ring) => sum + ringSignedArea(ring), 0);
+}
+
+describe('relief', () => {
+	it('draws a shape per level, each inside the one below', async () => {
+		const world = await generate('relief');
+		const levels = world.graphs
+			.get(GRAPH_RELIEF)!
+			.mapNodes((_id, a) => a as ReliefAttributes)
+			.sort((a, b) => a.level - b.level);
+		expect(levels.length).toBeGreaterThan(5);
+		expect(levels.some((l) => l.level === 0)).toBe(false);
+		for (let i = 1; i < levels.length; i++) {
+			const lower = area(world.geometries.get(levels[i - 1]!.geometryId)!);
+			const higher = area(world.geometries.get(levels[i]!.geometryId)!);
+			expect(higher, `${levels[i]!.level} within ${levels[i - 1]!.level}`).toBeLessThanOrEqual(
+				lower
+			);
+		}
+	});
+
+	it('puts every cell above a level inside that level, unsimplified', async () => {
+		const world = await generate('relief', [['relief', 'simplify', 0]]);
+		const height = world.fields.get(FIELD_HEIGHT)!;
+		for (const a of world.graphs.get(GRAPH_RELIEF)!.mapNodes((_id, x) => x as ReliefAttributes)) {
+			const within = inside(
+				world,
+				world.geometries.get(a.geometryId)!,
+				height.width,
+				height.height
+			);
+			for (let i = 0; i < within.length; i++) {
+				// Stored coordinates are rounded to about a metre, which can carry
+				// the outline across a cell centre only when that cell sits within
+				// a few centimetres of the level itself.
+				if (Math.abs(height.data[i]! - a.level) < 0.05) continue;
+				expect(within[i] === 1, `level ${a.level} cell ${i}`).toBe(height.data[i]! > a.level);
+			}
+		}
+	});
+});
+
+describe('biome map', () => {
+	function coverage(world: World, kind: 'land' | 'ice') {
+		const biomes = world.fields.get(FIELD_BIOME)!;
+		const count = new Uint8Array(biomes.data.length);
+		const own = new Uint8Array(biomes.data.length);
+		world.graphs.get(GRAPH_BIOME_MAP)!.forEachNode((_id, raw) => {
+			const a = raw as BiomeShapeAttributes;
+			if (a.kind !== kind) return;
+			const within = inside(
+				world,
+				world.geometries.get(a.geometryId)!,
+				biomes.width,
+				biomes.height
+			);
+			for (let i = 0; i < within.length; i++) {
+				if (!within[i]) continue;
+				count[i] = count[i]! + 1;
+				if (biomes.data[i] === BIOME_INDEX[a.biome]) own[i] = 1;
+			}
+		});
+		const land = world.fields.get(FIELD_LAND_MASK)!.data;
+		return { count, own, land };
+	}
+
+	it('tiles the land exactly, unsmoothed: one biome per cell, its own', async () => {
+		const world = await generate('biomes', [
+			['biomeMap', 'smoothing', 0],
+			['biomeMap', 'simplify', 0]
+		]);
+		const { count, own, land } = coverage(world, 'land');
+		for (let i = 0; i < count.length; i++) {
+			if (land[i]! < 0.5) continue;
+			expect(count[i], `cell ${i}`).toBe(1);
+			expect(own[i], `cell ${i}`).toBe(1);
+		}
+	});
+
+	it('stays faithful once smoothed: no gaps, no overlaps, nearly every cell its own', async () => {
+		const world = await generate('biomes');
+		const { count, own, land } = coverage(world, 'land');
+		let cells = 0;
+		let single = 0;
+		let faithful = 0;
+		for (let i = 0; i < count.length; i++) {
+			if (land[i]! < 0.5) continue;
+			cells += 1;
+			if (count[i] === 1) single += 1;
+			if (own[i]) faithful += 1;
+		}
+		expect(single / cells).toBeGreaterThan(0.995);
+		expect(faithful / cells).toBeGreaterThan(0.95);
+	});
+
+	it('never lays sea ice on land', async () => {
+		const world = await generate(
+			'ice',
+			[
+				['biomeMap', 'simplify', 0],
+				['climate', 'meanTemperature', -5]
+			],
+			GLOBE_EXTENT
+		);
+		expect(world.graphs.get(GRAPH_BIOME_MAP)!.hasNode('bm_seaIce')).toBe(true);
+		const { count, land } = coverage(world, 'ice');
+		let iceCells = 0;
+		for (let i = 0; i < count.length; i++) {
+			if (land[i]! >= 0.5) expect(count[i], `land cell ${i}`).toBe(0);
+			else if (count[i]) iceCells += 1;
+		}
+		expect(iceCells).toBeGreaterThan(0);
+	}, 60000);
+});
+
+describe('river geometry', () => {
+	it('stays small on a planet', async () => {
+		const world = await generate('gaia', [], GLOBE_EXTENT);
+		let bytes = 0;
+		world.graphs.get(GRAPH_RIVERS)!.forEachEdge((_e, a) => {
+			bytes += JSON.stringify(world.geometries.get(a.geometryId as string)).length;
+		});
+		// It was 24 MB before simplification and rounding.
+		expect(bytes).toBeLessThan(4 * 1024 * 1024);
+	}, 60000);
+
+	it('still starts and ends every reach on its nodes', async () => {
+		const world = await generate('rivers');
+		const graph = world.graphs.get(GRAPH_RIVERS)!;
+		graph.forEachEdge((_e, a, source, target) => {
+			const line = (world.geometries.get(a.geometryId as string) as { coordinates: Position[] })
+				.coordinates;
+			const from = graph.getNodeAttributes(source) as RiverNodeAttributes;
+			const to = graph.getNodeAttributes(target) as RiverNodeAttributes;
+			expect(Math.hypot(line[0]![0] - from.x, line[0]![1] - from.y)).toBeLessThan(1e-5);
+			const last = line[line.length - 1]!;
+			expect(Math.hypot(last[0] - to.x, last[1] - to.y)).toBeLessThan(1e-5);
+		});
+	});
+});

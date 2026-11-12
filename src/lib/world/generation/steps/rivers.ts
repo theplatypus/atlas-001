@@ -18,11 +18,18 @@ import { wrapColumn } from '../flow/computeFlow.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { arcDistance } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
+import { quantize, simplifyPolyline } from '../../geometry/simplify.js';
 import { computeStrahlerOrders, validateRiverDag } from '../../graph/riverDag.js';
 
 const STEP_ID = 'rivers';
 
 export const RIVER_GEOMETRY_PREFIX = 'geo_rvs_';
+
+/**
+ * How far a simplified river may stray from its smoothed path, in grid cells:
+ * a hundredth of a cell is well under a pixel at any zoom the map allows.
+ */
+const RIVER_SIMPLIFY_CELLS = 0.01;
 
 export interface RiverParams extends Record<string, unknown> {
 	/**
@@ -141,6 +148,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			isRiver[i] = 1;
 		}
 		const grid = gridGeometry(extent, width, gridHeight);
+		const cellSize = Math.max(spanX / width, spanY / gridHeight);
 		for (let i = 0; i < cells; i++) {
 			if (!isRiver[i]) continue;
 			const d = direction.data[i]!;
@@ -230,7 +238,17 @@ export const riversStep: GenerationStep<RiverParams> = {
 				geometryId,
 				geometry: {
 					type: 'LineString',
-					coordinates: chaikin(positions, Math.max(0, Math.floor(params.smoothing)))
+					// Smoothed, then simplified: Chaikin on a path that runs
+					// straight through most cells leaves long runs of collinear
+					// points, which were 86% of the vertices and nearly all of
+					// the 24 MB a planet's rivers used to take.
+					coordinates: quantize(
+						simplifyPolyline(
+							chaikin(positions, Math.max(0, Math.floor(params.smoothing))),
+							false,
+							RIVER_SIMPLIFY_CELLS * cellSize
+						)
+					)
 				}
 			});
 			const attributes: RiverEdgeAttributes = {

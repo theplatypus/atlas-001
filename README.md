@@ -13,12 +13,16 @@ generation in a Web Worker.
 Milestone D - ecological world: temperature and moisture fields, biome
 classification per cell and per region, and selectable climate layers.
 
-Vector coastline and contours - the land as polygons with lakes cut out, its
-shoreline, and contour lines above and below sea level, traced from the fields
-by marching squares. Derived artifacts: the fields stay canonical. The coast is
-traced from the continuous field the land mask thresholds, so it falls between
-cells instead of round them, and agrees with the mask cell for cell. Landmasses
-are graph nodes; pieces split by the antimeridian are joined by a `seam` edge.
+Vector map - the land and water as polygons, the shoreline, contour lines,
+banded relief and biomes, all traced from the fields by marching squares and
+drawn as sharp shapes at any zoom, with the raster reduced to shading over
+them. Derived artifacts: the fields stay canonical. The coast is traced from the
+continuous field the land mask thresholds, so it falls between cells and agrees
+with the mask cell for cell; land and water are traced from the same values and
+tile the map exactly. Biomes are smoothed scores traced where neighbours tie, so
+they meet without gaps. Region borders are curves shared exactly by both cells.
+Stored coordinates are simplified and rounded to about a metre, which took a
+planet's geometry from 29 MB to 10 MB.
 
 Worlds can be a bounded region or a whole planet that wraps in longitude, and
 can be viewed as a flat map or on a globe.

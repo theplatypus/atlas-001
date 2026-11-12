@@ -23,6 +23,8 @@ import {
 	ringSphericalArea
 } from '../../geometry/geometry.js';
 import { arcDistance, extentWidth, spansGlobe, wrapLongitude } from '../../model/types.js';
+import { rngFromString } from '../rng.js';
+import { quantize } from '../../geometry/simplify.js';
 
 const STEP_ID = 'regions';
 
@@ -31,6 +33,11 @@ export interface RegionParams extends Record<string, unknown> {
 	relaxation: number;
 	/** Clip the diagram to the world extent shrunk by this margin. */
 	clipMargin: number;
+	/**
+	 * How far shared borders bow away from the straight Voronoi edge, as a
+	 * share of the room each border has. 0 keeps the straight diagram.
+	 */
+	curvature: number;
 }
 
 export interface RegionAttributes {
@@ -90,7 +97,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 	inputs: [ARTIFACT_CONTROL_POINTS],
 	outputs: [ARTIFACT_REGIONS],
 
-	defaultParams: { relaxation: 0, clipMargin: 0 },
+	defaultParams: { relaxation: 0, clipMargin: 0, curvature: 0.45 },
 
 	paramSpecs: [
 		{
@@ -102,10 +109,19 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			step: 1,
 			help: 'Iterations of centroidal relaxation; higher values give more even cells.'
 		},
-		{ key: 'clipMargin', label: 'Clip margin', kind: 'number', min: 0, max: 5, step: 0.1 }
+		{ key: 'clipMargin', label: 'Clip margin', kind: 'number', min: 0, max: 5, step: 0.1 },
+		{
+			key: 'curvature',
+			label: 'Border curvature',
+			kind: 'number',
+			min: 0,
+			max: 0.9,
+			step: 0.05,
+			help: 'How far borders bow away from straight lines. 0 keeps the straight Voronoi cells.'
+		}
 	],
 
-	run(world, params): WorldPatch {
+	run(world, params, context): WorldPatch {
 		const source = world.graphs.get(GRAPH_CONTROL_POINTS);
 		if (!source || source.order === 0) {
 			return {
@@ -175,7 +191,26 @@ export const regionsStep: GenerationStep<RegionParams> = {
 				centroids.push([0, 0]);
 				return;
 			}
-			const ring = closeRing(cell.map((p) => [p[0], p[1]] as Position));
+			const self = primary(i);
+			// Rounded like all stored geometry. A border point is computed the
+			// same way in both cells it belongs to, so it rounds the same way in
+			// both, and neighbours still meet exactly.
+			const ring = closeRing(
+				quantize(
+					curveBorders(
+						cell as Position[],
+						self,
+						delaunay,
+						(raw) => {
+							const j = wraps ? raw % count : raw;
+							return j === i ? null : regionIdForControlPoint(pointIds[j]!);
+						},
+						regionIdForControlPoint(cpId),
+						Math.max(0, params.curvature),
+						context.seedNamespace
+					)
+				)
+			);
 			const regionId = regionIdForControlPoint(cpId);
 			const geometryId = regionGeometryId(regionId);
 			const polygon = { type: 'Polygon' as const, coordinates: [ring] };
@@ -240,4 +275,135 @@ function replicate(sites: Float64Array, span: number): Float64Array {
 		}
 	}
 	return out;
+}
+
+/**
+ * A Voronoi cell with its shared borders bowed into gentle curves.
+ *
+ * Straight Voronoi edges read as a mesh laid over the world rather than as
+ * borders on it. Each shared edge becomes a cubic curve, and the curve is a
+ * function of that edge alone - its two ends, the two sites either side, and a
+ * random draw keyed by the pair of regions - so both cells compute exactly
+ * the same line and still meet with no gap or overlap.
+ *
+ * Every curve stays inside the two triangles its edge forms with the sites
+ * either side, which belong wholly to those two cells: so no curve can reach
+ * another border, and no cell can turn itself inside out. Edges along the edge
+ * of the world have no neighbour and stay straight.
+ */
+function curveBorders(
+	cell: Position[],
+	self: number,
+	delaunay: Delaunay<Float64Array>,
+	regionOf: (raw: number) => RegionId | null,
+	selfRegion: RegionId,
+	curvature: number,
+	seed: string
+): Position[] {
+	const points = delaunay.points;
+	const site = (k: number): Position => [points[2 * k]!, points[2 * k + 1]!];
+	const own = site(self);
+	const neighbours = [...delaunay.neighbors(self)];
+	const ring = cell.slice(0, -1);
+	if (curvature <= 0) return ring;
+	const out: Position[] = [];
+	for (let k = 0; k < ring.length; k++) {
+		const p = ring[k]!;
+		const q = ring[(k + 1) % ring.length]!;
+		out.push(p);
+		const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+		if (length < 1e-9) continue;
+		// The neighbour across this edge is the one the edge's midpoint is as
+		// far from as it is from this cell's own site.
+		const mid: Position = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+		const ownDistance = Math.hypot(mid[0] - own[0], mid[1] - own[1]);
+		let across = -1;
+		let best = Infinity;
+		for (const raw of neighbours) {
+			const s = site(raw);
+			const gap = Math.abs(Math.hypot(mid[0] - s[0], mid[1] - s[1]) - ownDistance);
+			if (gap < best) {
+				best = gap;
+				across = raw;
+			}
+		}
+		if (across < 0 || best > 1e-6 * Math.max(1, ownDistance)) continue;
+		const other = regionOf(across);
+		if (!other) continue;
+		const curve = borderCurve(p, q, selfRegion, own, other, site(across), curvature, seed);
+		out.push(...curve);
+	}
+	return out;
+}
+
+/**
+ * Interior points of the curve replacing the edge p-q, in p-to-q order.
+ *
+ * Built in an order fixed by the regions rather than by whichever cell is
+ * asking - from the lower-named region's side - and then turned to match.
+ */
+function borderCurve(
+	p: Position,
+	q: Position,
+	regionA: RegionId,
+	siteA: Position,
+	regionB: RegionId,
+	siteB: Position,
+	curvature: number,
+	seed: string
+): Position[] {
+	const [first, firstSite, second, secondSite] =
+		regionA < regionB ? [regionA, siteA, regionB, siteB] : [regionB, siteB, regionA, siteA];
+	// Ends in a fixed order: the one for which the second site lies to the left.
+	const forward =
+		(q[0] - p[0]) * (secondSite[1] - firstSite[1]) -
+			(q[1] - p[1]) * (secondSite[0] - firstSite[0]) >
+		0;
+	const [e1, e2] = forward ? [p, q] : [q, p];
+	const axis = [secondSite[0] - firstSite[0], secondSite[1] - firstSite[1]];
+	const axisLength = Math.hypot(axis[0]!, axis[1]!) || 1;
+	const normal: Position = [axis[0]! / axisLength, axis[1]! / axisLength];
+
+	const random = rngFromString(`${seed}::border::${first}::${second}`);
+	const control = (t: number): Position => {
+		const draw = random.range(-1, 1);
+		const toward = draw >= 0 ? secondSite : firstSite;
+		const room = roomAt(e1, e2, toward, t);
+		const offset = draw * curvature * room;
+		return [
+			e1[0] + (e2[0] - e1[0]) * t + normal[0] * offset,
+			e1[1] + (e2[1] - e1[1]) * t + normal[1] * offset
+		];
+	};
+	const c1 = control(1 / 3);
+	const c2 = control(2 / 3);
+	const samples: Position[] = [];
+	for (let n = 1; n < BORDER_SAMPLES; n++) {
+		const t = n / BORDER_SAMPLES;
+		const u = 1 - t;
+		samples.push([
+			u * u * u * e1[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * e2[0],
+			u * u * u * e1[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * e2[1]
+		]);
+	}
+	return forward ? samples : samples.reverse();
+}
+
+/** Points per curved border, counting both ends. */
+const BORDER_SAMPLES = 8;
+
+/**
+ * How far a curve may bow from the edge at parameter t towards a site before
+ * leaving the triangle the edge makes with it.
+ */
+function roomAt(e1: Position, e2: Position, apex: Position, t: number): number {
+	const dx = e2[0] - e1[0];
+	const dy = e2[1] - e1[1];
+	const lengthSquared = dx * dx + dy * dy || 1;
+	const along = ((apex[0] - e1[0]) * dx + (apex[1] - e1[1]) * dy) / lengthSquared;
+	const height =
+		Math.abs((apex[0] - e1[0]) * dy - (apex[1] - e1[1]) * dx) / Math.sqrt(lengthSquared);
+	const fromStart = along > 0 ? (height * t) / along : Infinity;
+	const fromEnd = along < 1 ? (height * (1 - t)) / (1 - along) : Infinity;
+	return Math.min(fromStart, fromEnd);
 }

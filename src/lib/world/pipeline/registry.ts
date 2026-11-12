@@ -6,10 +6,12 @@ import { landMaskStep } from '../generation/steps/landMask.js';
 import { heightStep } from '../generation/steps/height.js';
 import { coastlineStep } from '../generation/steps/coastline.js';
 import { contoursStep } from '../generation/steps/contours.js';
+import { reliefStep } from '../generation/steps/relief.js';
 import { flowStep } from '../generation/steps/flow.js';
 import { riversStep } from '../generation/steps/rivers.js';
 import { climateStep } from '../generation/steps/climate.js';
 import { biomesStep } from '../generation/steps/biomes.js';
+import { biomeMapStep } from '../generation/steps/biomeMap.js';
 
 /**
  * Ordered pipeline definition.
@@ -24,10 +26,12 @@ export const STEPS: AnyGenerationStep[] = [
 	heightStep as unknown as AnyGenerationStep,
 	coastlineStep as unknown as AnyGenerationStep,
 	contoursStep as unknown as AnyGenerationStep,
+	reliefStep as unknown as AnyGenerationStep,
 	flowStep as unknown as AnyGenerationStep,
 	riversStep as unknown as AnyGenerationStep,
 	climateStep as unknown as AnyGenerationStep,
-	biomesStep as unknown as AnyGenerationStep
+	biomesStep as unknown as AnyGenerationStep,
+	biomeMapStep as unknown as AnyGenerationStep
 ];
 
 export function getStep(id: StepId): AnyGenerationStep {

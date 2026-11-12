@@ -25,7 +25,8 @@ import type {
 	MultiLineStringGeometry,
 	PolygonGeometry
 } from '../../src/lib/world/geometry/geometry.js';
-import type { LandmassAttributes } from '../../src/lib/world/generation/steps/coastline.js';
+import { ringSignedArea } from '../../src/lib/world/geometry/geometry.js';
+import type { CoastlineNodeAttributes } from '../../src/lib/world/generation/steps/coastline.js';
 import type { ContourAttributes } from '../../src/lib/world/generation/steps/contours.js';
 
 async function generate(seed: string, extent?: WorldExtent, simplify?: number): Promise<World> {
@@ -37,9 +38,14 @@ async function generate(seed: string, extent?: WorldExtent, simplify?: number): 
 
 function landPolygons(world: World): PolygonGeometry[] {
 	const graph = world.graphs.get(GRAPH_COASTLINE)!;
-	return graph.mapNodes(
-		(_id, a) => world.geometries.get((a as LandmassAttributes).geometryId) as PolygonGeometry
-	);
+	return graph
+		.filterNodes((_id, a) => (a as CoastlineNodeAttributes).kind === 'land')
+		.map(
+			(id) =>
+				world.geometries.get(
+					(graph.getNodeAttributes(id) as CoastlineNodeAttributes).geometryId
+				) as PolygonGeometry
+		);
 }
 
 /**
@@ -82,17 +88,43 @@ function agreement(world: World): number {
 }
 
 describe('coastline stage', () => {
-	it('produces a landmass graph with a polygon and a shore for every node', async () => {
+	it('produces land and water bodies, each a polygon, land with a shore', async () => {
 		const world = await generate('coast');
 		expect(artifactState(world, ARTIFACT_COASTLINE)).toBe('valid');
 		const graph = world.graphs.get(GRAPH_COASTLINE)!;
-		expect(graph.order).toBeGreaterThan(0);
+		const kinds = new Set<string>();
 		graph.forEachNode((_id, raw) => {
-			const a = raw as LandmassAttributes;
+			const a = raw as CoastlineNodeAttributes;
+			kinds.add(a.kind);
 			expect(world.geometries.get(a.geometryId)?.type).toBe('Polygon');
-			expect(world.geometries.get(a.shoreGeometryId)?.type).toBe('MultiLineString');
 			expect(a.area).toBeGreaterThan(0);
+			if (a.kind === 'land') {
+				expect(world.geometries.get(a.shoreGeometryId!)?.type).toBe('MultiLineString');
+			} else {
+				expect(a.shoreGeometryId).toBeUndefined();
+			}
 		});
+		expect([...kinds].sort()).toEqual(['land', 'water']);
+	});
+
+	it('covers the world with land and water exactly once', async () => {
+		// Water is traced from the same values with the sign turned over, so
+		// the two partition the map: areas sum to the whole, with nothing
+		// counted twice along the shore.
+		const world = await generate('coast');
+		const { extent } = world.metadata;
+		const graph = world.graphs.get(GRAPH_COASTLINE)!;
+		let planar = 0;
+		graph.forEachNode((_id, raw) => {
+			const polygon = world.geometries.get(
+				(raw as CoastlineNodeAttributes).geometryId
+			) as PolygonGeometry;
+			const [outer, ...holes] = polygon.coordinates;
+			planar += Math.abs(ringSignedArea(outer!));
+			for (const hole of holes) planar -= Math.abs(ringSignedArea(hole));
+		});
+		const box = (extent.maxX - extent.minX) * (extent.maxY - extent.minY);
+		expect(planar / box).toBeCloseTo(1, 4);
 	});
 
 	for (const [label, extent] of [
@@ -118,9 +150,9 @@ describe('coastline stage', () => {
 		const edge = (x: number, y: number) =>
 			x === extent.minX || x === extent.maxX || y === extent.minY || y === extent.maxY;
 		world.graphs.get(GRAPH_COASTLINE)!.forEachNode((_id, raw) => {
-			const shore = world.geometries.get(
-				(raw as LandmassAttributes).shoreGeometryId
-			) as MultiLineStringGeometry;
+			const attributes = raw as CoastlineNodeAttributes;
+			if (attributes.kind !== 'land') return;
+			const shore = world.geometries.get(attributes.shoreGeometryId!) as MultiLineStringGeometry;
 			for (const line of shore.coordinates) {
 				for (let i = 1; i < line.length; i++) {
 					const [ax, ay] = line[i - 1]!;
@@ -145,7 +177,7 @@ describe('coastline stage', () => {
 			const touches = (id: string, x: number) =>
 				(
 					world.geometries.get(
-						(graph.getNodeAttributes(id) as LandmassAttributes).geometryId
+						(graph.getNodeAttributes(id) as CoastlineNodeAttributes).geometryId
 					) as PolygonGeometry
 				).coordinates[0]!.some(([px]) => px === x);
 			expect(
@@ -159,8 +191,9 @@ describe('coastline stage', () => {
 		expect(graph.size).toBeGreaterThan(0);
 		let westPieces = 0;
 		graph.forEachNode((id, raw) => {
-			const ring = (world.geometries.get((raw as LandmassAttributes).geometryId) as PolygonGeometry)
-				.coordinates[0]!;
+			const ring = (
+				world.geometries.get((raw as CoastlineNodeAttributes).geometryId) as PolygonGeometry
+			).coordinates[0]!;
 			const reachesWest = ring.some(([x]) => x === extent.minX);
 			const reachesEast = ring.some(([x]) => x === extent.maxX);
 			if (reachesWest && !reachesEast) {
