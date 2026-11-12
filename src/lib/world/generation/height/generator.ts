@@ -46,10 +46,11 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 				// detach the field and the region sites the world still owns.
 				const landMask = new Float32Array(input.landMask);
 				const sites = new Float64Array(input.sites);
-				worker.postMessage({ id, input: { ...input, landMask, sites } }, [
-					landMask.buffer,
-					sites.buffer
-				]);
+				const tectonics = input.tectonics ? new Float32Array(input.tectonics) : undefined;
+				worker.postMessage(
+					{ id, input: { ...input, landMask, sites, ...(tectonics ? { tectonics } : {}) } },
+					[landMask.buffer, sites.buffer, ...(tectonics ? [tectonics.buffer] : [])]
+				);
 			});
 		},
 		dispose() {

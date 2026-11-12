@@ -65,6 +65,18 @@ export const GROWING_SEASON_RAMP: RampStop[] = [
 	{ at: 1, color: [25, 95, 55] }
 ];
 
+/**
+ * Tectonic uplift, -1 to 1: trenches and rifts blue, quiet plate interiors
+ * grey, mountain belts and ridges red.
+ */
+export const TECTONICS_RAMP: RampStop[] = [
+	{ at: -0.8, color: [30, 70, 150] },
+	{ at: -0.3, color: [110, 160, 205] },
+	{ at: 0, color: [218, 216, 208] },
+	{ at: 0.3, color: [230, 160, 100] },
+	{ at: 0.8, color: [160, 40, 35] }
+];
+
 export const MOISTURE_RAMP: RampStop[] = [
 	{ at: 0, color: [190, 160, 110] },
 	{ at: 200, color: [214, 196, 140] },

@@ -68,10 +68,11 @@
 	<label class="choice">
 		<span>Regions</span>
 		<select bind:value={editor.baseLayer} data-testid="base-layer">
+			<option value="plain">None (borders only)</option>
 			<option value="land">Land / ocean</option>
 			<option value="biome">Biomes</option>
+			<option value="plate">Plates</option>
 			<option value="debug">Debug colours</option>
-			<option value="plain">Plain</option>
 		</select>
 	</label>
 
@@ -85,6 +86,7 @@
 			<option value="growingSeason">Growing season</option>
 			<option value="moisture">Moisture</option>
 			<option value="biomes">Biomes</option>
+			<option value="tectonics">Tectonic uplift</option>
 			<option value="none">None</option>
 		</select>
 	</label>
@@ -132,6 +134,9 @@
 		</label>
 		<label>
 			<input type="checkbox" bind:checked={editor.showContours} data-testid="show-contours" /> Contours
+		</label>
+		<label>
+			<input type="checkbox" bind:checked={editor.showPlates} data-testid="show-plates" /> Plate boundaries
 		</label>
 		<label><input type="checkbox" bind:checked={editor.showAdjacency} /> Adjacency links</label>
 	</div>

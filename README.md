@@ -24,11 +24,14 @@ they meet without gaps. Region borders are curves shared exactly by both cells.
 Stored coordinates are simplified and rounded to about a metre, which took a
 planet's geometry from 29 MB to 10 MB.
 
-Editing - drag control points to reshape regions, and in the river view drag
-river nodes to bend the rivers that meet them; both are replayable edits that
-survive regeneration. Click something selected to let it go, or press Escape.
+Editing - drag control points to reshape regions, in the river view drag
+river nodes to bend the rivers that meet them, and with plate boundaries shown
+drag the tip of a plate's motion arrow (or type a speed and heading in its
+inspector) to change how it moves; all are replayable edits that survive
+regeneration. Click something selected to let it go, or press Escape.
 Right-click anywhere for what the world knows about that place. Regions can be
-hidden, and one Detail control sets how finely every vector feature is drawn.
+hidden, or coloured by land and sea, biome or plate over any field, and one
+Detail control sets how finely every vector feature is drawn.
 
 Worlds can be a bounded region or a whole planet that wraps in longitude, and
 can be viewed as a flat map or on a globe.
@@ -133,10 +136,13 @@ Everything that measures or walks the surface accounts for this:
 
 - Nothing is modelled above 85 degrees, so a planet has a small unmapped cap at
   each pole. That limit comes from Mercator, which the flat view still uses.
-- The Voronoi diagram is computed in the lon/lat plane, so cell _boundaries_ are
-  equidistant in that metric rather than by great circle. Equal-area sampling
-  means the cells come out roughly equal-area on the sphere anyway, but their
-  shapes are not a true spherical Voronoi diagram.
+- The Voronoi diagram is computed in the Mercator plane and its vertices mapped
+  back to latitude. Mercator is conformal, so cells have the right shape on the
+  ground at every latitude; built in plain lon/lat, high-latitude cells came out
+  several times taller than wide, and the coast drawn from them grew a comb of
+  north-south teeth. It is still not a true spherical Voronoi diagram: borders
+  between sites at quite different latitudes sit slightly off the great-circle
+  bisector.
 - Flow treats the top and bottom rows as boundaries rather than routing across
   the poles.
 
@@ -169,16 +175,26 @@ These are enforced by review, by the type system and by tests:
 ## Pipeline
 
 ```
-controlPoints ──► regions ──► landMask ──► height ──┬─► flow ──► rivers
-                                                    └─► climate ──► biomes
+controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► height ──┬─► flow ──► rivers
+                                                                             └─► climate ──► biomes
 ```
 
 `landMask` classifies each region as land or sea and draws the mask from those
 decisions, so the regions - and the control points that make them - shape the
 continents: fewer points give chunkier land, and dragging one moves the coast.
 "Region influence" blends back towards the plain noise coast, and "coast
-roughness" bends region borders into headlands and inlets. `height`
-turns that mask into an elevation field and per-region elevation statistics;
+roughness" bends region borders into headlands and inlets. `plates` groups the
+regions into tectonic plates, grown outwards from seed regions across the
+adjacency graph, and gives each a rotation about a pole on the sphere.
+`tectonics` works out what happens where plates meet: their relative motion and the crust on each side (continental for
+land regions, oceanic for sea) decide what forms: collision ranges, coastal
+ranges over subduction trenches, island arcs, rift valleys, mid-ocean ridges.
+The result is an uplift field and the boundaries, as a graph and as lines by
+kind. The two are separate stages so a plate's motion can be edited like
+anything else - an edit replayed onto the plates - and only the consequences
+recomputed. `height` turns the mask into an elevation field, raising mountains where
+the uplift field says (by "tectonic influence"; 0 leaves the relief to noise),
+and computes per-region elevation statistics;
 `flow` fills depressions and routes water; `rivers` extracts the network. Flow
 routing and river extraction are separate stages on purpose, so retuning what
 counts as a river does not redo the expensive fill and accumulation.

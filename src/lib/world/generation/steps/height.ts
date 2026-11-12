@@ -4,9 +4,11 @@ import {
 	ARTIFACT_CONTROL_POINTS,
 	ARTIFACT_HEIGHT,
 	ARTIFACT_LAND_MASK,
+	ARTIFACT_TECTONICS,
 	ARTIFACT_REGIONS,
 	FIELD_HEIGHT,
 	FIELD_LAND_MASK,
+	FIELD_TECTONICS,
 	GRAPH_REGIONS
 } from '../../model/types.js';
 import type { RegionAttributes } from './regions.js';
@@ -29,7 +31,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 	id: STEP_ID,
 	label: 'Elevation',
 	description: 'Generates the height field and summarises elevation per region.',
-	inputs: [ARTIFACT_CONTROL_POINTS, ARTIFACT_REGIONS, ARTIFACT_LAND_MASK],
+	inputs: [ARTIFACT_CONTROL_POINTS, ARTIFACT_REGIONS, ARTIFACT_LAND_MASK, ARTIFACT_TECTONICS],
 	outputs: [ARTIFACT_HEIGHT],
 
 	defaultParams: {
@@ -49,7 +51,10 @@ export const heightStep: GenerationStep<HeightParams> = {
 		terraceStrength: 0.35,
 		terraceSteps: 5,
 		warpStrength: 2.5,
-		warpScale: 20
+		warpScale: 20,
+		tectonicInfluence: 0.75,
+		mountainHeight: 3800,
+		trenchDepth: 3500
 	},
 
 	paramSpecs: [
@@ -140,7 +145,34 @@ export const heightStep: GenerationStep<HeightParams> = {
 			step: 0.5,
 			help: 'Displaces the sampling position so ranges stop looking like plain noise.'
 		},
-		{ key: 'warpScale', label: 'Warp scale', kind: 'number', min: 2, max: 120, step: 1 }
+		{ key: 'warpScale', label: 'Warp scale', kind: 'number', min: 2, max: 120, step: 1 },
+		{
+			key: 'tectonicInfluence',
+			label: 'Tectonic influence',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'How much of the relief comes from the plates. At 1 mountains rise only where plates collide; at 0 they come from noise alone.'
+		},
+		{
+			key: 'mountainHeight',
+			label: 'Mountain height (m)',
+			kind: 'number',
+			min: 0,
+			max: 9000,
+			step: 100,
+			help: 'Height a full-strength plate collision adds.'
+		},
+		{
+			key: 'trenchDepth',
+			label: 'Trench depth (m)',
+			kind: 'number',
+			min: 0,
+			max: 8000,
+			step: 100,
+			help: 'Depth a full-strength subduction trench adds.'
+		}
 	],
 
 	async run(world, params, context): Promise<WorldPatch> {
@@ -164,6 +196,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			sites[index * 2 + 1] = y;
 		});
 
+		const tectonics = world.fields.get(FIELD_TECTONICS);
 		const generator = getHeightGenerator();
 		const output = await generator.generate({
 			seed: context.seedNamespace,
@@ -172,7 +205,14 @@ export const heightStep: GenerationStep<HeightParams> = {
 			landMaskWidth: landMask.width,
 			landMaskHeight: landMask.height,
 			params,
-			sites
+			sites,
+			...(tectonics
+				? {
+						tectonics: tectonics.data,
+						tectonicsWidth: tectonics.width,
+						tectonicsHeight: tectonics.height
+					}
+				: {})
 		});
 
 		const graphChanges: GraphPatch[] = regionIds.map((regionId, index) => ({

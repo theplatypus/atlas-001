@@ -7,7 +7,9 @@ import {
 	FIELD_TEMPERATURE,
 	FIELD_TEMPERATURE_SUMMER,
 	FIELD_TEMPERATURE_WINTER,
+	FIELD_TECTONICS,
 	GRAPH_COASTLINE,
+	GRAPH_PLATES,
 	GRAPH_REGIONS
 } from '$world/model/types.js';
 import { pointInRing } from '$world/geometry/geometry.js';
@@ -15,6 +17,8 @@ import type { PolygonGeometry, Position } from '$world/geometry/geometry.js';
 import type { RegionAttributes } from '$world/generation/steps/regions.js';
 import type { CoastlineNodeAttributes } from '$world/generation/steps/coastline.js';
 import { biomeById, biomeByIndex } from '$world/biome/biomes.js';
+import { plateVelocity } from '$world/generation/steps/plates.js';
+import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BiomeId } from '$world/biome/biomes.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
 
@@ -47,6 +51,16 @@ export interface PlaceDetails {
 	};
 	/** The landmass or body of water the point falls in. */
 	body?: { id: string; kind: 'land' | 'water'; areaKm2: number };
+	/** The tectonic plate under the point, and how it moves here. */
+	plate?: {
+		id: string;
+		kind: 'continental' | 'oceanic';
+		/** cm per year, and degrees clockwise from north. */
+		speed: number;
+		heading: number;
+		/** Uplift from the plate boundaries, -1 to 1. */
+		uplift?: number;
+	};
 }
 
 /**
@@ -112,6 +126,23 @@ export function describePlace(world: World, lon: number, lat: number): PlaceDeta
 			areaKm2: a.surfaceArea * KM_PER_DEGREE * KM_PER_DEGREE
 		};
 	});
+
+	const plateId = details.region
+		? (regions?.getNodeAttribute(details.region.id, 'plate') as string | undefined)
+		: undefined;
+	const plates = world.graphs.get(GRAPH_PLATES);
+	if (plateId && plates?.hasNode(plateId)) {
+		const plate = plates.getNodeAttributes(plateId) as unknown as PlateAttributes;
+		const [east, north] = plateVelocity(plate, lon, lat);
+		const tectonics = field(FIELD_TECTONICS);
+		details.plate = {
+			id: plateId,
+			kind: plate.kind,
+			speed: Math.hypot(east, north),
+			heading: ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360,
+			uplift: tectonics?.sample(lon, lat)
+		};
+	}
 
 	world.graphs.get(GRAPH_COASTLINE)?.forEachNode((id, raw) => {
 		if (details.body) return;

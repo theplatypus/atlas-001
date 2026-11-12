@@ -5,9 +5,10 @@ import {
 	ARTIFACT_REGIONS,
 	FIELD_LAND_MASK,
 	FIELD_LAND_POTENTIAL,
+	FIELD_REGION_CELLS,
 	GRAPH_REGIONS
 } from '../../model/types.js';
-import type { ReadonlyWorld, WorldExtent } from '../../model/types.js';
+import type { WorldExtent } from '../../model/types.js';
 import { extentHeight, extentWidth, spansGlobe } from '../../model/types.js';
 import type { RegionAttributes } from './regions.js';
 import { smoothstep, toUnit } from '../noise.js';
@@ -15,8 +16,12 @@ import { createSurfaceNoise } from '../surfaceNoise.js';
 import type { SurfaceNoise } from '../surfaceNoise.js';
 import { fieldDimensions, usableOctaves } from '../gridGeometry.js';
 import { gaussianBlur } from '../vector/smooth.js';
+import { rasterizeRegions, regionOrder, warpedSources } from '../regionRaster.js';
 
 const STEP_ID = 'landMask';
+
+/** Share of the continent bias a planet applies everywhere. */
+const PLANET_BIAS = 0.35;
 
 /** Width of the smoothing applied to the region outlines, in mask cells. */
 const REGION_SMOOTHING = 1.5;
@@ -83,7 +88,11 @@ export function createContinentSampler(
 			persistence: params.persistence,
 			lacunarity: params.lacunarity
 		});
-		if (!bounded) return Math.max(0, toUnit(raw));
+		// A planet has no edges to sink, but the bias still has to go
+		// somewhere: without it the field's midpoint sits above sea level and
+		// three quarters of the globe is land. Spread evenly, it leaves about
+		// a third, close to Earth's.
+		if (!bounded) return Math.max(0, toUnit(raw) - params.continentBias * PLANET_BIAS);
 		const u = (x - centerX) / halfWidth;
 		const v = (y - centerY) / halfHeight;
 		// Normalized elliptical radius: 0 at the centre, 1 at the corners.
@@ -188,7 +197,8 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			return {
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_LAND_MASK },
-					{ kind: 'removeField', fieldId: FIELD_LAND_POTENTIAL }
+					{ kind: 'removeField', fieldId: FIELD_LAND_POTENTIAL },
+					{ kind: 'removeField', fieldId: FIELD_REGION_CELLS }
 				],
 				counts: { land: 0, ocean: 0 }
 			};
@@ -255,41 +265,32 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		// borders included - and whether that region is land. Smoothed so the
 		// coast rounds the corners of the cells it follows.
 		const wrapX = spansGlobe(extent);
+		const order = regionOrder(regions);
 		const owner = rasterizeRegions(world, regions, extent, dims.width, dims.height, wrapX);
 		const roughness = Math.max(0, params.coastRoughness);
 
-		// Region borders are straight or gently curved for long stretches, and a
-		// coast traced along them looks surveyed. Each cell reads the region a
-		// short, noisy distance away instead, which bends those borders into
-		// headlands and inlets while keeping which regions are land.
+		// Each cell reads the region a short, noisy distance away, which bends
+		// the borders into headlands and inlets while keeping which regions are
+		// land. The result is kept: the plates stage reads the same bent
+		// regions, so a mountain belt along a coast follows that coast.
 		const spacing = Math.sqrt((width * height) / Math.max(regions.order, 1));
-		const warpReach = roughness * BORDER_WARP * spacing;
-		const warpParams = { octaves: 3, frequency: 1 / spacing, persistence: 0.5, lacunarity: 2 };
-		const warpX = createSurfaceNoise(context.rng.forStep(`${STEP_ID}::warpX`), extent);
-		const warpY = createSurfaceNoise(context.rng.forStep(`${STEP_ID}::warpY`), extent);
+		const sources = warpedSources(
+			extent,
+			dims.width,
+			dims.height,
+			wrapX,
+			roughness * BORDER_WARP * spacing,
+			spacing,
+			createSurfaceNoise(context.rng.forStep(`${STEP_ID}::warpX`), extent),
+			createSurfaceNoise(context.rng.forStep(`${STEP_ID}::warpY`), extent)
+		);
+		const regionCells = new Float32Array(cells);
 		const regionLand = new Float32Array(cells);
-		for (let row = 0; row < dims.height; row++) {
-			const y = extent.minY + ((row + 0.5) / dims.height) * height;
-			for (let col = 0; col < dims.width; col++) {
-				const i = row * dims.width + col;
-				const x = extent.minX + ((col + 0.5) / dims.width) * width;
-				let source = i;
-				if (warpReach > 0) {
-					const dx = warpReach * warpX.fbm(x, y, warpParams);
-					const dy = warpReach * warpY.fbm(x, y, warpParams);
-					let c = Math.round(col + (dx / width) * dims.width);
-					const r = Math.min(
-						dims.height - 1,
-						Math.max(0, Math.round(row + (dy / height) * dims.height))
-					);
-					c = wrapX
-						? ((c % dims.width) + dims.width) % dims.width
-						: Math.min(dims.width - 1, Math.max(0, c));
-					source = r * dims.width + c;
-				}
-				const id = owner[source];
-				regionLand[i] = id === undefined ? (relief[source]! > 0 ? 1 : 0) : landOf.get(id) ? 1 : 0;
-			}
+		for (let i = 0; i < cells; i++) {
+			const source = sources[i]!;
+			const index = owner[source]!;
+			regionCells[i] = index;
+			regionLand[i] = index < 0 ? (relief[source]! > 0 ? 1 : 0) : landOf.get(order[index]!) ? 1 : 0;
 		}
 		const shaped = gaussianBlur(regionLand, dims.width, dims.height, REGION_SMOOTHING, wrapX);
 
@@ -331,6 +332,14 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 				},
 				{
 					kind: 'setField',
+					fieldId: FIELD_REGION_CELLS,
+					width: dims.width,
+					height: dims.height,
+					extent,
+					data: regionCells
+				},
+				{
+					kind: 'setField',
 					fieldId: FIELD_LAND_POTENTIAL,
 					width: dims.width,
 					height: dims.height,
@@ -346,56 +355,3 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		};
 	}
 };
-
-/**
- * The region each cell centre falls in, by scanline over the region polygons.
- *
- * From the polygons rather than the nearest site, so the land follows the
- * regions as they are drawn, curved borders included. Rings run continuously
- * across the antimeridian on a planet, so columns are wrapped there.
- */
-function rasterizeRegions(
-	world: ReadonlyWorld,
-	regions: NonNullable<ReturnType<ReadonlyWorld['graphs']['get']>>,
-	extent: WorldExtent,
-	width: number,
-	height: number,
-	wrapX: boolean
-): Array<string | undefined> {
-	const owner: Array<string | undefined> = new Array(width * height);
-	const cellX = extentWidth(extent) / width;
-	const cellY = extentHeight(extent) / height;
-	regions.forEachNode((regionId, raw) => {
-		const geometry = world.geometries.get((raw as unknown as RegionAttributes).geometryId);
-		if (!geometry || geometry.type !== 'Polygon') return;
-		const ring = geometry.coordinates[0]!;
-		let minY = Infinity;
-		let maxY = -Infinity;
-		for (const [, y] of ring) {
-			if (y < minY) minY = y;
-			if (y > maxY) maxY = y;
-		}
-		const r0 = Math.max(0, Math.ceil((minY - extent.minY) / cellY - 0.5));
-		const r1 = Math.min(height - 1, Math.floor((maxY - extent.minY) / cellY - 0.5));
-		for (let row = r0; row <= r1; row++) {
-			const y = extent.minY + (row + 0.5) * cellY;
-			const xs: number[] = [];
-			for (let k = 1; k < ring.length; k++) {
-				const [ax, ay] = ring[k - 1]!;
-				const [bx, by] = ring[k]!;
-				if (ay > y !== by > y) xs.push(ax + ((y - ay) / (by - ay)) * (bx - ax));
-			}
-			xs.sort((a, b) => a - b);
-			for (let k = 0; k + 1 < xs.length; k += 2) {
-				const c0 = Math.ceil((xs[k]! - extent.minX) / cellX - 0.5);
-				const c1 = Math.floor((xs[k + 1]! - extent.minX) / cellX - 0.5);
-				for (let col = c0; col <= c1; col++) {
-					const c = wrapX ? ((col % width) + width) % width : col;
-					if (c < 0 || c >= width) continue;
-					owner[row * width + c] = regionId;
-				}
-			}
-		}
-	});
-	return owner;
-}

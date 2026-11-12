@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
-	import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS, GRAPH_RIVERS } from '$world/model/types.js';
+	import {
+		GRAPH_CONTROL_POINTS,
+		GRAPH_PLATES,
+		GRAPH_REGIONS,
+		GRAPH_RIVERS
+	} from '$world/model/types.js';
+	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
+	import type { PlateAttributes } from '$world/generation/steps/plates.js';
 	import type { RegionId } from '$world/model/ids.js';
 	import { biomeById } from '$world/biome/biomes.js';
 	import type { BiomeId } from '$world/biome/biomes.js';
@@ -85,6 +92,30 @@
 
 	const pathToMouth = $derived(editor.riverPathToMouth);
 	const riverStats = $derived(editor.riverStats);
+
+	/** The selected plate, or the one under the selected region. */
+	const plate = $derived.by(() => {
+		trackWorld();
+		const id = editor.selectedPlateId;
+		const graph = editor.world.graphs.get(GRAPH_PLATES);
+		if (!id || !graph?.hasNode(id)) return null;
+		return { id, attributes: graph.getNodeAttributes(id) as unknown as PlateAttributes };
+	});
+
+	// Draft values for the motion form, reset whenever another plate, or a new
+	// motion for this one, comes in.
+	let speedDraft = $state(0);
+	let headingDraft = $state(0);
+	$effect(() => {
+		if (!plate) return;
+		speedDraft = plate.attributes.speed;
+		headingDraft = plate.attributes.heading;
+	});
+
+	function applyMotion(): void {
+		if (!plate) return;
+		editor.setPlateMotion(plate.id, Number(speedDraft), Number(headingDraft));
+	}
 
 	const point = $derived.by(() => {
 		trackWorld();
@@ -238,6 +269,59 @@
 			</p>
 		{/if}
 
+		{#if plate}
+			<article data-testid="plate-inspector">
+				<h3>Plate <span class="mono" data-testid="plate-id">{plate.id}</span></h3>
+				<dl>
+					<dt>kind</dt>
+					<dd>{plate.attributes.kind}</dd>
+					<dt>regions</dt>
+					<dd>{plate.attributes.regionCount}</dd>
+					<dt>land</dt>
+					<dd>{Math.round(plate.attributes.landShare * 100)}%</dd>
+					<dt>motion</dt>
+					<dd data-testid="plate-motion">
+						{plate.attributes.speed.toFixed(1)} cm/yr towards {plate.attributes.heading.toFixed(0)}°
+						{#if plate.attributes.motionEdited}(set by hand){/if}
+					</dd>
+				</dl>
+				<form
+					class="motion"
+					onsubmit={(event) => {
+						event.preventDefault();
+						applyMotion();
+					}}
+				>
+					<label>
+						Speed (cm/yr)
+						<input
+							type="number"
+							min="0"
+							max={MAX_PLATE_SPEED}
+							step="0.5"
+							bind:value={speedDraft}
+							data-testid="plate-speed"
+						/>
+					</label>
+					<label>
+						Heading (°)
+						<input
+							type="number"
+							min="0"
+							max="359"
+							step="5"
+							bind:value={headingDraft}
+							data-testid="plate-heading"
+						/>
+					</label>
+					<button type="submit" data-testid="apply-plate-motion">Set motion</button>
+				</form>
+				<p class="hint">
+					Or drag the tip of the plate's arrow on the map, with plate boundaries shown.
+				</p>
+			</article>
+		{/if}
+
 		{#if point}
 			<article data-testid="point-inspector">
 				<h3>Control point <span class="mono">{point.id}</span></h3>
@@ -333,6 +417,29 @@
 </section>
 
 <style>
+	.motion {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 0.4rem;
+		align-items: end;
+		margin-top: 0.4rem;
+	}
+	.motion label {
+		display: grid;
+		gap: 0.15rem;
+		font-size: 0.75rem;
+	}
+	.motion input {
+		width: 100%;
+	}
+	.motion button {
+		grid-column: span 2;
+	}
+	.hint {
+		font-size: 0.72rem;
+		opacity: 0.7;
+		margin: 0.3rem 0 0;
+	}
 	.panel {
 		display: flex;
 		flex-direction: column;

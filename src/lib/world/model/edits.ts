@@ -61,6 +61,23 @@ export interface MoveRiverNode extends WorldEditBase {
 	y: number;
 }
 
+/**
+ * Sets how a tectonic plate moves: its speed and heading at its centre.
+ *
+ * Replayed onto the plates whenever they are regenerated, so the boundaries,
+ * mountains and trenches downstream follow the motion as set. If the plate no
+ * longer exists - its seed region changed, or the plate count did - the edit
+ * simply does nothing.
+ */
+export interface SetPlateMotion extends WorldEditBase {
+	kind: 'setPlateMotion';
+	plateId: string;
+	/** cm per year. */
+	speed: number;
+	/** Degrees clockwise from north. */
+	heading: number;
+}
+
 export interface SetStepParameter extends WorldEditBase {
 	kind: 'setStepParameter';
 	stepId: StepId;
@@ -75,6 +92,7 @@ export type WorldEdit =
 	| SetControlPointLock
 	| OverrideRegionLandState
 	| MoveRiverNode
+	| SetPlateMotion
 	| SetStepParameter;
 
 export type WorldEditKind = WorldEdit['kind'];

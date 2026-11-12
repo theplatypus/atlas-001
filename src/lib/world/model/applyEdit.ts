@@ -2,6 +2,7 @@ import type { World } from './types.js';
 import {
 	FIELD_LAND_MASK,
 	GRAPH_CONTROL_POINTS,
+	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS,
 	arcDistance,
@@ -13,6 +14,8 @@ import type { PolygonGeometry, Position } from '../geometry/geometry.js';
 import { pointInRing, ringBounds } from '../geometry/geometry.js';
 import { quantize } from '../geometry/simplify.js';
 import type { RegionId } from './ids.js';
+import { plateMotion } from '../generation/steps/plates.js';
+import type { PlateAttributes } from '../generation/steps/plates.js';
 
 /**
  * Paints a region's footprint into the land mask raster.
@@ -99,6 +102,16 @@ export function applyEditToWorld(world: World, edit: WorldEdit): boolean {
 		}
 		case 'moveRiverNode':
 			return moveRiverNode(world, edit.nodeId, edit.x, edit.y);
+		case 'setPlateMotion': {
+			const graph = world.graphs.get(GRAPH_PLATES);
+			if (!graph?.hasNode(edit.plateId)) return false;
+			const plate = graph.getNodeAttributes(edit.plateId) as unknown as PlateAttributes;
+			graph.mergeNodeAttributes(edit.plateId, {
+				...plateMotion(plate, edit.speed, edit.heading),
+				motionEdited: true
+			});
+			return true;
+		}
 		case 'setStepParameter': {
 			const params = world.pipeline.stepParams[edit.stepId] ?? {};
 			params[edit.key] = edit.value;

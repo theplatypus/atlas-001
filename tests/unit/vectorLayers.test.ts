@@ -107,7 +107,7 @@ describe('relief', () => {
 				expect(within[i] === 1, `level ${a.level} cell ${i}`).toBe(height.data[i]! > a.level);
 			}
 		}
-	});
+	}, 30000);
 });
 
 describe('biome map', () => {

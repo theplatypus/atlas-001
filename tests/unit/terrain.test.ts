@@ -186,7 +186,10 @@ describe('height generator boundary', () => {
 				terraceStrength: 0.3,
 				terraceSteps: 5,
 				warpStrength: 2,
-				warpScale: 15
+				warpScale: 15,
+				tectonicInfluence: 0,
+				mountainHeight: 0,
+				trenchDepth: 0
 			}
 		};
 		const direct = computeHeight(input);
@@ -228,7 +231,10 @@ describe('height generator boundary', () => {
 				terraceStrength: 0.3,
 				terraceSteps: 5,
 				warpStrength: 2,
-				warpScale: 15
+				warpScale: 15,
+				tectonicInfluence: 0,
+				mountainHeight: 0,
+				trenchDepth: 0
 			}
 		});
 		expect(output.data.length).toBe(64 * 64);

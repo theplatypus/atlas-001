@@ -3,7 +3,7 @@ import { clamp, mix, smoothstep, terrace, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { signedCoastDistance } from '../distanceField.js';
 import { fieldDimensions, gridGeometry, usableOctaves } from '../gridGeometry.js';
-import { resampleNearest } from '../resample.js';
+import { resampleBilinear, resampleNearest } from '../resample.js';
 import { rngFromString } from '../rng.js';
 import type { HeightInput, HeightOutput } from './types.js';
 
@@ -84,6 +84,19 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		persistence: 0.5,
 		lacunarity: 2
 	};
+	// Tectonic uplift, read bilinearly: it is on the land mask's grid, which
+	// need not be this one.
+	const tectonicWeight = input.tectonics ? clamp(params.tectonicInfluence ?? 0, 0, 1) : 0;
+	const tectonics =
+		input.tectonics && input.tectonicsWidth && input.tectonicsHeight
+			? resampleBilinear(
+					input.tectonics,
+					input.tectonicsWidth,
+					input.tectonicsHeight,
+					gridWidth,
+					gridHeight
+				)
+			: undefined;
 	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
 	const warpStrength = Math.max(0, params.warpStrength);
 
@@ -114,12 +127,26 @@ export function computeHeight(input: HeightInput): HeightOutput {
 			const wx = warpStrength ? x + warpStrength * warpX.raw(x, y, warpFrequency) : x;
 			const wy = warpStrength ? y + warpStrength * warpY.raw(x, y, warpFrequency) : y;
 
+			const tectonic = tectonics ? tectonics[i]! : 0;
+			const raised = Math.max(tectonic, 0);
 			let value: number;
 			if (distance >= 0) {
 				// Raw fBm clusters around its midpoint, so a straight mask would make
 				// every province mildly average and none of them genuinely calm.
 				// Stretching the middle of the range apart gives distinct provinces.
-				const province = smoothstep(0.32, 0.68, toUnit(provinceNoise.fbm(wx, wy, provinceParams)));
+				//
+				// With plates, the noise decides less and the boundaries more: a
+				// belt of uplift is rough ground whatever the noise says, and away
+				// from belts the noise provinces are damped towards plains.
+				const noiseProvince = smoothstep(
+					0.32,
+					0.68,
+					toUnit(provinceNoise.fbm(wx, wy, provinceParams))
+				);
+				const province = Math.max(
+					noiseProvince * (1 - 0.4 * tectonicWeight),
+					tectonicWeight * smoothstep(0, 0.6, raised)
+				);
 				// A calm province keeps little of the relief amplitude.
 				const roughness = mix(1 - params.reliefVariation, 1, province);
 				// Mountainous coasts rise quickly, plains coasts run inland flat.
@@ -147,11 +174,41 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					params.terraceSteps,
 					params.terraceStrength * (1 - province)
 				);
-				value = params.maxElevation * inland * normalized;
+				value = params.maxElevation * inland * normalized * (1 - 0.25 * tectonicWeight);
+				if (tectonicWeight > 0) {
+					// Ranges rise quickly from the shore: a coastal range like the
+					// Andes stands within a belt's width of the sea.
+					const steep = smoothstep(0, falloff * 0.5, distance);
+					if (tectonic > 0) {
+						// Crests and passes along the belt come from the same
+						// ridged noise as the rest of the relief.
+						const crest = 0.45 + 0.55 * crests;
+						value += params.mountainHeight * tectonicWeight * tectonic * crest * steep;
+					} else {
+						// A rift sinks the ground, but never below the sea: the
+						// mask says this is land.
+						value = Math.max(
+							value * (1 + tectonicWeight * tectonic),
+							value + params.mountainHeight * 0.25 * tectonicWeight * tectonic * steep,
+							inland * 5
+						);
+					}
+				}
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
 				const basin = toUnit(basinNoise.fbm(wx, wy, fbmParams));
 				value = -params.maxDepth * offshore * (0.35 + 0.65 * basin);
+				if (tectonicWeight > 0) {
+					if (tectonic > 0) {
+						// Ridges and island arcs shallow the sea without breaking it.
+						value *= 1 - 0.6 * tectonicWeight * tectonic;
+					} else {
+						// Trenches start at the foot of the shelf.
+						const deep = smoothstep(0, Math.max(params.shelfWidth, 1e-6) * 0.5, -distance);
+						value += params.trenchDepth * tectonicWeight * tectonic * deep;
+					}
+					value = Math.min(value, -5 * offshore);
+				}
 			}
 			data[i] = value;
 			if (value < min) min = value;

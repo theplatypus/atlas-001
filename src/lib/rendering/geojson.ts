@@ -5,11 +5,15 @@ import {
 	GRAPH_CONTOURS,
 	GRAPH_RELIEF,
 	GRAPH_CONTROL_POINTS,
+	GRAPH_PLATE_BOUNDARIES,
+	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS
 } from '$world/model/types.js';
 import type { CoastlineNodeAttributes } from '$world/generation/steps/coastline.js';
 import type { ContourAttributes } from '$world/generation/steps/contours.js';
+import type { PlateAttributes } from '$world/generation/steps/plates.js';
+import type { BoundaryKind, PlateBoundaryAttributes } from '$world/generation/steps/tectonics.js';
 import { RELIEF_LEVELS } from '$world/generation/steps/relief.js';
 import type { ReliefAttributes } from '$world/generation/steps/relief.js';
 import { ELEVATION_RAMP, sampleRamp } from './fieldImage.js';
@@ -78,7 +82,10 @@ export function regionsToGeoJSON(world: World): FeatureCollection {
 				// Undefined until the climate and biome stages have run.
 				biome: attributes.biome ?? null,
 				temperatureMean: attributes.temperatureMean ?? null,
-				moistureMean: attributes.moistureMean ?? null
+				moistureMean: attributes.moistureMean ?? null,
+				// Undefined until the plates stage has run.
+				plate: attributes.plate ?? null,
+				plateColor: attributes.plate ? plateColor(attributes.plate) : null
 			}
 		});
 	});
@@ -217,6 +224,152 @@ export function coastlineToGeoJSON(world: World): FeatureCollection {
 		}
 	});
 	return { type: 'FeatureCollection', features };
+}
+
+/** Colours plate boundaries are drawn in, by kind. */
+export const BOUNDARY_COLORS: Record<BoundaryKind, string> = {
+	convergent: '#e4572e',
+	divergent: '#2ec4d6',
+	transform: '#f2c14e'
+};
+
+/** Distinct, muted fills for telling plates apart. */
+const PLATE_PALETTE = [
+	'#8a6db1',
+	'#5c9e6e',
+	'#c47a4f',
+	'#4f86b8',
+	'#b5a14a',
+	'#a85d7d',
+	'#4fa3a0',
+	'#7f8f4e',
+	'#9c6b4a',
+	'#6a74b8',
+	'#b07b9e',
+	'#5f9bc2'
+];
+
+/** A plate's fill colour: fixed by its id, so it does not shift between runs. */
+export function plateColor(plateId: string): string {
+	let hash = 0;
+	for (let i = 0; i < plateId.length; i++) hash = (hash * 31 + plateId.charCodeAt(i)) >>> 0;
+	return PLATE_PALETTE[hash % PLATE_PALETTE.length]!;
+}
+
+/** How long a motion arrow is drawn per cm per year, in degrees of arc. */
+export const ARROW_DEGREES_PER_CM = 1;
+
+/**
+ * Plate boundaries, one feature per stretch of each kind between two plates,
+ * and one arrow per plate showing how it moves at its centre.
+ *
+ * The arrow's tip is also a handle: dragging it sets the plate's motion, so
+ * its length is the speed at a fixed scale and its direction the heading.
+ */
+export function platesToGeoJSON(
+	world: World,
+	/** A motion to draw one plate's arrow with instead of its own, while it is dragged. */
+	preview?: { plateId: string; speed: number; heading: number }
+): FeatureCollection {
+	const features: Feature[] = [];
+	world.graphs.get(GRAPH_PLATE_BOUNDARIES)?.forEachNode((boundaryId, raw) => {
+		const attributes = raw as unknown as PlateBoundaryAttributes;
+		for (const [kind, geometryId] of Object.entries(attributes.geometryIds) as [
+			BoundaryKind,
+			string
+		][]) {
+			const geometry = world.geometries.get(geometryId);
+			if (!geometry) continue;
+			features.push({
+				type: 'Feature',
+				id: `${boundaryId}/${kind}`,
+				geometry,
+				properties: {
+					part: 'boundary',
+					boundaryId,
+					plates: attributes.plates,
+					kind,
+					color: BOUNDARY_COLORS[kind],
+					closingRate: attributes.closingRate
+				}
+			});
+		}
+	});
+	world.graphs.get(GRAPH_PLATES)?.forEachNode((plateId, raw) => {
+		const plate =
+			preview?.plateId === plateId
+				? { ...(raw as unknown as PlateAttributes), speed: preview.speed, heading: preview.heading }
+				: (raw as unknown as PlateAttributes);
+		const [x, y] = plate.centroid;
+		const [tx, ty] = motionArrowTip(plate);
+		const length = Math.hypot((tx - x) * Math.cos((y * Math.PI) / 180), ty - y) || 1;
+		// Barbs a quarter of the way back from the tip, thirty degrees either side.
+		const back = Math.min(0.35 * length, 3);
+		const ux = ((tx - x) * Math.cos((y * Math.PI) / 180)) / length;
+		const uy = (ty - y) / length;
+		const barb = (turn: number): [number, number] => {
+			const c = Math.cos(turn);
+			const s = Math.sin(turn);
+			const bx = -(ux * c - uy * s) * back;
+			const by = -(ux * s + uy * c) * back;
+			return [tx + bx / Math.max(Math.cos((ty * Math.PI) / 180), 0.05), ty + by];
+		};
+		features.push({
+			type: 'Feature',
+			id: `${plateId}/arrow`,
+			geometry: {
+				type: 'MultiLineString',
+				coordinates: [
+					[
+						[x, y],
+						[tx, ty]
+					],
+					[barb(Math.PI / 6), [tx, ty], barb(-Math.PI / 6)]
+				]
+			},
+			properties: {
+				part: 'arrow',
+				plateId,
+				speed: plate.speed,
+				heading: plate.heading,
+				edited: plate.motionEdited === true
+			}
+		});
+		features.push({
+			type: 'Feature',
+			id: `${plateId}/tip`,
+			geometry: { type: 'Point', coordinates: [tx, ty] },
+			properties: { part: 'tip', plateId, edited: plate.motionEdited === true }
+		});
+	});
+	return { type: 'FeatureCollection', features };
+}
+
+/** Where a plate's motion arrow ends: from its centroid, by speed and heading. */
+export function motionArrowTip(plate: PlateAttributes): [number, number] {
+	const [x, y] = plate.centroid;
+	const length = plate.speed * ARROW_DEGREES_PER_CM;
+	const heading = (plate.heading * Math.PI) / 180;
+	const cos = Math.max(Math.cos((y * Math.PI) / 180), 0.05);
+	return [x + (length * Math.sin(heading)) / cos, y + length * Math.cos(heading)];
+}
+
+/** The motion an arrow dragged to (lon, lat) stands for. */
+export function motionFromArrowTip(
+	plate: PlateAttributes,
+	lon: number,
+	lat: number
+): { speed: number; heading: number } {
+	const [x, y] = plate.centroid;
+	let dx = lon - x;
+	if (dx > 180) dx -= 360;
+	if (dx < -180) dx += 360;
+	const east = dx * Math.max(Math.cos((y * Math.PI) / 180), 0.05);
+	const north = lat - y;
+	return {
+		speed: Math.hypot(east, north) / ARROW_DEGREES_PER_CM,
+		heading: ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360
+	};
 }
 
 /** Contour lines, one feature per level, carrying the level and whether it is an index line. */

@@ -61,6 +61,24 @@ export function renderPlaceDetails(details: PlaceDetails): HTMLElement {
 			['Area', `${Math.round(r.areaKm2).toLocaleString()} km²`]
 		]);
 	}
+	if (details.plate) {
+		const plate = details.plate;
+		heading(`Plate ${plate.id}`);
+		rows([
+			['Kind', plate.kind === 'continental' ? 'Continental' : 'Oceanic'],
+			['Motion', `${plate.speed.toFixed(1)} cm/yr towards ${compass(plate.heading)}`],
+			[
+				'Tectonics',
+				plate.uplift === undefined
+					? undefined
+					: plate.uplift > 0.15
+						? 'Uplift (mountain belt or ridge)'
+						: plate.uplift < -0.15
+							? 'Subsidence (trench or rift)'
+							: 'Quiet plate interior'
+			]
+		]);
+	}
 	if (details.body) {
 		heading(
 			details.body.kind === 'land' ? `Landmass ${details.body.id}` : `Water ${details.body.id}`
@@ -68,4 +86,27 @@ export function renderPlaceDetails(details: PlaceDetails): HTMLElement {
 		rows([['Area', `${Math.round(details.body.areaKm2).toLocaleString()} km²`]]);
 	}
 	return root;
+}
+
+/** A heading in degrees as one of the sixteen compass points. */
+function compass(heading: number): string {
+	const points = [
+		'N',
+		'NNE',
+		'NE',
+		'ENE',
+		'E',
+		'ESE',
+		'SE',
+		'SSE',
+		'S',
+		'SSW',
+		'SW',
+		'WSW',
+		'W',
+		'WNW',
+		'NW',
+		'NNW'
+	];
+	return points[Math.round(heading / 22.5) % 16]!;
 }

@@ -75,6 +75,18 @@ export function defaultContinentScaleFor(extent: WorldExtent): number {
 	return Math.round(22 * Math.pow(Math.max(longest, 1) / 60, 0.6));
 }
 
+/**
+ * Plate count for a world of this extent.
+ *
+ * Like continent size, not a density: a whole planet has about fifteen plates
+ * that matter, and a 60 by 40 degree window onto one sees five or six of them.
+ * Grows sub-linearly with area between the two.
+ */
+export function defaultPlateCountFor(extent: WorldExtent): number {
+	const share = extentArea(extent) / extentArea(GLOBE_EXTENT);
+	return Math.max(3, Math.min(20, Math.round(15 * Math.pow(Math.min(share, 1), 0.3))));
+}
+
 /** Control point count that gives this world the same region density. */
 export function defaultControlPointsFor(extent: WorldExtent): number {
 	const points = Math.round(extentArea(extent) * CONTROL_POINTS_PER_SQUARE_DEGREE);
@@ -108,6 +120,10 @@ export function createWorld(options: CreateWorldOptions): World {
 		noiseScale: defaultContinentScaleFor(extent)
 	};
 	pipeline.stepParams.height = { ...pipeline.stepParams.height, resolution };
+	pipeline.stepParams.plates = {
+		...pipeline.stepParams.plates,
+		plateCount: defaultPlateCountFor(extent)
+	};
 
 	return {
 		metadata: {

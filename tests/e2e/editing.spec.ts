@@ -51,6 +51,21 @@ async function landPoint(page: Page): Promise<{ x: number; y: number }> {
 	});
 	await page.getByTestId('show-points').uncheck();
 	await page.getByTestId('show-rivers').uncheck();
+	// Clicks are resolved against what was last drawn, so wait for a frame
+	// without the points: clicking sooner can still land on one.
+	await page.waitForFunction(
+		() =>
+			window.__atlas001Map.getLayoutProperty('control-points', 'visibility') === 'none' &&
+			window.__atlas001Map.querySourceFeatures('rivers').length === 0
+	);
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) => {
+				const map = window.__atlas001Map;
+				map.once('idle', () => resolve());
+				map.triggerRepaint();
+			})
+	);
 	return point;
 }
 

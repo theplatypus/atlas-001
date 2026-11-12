@@ -32,6 +32,16 @@ export interface HeightParams extends Record<string, unknown> {
 	/** Domain warping, which stops ranges from looking like isotropic noise. */
 	warpStrength: number;
 	warpScale: number;
+	/**
+	 * How much of the relief comes from plate tectonics, from 0 to 1. At 0
+	 * mountains come from noise provinces alone; at 1 they rise only where
+	 * plates collide.
+	 */
+	tectonicInfluence: number;
+	/** Height a full-strength collision adds, in metres. */
+	mountainHeight: number;
+	/** Depth a full-strength trench adds, in metres. */
+	trenchDepth: number;
 }
 
 export interface HeightInput {
@@ -48,6 +58,14 @@ export interface HeightInput {
 	 * in a second pass over the grid on the calling thread.
 	 */
 	sites: Float64Array;
+	/**
+	 * Tectonic uplift, roughly -1 to 1, on its own grid: positive in mountain
+	 * belts and ridges, negative in trenches and rifts. Absent before plates
+	 * exist, in which case the terrain is noise alone.
+	 */
+	tectonics?: Float32Array;
+	tectonicsWidth?: number;
+	tectonicsHeight?: number;
 }
 
 export interface HeightOutput {

@@ -3,6 +3,8 @@ import type { AnyGenerationStep, GenerationStep } from './step.js';
 import { controlPointsStep } from '../generation/steps/controlPoints.js';
 import { regionsStep } from '../generation/steps/regions.js';
 import { landMaskStep } from '../generation/steps/landMask.js';
+import { platesStep } from '../generation/steps/plates.js';
+import { tectonicsStep } from '../generation/steps/tectonics.js';
 import { heightStep } from '../generation/steps/height.js';
 import { coastlineStep } from '../generation/steps/coastline.js';
 import { contoursStep } from '../generation/steps/contours.js';
@@ -23,6 +25,8 @@ export const STEPS: AnyGenerationStep[] = [
 	controlPointsStep as unknown as AnyGenerationStep,
 	regionsStep as unknown as AnyGenerationStep,
 	landMaskStep as unknown as AnyGenerationStep,
+	platesStep as unknown as AnyGenerationStep,
+	tectonicsStep as unknown as AnyGenerationStep,
 	heightStep as unknown as AnyGenerationStep,
 	coastlineStep as unknown as AnyGenerationStep,
 	contoursStep as unknown as AnyGenerationStep,

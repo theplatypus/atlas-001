@@ -1,0 +1,167 @@
+import { expect, test } from '@playwright/test';
+
+declare global {
+	interface Window {
+		__atlas001Map: import('maplibre-gl').Map;
+	}
+}
+
+test('shows plate boundaries by kind, plates on the regions, and the uplift field', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await page.getByTestId('apply-seed').click();
+	for (const stage of ['plates', 'tectonics', 'height']) {
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
+			timeout: 40_000
+		});
+	}
+
+	// Off by default, like the other overlays that compete with the map.
+	await expect(page.getByTestId('show-plates')).not.toBeChecked();
+	await page.getByTestId('show-plates').check();
+	await page.waitForFunction(
+		() => window.__atlas001Map.querySourceFeatures('plates').length > 0,
+		undefined,
+		{ timeout: 20_000 }
+	);
+	const kinds = await page.evaluate(() => [
+		...new Set(
+			window.__atlas001Map
+				.querySourceFeatures('plates')
+				.filter((f) => f.properties?.part === 'boundary')
+				.map((f) => f.properties?.kind)
+		)
+	]);
+	expect(kinds.length).toBeGreaterThan(0);
+	for (const kind of kinds) expect(['convergent', 'divergent', 'transform']).toContain(kind);
+
+	// Regions read before any are hidden: a hidden source is not queryable.
+	await page.getByTestId('base-layer').selectOption('plate');
+	const plates = await page.evaluate(
+		() =>
+			new Set(
+				window.__atlas001Map.querySourceFeatures('regions').map((f) => f.properties?.plate)
+			).size
+	);
+	expect(plates).toBeGreaterThan(2);
+
+	await page.getByTestId('field-layer').selectOption('tectonics');
+	await expect
+		.poll(async () =>
+			page.evaluate(() => Boolean(window.__atlas001Map.getSource('elevation-raster')))
+		)
+		.toBe(true);
+
+	// Right-click details name the plate and how it moves.
+	const box = (await page.getByTestId('map').boundingBox())!;
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
+	await expect(page.getByTestId('place-details')).toContainText('Plate');
+	await expect(page.getByTestId('place-details')).toContainText('cm/yr');
+});
+
+async function generateWithPlates(page: import('@playwright/test').Page): Promise<void> {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await page.getByTestId('apply-seed').click();
+	for (const stage of ['tectonics', 'height', 'biomeMap']) {
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
+			timeout: 40_000
+		});
+	}
+	await page.getByTestId('show-points').uncheck();
+	await page.getByTestId('show-plates').check();
+	await page.waitForFunction(
+		() =>
+			window.__atlas001Map
+				.querySourceFeatures('plates')
+				.some((f) => f.properties?.part === 'tip'),
+		undefined,
+		{ timeout: 20_000 }
+	);
+}
+
+test("a plate's motion can be set from the inspector", async ({ page }) => {
+	await generateWithPlates(page);
+	// Clicking an arrow tip selects its plate.
+	const tip = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const rect = map.getCanvas().getBoundingClientRect();
+		const feature = map
+			.querySourceFeatures('plates')
+			.filter((f) => f.properties?.part === 'tip')
+			.map((f) => ({
+				id: f.properties!.plateId as string,
+				p: map.project((f.geometry as GeoJSON.Point).coordinates as [number, number])
+			}))
+			.find(({ p }) => p.x > 30 && p.y > 30 && p.x < rect.width - 30 && p.y < rect.height - 30)!;
+		return { id: feature.id, x: rect.left + feature.p.x, y: rect.top + feature.p.y };
+	});
+	await page.mouse.click(tip.x, tip.y);
+	await expect(page.getByTestId('plate-inspector')).toBeVisible();
+	await expect(page.getByTestId('plate-id')).toHaveText(tip.id);
+
+	await page.getByTestId('plate-speed').fill('12');
+	await page.getByTestId('plate-heading').fill('90');
+	await page.getByTestId('apply-plate-motion').click();
+	await expect(page.getByTestId('plate-motion')).toContainText('12.0 cm/yr towards 90°', {
+		timeout: 30_000
+	});
+	await expect(page.getByTestId('plate-motion')).toContainText('set by hand');
+	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid', {
+		timeout: 40_000
+	});
+});
+
+test("dragging a plate's arrow sets its motion", async ({ page }) => {
+	await generateWithPlates(page);
+	const tip = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const rect = map.getCanvas().getBoundingClientRect();
+		const feature = map
+			.querySourceFeatures('plates')
+			.filter((f) => f.properties?.part === 'tip')
+			.map((f) => ({
+				id: f.properties!.plateId as string,
+				p: map.project((f.geometry as GeoJSON.Point).coordinates as [number, number])
+			}))
+			.find(({ p }) => p.x > 80 && p.y > 80 && p.x < rect.width - 80 && p.y < rect.height - 80)!;
+		return { id: feature.id, x: rect.left + feature.p.x, y: rect.top + feature.p.y };
+	});
+	const arrowEdited = () =>
+		page.evaluate(
+			(id) =>
+				window.__atlas001Map
+					.querySourceFeatures('plates')
+					.find((f) => f.properties?.part === 'arrow' && f.properties?.plateId === id)?.properties
+					?.edited as boolean | undefined,
+			tip.id
+		);
+	expect(await arrowEdited()).toBe(false);
+	await page.mouse.move(tip.x, tip.y);
+	await page.mouse.down();
+	await page.mouse.move(tip.x + 30, tip.y - 30, { steps: 5 });
+	await page.mouse.up();
+	await expect.poll(arrowEdited, { timeout: 30_000 }).toBe(true);
+});
+
+test('region colourings show over the vector relief', async ({ page }) => {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await page.getByTestId('apply-seed').click();
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
+		timeout: 40_000
+	});
+	const opacity = () =>
+		page.evaluate(
+			() => window.__atlas001Map.getPaintProperty('region-fill', 'fill-opacity') as number
+		);
+	// None by default: borders only, the relief undimmed.
+	await expect(page.getByTestId('base-layer')).toHaveValue('plain');
+	expect(await opacity()).toBe(0);
+	for (const colouring of ['land', 'biome', 'plate']) {
+		await page.getByTestId('base-layer').selectOption(colouring);
+		await expect.poll(opacity).toBeGreaterThan(0.3);
+	}
+});

@@ -8,6 +8,8 @@
 		biomeColor,
 		biomeMapToGeoJSON,
 		coastlineToGeoJSON,
+		platesToGeoJSON,
+		motionFromArrowTip,
 		contoursToGeoJSON,
 		reliefBandColor,
 		reliefToGeoJSON,
@@ -18,11 +20,14 @@
 		riverNodesToGeoJSON,
 		riversToGeoJSON
 	} from '$rendering/geojson.js';
-	import { ARTIFACT_REGIONS, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
+	import { ARTIFACT_REGIONS, GRAPH_PLATES, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
+	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
+	import type { PlateAttributes } from '$world/generation/steps/plates.js';
 	import {
 		ELEVATION_RAMP,
 		GROWING_SEASON_RAMP,
 		MOISTURE_RAMP,
+		TECTONICS_RAMP,
 		TEMPERATURE_RAMP,
 		rampColorizer,
 		renderFieldImage,
@@ -69,7 +74,7 @@
 	 * What is being dragged: a control point or a river node. Its layer's source
 	 * is frozen on preview data while the drag lasts.
 	 */
-	let dragging = $state<{ kind: 'point' | 'riverNode'; id: string } | null>(null);
+	let dragging = $state<{ kind: 'point' | 'riverNode' | 'plateTip'; id: string } | null>(null);
 	/** Where the drag started, so a click that never moved records no edit. */
 	let dragOrigin: { x: number; y: number } | null = null;
 
@@ -132,9 +137,11 @@
 					? rampColorizer(GROWING_SEASON_RAMP)
 					: layer === 'moisture'
 						? rampColorizer(MOISTURE_RAMP)
-						: layer === 'biomes'
-							? (value: number) => biomeByIndex(value).color
-							: rampColorizer(ELEVATION_RAMP);
+						: layer === 'tectonics'
+							? rampColorizer(TECTONICS_RAMP)
+							: layer === 'biomes'
+								? (value: number) => biomeByIndex(value).color
+								: rampColorizer(ELEVATION_RAMP);
 		return renderFieldImage(field, colorize, options);
 	});
 	// Always built: the land and water in it are the fills vector layers stand
@@ -142,6 +149,10 @@
 	const coastline = $derived.by(() => {
 		trackWorld();
 		return coastlineToGeoJSON(editor.world);
+	});
+	const plates = $derived.by(() => {
+		trackWorld();
+		return editor.showPlates ? platesToGeoJSON(editor.world) : emptyCollection();
 	});
 	const relief = $derived.by(() => {
 		trackWorld();
@@ -213,6 +224,7 @@
 			return expr;
 		}
 		if (editor.baseLayer === 'debug') return debugColorExpression();
+		if (editor.baseLayer === 'plate') return ['coalesce', ['get', 'plateColor'], '#20344f'];
 		if (editor.baseLayer === 'land') {
 			return [
 				'case',
@@ -235,8 +247,11 @@
 		// Vector relief and biomes already draw land, sea and biome exactly; a
 		// whole-cell tint on top would contradict the coast they trace. Only the
 		// debug colours, which say something they do not, stay.
-		if (vectorLayer && editor.baseLayer !== 'debug') return 0;
-		if (editor.fieldLayer !== 'none' && heightImage) return editor.baseLayer === 'plain' ? 0 : 0.35;
+		// "None" draws no fill, only the borders. Any other colouring was asked
+		// for, so it shows, translucent over whatever field is underneath.
+		if (editor.baseLayer === 'plain') return editor.fieldLayer === 'none' ? 0.75 : 0;
+		if (vectorLayer) return 0.45;
+		if (editor.fieldLayer !== 'none' && heightImage) return 0.35;
 		return 0.75;
 	}
 
@@ -283,6 +298,19 @@
 		});
 		map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
 
+		/** The motion a plate's arrow dragged to (lng, lat) stands for, capped. */
+		const plateMotionAt = (
+			plateId: string,
+			lng: number,
+			lat: number
+		): { speed: number; heading: number } | undefined => {
+			const plates = editor.world.graphs.get(GRAPH_PLATES);
+			if (!plates?.hasNode(plateId)) return undefined;
+			const plate = plates.getNodeAttributes(plateId) as unknown as PlateAttributes;
+			const { speed, heading } = motionFromArrowTip(plate, lng, lat);
+			return { speed: Math.min(speed, MAX_PLATE_SPEED), heading };
+		};
+
 		/** Pointer position in world coordinates, valid outside the canvas too. */
 		const pointerLngLat = (event: MouseEvent): maplibregl.LngLat => {
 			const rect = map!.getCanvas().getBoundingClientRect();
@@ -291,6 +319,18 @@
 
 		onDragMove = (event: MouseEvent): void => {
 			if (!map || !dragging) return;
+			if (dragging.kind === 'plateTip') {
+				// The arrow follows the cursor; the plates are only recomputed on
+				// release.
+				const { lng, lat } = pointerLngLat(event);
+				const motion = plateMotionAt(dragging.id, lng, lat);
+				if (motion) {
+					(map.getSource('plates') as maplibregl.GeoJSONSource | undefined)?.setData(
+						platesToGeoJSON(editor.world, { plateId: dragging.id, ...motion }) as never
+					);
+				}
+				return;
+			}
 			const sourceId = dragging.kind === 'point' ? 'control-points' : 'river-nodes';
 			const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
 			if (!source) return;
@@ -325,6 +365,9 @@
 			if (kind === 'point') {
 				editor.moveControlPoint(id as ControlPointId, lng, lat);
 				editor.selectControlPoint(id as ControlPointId);
+			} else if (kind === 'plateTip') {
+				const motion = plateMotionAt(id, lng, lat);
+				if (motion) editor.setPlateMotion(id, motion.speed, motion.heading);
 			} else {
 				editor.moveRiverNode(id, lng, lat);
 			}
@@ -482,6 +525,34 @@
 					'line-width': ['interpolate', ['linear'], ['zoom'], 1, 0.6, 4, 1.2, 8, 2.4]
 				}
 			});
+			map.addSource('plates', { type: 'geojson', data: plates });
+			map.addLayer({
+				id: 'plate-boundary',
+				type: 'line',
+				source: 'plates',
+				filter: ['==', ['get', 'part'], 'boundary'],
+				layout: { 'line-join': 'round', 'line-cap': 'round' },
+				paint: {
+					'line-color': ['get', 'color'],
+					'line-opacity': 0.9,
+					// Faster boundaries are drawn heavier.
+					'line-width': [
+						'interpolate',
+						['linear'],
+						['zoom'],
+						1,
+						['+', 1, ['*', 0.15, ['abs', ['get', 'closingRate']]]],
+						6,
+						['+', 2.5, ['*', 0.35, ['abs', ['get', 'closingRate']]]]
+					],
+					'line-dasharray': [
+						'case',
+						['==', ['get', 'kind'], 'transform'],
+						['literal', [2, 1.5]],
+						['literal', [1, 0]]
+					]
+				}
+			});
 			map.addSource('rivers', { type: 'geojson', data: rivers, promoteId: 'edgeId' });
 			map.addSource('river-nodes', { type: 'geojson', data: riverNodes, promoteId: 'nodeId' });
 
@@ -621,6 +692,7 @@
 				// pixel, as it does for dragging.
 				const pointsFirst = editor.graphMode !== 'rivers';
 				const hit =
+					map.queryRenderedFeatures(box, { layers: ['plate-tip', 'plate-arrow'] })[0] ??
 					(pointsFirst
 						? map.queryRenderedFeatures(box, { layers: ['control-points'] })[0]
 						: undefined) ??
@@ -633,7 +705,11 @@
 					return;
 				}
 				// Clicking what is already selected lets it go.
-				if (hit.layer.id === 'control-points') {
+				if (hit.layer.id === 'plate-tip' || hit.layer.id === 'plate-arrow') {
+					const id = hit.properties?.plateId as string;
+					if (editor.isSelected('plate', id)) editor.clearSelection();
+					else editor.selectPlate(id);
+				} else if (hit.layer.id === 'control-points') {
 					const id = hit.properties?.pointId as ControlPointId;
 					if (editor.isSelected('controlPoint', id)) editor.clearSelection();
 					else editor.selectControlPoint(id);
@@ -659,7 +735,11 @@
 			// drag, leaving the point glued to the cursor, dragPan disabled and the
 			// control-point layer frozen on its preview data for the rest of the
 			// session.
-			const startDrag = (kind: 'point' | 'riverNode', id: string, event: MouseEvent): void => {
+			const startDrag = (
+				kind: 'point' | 'riverNode' | 'plateTip',
+				id: string,
+				event: MouseEvent
+			): void => {
 				if (!map) return;
 				dragging = { kind, id };
 				dragOrigin = { x: event.clientX, y: event.clientY };
@@ -686,6 +766,45 @@
 				const pointId = event.features?.[0]?.properties?.pointId as ControlPointId | undefined;
 				if (pointId) startDrag('point', pointId, event.originalEvent);
 			});
+			// Plate motion arrows, drawn over everything so their tips can be
+			// grabbed: the tip is a handle setting speed and heading together.
+			map.addLayer({
+				id: 'plate-arrow',
+				type: 'line',
+				source: 'plates',
+				filter: ['==', ['get', 'part'], 'arrow'],
+				layout: { 'line-join': 'round', 'line-cap': 'round' },
+				paint: {
+					'line-color': ['case', ['get', 'edited'], '#ffd166', '#f4f1ea'],
+					'line-width': 2.2,
+					'line-opacity': 0.9
+				}
+			});
+			map.addLayer({
+				id: 'plate-tip',
+				type: 'circle',
+				source: 'plates',
+				filter: ['==', ['get', 'part'], 'tip'],
+				paint: {
+					'circle-radius': 4,
+					'circle-color': ['case', ['get', 'edited'], '#ffd166', '#f4f1ea'],
+					'circle-stroke-color': '#1d2433',
+					'circle-stroke-width': 1.5
+				}
+			});
+			map.on('mousedown', 'plate-tip', (event) => {
+				if (!map) return;
+				event.preventDefault();
+				const plateId = event.features?.[0]?.properties?.plateId as string | undefined;
+				if (plateId) startDrag('plateTip', plateId, event.originalEvent);
+			});
+			map.on('mouseenter', 'plate-tip', () => {
+				if (map && !dragging) map.getCanvas().style.cursor = 'grab';
+			});
+			map.on('mouseleave', 'plate-tip', () => {
+				if (map && !dragging) map.getCanvas().style.cursor = '';
+			});
+
 			// River nodes are only drawn in the river view, so only draggable there.
 			map.on('mousedown', 'river-nodes', (event) => {
 				if (!map) return;
@@ -775,6 +894,10 @@
 	$effect(() => {
 		if (!ready) return;
 		setData('contours', contours);
+	});
+	$effect(() => {
+		if (!ready) return;
+		if (dragging?.kind !== 'plateTip') setData('plates', plates);
 	});
 	$effect(() => {
 		if (!ready) return;

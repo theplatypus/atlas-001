@@ -8,11 +8,13 @@ import type { ArtifactState, World, WorldExtent } from '$world/model/types.js';
 import { spansGlobe } from '$world/model/types.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_PLATES,
 	ARTIFACT_HEIGHT,
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
 	ARTIFACT_RIVERS,
 	FIELD_BIOME,
+	FIELD_TECTONICS,
 	FIELD_HEIGHT,
 	FIELD_GROWING_SEASON,
 	FIELD_MOISTURE,
@@ -20,6 +22,7 @@ import {
 	FIELD_TEMPERATURE_SUMMER,
 	FIELD_TEMPERATURE_WINTER,
 	GRAPH_CONTROL_POINTS,
+	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS
 } from '$world/model/types.js';
@@ -39,6 +42,7 @@ export type Selection =
 	| { kind: 'controlPoint'; id: ControlPointId }
 	| { kind: 'riverEdge'; id: string }
 	| { kind: 'riverNode'; id: string }
+	| { kind: 'plate'; id: string }
 	| null;
 
 /** Which graph the inspector is currently reading. */
@@ -62,7 +66,7 @@ class EditorStore {
 	busy = $state(false);
 	message = $state('Empty world. Generate the control points to begin.');
 	/** How region polygons are coloured. */
-	baseLayer = $state<'plain' | 'land' | 'biome' | 'debug'>('land');
+	baseLayer = $state<'plain' | 'land' | 'biome' | 'plate' | 'debug'>('plain');
 	/** Which field is drawn underneath the regions, if any. */
 	fieldLayer = $state<
 		| 'none'
@@ -73,6 +77,7 @@ class EditorStore {
 		| 'growingSeason'
 		| 'moisture'
 		| 'biomes'
+		| 'tectonics'
 	>('elevation');
 	hillshade = $state(true);
 	showControlPoints = $state(true);
@@ -84,6 +89,8 @@ class EditorStore {
 	showCoastline = $state(true);
 	/** Contour lines; off by default, since they compete with the colour ramps. */
 	showContours = $state(false);
+	/** Plate boundaries, coloured by what they do. */
+	showPlates = $state(false);
 	graphMode = $state<GraphMode>('regions');
 	/** Render on a sphere rather than a flat map. */
 	globeView = $state(false);
@@ -251,6 +258,27 @@ class EditorStore {
 		this.bump(`Moved river node ${nodeId}.`);
 	}
 
+	/**
+	 * Sets a plate's speed and heading. The plates stay valid - the edit is
+	 * applied to them in place - but the boundaries, uplift and everything
+	 * built on them are recomputed.
+	 */
+	setPlateMotion(plateId: string, speed: number, heading: number): void {
+		const plates = this.#world.graphs.get(GRAPH_PLATES);
+		if (!plates?.hasNode(plateId)) return;
+		recordEdit(this.#world, {
+			kind: 'setPlateMotion',
+			target: ARTIFACT_PLATES,
+			plateId,
+			speed,
+			heading
+		});
+		invalidateDownstream(this.#world, ARTIFACT_PLATES);
+		this.selection = { kind: 'plate', id: plateId };
+		this.bump(`${plateId} set to ${speed.toFixed(1)} cm/yr towards ${Math.round(heading)}°.`);
+		if (this.liveUpdate) void this.runAll();
+	}
+
 	/** Everything the world knows about one place, for the details popup. */
 	describeAt(lon: number, lat: number): PlaceDetails {
 		this.#track();
@@ -333,6 +361,24 @@ class EditorStore {
 		this.selection = { kind: 'riverNode', id };
 		this.graphMode = 'rivers';
 		this.version += 1;
+	}
+
+	selectPlate(id: string): void {
+		this.selection = { kind: 'plate', id };
+		this.graphMode = 'regions';
+		this.version += 1;
+	}
+
+	/** The selected plate, or the plate under the selected region. */
+	get selectedPlateId(): string | null {
+		this.#track();
+		const selection = this.selection;
+		if (!selection) return null;
+		if (selection.kind === 'plate') return selection.id;
+		const regionId = this.selectedRegionId;
+		const regions = this.#world.graphs.get(GRAPH_REGIONS);
+		if (!regionId || !regions?.hasNode(regionId)) return null;
+		return (regions.getNodeAttribute(regionId, 'plate') as string | undefined) ?? null;
 	}
 
 	selectControlPoint(id: ControlPointId): void {
@@ -488,6 +534,8 @@ class EditorStore {
 				return this.#world.fields.get(FIELD_MOISTURE);
 			case 'biomes':
 				return this.#world.fields.get(FIELD_BIOME);
+			case 'tectonics':
+				return this.#world.fields.get(FIELD_TECTONICS);
 			default:
 				return undefined;
 		}

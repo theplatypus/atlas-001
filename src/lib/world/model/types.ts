@@ -164,10 +164,14 @@ export const GRAPH_COASTLINE: GraphId = 'coastline';
 export const GRAPH_CONTOURS: GraphId = 'contours';
 export const GRAPH_RELIEF: GraphId = 'relief';
 export const GRAPH_BIOME_MAP: GraphId = 'biomeMap';
+export const GRAPH_PLATES: GraphId = 'plates';
+export const GRAPH_PLATE_BOUNDARIES: GraphId = 'plateBoundaries';
 
 export const ARTIFACT_CONTROL_POINTS: ArtifactId = 'controlPoints';
 export const ARTIFACT_REGIONS: ArtifactId = 'regions';
 export const ARTIFACT_LAND_MASK: ArtifactId = 'landMask';
+export const ARTIFACT_PLATES: ArtifactId = 'plates';
+export const ARTIFACT_TECTONICS: ArtifactId = 'tectonics';
 export const ARTIFACT_HEIGHT: ArtifactId = 'height';
 export const ARTIFACT_FLOW_DIRECTION: ArtifactId = 'flowDirection';
 export const ARTIFACT_FLOW_ACCUMULATION: ArtifactId = 'flowAccumulation';
@@ -188,6 +192,18 @@ export const FIELD_LAND_MASK = 'landMask';
  * traced where it actually is rather than round blocks of the mask.
  */
 export const FIELD_LAND_POTENTIAL = 'landPotential';
+/**
+ * Which region each land mask cell belongs to, as an index into the regions
+ * sorted by id, or -1. The regions as the coast was drawn from them - borders
+ * bent the same way - so later stages can follow the same outlines.
+ */
+export const FIELD_REGION_CELLS = 'regionCells';
+/**
+ * Tectonic uplift and subsidence, roughly -1 to 1: positive in mountain belts
+ * and mid-ocean ridges, negative in trenches and rifts, zero away from plate
+ * boundaries.
+ */
+export const FIELD_TECTONICS = 'tectonics';
 export const FIELD_HEIGHT = 'height';
 export const FIELD_FLOW_DIRECTION = 'flowDirection';
 export const FIELD_FLOW_ACCUMULATION = 'flowAccumulation';

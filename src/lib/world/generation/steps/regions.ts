@@ -67,6 +67,8 @@ export interface RegionAttributes {
 	/** Set by the land mask stage. */
 	land?: boolean;
 	landOverridden?: boolean;
+	/** Set by the plates stage: the plate this region rides on. */
+	plate?: string;
 	/** Set by the height stage. */
 	elevation?: { min: number; mean: number; max: number };
 	/** Set by the climate stage. */
@@ -165,11 +167,14 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		 * is widened so the copies have room to form.
 		 */
 		const build = (sites: Float64Array) => {
-			const source = wraps ? replicate(sites, span) : sites;
+			const working = toWorkingPlane(sites);
+			const source = wraps ? replicate(working, span) : working;
 			const delaunay = new Delaunay(source);
+			const bottom = mercatorY(e.minY + m);
+			const top = mercatorY(e.maxY - m);
 			const bounds: [number, number, number, number] = wraps
-				? [e.minX - span, e.minY + m, e.maxX + span, e.maxY - m]
-				: [e.minX + m, e.minY + m, e.maxX - m, e.maxY - m];
+				? [e.minX - span, bottom, e.maxX + span, top]
+				: [e.minX + m, bottom, e.maxX - m, top];
 			return { delaunay, voronoi: delaunay.voronoi(bounds) };
 		};
 		// Index of the primary (middle) copy of point i.
@@ -183,7 +188,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 				if (!cell) continue;
 				const [cx, cy] = ringCentroid(cell as Position[]);
 				coords[i * 2] = wraps ? wrapLongitude(cx, e) : cx;
-				coords[i * 2 + 1] = cy;
+				coords[i * 2 + 1] = latitudeOf(cy);
 			}
 			({ delaunay, voronoi } = build(coords));
 		}
@@ -208,18 +213,20 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			// both, and neighbours still meet exactly.
 			const ring = closeRing(
 				quantize(
-					curveBorders(
-						cell as Position[],
-						self,
-						delaunay,
-						(raw) => {
-							const j = wraps ? raw % count : raw;
-							return j === i ? null : regionIdForControlPoint(pointIds[j]!);
-						},
-						regionIdForControlPoint(cpId),
-						Math.max(0, params.curvature),
-						Math.max(2, Math.round(params.borderPoints)),
-						context.seedNamespace
+					fromWorkingPlane(
+						curveBorders(
+							cell as Position[],
+							self,
+							delaunay,
+							(raw) => {
+								const j = wraps ? raw % count : raw;
+								return j === i ? null : regionIdForControlPoint(pointIds[j]!);
+							},
+							regionIdForControlPoint(cpId),
+							Math.max(0, params.curvature),
+							Math.max(2, Math.round(params.borderPoints)),
+							context.seedNamespace
+						)
 					)
 				)
 			);
@@ -274,6 +281,43 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		};
 	}
 };
+
+/**
+ * The plane the diagram is built in: longitude across, Mercator latitude up,
+ * both in degrees.
+ *
+ * A Voronoi diagram is only as good as the distances it is built from, and in
+ * plain longitude and latitude a degree east is a shorter step on the ground
+ * than a degree north - by half at 60 degrees, by ten times near the pole.
+ * Built there, cells at high latitude come out narrow and tall on the ground,
+ * and anything drawn from them, a coast in particular, grows into a comb of
+ * north-south teeth. Mercator stretches latitude by exactly as much as it
+ * stretches longitude at every point, so the diagram is the right shape
+ * locally everywhere; its vertices are mapped back to latitude afterwards.
+ */
+const DEGREES = 180 / Math.PI;
+
+function mercatorY(latitude: number): number {
+	const clamped = Math.max(-89.5, Math.min(89.5, latitude));
+	return DEGREES * Math.log(Math.tan(Math.PI / 4 + clamped / DEGREES / 2));
+}
+
+function latitudeOf(y: number): number {
+	return DEGREES * (2 * Math.atan(Math.exp(y / DEGREES)) - Math.PI / 2);
+}
+
+function toWorkingPlane(sites: Float64Array): Float64Array {
+	const out = new Float64Array(sites.length);
+	for (let i = 0; i < sites.length; i += 2) {
+		out[i] = sites[i]!;
+		out[i + 1] = mercatorY(sites[i + 1]!);
+	}
+	return out;
+}
+
+function fromWorkingPlane(ring: Position[]): Position[] {
+	return ring.map(([x, y]) => [x, latitudeOf(y)]);
+}
 
 /** Three copies of the generators: one world left, the originals, one right. */
 function replicate(sites: Float64Array, span: number): Float64Array {
