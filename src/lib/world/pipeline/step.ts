@@ -6,9 +6,10 @@ import type { RngSource } from '../generation/rng.js';
 /**
  * UI-facing description of a step parameter, used to build controls generically.
  *
- * Keyed by `keyof P` so a renamed parameter cannot leave a control behind that
- * writes a key the kernel never reads: the panel builds its inputs from this
- * list, so a stale entry is an invisible control, not an error.
+ * Keyed by the parameters a step actually declares, so a renamed parameter
+ * cannot leave a control behind that writes a key the kernel never reads: the
+ * panel builds its inputs from this list, so a stale entry is an invisible
+ * control, not an error.
  */
 export type ParamSpec<P extends Record<string, unknown> = Record<string, unknown>> =
 	| {
@@ -23,7 +24,24 @@ export type ParamSpec<P extends Record<string, unknown> = Record<string, unknown
 	| { key: ParamKey<P>; label: string; kind: 'boolean'; help?: string }
 	| { key: ParamKey<P>; label: string; kind: 'string'; help?: string };
 
-type ParamKey<P> = keyof P & string;
+/**
+ * The keys a parameter type declares, without its index signature.
+ *
+ * Every params interface extends `Record<string, unknown>` so that steps fit
+ * the loose `AnyGenerationStep` the registry holds, and that index signature
+ * makes plain `keyof P` collapse to `string` - which accepts any key at all,
+ * and silently let the climate stage ship six controls bound to parameters
+ * that no longer existed. Stripping it leaves only the names written down.
+ */
+type DeclaredKeys<P> = keyof {
+	[K in keyof P as string extends K ? never : number extends K ? never : K]: P[K];
+};
+
+/**
+ * Declared keys where there are any; `string` for the loose type, which has
+ * none, so the registry and the panel can still handle steps generically.
+ */
+type ParamKey<P> = [DeclaredKeys<P>] extends [never] ? string : DeclaredKeys<P> & string;
 
 export interface GenerationContext {
 	rng: RngSource;

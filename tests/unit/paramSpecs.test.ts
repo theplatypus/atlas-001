@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STEPS } from '../../src/lib/world/pipeline/registry.js';
+import type { ParamSpec } from '../../src/lib/world/pipeline/step.js';
+import type { ClimateParams } from '../../src/lib/world/generation/climate/types.js';
 
 /**
  * The pipeline panel builds its controls from `paramSpecs` alone, so drift
@@ -42,3 +44,29 @@ describe('parameter specs', () => {
 		});
 	}
 });
+
+/**
+ * The compile-time half of the same guarantee, checked by `npm run check`.
+ *
+ * A control naming a parameter the step does not declare must fail to type
+ * check. It used not to: the params interfaces extend `Record<string, unknown>`,
+ * which made every key acceptable, and the climate stage shipped with six
+ * controls bound to parameters that had been renamed away. If the guard ever
+ * regresses, the directive below becomes unused and the check fails.
+ */
+export const staleControl: ParamSpec<ClimateParams> = {
+	// @ts-expect-error - 'equatorTemperature' was renamed away; no control may name it
+	key: 'equatorTemperature',
+	label: 'Equator',
+	kind: 'boolean'
+};
+
+/** And a declared parameter must still be accepted. */
+export const liveControl: ParamSpec<ClimateParams> = {
+	key: 'axialTilt',
+	label: 'Axial tilt',
+	kind: 'number',
+	min: 0,
+	max: 90,
+	step: 0.1
+};

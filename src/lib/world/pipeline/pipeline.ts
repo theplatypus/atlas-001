@@ -5,6 +5,8 @@ import { applyPatch } from './applyPatch.js';
 import { replayEditsFor } from './replayEdits.js';
 import { STEPS, buildArtifactDependents, getStep, stepProducing } from './registry.js';
 import type { AnyGenerationStep } from './step.js';
+import type Graph from 'graphology';
+import { digestField, digestGraph } from './digest.js';
 
 export function createPipelineState(steps: AnyGenerationStep[] = STEPS): PipelineState {
 	const artifacts: PipelineState['artifacts'] = {};
@@ -85,13 +87,63 @@ export interface StepRunResult {
 	replayedEdits: number;
 }
 
-/** Artifact hash used for provenance; cheap and structural, not cryptographic. */
+/**
+ * Content hash of an artifact, recorded in provenance.
+ *
+ * Every step hashes all of its inputs and outputs, so this runs dozens of
+ * times per pipeline and has to be cheap; it also has to identify the content,
+ * or provenance says nothing. See `digest.ts` for how both are met.
+ */
 export function hashArtifact(world: World, id: ArtifactId): string {
 	const graph = world.graphs.get(id);
-	if (graph) return digestJson(graph.export());
+	if (graph) return graphDigest(graph);
 	const field = world.fields.get(id);
-	if (field) return digestJson({ w: field.width, h: field.height, sum: field.minMax() });
+	if (field) return digestField(field);
 	return 'missing';
+}
+
+/**
+ * A graph's digest, kept until the graph changes.
+ *
+ * Most steps take a graph they never touch, so it would otherwise be rehashed
+ * once per consumer. "Until it changes" is decided by the graph itself rather
+ * than by its callers remembering to say so: graphology emits an event on
+ * every mutation, and any of them drops the cached digest. A cache relying on
+ * every writer to invalidate it would go quietly stale the first time someone
+ * forgot - which is how the parameter controls drifted.
+ *
+ * Fields have no such events - a land override stamps straight into the mask
+ * - so they are not cached; one pass over their words is cheap.
+ */
+const graphDigests = new WeakMap<Graph, string>();
+const watchedGraphs = new WeakSet<Graph>();
+const GRAPH_MUTATIONS = [
+	'nodeAdded',
+	'edgeAdded',
+	'nodeDropped',
+	'edgeDropped',
+	'cleared',
+	'edgesCleared',
+	'attributesUpdated',
+	'nodeAttributesUpdated',
+	'edgeAttributesUpdated',
+	'eachNodeAttributesUpdated',
+	'eachEdgeAttributesUpdated'
+] as const;
+
+function graphDigest(graph: Graph): string {
+	const cached = graphDigests.get(graph);
+	if (cached !== undefined) return cached;
+	if (!watchedGraphs.has(graph)) {
+		const forget = (): void => {
+			graphDigests.delete(graph);
+		};
+		for (const event of GRAPH_MUTATIONS) graph.on(event, forget);
+		watchedGraphs.add(graph);
+	}
+	const digest = digestGraph(graph);
+	graphDigests.set(graph, digest);
+	return digest;
 }
 
 export async function runStep(

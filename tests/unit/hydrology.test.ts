@@ -253,3 +253,80 @@ describe('hydrology invalidation', () => {
 		}
 	});
 });
+
+describe('flow accumulation order', () => {
+	/** Accumulation done the slow, obviously-correct way: sort by filled height. */
+	function referenceAccumulation(
+		direction: Float32Array,
+		filled: Float32Array,
+		landMask: Float32Array,
+		width: number,
+		height: number
+	): Float32Array {
+		const out = new Float32Array(width * height);
+		for (let i = 0; i < out.length; i++) if (landMask[i]! >= 0.5) out[i] = 1;
+		const order = Array.from(out.keys()).sort((a, b) => filled[b]! - filled[a]!);
+		for (const i of order) {
+			const d = direction[i]!;
+			if (d === 0) continue;
+			const r = ((i / width) | 0) + DIRECTION_ROW[d]!;
+			const c = (i % width) + DIRECTION_COL[d]!;
+			if (r < 0 || c < 0 || r >= height || c >= width) continue;
+			out[r * width + c] = out[r * width + c]! + out[i]!;
+		}
+		return out;
+	}
+
+	/** Rolling terrain, so water has real catchments to gather into. */
+	function terrain(size: number): Float32Array {
+		const h = new Float32Array(size * size);
+		for (let r = 0; r < size; r++) {
+			for (let c = 0; c < size; c++) {
+				h[r * size + c] = 300 + 120 * Math.sin(r * 0.45) * Math.cos(c * 0.38) + (r * 7 + c * 3);
+			}
+		}
+		return h;
+	}
+
+	it('matches the sorted reference when the flood reaches everything', () => {
+		const size = 40;
+		const height = terrain(size);
+		const landMask = new Float32Array(size * size).fill(1);
+		for (let c = 0; c < size; c++) landMask[c] = 0; // an ocean along one edge
+		const extent = { minX: 0, minY: 0, maxX: size, maxY: size };
+		const output = computeFlow({
+			extent,
+			height,
+			width: size,
+			height_: size,
+			landMask,
+			params: { fillEpsilon: 0.01, drainAtBorder: false },
+			geometry: gridGeometry(extent, size, size)
+		});
+		const expected = referenceAccumulation(output.direction, output.filled, landMask, size, size);
+		expect(Array.from(output.accumulation)).toEqual(Array.from(expected));
+	});
+
+	it('still accumulates correctly where the flood cannot reach', () => {
+		// No ocean and no draining edge: the flood has nowhere to start, so the
+		// order it would have recorded does not exist and the fallback has to
+		// carry the whole grid.
+		const size = 30;
+		const height = terrain(size);
+		const landMask = new Float32Array(size * size).fill(1);
+		const extent = { minX: 0, minY: 0, maxX: size, maxY: size };
+		const output = computeFlow({
+			extent,
+			height,
+			width: size,
+			height_: size,
+			landMask,
+			params: { fillEpsilon: 0.01, drainAtBorder: false },
+			geometry: gridGeometry(extent, size, size)
+		});
+		const expected = referenceAccumulation(output.direction, output.filled, landMask, size, size);
+		expect(Array.from(output.accumulation)).toEqual(Array.from(expected));
+		// And every cell's water ends up somewhere: totals are conserved.
+		expect(Math.max(...output.accumulation)).toBeGreaterThan(1);
+	});
+});

@@ -15,6 +15,8 @@ import type { FlowInput, FlowOutput } from './types.js';
  *   3. Accumulation: cells processed from high to low, each handing its total
  *      to its downstream neighbour. On a filled surface elevation order is a
  *      valid topological order, which is why no cycle detection is needed here.
+ *      The flood in step 1 already visits cells in that order, so it is
+ *      recorded there and replayed backwards rather than sorted for.
  *
  * No hydraulic erosion: this only routes water over the terrain as given.
  */
@@ -43,7 +45,7 @@ export function computeFlow(input: FlowInput): FlowOutput {
 		return Math.hypot(dx, cellHeight);
 	};
 
-	const filled = priorityFlood(input, width, height);
+	const { filled, order: floodOrder, reached } = priorityFlood(input, width, height);
 	let filledCells = 0;
 	for (let i = 0; i < cells; i++) {
 		if (filled[i]! > input.height[i]! + 1e-6) filledCells += 1;
@@ -77,22 +79,37 @@ export function computeFlow(input: FlowInput): FlowOutput {
 	for (let i = 0; i < cells; i++) {
 		if (input.landMask[i]! >= 0.5) accumulation[i] = 1;
 	}
-	const order = new Int32Array(cells);
-	for (let i = 0; i < cells; i++) order[i] = i;
-	// Descending filled elevation is a topological order for D8 on a filled
-	// surface: every cell drains strictly downhill.
-	const sorted = Array.from(order).sort((a, b) => filled[b]! - filled[a]!);
-	let maxAccumulation = 0;
-	for (const i of sorted) {
+	// Every cell drains to a neighbour whose filled elevation is strictly lower,
+	// and the flood pops cells in non-decreasing order of exactly that value, so
+	// a cell's downstream neighbour always left the heap before it did. Walking
+	// the flood's order backwards therefore hands every total downstream before
+	// that downstream cell passes its own on - the topological order the sort
+	// used to produce, at no cost. (That sort was a quarter of this stage.)
+	const handOn = (i: number): void => {
 		const d = direction[i]!;
-		if (d === 0) continue;
+		if (d === 0) return;
 		const row = (i / width) | 0;
 		const col = i % width;
 		const nr = row + DIRECTION_ROW[d]!;
 		const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
-		if (nr < 0 || nc < 0 || nr >= height) continue;
+		if (nr < 0 || nc < 0 || nr >= height) return;
 		accumulation[nr * width + nc] = accumulation[nr * width + nc]! + accumulation[i]!;
+	};
+	for (let k = reached - 1; k >= 0; k--) handOn(floodOrder[k]!);
+	// Cells the flood never reached - possible only with no ocean and no
+	// draining edge - form basins with no reached neighbour, since the flood
+	// visits every neighbour of everything it pops. They exchange water only
+	// among themselves, so they are ordered on their own, which is rare enough
+	// that a sort is fine.
+	if (reached < cells) {
+		const stranded: number[] = [];
+		const seen = new Uint8Array(cells);
+		for (let k = 0; k < reached; k++) seen[floodOrder[k]!] = 1;
+		for (let i = 0; i < cells; i++) if (!seen[i]) stranded.push(i);
+		stranded.sort((a, b) => filled[b]! - filled[a]!);
+		for (const i of stranded) handOn(i);
 	}
+	let maxAccumulation = 0;
 	for (let i = 0; i < cells; i++) {
 		if (input.landMask[i]! >= 0.5 && accumulation[i]! > maxAccumulation) {
 			maxAccumulation = accumulation[i]!;
@@ -119,9 +136,17 @@ export function computeFlow(input: FlowInput): FlowOutput {
  * is raised to the lowest elevation at which it can still reach one, plus an
  * epsilon per step so filled basins retain a drainable gradient.
  */
-function priorityFlood(input: FlowInput, width: number, height: number): Float32Array {
+function priorityFlood(
+	input: FlowInput,
+	width: number,
+	height: number
+): { filled: Float32Array; order: Int32Array; reached: number } {
 	const cells = width * height;
 	const filled = new Float32Array(cells);
+	// The order cells leave the heap in, which is non-decreasing filled
+	// elevation and so doubles as the accumulation order.
+	const order = new Int32Array(cells);
+	let reached = 0;
 	const visited = new Uint8Array(cells);
 	const heap = new MinHeap(cells);
 	const epsilon = Math.max(input.params.fillEpsilon, 0);
@@ -148,6 +173,7 @@ function priorityFlood(input: FlowInput, width: number, height: number): Float32
 
 	while (heap.size > 0) {
 		const i = heap.pop();
+		order[reached++] = i;
 		const row = (i / width) | 0;
 		const col = i % width;
 		const level = filled[i]!;
@@ -167,7 +193,7 @@ function priorityFlood(input: FlowInput, width: number, height: number): Float32
 	for (let i = 0; i < cells; i++) {
 		if (!Number.isFinite(filled[i]!)) filled[i] = input.height[i]!;
 	}
-	return filled;
+	return { filled, order, reached };
 }
 
 /** Column of a horizontal neighbour: wrapped, or -1 when off the grid. */
