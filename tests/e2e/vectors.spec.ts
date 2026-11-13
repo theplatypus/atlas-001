@@ -100,3 +100,41 @@ test('draws relief and biomes as vector shapes, each in its own view', async ({ 
 	expect(await visible('relief-land-base')).toBe(false);
 	expect(await featureCount(page, 'relief')).toBe(0);
 });
+
+test('biomes follow region borders by default, or the climate on request', async ({ page }) => {
+	await generateWorld(page);
+	await page.getByTestId('field-layer').selectOption('biomes');
+	await expect(page.getByTestId('biome-shapes')).toHaveValue('regions');
+	const visibility = (layer: string) =>
+		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
+	await expect.poll(() => visibility('region-biome')).toBe('visible');
+	await expect.poll(() => visibility('biome-land')).toBe('none');
+	// Regions are coloured by the biome most of their land is.
+	const colours = await page.evaluate(
+		() =>
+			new Set(
+				window.__atlas001Map
+					.querySourceFeatures('regions')
+					.map((f) => f.properties?.landBiomeColor)
+					.filter(Boolean)
+			).size
+	);
+	expect(colours).toBeGreaterThan(1);
+
+	await page.getByTestId('biome-shapes').selectOption('climate');
+	await expect.poll(() => visibility('region-biome')).toBe('none');
+	await expect.poll(() => visibility('biome-land')).toBe('visible');
+});
+
+test('hovering a region outlines it', async ({ page }) => {
+	await generateWorld(page);
+	await page.getByTestId('show-points').uncheck();
+	const box = (await page.getByTestId('map').boundingBox())!;
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2 + 3);
+	await expect
+		.poll(() =>
+			page.evaluate(() => (window.__atlas001Map.getFilter('region-hover-line') as unknown[])[2])
+		)
+		.not.toBe('');
+});

@@ -40,6 +40,11 @@ export interface RegionParams extends Record<string, unknown> {
 	curvature: number;
 	/** Points along each curved border, counting both ends: how finely it is drawn. */
 	borderPoints: number;
+	/**
+	 * Irregular wiggle laid along each border, from 0 to 1, as a share of the
+	 * room the border has. 0 keeps the smooth curves.
+	 */
+	borderNoise: number;
 }
 
 export interface RegionAttributes {
@@ -76,6 +81,8 @@ export interface RegionAttributes {
 	moistureMean?: number;
 	/** Set by the biome stage. */
 	biome?: string;
+	/** The biome most of the region's land is, wherever it has land; set by the biome stage. */
+	landBiome?: string | null;
 }
 
 export interface RegionEdgeAttributes {
@@ -101,7 +108,13 @@ export const regionsStep: GenerationStep<RegionParams> = {
 	inputs: [ARTIFACT_CONTROL_POINTS],
 	outputs: [ARTIFACT_REGIONS],
 
-	defaultParams: { relaxation: 0, clipMargin: 0, curvature: 0.45, borderPoints: 8 },
+	defaultParams: {
+		relaxation: 0,
+		clipMargin: 0,
+		curvature: 0.45,
+		borderPoints: 8,
+		borderNoise: 0.35
+	},
 
 	paramSpecs: [
 		{
@@ -122,6 +135,15 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			max: 0.9,
 			step: 0.05,
 			help: 'How far borders bow away from straight lines. 0 keeps the straight Voronoi cells.'
+		},
+		{
+			key: 'borderNoise',
+			label: 'Border noise',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'Irregular wiggle along borders, so regions - and maps that follow them - look less drawn with a ruler. 0 keeps smooth curves.'
 		},
 		{
 			key: 'borderPoints',
@@ -224,6 +246,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 							},
 							regionIdForControlPoint(cpId),
 							Math.max(0, params.curvature),
+							Math.min(1, Math.max(0, params.borderNoise ?? 0)),
 							Math.max(2, Math.round(params.borderPoints)),
 							context.seedNamespace
 						)
@@ -333,6 +356,9 @@ function replicate(sites: Float64Array, span: number): Float64Array {
 	return out;
 }
 
+/** Edges shorter than this, in degrees - a couple of hundred metres - stay straight. */
+const MIN_CURVED_EDGE = 2e-3;
+
 /**
  * A Voronoi cell with its shared borders bowed into gentle curves.
  *
@@ -354,6 +380,7 @@ function curveBorders(
 	regionOf: (raw: number) => RegionId | null,
 	selfRegion: RegionId,
 	curvature: number,
+	noise: number,
 	samples: number,
 	seed: string
 ): Position[] {
@@ -362,14 +389,17 @@ function curveBorders(
 	const own = site(self);
 	const neighbours = [...delaunay.neighbors(self)];
 	const ring = cell.slice(0, -1);
-	if (curvature <= 0) return ring;
+	if (curvature <= 0 && noise <= 0) return ring;
 	const out: Position[] = [];
 	for (let k = 0; k < ring.length; k++) {
 		const p = ring[k]!;
 		const q = ring[(k + 1) % ring.length]!;
 		out.push(p);
 		const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
-		if (length < 1e-9) continue;
+		// Too short to see, and too short to curve: its triangles are needles
+		// whose room is set by the far sites, not by the edge, and a curve sized
+		// to that would fold over itself once coordinates are rounded.
+		if (length < MIN_CURVED_EDGE) continue;
 		// The neighbour across this edge is the one the edge's midpoint is as
 		// far from as it is from this cell's own site.
 		const mid: Position = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
@@ -387,7 +417,18 @@ function curveBorders(
 		if (across < 0 || best > 1e-6 * Math.max(1, ownDistance)) continue;
 		const other = regionOf(across);
 		if (!other) continue;
-		const curve = borderCurve(p, q, selfRegion, own, other, site(across), curvature, samples, seed);
+		const curve = borderCurve(
+			p,
+			q,
+			selfRegion,
+			own,
+			other,
+			site(across),
+			curvature,
+			noise,
+			samples,
+			seed
+		);
 		out.push(...curve);
 	}
 	return out;
@@ -407,6 +448,7 @@ function borderCurve(
 	regionB: RegionId,
 	siteB: Position,
 	curvature: number,
+	noise: number,
 	pointCount: number,
 	seed: string
 ): Position[] {
@@ -435,16 +477,76 @@ function borderCurve(
 	};
 	const c1 = control(1 / 3);
 	const c2 = control(2 / 3);
+	// A wiggle needs points to show in: a couple more per border at full noise.
+	const count = pointCount + Math.ceil(4 * noise);
+	// Drawn after the control points, so turning noise on leaves the curves
+	// it is laid over where they were.
+	const waves = [1, 2, 3].map((frequency, k) => ({
+		frequency: frequency * random.range(0.8, 1.25),
+		phase: random.range(0, 2 * Math.PI),
+		amplitude: random.range(0.5, 1) / (k + 1)
+	}));
 	const samples: Position[] = [];
-	for (let n = 1; n < pointCount; n++) {
-		const t = n / pointCount;
+	for (let n = 1; n < count; n++) {
+		const t = n / count;
 		const u = 1 - t;
-		samples.push([
+		const point: Position = [
 			u * u * u * e1[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * e2[0],
 			u * u * u * e1[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * e2[1]
-		]);
+		];
+		samples.push(
+			noise > 0 ? wiggle(point, e1, e2, normal, firstSite, secondSite, noise, waves) : point
+		);
 	}
 	return forward ? samples : samples.reverse();
+}
+
+/**
+ * A point of a border curve pushed sideways by a sum of a few sine waves.
+ *
+ * The waves are a function of the border alone, drawn from the same keyed
+ * random stream as the curve, so both regions compute the same wiggle. They
+ * fade to nothing at the ends, where the border meets others, and the total
+ * offset is held inside the two triangles the edge makes with the sites
+ * either side, the same room the curve itself keeps to - so a wiggling border
+ * still cannot cross another.
+ */
+function wiggle(
+	point: Position,
+	e1: Position,
+	e2: Position,
+	normal: Position,
+	firstSite: Position,
+	secondSite: Position,
+	noise: number,
+	waves: { frequency: number; phase: number; amplitude: number }[]
+): Position {
+	const dx = e2[0] - e1[0];
+	const dy = e2[1] - e1[1];
+	const lengthSquared = dx * dx + dy * dy || 1;
+	// Where along the edge the point sits, and how far off it already is.
+	const s = Math.min(
+		1,
+		Math.max(0, ((point[0] - e1[0]) * dx + (point[1] - e1[1]) * dy) / lengthSquared)
+	);
+	const base: Position = [e1[0] + dx * s, e1[1] + dy * s];
+	const offset = (point[0] - base[0]) * normal[0] + (point[1] - base[1]) * normal[1];
+	let wave = 0;
+	let total = 0;
+	for (const w of waves) {
+		wave += w.amplitude * Math.sin(2 * Math.PI * w.frequency * s + w.phase);
+		total += w.amplitude;
+	}
+	wave /= total || 1;
+	const towardSecond = roomAt(e1, e2, secondSite, s);
+	const towardFirst = roomAt(e1, e2, firstSite, s);
+	// Bounded by the border's own length as well as its room: a border a few
+	// metres long next to a far site has a tall, needle-thin triangle, and a
+	// wiggle sized to that would fold over itself once coordinates are rounded.
+	const reach = Math.min(towardFirst, towardSecond, 0.5 * Math.sqrt(lengthSquared));
+	const shifted = offset + noise * 0.5 * reach * Math.sin(Math.PI * s) * wave;
+	const bounded = Math.max(-0.9 * towardFirst, Math.min(0.9 * towardSecond, shifted));
+	return [base[0] + normal[0] * bounded, base[1] + normal[1] * bounded];
 }
 
 /**

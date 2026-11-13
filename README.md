@@ -29,9 +29,18 @@ river nodes to bend the rivers that meet them, and with plate boundaries shown
 drag the tip of a plate's motion arrow (or type a speed and heading in its
 inspector) to change how it moves; all are replayable edits that survive
 regeneration. Click something selected to let it go, or press Escape.
-Right-click anywhere for what the world knows about that place. Regions can be
-hidden, or coloured by land and sea, biome or plate over any field, and one
-Detail control sets how finely every vector feature is drawn.
+Right-click anywhere for what the world knows about that place. Region borders
+stay on over every view, fading as the map zooms out; hovering a region
+outlines it, and clicking selects it. Regions can be hidden, or coloured by
+land and sea, biome or plate over any field, and one Detail control sets how
+finely every vector feature is drawn.
+
+The biome view follows region borders by default: each region is painted with
+the biome most of its land is, with the coast still cutting it, so biomes and
+regions read as one map. "From climate" traces biomes cell by cell instead.
+Region borders are curved and, by "border noise", wiggled - the wiggle is a
+function of the border alone, so neighbours still share it exactly and no
+border can cross another.
 
 Worlds can be a bounded region or a whole planet that wraps in longitude, and
 can be viewed as a flat map or on a globe.

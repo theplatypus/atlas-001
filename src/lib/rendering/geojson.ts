@@ -85,7 +85,12 @@ export function regionsToGeoJSON(world: World): FeatureCollection {
 				moistureMean: attributes.moistureMean ?? null,
 				// Undefined until the plates stage has run.
 				plate: attributes.plate ?? null,
-				plateColor: attributes.plate ? plateColor(attributes.plate) : null
+				plateColor: attributes.plate ? plateColor(attributes.plate) : null,
+				// The biome most of the region's land is, for maps that follow
+				// region borders. Null where the region has no land.
+				landBiomeColor: attributes.landBiome
+					? biomeColor(attributes.landBiome as Parameters<typeof biomeById>[0])
+					: null
 			}
 		});
 	});

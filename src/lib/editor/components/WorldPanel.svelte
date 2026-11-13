@@ -91,6 +91,16 @@
 		</select>
 	</label>
 
+	{#if editor.fieldLayer === 'biomes'}
+		<label class="choice">
+			<span>Biome shapes</span>
+			<select bind:value={editor.biomeShapes} data-testid="biome-shapes">
+				<option value="regions">Follow regions</option>
+				<option value="climate">From climate (cell by cell)</option>
+			</select>
+		</label>
+	{/if}
+
 	<label class="choice">
 		<span>Detail</span>
 		<select

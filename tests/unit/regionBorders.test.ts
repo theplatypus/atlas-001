@@ -6,9 +6,10 @@ import type { World, WorldExtent } from '../../src/lib/world/model/types.js';
 import type { PolygonGeometry, Position } from '../../src/lib/world/geometry/geometry.js';
 import type { RegionAttributes } from '../../src/lib/world/generation/steps/regions.js';
 
-async function regions(extent?: WorldExtent, curvature?: number): Promise<World> {
+async function regions(extent?: WorldExtent, curvature?: number, noise?: number): Promise<World> {
 	const world = createWorld(extent ? { seed: 'borders', extent } : { seed: 'borders' });
 	if (curvature !== undefined) setStepParameter(world, 'regions', 'curvature', curvature);
+	if (noise !== undefined) setStepParameter(world, 'regions', 'borderNoise', noise);
 	await runStep(world, 'controlPoints');
 	await runStep(world, 'regions');
 	return world;
@@ -52,10 +53,20 @@ describe('curved region borders', () => {
 			let curved = 0;
 			graph.forEachEdge((_edge, _attributes, a, b) => {
 				const other = keys(ring(world, b), span);
-				const shared = [...keys(ring(world, a), span)].filter((k) => other.has(k)).length;
-				expect([0, 1, 2].includes(shared) && shared !== 0, `${a} | ${b} share ${shared}`).toBe(
-					false
-				);
+				const common = [...keys(ring(world, a), span)].filter((k) => other.has(k));
+				const shared = common.length;
+				// Edges a couple of hundred metres long are left straight on
+				// purpose, so those may share just their two ends.
+				const tiny =
+					shared === 2 &&
+					(() => {
+						const [p, q] = common.map((k) => k.split(',').map(Number));
+						return Math.hypot(p![0]! - q![0]!, p![1]! - q![1]!) < 2.5e-3;
+					})();
+				expect(
+					[0, 1, 2].includes(shared) && shared !== 0 && !tiny,
+					`${a} | ${b} share ${shared}`
+				).toBe(false);
 				if (shared > 2) curved += 1;
 			});
 			expect(curved / graph.size).toBeGreaterThan(0.9);
@@ -89,8 +100,41 @@ describe('curved region borders', () => {
 		expect(total / ((extent.maxX - extent.minX) * (extent.maxY - extent.minY))).toBeCloseTo(1, 9);
 	});
 
-	it('keeps the straight Voronoi cells at zero curvature', async () => {
-		const world = await regions(undefined, 0);
+	it('wiggles borders more as border noise rises', async () => {
+		// Length of every ring, summed: a wiggling border is a longer one.
+		const perimeter = (world: World) => {
+			let total = 0;
+			world.graphs.get(GRAPH_REGIONS)!.forEachNode((id) => {
+				const r = ring(world, id);
+				for (let i = 1; i < r.length; i++)
+					total += Math.hypot(r[i]![0] - r[i - 1]![0], r[i]![1] - r[i - 1]![1]);
+			});
+			return total;
+		};
+		const smooth = perimeter(await regions(undefined, undefined, 0));
+		const noisy = perimeter(await regions(undefined, undefined, 1));
+		expect(noisy).toBeGreaterThan(smooth * 1.03);
+	});
+
+	it('never makes a cell cross itself at full noise and curvature', async () => {
+		const world = await regions(undefined, 0.9, 1);
+		world.graphs.get(GRAPH_REGIONS)!.forEachNode((id) => {
+			const points = ring(world, id);
+			const n = points.length - 1;
+			for (let i = 0; i < n; i++) {
+				for (let j = i + 2; j < n; j++) {
+					if (i === 0 && j === n - 1) continue;
+					expect(
+						segmentsCross(points[i]!, points[i + 1]!, points[j]!, points[j + 1]!),
+						`${id} segments ${i} and ${j}`
+					).toBe(false);
+				}
+			}
+		});
+	});
+
+	it('keeps the straight Voronoi cells at zero curvature and noise', async () => {
+		const world = await regions(undefined, 0, 0);
 		world.graphs.get(GRAPH_REGIONS)!.forEachNode((id) => {
 			// A convex Voronoi cell has a handful of corners, not dozens of points.
 			expect(ring(world, id).length).toBeLessThan(16);

@@ -79,6 +79,12 @@ class EditorStore {
 		| 'biomes'
 		| 'tectonics'
 	>('elevation');
+	/**
+	 * How the biome view draws biomes: following region borders, each region
+	 * painted with the biome most of its land is, or traced from the climate
+	 * cell by cell.
+	 */
+	biomeShapes = $state<'regions' | 'climate'>('regions');
 	hillshade = $state(true);
 	showControlPoints = $state(true);
 	/** Region fills and borders; hidden, the map shows only the land beneath. */

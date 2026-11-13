@@ -479,12 +479,37 @@
 				paint: { 'line-color': '#5b7699', 'line-width': 0.8 }
 			});
 			map.addLayer({
+				id: 'region-hover-line',
+				type: 'line',
+				source: 'regions',
+				filter: ['==', ['get', 'regionId'], ''],
+				paint: { 'line-color': '#f4f1ea', 'line-width': 1.6, 'line-opacity': 0.85 }
+			});
+			map.addLayer({
 				id: 'region-selected-line',
 				type: 'line',
 				source: 'regions',
 				filter: ['==', ['get', 'regionId'], ''],
 				paint: { 'line-color': '#9fe4ff', 'line-width': 2.4 }
 			});
+			// Biomes that follow region borders: each region in the biome most of
+			// its land is, slotted in under the water so the coast still cuts
+			// them, and outlined in its own colour so no seam shows between two
+			// regions of the same biome.
+			map.addLayer(
+				{
+					id: 'region-biome',
+					type: 'fill',
+					source: 'regions',
+					filter: ['!=', ['get', 'landBiomeColor'], null],
+					layout: { visibility: 'none' },
+					paint: {
+						'fill-color': ['get', 'landBiomeColor'],
+						'fill-outline-color': ['get', 'landBiomeColor']
+					}
+				},
+				'biome-water'
+			);
 			map.addLayer({
 				id: 'adjacency-line',
 				type: 'line',
@@ -819,6 +844,26 @@
 				if (map && !dragging) map.getCanvas().style.cursor = '';
 			});
 
+			// Hovering a region outlines it, so it is clear what a click will
+			// pick even where fills are transparent and only borders show.
+			let hovered = '';
+			const hover = (id: string): void => {
+				if (!map || id === hovered) return;
+				hovered = id;
+				map.setFilter('region-hover-line', ['==', ['get', 'regionId'], id]);
+			};
+			map.on('mousemove', 'region-fill', (event) => {
+				if (!map || dragging) return;
+				hover((event.features?.[0]?.properties?.regionId as string | undefined) ?? '');
+				// Handles over the region keep their own grab cursor.
+				if (map.getCanvas().style.cursor !== 'grab') map.getCanvas().style.cursor = 'pointer';
+			});
+			map.on('mouseleave', 'region-fill', () => {
+				if (!map) return;
+				hover('');
+				if (!dragging) map.getCanvas().style.cursor = '';
+			});
+
 			// Right click: everything the world knows about the place under the
 			// cursor, from the data rather than from what happens to be drawn.
 			map.on('contextmenu', (event) => {
@@ -883,8 +928,11 @@
 		const reliefShown = vectorLayer === 'relief' ? 'visible' : 'none';
 		map.setLayoutProperty('relief-land-base', 'visibility', reliefShown);
 		const biomesShown = vectorLayer === 'biomes' ? 'visible' : 'none';
+		const byRegion = vectorLayer === 'biomes' && editor.biomeShapes === 'regions';
 		map.setLayoutProperty('biome-land-base', 'visibility', biomesShown);
 		map.setLayoutProperty('biome-water', 'visibility', biomesShown);
+		map.setLayoutProperty('biome-land', 'visibility', byRegion ? 'none' : 'visible');
+		map.setLayoutProperty('region-biome', 'visibility', byRegion ? 'visible' : 'none');
 		map.setLayoutProperty(
 			'coastline-line',
 			'visibility',
@@ -932,6 +980,7 @@
 			'region-neighbor',
 			'region-selected',
 			'region-line',
+			'region-hover-line',
 			'region-selected-line'
 		]) {
 			map.setLayoutProperty(layer, 'visibility', shown);
@@ -982,8 +1031,28 @@
 	});
 	$effect(() => {
 		if (!ready || !map) return;
-		map.setPaintProperty('region-line', 'line-color', regionsStale ? '#7d6a3f' : '#5b7699');
+		// Over the vector relief and biomes, which are light and busy, borders
+		// are a dark hairline that reads on any colour; over the dark raster
+		// and plain fills, the original light blue.
+		map.setPaintProperty(
+			'region-line',
+			'line-color',
+			regionsStale ? '#7d6a3f' : vectorLayer ? '#0e1622' : '#5b7699'
+		);
+		// Fading as the map zooms out: a planet's thousands of borders would
+		// otherwise be a mesh drawn over the world rather than lines on it.
+		map.setPaintProperty(
+			'region-line',
+			'line-opacity',
+			vectorLayer && !regionsStale
+				? ['interpolate', ['linear'], ['zoom'], 0.5, 0.12, 2, 0.3, 4, 0.5]
+				: 1
+		);
 		map.setPaintProperty('region-line', 'line-dasharray', regionsStale ? [3, 2] : [1, 0]);
+		// The selection tints lightly over a map, so what is selected still
+		// shows its biome or relief.
+		map.setPaintProperty('region-selected', 'fill-opacity', vectorLayer ? 0.25 : 0.55);
+		map.setPaintProperty('region-neighbor', 'fill-opacity', vectorLayer ? 0.2 : 0.45);
 	});
 	/**
 	 * The elevation raster layer is created on demand rather than seeded with a

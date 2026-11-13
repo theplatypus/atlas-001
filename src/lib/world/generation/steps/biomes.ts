@@ -10,6 +10,7 @@ import {
 	FIELD_BIOME,
 	FIELD_LAND_MASK,
 	FIELD_MOISTURE,
+	FIELD_REGION_CELLS,
 	FIELD_TEMPERATURE,
 	FIELD_TEMPERATURE_SUMMER,
 	FIELD_TEMPERATURE_WINTER,
@@ -18,6 +19,7 @@ import {
 import { BIOMES, classifyBiome, classifyBiomeIndex } from '../../biome/biomes.js';
 import type { BiomeId } from '../../biome/biomes.js';
 import { resampleNearest } from '../resample.js';
+import { regionOrder } from '../regionRaster.js';
 
 const STEP_ID = 'biomes';
 
@@ -31,11 +33,10 @@ export interface BiomeParams extends Record<string, unknown> {
 /**
  * Phase 8b - biomes.
  *
- * A deterministic lookup, applied twice over the same rule: once per cell for
- * the map, and once per region from that region's mean climate. Doing the
- * region pass from the means rather than by counting cells keeps this stage
- * cheap - no second walk over the grid - and makes a region's biome agree with
- * the climate numbers shown next to it in the inspector.
+ * A deterministic lookup, applied per cell for the map. A land region takes
+ * the biome most of its land is, counted over those cells, so a map painted
+ * region by region agrees with the one drawn cell by cell wherever a region
+ * is mostly one biome; a sea region is classified from its mean climate.
  */
 export const biomesStep: GenerationStep<BiomeParams> = {
 	id: STEP_ID,
@@ -107,22 +108,68 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 			tally.set(id, (tally.get(id) ?? 0) + 1);
 		}
 
+		// The land biome covering most of each region, counted over its land
+		// cells, weighted by the ground each covers. This is what a map whose
+		// biomes follow region borders paints a region with.
+		const cellsField = world.fields.get(FIELD_REGION_CELLS);
+		const indexOf = new Map(regionOrder(regions).map((id, index) => [id, index]));
+		const landShares = new Map<number, Float64Array>();
+		if (cellsField) {
+			const owner = resampleNearest(
+				cellsField.data,
+				cellsField.width,
+				cellsField.height,
+				width,
+				height
+			);
+			const { minY, maxY } = temperature.extent;
+			for (let row = 0; row < height; row++) {
+				const latitude = minY + ((row + 0.5) / height) * (maxY - minY);
+				const area = Math.cos((latitude * Math.PI) / 180);
+				for (let col = 0; col < width; col++) {
+					const i = row * width + col;
+					const region = owner[i]!;
+					if (region < 0 || mask[i]! < 0.5) continue;
+					let shares = landShares.get(region);
+					if (!shares) {
+						shares = new Float64Array(BIOMES.length);
+						landShares.set(region, shares);
+					}
+					shares[data[i]!] = shares[data[i]!]! + area;
+				}
+			}
+		}
+		const landBiomeOf = (regionId: string): BiomeId | undefined => {
+			const shares = landShares.get(indexOf.get(regionId) ?? -1);
+			if (!shares) return undefined;
+			let best = -1;
+			for (let k = 0; k < shares.length; k++) if (best < 0 || shares[k]! > shares[best]!) best = k;
+			return shares[best]! > 0 ? BIOMES[best]!.id : undefined;
+		};
+
 		const graphChanges: GraphPatch[] = [];
 		const regionTally = new Map<BiomeId, number>();
 		regions.forEachNode((regionId, attributes) => {
-			const biome = classifyBiome({
+			const landBiome = landBiomeOf(regionId);
+			// A land region is the biome most of its land is: the one the map
+			// paints it with. The mean climate decides only where there is no
+			// land to count - at sea, or a sliver of a region the coast missed.
+			const fromMeans = classifyBiome({
 				mean: (attributes.temperatureMean as number) + params.temperatureBias,
 				warmest: (attributes.temperatureSummer as number) + params.temperatureBias,
 				coldest: (attributes.temperatureWinter as number) + params.temperatureBias,
 				precipitation: (attributes.moistureMean as number) + params.moistureBias,
 				land: attributes.land === true
 			});
+			const biome = attributes.land === true && landBiome ? landBiome : fromMeans;
 			regionTally.set(biome, (regionTally.get(biome) ?? 0) + 1);
 			graphChanges.push({
 				kind: 'setNodeAttributes',
 				graphId: GRAPH_REGIONS,
 				nodeId: regionId,
-				attributes: { biome }
+				// landBiome is set even on a sea region when the coast puts some
+				// land inside it, so a region-following map has no holes there.
+				attributes: { biome, landBiome: landBiome ?? null }
 			});
 		});
 
