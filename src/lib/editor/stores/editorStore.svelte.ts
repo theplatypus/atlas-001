@@ -66,7 +66,7 @@ class EditorStore {
 	busy = $state(false);
 	message = $state('Empty world. Generate the control points to begin.');
 	/** How region polygons are coloured. */
-	baseLayer = $state<'plain' | 'land' | 'biome' | 'plate' | 'debug'>('plain');
+	baseLayer = $state<'plain' | 'land' | 'plate' | 'debug'>('plain');
 	/** Which field is drawn underneath the regions, if any. */
 	fieldLayer = $state<
 		| 'none'
@@ -79,12 +79,6 @@ class EditorStore {
 		| 'biomes'
 		| 'tectonics'
 	>('elevation');
-	/**
-	 * How the biome view draws biomes: following region borders, each region
-	 * painted with the biome most of its land is, or traced from the climate
-	 * cell by cell.
-	 */
-	biomeShapes = $state<'regions' | 'climate'>('regions');
 	hillshade = $state(true);
 	showControlPoints = $state(true);
 	/** Region fills and borders; hidden, the map shows only the land beneath. */
@@ -95,6 +89,8 @@ class EditorStore {
 	showCoastline = $state(true);
 	/** Contour lines; off by default, since they compete with the colour ramps. */
 	showContours = $state(false);
+	/** Sea ice, over whichever map is showing. */
+	showSeaIce = $state(true);
 	/** Plate boundaries, coloured by what they do. */
 	showPlates = $state(false);
 	graphMode = $state<GraphMode>('regions');
@@ -130,6 +126,15 @@ class EditorStore {
 	stateOf(artifactId: string): ArtifactState {
 		this.#track();
 		return artifactState(this.#world, artifactId);
+	}
+
+	/**
+	 * Whether the biome stage gave each region one biome. The map then draws
+	 * biomes as the region polygons themselves, whose borders are exact,
+	 * rather than tracing the field.
+	 */
+	get biomesFollowRegions(): boolean {
+		return this.paramsOf('biomes').shapes === 'regions';
 	}
 
 	paramsOf(stepId: StepId): Record<string, unknown> {

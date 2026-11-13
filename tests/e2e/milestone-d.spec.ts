@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openLayers, chooseMap } from './layers.js';
 
 declare global {
 	interface Window {
@@ -60,7 +61,7 @@ test('the same geography can be read under every climate layer', async ({ page }
 	// biomes are vector shapes, with the raster reduced to shading over them.
 	const fingerprints = new Map<string, string>();
 	for (const layer of ['temperature', 'moisture']) {
-		await page.getByTestId('field-layer').selectOption(layer);
+		await chooseMap(page, layer);
 		await expect
 			.poll(async () => (await rasterFingerprint(page)).colours, { timeout: 15_000 })
 			.toBeGreaterThan(10);
@@ -73,7 +74,7 @@ test('the same geography can be read under every climate layer', async ({ page }
 		['elevation', 'relief'],
 		['biomes', 'biome-map']
 	] as const) {
-		await page.getByTestId('field-layer').selectOption(layer);
+		await chooseMap(page, layer);
 		await expect
 			.poll(
 				async () =>
@@ -94,7 +95,7 @@ test('the same geography can be read under every climate layer', async ({ page }
 	}
 
 	// Turning the field off leaves the vector world behind.
-	await page.getByTestId('field-layer').selectOption('none');
+	await chooseMap(page, 'none');
 	await expect
 		.poll(async () =>
 			page.evaluate(() => Boolean(window.__atlas001Map.getLayer('elevation-raster')))
@@ -107,6 +108,7 @@ test('a region carries its climate and its biome', async ({ page }) => {
 	await generateWorld(page);
 
 	// Rivers are drawn over the regions and would take the click.
+	await openLayers(page);
 	await page.getByTestId('show-rivers').uncheck();
 	await page.waitForFunction(
 		() => window.__atlas001Map.querySourceFeatures('rivers').length === 0
@@ -122,25 +124,20 @@ test('a region carries its climate and its biome', async ({ page }) => {
 	expect(biome.trim().length).toBeGreaterThan(2);
 });
 
-test('regions can be coloured by biome, matching the raster palette', async ({ page }) => {
+test('regions carry their biome to the map', async ({ page }) => {
 	await openApp(page);
 	await generateWorld(page);
-	await page.getByTestId('base-layer').selectOption('biome');
 
-	const colouring = await page.evaluate(() => {
-		const map = window.__atlas001Map;
-		const expression = map.getPaintProperty('region-fill', 'fill-color') as unknown[];
-		const biomes = new Set<string>();
-		for (const feature of map.querySourceFeatures('regions')) {
+	const biomes = await page.evaluate(() => {
+		const found = new Set<string>();
+		for (const feature of window.__atlas001Map.querySourceFeatures('regions')) {
 			const biome = feature.properties!.biome as string | null;
-			if (biome) biomes.add(biome);
+			if (biome) found.add(biome);
 		}
-		return { kind: expression[0], biomes: [...biomes] };
+		return [...found];
 	});
-	expect(colouring.kind).toBe('match');
-	expect(colouring.biomes.length).toBeGreaterThan(1);
+	expect(biomes.length).toBeGreaterThan(1);
 });
-
 test('retuning biomes does not recompute the climate', async ({ page }) => {
 	await openApp(page);
 	await generateWorld(page);

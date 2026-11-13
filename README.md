@@ -29,15 +29,23 @@ river nodes to bend the rivers that meet them, and with plate boundaries shown
 drag the tip of a plate's motion arrow (or type a speed and heading in its
 inspector) to change how it moves; all are replayable edits that survive
 regeneration. Click something selected to let it go, or press Escape.
-Right-click anywhere for what the world knows about that place. Region borders
-stay on over every view, fading as the map zooms out; hovering a region
-outlines it, and clicking selects it. Regions can be hidden, or coloured by
-land and sea, biome or plate over any field, and one Detail control sets how
-finely every vector feature is drawn.
+Right-click anywhere for what the world knows about that place.
 
-The biome view follows region borders by default: each region is painted with
-the biome most of its land is, with the coast still cutting it, so biomes and
-regions read as one map. "From climate" traces biomes cell by cell instead.
+What the map shows is chosen from a layers menu on the map itself, in the order
+a map is read: the map (relief, biomes, a climate field, tectonic uplift or
+blank), then what the regions add over it (a tint - land and sea, plates or
+debug colours - and their borders), then the lines on top (coast, rivers,
+contours, plate boundaries, sea ice, control points), then the display (flat or
+globe, and one Detail control for how finely every vector feature is drawn).
+Region borders stay on over every map, fading as it zooms out; hovering a
+region outlines it, and clicking selects it. Sea ice is drawn over any map, not
+only the biomes.
+
+Where biome borders run is a parameter of the biome stage, not of the view:
+cell by cell (the default) follows the climate wherever it goes; "follow
+regions" gives all the land of a region the biome most of it is, written into
+the biome field itself, and the map then paints each region polygon with it,
+the coast still cutting it. Sea ice follows the cold either way.
 Region borders are curved and, by "border noise", wiggled - the wiggle is a
 function of the border alone, so neighbours still share it exactly and no
 border can cross another.

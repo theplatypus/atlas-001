@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openLayers, chooseMap, chooseTint, closeLayers } from './layers.js';
 
 declare global {
 	interface Window {
@@ -19,8 +20,11 @@ test('shows plate boundaries by kind, plates on the regions, and the uplift fiel
 	}
 
 	// Off by default, like the other overlays that compete with the map.
+	await openLayers(page);
 	await expect(page.getByTestId('show-plates')).not.toBeChecked();
+	await openLayers(page);
 	await page.getByTestId('show-plates').check();
+	await closeLayers(page);
 	await page.waitForFunction(
 		() => window.__atlas001Map.querySourceFeatures('plates').length > 0,
 		undefined,
@@ -38,7 +42,7 @@ test('shows plate boundaries by kind, plates on the regions, and the uplift fiel
 	for (const kind of kinds) expect(['convergent', 'divergent', 'transform']).toContain(kind);
 
 	// Regions read before any are hidden: a hidden source is not queryable.
-	await page.getByTestId('base-layer').selectOption('plate');
+	await chooseTint(page, 'plate');
 	const plates = await page.evaluate(
 		() =>
 			new Set(
@@ -47,7 +51,7 @@ test('shows plate boundaries by kind, plates on the regions, and the uplift fiel
 	);
 	expect(plates).toBeGreaterThan(2);
 
-	await page.getByTestId('field-layer').selectOption('tectonics');
+	await chooseMap(page, 'tectonics');
 	await expect
 		.poll(async () =>
 			page.evaluate(() => Boolean(window.__atlas001Map.getSource('elevation-raster')))
@@ -70,8 +74,11 @@ async function generateWithPlates(page: import('@playwright/test').Page): Promis
 			timeout: 40_000
 		});
 	}
+	await openLayers(page);
 	await page.getByTestId('show-points').uncheck();
+	await openLayers(page);
 	await page.getByTestId('show-plates').check();
+	await closeLayers(page);
 	await page.waitForFunction(
 		() =>
 			window.__atlas001Map
@@ -158,10 +165,11 @@ test('region colourings show over the vector relief', async ({ page }) => {
 			() => window.__atlas001Map.getPaintProperty('region-fill', 'fill-opacity') as number
 		);
 	// None by default: borders only, the relief undimmed.
-	await expect(page.getByTestId('base-layer')).toHaveValue('plain');
+	await openLayers(page);
+	await expect(page.getByTestId('tint-plain')).toHaveAttribute('aria-pressed', 'true');
 	expect(await opacity()).toBe(0);
-	for (const colouring of ['land', 'biome', 'plate']) {
-		await page.getByTestId('base-layer').selectOption(colouring);
+	for (const colouring of ['land', 'plate', 'debug']) {
+		await chooseTint(page, colouring);
 		await expect.poll(opacity).toBeGreaterThan(0.3);
 	}
 });

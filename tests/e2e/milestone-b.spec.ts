@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openLayers, closeLayers } from './layers.js';
 
 declare global {
 	interface Window {
@@ -81,7 +82,9 @@ test('exposes elevation statistics on a selected region', async ({ page }) => {
 
 	// Rivers sit on top of the regions and take the click, so hide them - and
 	// wait for them to leave the tiles - to make this unambiguous.
+	await openLayers(page);
 	await page.getByTestId('show-rivers').uncheck();
+	await closeLayers(page);
 	await page.waitForFunction(
 		() => window.__atlas001Map.querySourceFeatures('rivers').length === 0
 	);

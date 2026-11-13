@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { openLayers } from './layers.js';
 
 declare global {
 	interface Window {
@@ -183,7 +184,8 @@ test('runs flow routing in a web worker', async ({ page }) => {
 test('generates a planet that wraps, and renders it on a globe', async ({ page }) => {
 	await openApp(page);
 	await page.getByTestId('world-size').selectOption('planet');
-	await page.getByTestId('projection').selectOption('true');
+	await openLayers(page);
+	await page.getByTestId('projection-globe').click();
 	await generateWorld(page);
 
 	// The map is actually on a sphere.

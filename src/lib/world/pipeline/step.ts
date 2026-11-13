@@ -22,6 +22,13 @@ export type ParamSpec<P extends Record<string, unknown> = Record<string, unknown
 			help?: string;
 	  }
 	| { key: ParamKey<P>; label: string; kind: 'boolean'; help?: string }
+	| {
+			key: ParamKey<P>;
+			label: string;
+			kind: 'choice';
+			options: readonly { value: string; label: string }[];
+			help?: string;
+	  }
 	| { key: ParamKey<P>; label: string; kind: 'string'; help?: string };
 
 /**

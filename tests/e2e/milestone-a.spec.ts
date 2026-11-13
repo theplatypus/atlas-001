@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openLayers, closeLayers } from './layers.js';
 
 /**
  * Milestone A definition of done, driven through the real UI.
@@ -26,7 +27,9 @@ async function openApp(page: Page): Promise<void> {
  * window still hits the old river geometry.
  */
 async function hideRivers(page: Page): Promise<void> {
+	await openLayers(page);
 	await page.getByTestId('show-rivers').uncheck();
+	await closeLayers(page);
 	await page.waitForFunction(
 		() => window.__atlas001Map.querySourceFeatures('rivers').length === 0
 	);
@@ -308,7 +311,8 @@ test('a planet fits the pane when switched to the globe', async ({ page }) => {
 		timeout: 40_000
 	});
 
-	await page.getByTestId('projection').selectOption('true');
+	await openLayers(page);
+	await page.getByTestId('projection-globe').click();
 	// Fitting the bounds of a whole planet would put the camera on its surface;
 	// the globe has to be framed from far enough away to be seen whole.
 	const framed = await page.evaluate(() => {

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openLayers, closeLayers } from './layers.js';
 
 declare global {
 	interface Window {
@@ -49,8 +50,11 @@ async function landPoint(page: Page): Promise<{ x: number; y: number }> {
 			)[0]!;
 		return { x: rect.left + best.x, y: rect.top + best.y };
 	});
+	await openLayers(page);
 	await page.getByTestId('show-points').uncheck();
+	await openLayers(page);
 	await page.getByTestId('show-rivers').uncheck();
+	await closeLayers(page);
 	// Clicks are resolved against what was last drawn, so wait for a frame
 	// without the points: clicking sooner can still land on one.
 	await page.waitForFunction(
@@ -108,14 +112,19 @@ test('regions can be hidden', async ({ page }) => {
 	const visibility = () =>
 		page.evaluate(() => window.__atlas001Map.getLayoutProperty('region-line', 'visibility'));
 	expect(await visibility()).not.toBe('none');
+	await openLayers(page);
 	await page.getByTestId('show-regions').uncheck();
+	await closeLayers(page);
 	await expect.poll(visibility).toBe('none');
+	await openLayers(page);
 	await page.getByTestId('show-regions').check();
+	await closeLayers(page);
 	await expect.poll(visibility).not.toBe('none');
 });
 
 test('one control sets how finely every vector feature is drawn', async ({ page }) => {
 	await generateWorld(page);
+	await openLayers(page);
 	const detail = page.getByTestId('geometry-detail');
 	await expect(detail).toHaveValue('standard');
 	const vertices = () =>

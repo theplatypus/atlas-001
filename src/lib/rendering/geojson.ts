@@ -476,6 +476,18 @@ export function biomeColor(id: Parameters<typeof biomeById>[0]): string {
 }
 
 /** Biome shapes, one feature per biome, carrying its colour and whether it is land or sea ice. */
+/**
+ * Just the sea ice from the biome map, for drawing over any other view: it is
+ * the one biome that says something the relief or a climate field does not.
+ */
+export function seaIceToGeoJSON(world: World): FeatureCollection {
+	const all = biomeMapToGeoJSON(world);
+	return {
+		type: 'FeatureCollection',
+		features: all.features.filter((f) => f.properties?.kind === 'ice')
+	};
+}
+
 export function biomeMapToGeoJSON(world: World): FeatureCollection {
 	const graph = world.graphs.get(GRAPH_BIOME_MAP);
 	if (!graph) return emptyCollection();

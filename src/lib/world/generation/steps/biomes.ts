@@ -10,7 +10,6 @@ import {
 	FIELD_BIOME,
 	FIELD_LAND_MASK,
 	FIELD_MOISTURE,
-	FIELD_REGION_CELLS,
 	FIELD_TEMPERATURE,
 	FIELD_TEMPERATURE_SUMMER,
 	FIELD_TEMPERATURE_WINTER,
@@ -19,7 +18,8 @@ import {
 import { BIOMES, classifyBiome, classifyBiomeIndex } from '../../biome/biomes.js';
 import type { BiomeId } from '../../biome/biomes.js';
 import { resampleNearest } from '../resample.js';
-import { regionOrder } from '../regionRaster.js';
+import { gridGeometry } from '../gridGeometry.js';
+import { rasterizeRegions, regionOrder } from '../regionRaster.js';
 
 const STEP_ID = 'biomes';
 
@@ -28,15 +28,26 @@ export interface BiomeParams extends Record<string, unknown> {
 	moistureBias: number;
 	/** Shifts every threshold towards the warm end. */
 	temperatureBias: number;
+	/**
+	 * Where biome borders run. 'cells' classifies each cell from its own
+	 * climate; 'regions' gives all the land of a region the biome most of it
+	 * is, so biomes change only at region borders.
+	 */
+	shapes: 'cells' | 'regions';
 }
 
 /**
  * Phase 8b - biomes.
  *
- * A deterministic lookup, applied per cell for the map. A land region takes
- * the biome most of its land is, counted over those cells, so a map painted
- * region by region agrees with the one drawn cell by cell wherever a region
- * is mostly one biome; a sea region is classified from its mean climate.
+ * A deterministic lookup, applied per cell. A land region takes the biome
+ * most of its land is, counted over the cells inside its polygon; a sea
+ * region is classified from its mean climate.
+ *
+ * With `shapes: 'regions'` that choice is also written back to the field:
+ * every land cell takes its region's biome, so the biome map, the place
+ * details and anything later built on biomes agree that biomes change at
+ * region borders and nowhere else. Sea ice is left as the climate puts it -
+ * it follows the cold, not the land.
  */
 export const biomesStep: GenerationStep<BiomeParams> = {
 	id: STEP_ID,
@@ -51,7 +62,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 	],
 	outputs: [ARTIFACT_BIOMES],
 
-	defaultParams: { moistureBias: 0, temperatureBias: 0 },
+	defaultParams: { moistureBias: 0, temperatureBias: 0, shapes: 'cells' },
 
 	paramSpecs: [
 		{
@@ -70,6 +81,16 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 			min: -15,
 			max: 15,
 			step: 0.5
+		},
+		{
+			key: 'shapes',
+			label: 'Biome borders',
+			kind: 'choice',
+			options: [
+				{ value: 'cells', label: 'Cell by cell' },
+				{ value: 'regions', label: 'Follow regions' }
+			],
+			help: 'Cell by cell follows the climate wherever it goes. Follow regions gives each region the biome most of its land is, so biomes meet only at region borders.'
 		}
 	],
 
@@ -91,60 +112,64 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		const height = temperature.height;
 		const mask = resampleNearest(landMask.data, landMask.width, landMask.height, width, height);
 		const data = new Float32Array(width * height);
-		const tally = new Map<BiomeId, number>();
-
 		for (let i = 0; i < data.length; i++) {
 			// The bias shifts the whole seasonal cycle, not just the mean, so a
 			// warmer world moves the tree line rather than only the isotherms.
-			const index = classifyBiomeIndex({
+			data[i] = classifyBiomeIndex({
 				mean: temperature.data[i]! + params.temperatureBias,
 				warmest: summer.data[i]! + params.temperatureBias,
 				coldest: winter.data[i]! + params.temperatureBias,
 				precipitation: moisture.data[i]! + params.moistureBias,
 				land: mask[i]! >= 0.5
 			});
-			data[i] = index;
-			const id = BIOMES[index]!.id;
-			tally.set(id, (tally.get(id) ?? 0) + 1);
 		}
 
-		// The land biome covering most of each region, counted over its land
-		// cells, weighted by the ground each covers. This is what a map whose
-		// biomes follow region borders paints a region with.
-		const cellsField = world.fields.get(FIELD_REGION_CELLS);
+		// The land biome covering most of each region, counted over the land
+		// cells inside its polygon, weighted by the ground each covers. From
+		// the polygons, so it is the biome of the region as drawn.
+		const extent = temperature.extent;
+		const owner = rasterizeRegions(
+			world,
+			regions,
+			extent,
+			width,
+			height,
+			gridGeometry(extent, width, height).wrapX
+		);
 		const indexOf = new Map(regionOrder(regions).map((id, index) => [id, index]));
 		const landShares = new Map<number, Float64Array>();
-		if (cellsField) {
-			const owner = resampleNearest(
-				cellsField.data,
-				cellsField.width,
-				cellsField.height,
-				width,
-				height
-			);
-			const { minY, maxY } = temperature.extent;
-			for (let row = 0; row < height; row++) {
-				const latitude = minY + ((row + 0.5) / height) * (maxY - minY);
-				const area = Math.cos((latitude * Math.PI) / 180);
-				for (let col = 0; col < width; col++) {
-					const i = row * width + col;
-					const region = owner[i]!;
-					if (region < 0 || mask[i]! < 0.5) continue;
-					let shares = landShares.get(region);
-					if (!shares) {
-						shares = new Float64Array(BIOMES.length);
-						landShares.set(region, shares);
-					}
-					shares[data[i]!] = shares[data[i]!]! + area;
+		for (let row = 0; row < height; row++) {
+			const latitude = extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY);
+			const area = Math.cos((latitude * Math.PI) / 180);
+			for (let col = 0; col < width; col++) {
+				const i = row * width + col;
+				const region = owner[i]!;
+				if (region < 0 || mask[i]! < 0.5) continue;
+				let shares = landShares.get(region);
+				if (!shares) {
+					shares = new Float64Array(BIOMES.length);
+					landShares.set(region, shares);
 				}
+				shares[data[i]!] = shares[data[i]!]! + area;
 			}
 		}
+		const dominant = new Map<number, number>();
+		for (const [region, shares] of landShares) {
+			let best = 0;
+			for (let k = 1; k < shares.length; k++) if (shares[k]! > shares[best]!) best = k;
+			if (shares[best]! > 0) dominant.set(region, best);
+		}
+		if (params.shapes === 'regions') {
+			for (let i = 0; i < data.length; i++) {
+				if (mask[i]! < 0.5) continue;
+				const biome = dominant.get(owner[i]!);
+				if (biome !== undefined) data[i] = biome;
+			}
+		}
+		const tally = new Set<number>(data);
 		const landBiomeOf = (regionId: string): BiomeId | undefined => {
-			const shares = landShares.get(indexOf.get(regionId) ?? -1);
-			if (!shares) return undefined;
-			let best = -1;
-			for (let k = 0; k < shares.length; k++) if (best < 0 || shares[k]! > shares[best]!) best = k;
-			return shares[best]! > 0 ? BIOMES[best]!.id : undefined;
+			const biome = dominant.get(indexOf.get(regionId) ?? -1);
+			return biome === undefined ? undefined : BIOMES[biome]!.id;
 		};
 
 		const graphChanges: GraphPatch[] = [];

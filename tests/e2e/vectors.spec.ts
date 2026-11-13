@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openLayers, chooseMap, closeLayers } from './layers.js';
 
 declare global {
 	interface Window {
@@ -30,6 +31,7 @@ async function featureCount(page: Page, source: string, part?: string): Promise<
 
 test('draws the traced coastline by default', async ({ page }) => {
 	await generateWorld(page);
+	await openLayers(page);
 	await expect(page.getByTestId('show-coastline')).toBeChecked();
 	await page.waitForFunction(
 		() => window.__atlas001Map.querySourceFeatures('coastline').length > 0,
@@ -45,10 +47,13 @@ test('draws the traced coastline by default', async ({ page }) => {
 test('shows contour lines only when asked, and hides the coast on request', async ({ page }) => {
 	await generateWorld(page);
 	// Off by default: they compete with the colour ramps.
+	await openLayers(page);
 	await expect(page.getByTestId('show-contours')).not.toBeChecked();
 	expect(await featureCount(page, 'contours')).toBe(0);
 
+	await openLayers(page);
 	await page.getByTestId('show-contours').check();
+	await closeLayers(page);
 	await page.waitForFunction(
 		() => window.__atlas001Map.querySourceFeatures('contours').length > 0,
 		undefined,
@@ -65,7 +70,9 @@ test('shows contour lines only when asked, and hides the coast on request', asyn
 
 	// The land and water stay in the source - vector relief and biomes stand
 	// on them - so hiding the coast hides its stroke, not its data.
+	await openLayers(page);
 	await page.getByTestId('show-coastline').uncheck();
+	await closeLayers(page);
 	await page.waitForFunction(
 		() => window.__atlas001Map.getLayoutProperty('coastline-line', 'visibility') === 'none',
 		undefined,
@@ -90,7 +97,7 @@ test('draws relief and biomes as vector shapes, each in its own view', async ({ 
 	expect(await visible('relief-land-base')).toBe(true);
 	expect(await visible('biome-water')).toBe(false);
 
-	await page.getByTestId('field-layer').selectOption('biomes');
+	await chooseMap(page, 'biomes');
 	await page.waitForFunction(
 		() => window.__atlas001Map.querySourceFeatures('biome-map').length > 0,
 		undefined,
@@ -101,14 +108,26 @@ test('draws relief and biomes as vector shapes, each in its own view', async ({ 
 	expect(await featureCount(page, 'relief')).toBe(0);
 });
 
-test('biomes follow region borders by default, or the climate on request', async ({ page }) => {
+test('biomes follow the climate by default, or the regions when the stage says so', async ({
+	page
+}) => {
 	await generateWorld(page);
-	await page.getByTestId('field-layer').selectOption('biomes');
-	await expect(page.getByTestId('biome-shapes')).toHaveValue('regions');
+	await chooseMap(page, 'biomes');
 	const visibility = (layer: string) =>
 		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
+	await expect.poll(() => visibility('biome-land')).toBe('visible');
+	await expect.poll(() => visibility('region-biome')).toBe('none');
+	await expect(page.getByTestId('biome-borders-note')).toContainText('cell by cell');
+
+	const header = page.getByTestId('stage-biomes');
+	if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
+	await page.getByTestId('param-biomes-shapes').selectOption('regions');
+	await expect(page.getByTestId('stage-biomes')).toHaveAttribute('data-state', 'valid', {
+		timeout: 20_000
+	});
 	await expect.poll(() => visibility('region-biome')).toBe('visible');
 	await expect.poll(() => visibility('biome-land')).toBe('none');
+	await expect(page.getByTestId('biome-borders-note')).toContainText('region borders');
 	// Regions are coloured by the biome most of their land is.
 	const colours = await page.evaluate(
 		() =>
@@ -120,15 +139,33 @@ test('biomes follow region borders by default, or the climate on request', async
 			).size
 	);
 	expect(colours).toBeGreaterThan(1);
+});
 
-	await page.getByTestId('biome-shapes').selectOption('climate');
-	await expect.poll(() => visibility('region-biome')).toBe('none');
-	await expect.poll(() => visibility('biome-land')).toBe('visible');
+test('sea ice can be drawn over any map', async ({ page }) => {
+	await generateWorld(page);
+	await chooseMap(page, 'temperature');
+	const visibility = (layer: string) =>
+		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
+	await expect(page.getByTestId('show-sea-ice')).toBeChecked();
+	expect(await visibility('sea-ice')).not.toBe('none');
+	const order = await page.evaluate(() =>
+		window.__atlas001Map.getStyle().layers.map((l) => l.id)
+	);
+	// Over the field raster and the region tint, under the borders.
+	expect(order.indexOf('sea-ice')).toBeGreaterThan(order.indexOf('elevation-raster'));
+	expect(order.indexOf('sea-ice')).toBeGreaterThan(order.indexOf('region-fill'));
+	expect(order.indexOf('sea-ice')).toBeLessThan(order.indexOf('region-line'));
+	await page.getByTestId('show-sea-ice').uncheck();
+	await closeLayers(page);
+	await chooseMap(page, 'biomes');
+	await expect.poll(() => visibility('biome-ice')).toBe('none');
 });
 
 test('hovering a region outlines it', async ({ page }) => {
 	await generateWorld(page);
+	await openLayers(page);
 	await page.getByTestId('show-points').uncheck();
+	await closeLayers(page);
 	const box = (await page.getByTestId('map').boundingBox())!;
 	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
 	await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2 + 3);

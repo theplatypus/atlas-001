@@ -102,6 +102,16 @@
 											checked={params[spec.key] === true}
 											onchange={(e) => editor.setParam(step.id, spec.key, e.currentTarget.checked)}
 										/>
+									{:else if spec.kind === 'choice'}
+										<select
+											value={String(params[spec.key])}
+											data-testid={`param-${step.id}-${spec.key}`}
+											onchange={(e) => editor.setParam(step.id, spec.key, e.currentTarget.value)}
+										>
+											{#each spec.options as option (option.value)}
+												<option value={option.value}>{option.label}</option>
+											{/each}
+										</select>
 									{:else}
 										<input
 											type="text"

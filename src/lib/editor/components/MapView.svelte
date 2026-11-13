@@ -7,6 +7,7 @@
 	import {
 		biomeColor,
 		biomeMapToGeoJSON,
+		seaIceToGeoJSON,
 		coastlineToGeoJSON,
 		platesToGeoJSON,
 		motionFromArrowTip,
@@ -33,7 +34,7 @@
 		renderFieldImage,
 		renderShadeImage
 	} from '$rendering/fieldImage.js';
-	import { BIOMES, biomeByIndex } from '$world/biome/biomes.js';
+	import { biomeByIndex } from '$world/biome/biomes.js';
 	import type { ControlPointId } from '$world/model/ids.js';
 
 	const DEBUG_PALETTE = [
@@ -162,6 +163,13 @@
 		trackWorld();
 		return vectorLayer === 'biomes' ? biomeMapToGeoJSON(editor.world) : emptyCollection();
 	});
+	/** Sea ice on its own, drawn over maps that do not already show it. */
+	const seaIce = $derived.by(() => {
+		trackWorld();
+		return editor.showSeaIce && vectorLayer !== 'biomes'
+			? seaIceToGeoJSON(editor.world)
+			: emptyCollection();
+	});
 	const contours = $derived.by(() => {
 		trackWorld();
 		return editor.showContours ? contoursToGeoJSON(editor.world) : emptyCollection();
@@ -213,16 +221,6 @@
 
 	/** Region fill colour for the selected base layer. */
 	function regionFillColor(): unknown {
-		if (editor.baseLayer === 'biome') {
-			// One colour per biome, matching the raster palette so the vector and
-			// the field agree.
-			const expr: unknown[] = ['match', ['get', 'biome']];
-			for (const biome of BIOMES) {
-				expr.push(biome.id, `rgb(${biome.color.join(',')})`);
-			}
-			expr.push('#20344f');
-			return expr;
-		}
 		if (editor.baseLayer === 'debug') return debugColorExpression();
 		if (editor.baseLayer === 'plate') return ['coalesce', ['get', 'plateColor'], '#20344f'];
 		if (editor.baseLayer === 'land') {
@@ -457,6 +455,19 @@
 				type: 'fill',
 				source: 'regions',
 				paint: { 'fill-color': '#20344f', 'fill-opacity': 0.75 }
+			});
+			// Sea ice over every map but the biomes, which draw it themselves: above
+			// the field raster and the region tint, beneath the borders.
+			map.addSource('sea-ice', { type: 'geojson', data: seaIce });
+			map.addLayer({
+				id: 'sea-ice',
+				type: 'fill',
+				source: 'sea-ice',
+				paint: {
+					'fill-color': biomeColor('seaIce'),
+					'fill-opacity': 0.85,
+					'fill-outline-color': '#ffffff'
+				}
 			});
 			map.addLayer({
 				id: 'region-neighbor',
@@ -928,16 +939,21 @@
 		const reliefShown = vectorLayer === 'relief' ? 'visible' : 'none';
 		map.setLayoutProperty('relief-land-base', 'visibility', reliefShown);
 		const biomesShown = vectorLayer === 'biomes' ? 'visible' : 'none';
-		const byRegion = vectorLayer === 'biomes' && editor.biomeShapes === 'regions';
+		const byRegion = vectorLayer === 'biomes' && editor.biomesFollowRegions;
 		map.setLayoutProperty('biome-land-base', 'visibility', biomesShown);
 		map.setLayoutProperty('biome-water', 'visibility', biomesShown);
 		map.setLayoutProperty('biome-land', 'visibility', byRegion ? 'none' : 'visible');
 		map.setLayoutProperty('region-biome', 'visibility', byRegion ? 'visible' : 'none');
+		map.setLayoutProperty('biome-ice', 'visibility', editor.showSeaIce ? 'visible' : 'none');
 		map.setLayoutProperty(
 			'coastline-line',
 			'visibility',
 			editor.showCoastline ? 'visible' : 'none'
 		);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('sea-ice', seaIce);
 	});
 	$effect(() => {
 		if (!ready) return;

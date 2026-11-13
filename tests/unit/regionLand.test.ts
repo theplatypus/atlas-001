@@ -5,14 +5,27 @@ import {
 	ARTIFACT_CONTROL_POINTS,
 	FIELD_BIOME,
 	FIELD_LAND_MASK,
-	FIELD_REGION_CELLS,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import type { ControlPointId } from '../../src/lib/world/model/ids.js';
 import type { RegionAttributes } from '../../src/lib/world/generation/steps/regions.js';
-import { BIOMES } from '../../src/lib/world/biome/biomes.js';
+import { BIOMES, BIOME_INDEX } from '../../src/lib/world/biome/biomes.js';
+import { rasterizeRegions, regionOrder } from '../../src/lib/world/generation/regionRaster.js';
+import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+
+function regionOwners(world: World, width: number, height: number): Int32Array {
+	const extent = world.metadata.extent;
+	return rasterizeRegions(
+		world,
+		world.graphs.get(GRAPH_REGIONS)!,
+		extent,
+		width,
+		height,
+		gridGeometry(extent, width, height).wrapX
+	);
+}
 
 async function generate(seed: string, tune: (world: World) => void = () => {}): Promise<World> {
 	const world = createWorld({ seed });
@@ -116,21 +129,18 @@ describe('region biomes', () => {
 		const land = world.fields.get(FIELD_LAND_MASK)!;
 		const regions = world.graphs.get(GRAPH_REGIONS)!;
 		const { extent } = world.metadata;
-		// Recount, the slow way: each cell centre tested against each polygon
-		// would be too slow, so count by the region-cells raster the stage
-		// itself reads, and check the stage agrees with it.
-		const cells = world.fields.get(FIELD_REGION_CELLS)!;
-		const order = regions.nodes().slice().sort();
+		// Recount over the region polygons, rasterised the way the stage
+		// does, but without weighting cells by the ground they cover.
+		const owner = regionOwners(world, biome.width, biome.height);
+		const order = regionOrder(regions);
 		const tallies = new Map<string, Map<number, number>>();
 		for (let r = 0; r < biome.height; r++) {
 			const y = extent.minY + ((r + 0.5) / biome.height) * (extent.maxY - extent.minY);
 			for (let c = 0; c < biome.width; c++) {
 				const x = extent.minX + ((c + 0.5) / biome.width) * (extent.maxX - extent.minX);
 				const i = r * biome.width + c;
-				if (land.sample(x, y) < 0.5) continue;
-				const owner = cells.sampleNormalized((c + 0.5) / biome.width, (r + 0.5) / biome.height);
-				if (owner < 0) continue;
-				const id = order[Math.round(owner)]!;
+				if (land.sample(x, y) < 0.5 || owner[i]! < 0) continue;
+				const id = order[owner[i]!]!;
 				const tally = tallies.get(id) ?? new Map<number, number>();
 				tally.set(biome.data[i]!, (tally.get(biome.data[i]!) ?? 0) + 1);
 				tallies.set(id, tally);
@@ -160,4 +170,48 @@ describe('region biomes', () => {
 			if (a.land) expect(a.landBiome).toBeTruthy();
 		});
 	});
+
+	it('draws biome borders cell by cell by default', async () => {
+		const world = await generate('region-biomes');
+		expect(world.pipeline.stepParams.biomes?.shapes ?? 'cells').toBe('cells');
+		expect(landCellsOffTheirRegionBiome(world)).toBeGreaterThan(0.02);
+	});
+
+	it('gives all the land of a region its biome when biomes follow regions', async () => {
+		const world = await generate('region-biomes', (w) =>
+			setStepParameter(w, 'biomes', 'shapes', 'regions')
+		);
+		expect(landCellsOffTheirRegionBiome(world)).toBe(0);
+		// Sea ice still follows the cold, not the regions.
+		const cells = await generate('region-biomes');
+		const ice = BIOME_INDEX.seaIce;
+		const iceOf = (w: World) =>
+			(w.fields.get(FIELD_BIOME)!.data as Float32Array).filter((v) => v === ice).length;
+		expect(iceOf(world)).toBe(iceOf(cells));
+	});
 });
+
+/** Share of land cells whose biome is not their region's land biome. */
+function landCellsOffTheirRegionBiome(world: World): number {
+	const biome = world.fields.get(FIELD_BIOME)!;
+	const land = world.fields.get(FIELD_LAND_MASK)!;
+	const regions = world.graphs.get(GRAPH_REGIONS)!;
+	const order = regionOrder(regions);
+	const owner = regionOwners(world, biome.width, biome.height);
+	const { extent } = world.metadata;
+	let landCells = 0;
+	let off = 0;
+	for (let r = 0; r < biome.height; r++) {
+		const y = extent.minY + ((r + 0.5) / biome.height) * (extent.maxY - extent.minY);
+		for (let c = 0; c < biome.width; c++) {
+			const x = extent.minX + ((c + 0.5) / biome.width) * (extent.maxX - extent.minX);
+			const i = r * biome.width + c;
+			if (land.sample(x, y) < 0.5 || owner[i]! < 0) continue;
+			const a = regions.getNodeAttributes(order[owner[i]!]!) as unknown as RegionAttributes;
+			if (!a.landBiome) continue;
+			landCells += 1;
+			if (BIOMES[biome.data[i]!]!.id !== a.landBiome) off += 1;
+		}
+	}
+	return off / landCells;
+}

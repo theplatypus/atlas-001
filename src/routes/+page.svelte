@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MapLayers from '$editor/components/MapLayers.svelte';
 	import MapView from '$editor/components/MapView.svelte';
 	import PipelinePanel from '$editor/components/PipelinePanel.svelte';
 	import GraphInspector from '$editor/components/GraphInspector.svelte';
@@ -32,6 +33,7 @@
 
 	<main>
 		<MapView />
+		<MapLayers />
 		<button
 			class="handle handle-left"
 			data-testid="toggle-left-panel"

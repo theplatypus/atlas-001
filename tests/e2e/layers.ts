@@ -1,0 +1,30 @@
+import type { Page } from '@playwright/test';
+
+/** Opens the map's layers menu, if it is not open already. */
+export async function openLayers(page: Page): Promise<void> {
+	const toggle = page.getByTestId('layers-toggle');
+	if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+}
+
+/** Shows a field as the map: a chip, or a season under Temperature. */
+export async function chooseMap(page: Page, layer: string): Promise<void> {
+	await openLayers(page);
+	if (layer === 'summer' || layer === 'winter') {
+		await page.getByTestId('map-temperature').click();
+		await page.getByTestId(`season-${layer}`).click();
+		return;
+	}
+	await page.getByTestId(`map-${layer}`).click();
+}
+
+/** Tints the regions: plain, land, plate or debug. */
+export async function chooseTint(page: Page, tint: string): Promise<void> {
+	await openLayers(page);
+	await page.getByTestId(`tint-${tint}`).click();
+}
+
+/** Closes the layers menu, so it covers none of the map a test clicks on. */
+export async function closeLayers(page: Page): Promise<void> {
+	const toggle = page.getByTestId('layers-toggle');
+	if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
+}
