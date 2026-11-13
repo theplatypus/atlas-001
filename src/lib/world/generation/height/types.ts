@@ -42,6 +42,13 @@ export interface HeightParams extends Record<string, unknown> {
 	mountainHeight: number;
 	/** Depth a full-strength trench adds, in metres. */
 	trenchDepth: number;
+	/**
+	 * Height of the low rises and hollows that break up plains, in metres.
+	 * Optional so worlds saved before it existed still load; absent is none.
+	 */
+	microRelief?: number;
+	/** Their size, in world units. */
+	microScale?: number;
 }
 
 export interface HeightInput {

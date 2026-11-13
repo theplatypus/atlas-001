@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers, closeLayers } from './layers.js';
+import { openLayers, closeLayers, showRegionsAndPoints } from './layers.js';
 
 declare global {
 	interface Window {
@@ -19,6 +19,8 @@ async function generateWorld(page: Page): Promise<void> {
 	await page.waitForFunction(() => window.__atlas001Map.loaded(), undefined, {
 		timeout: 20_000
 	});
+	// The default view hides region borders and handles; these tests use them.
+	await showRegionsAndPoints(page);
 }
 
 /**

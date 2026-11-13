@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers } from './layers.js';
+import { openLayers, showRegionsAndPoints } from './layers.js';
 
 declare global {
 	interface Window {
@@ -28,6 +28,8 @@ async function generateWorld(page: Page): Promise<void> {
 		undefined,
 		{ timeout: 20_000 }
 	);
+	// The default view hides region borders and handles; these tests use them.
+	await showRegionsAndPoints(page);
 }
 
 async function openStage(page: Page, stage: string): Promise<void> {

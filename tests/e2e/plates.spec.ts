@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openLayers, chooseMap, chooseTint, closeLayers } from './layers.js';
+import { openLayers, chooseMap, chooseTint, closeLayers, showRegionsAndPoints } from './layers.js';
 
 declare global {
 	interface Window {
@@ -19,6 +19,7 @@ test('shows plate boundaries by kind, plates on the regions, and the uplift fiel
 		});
 	}
 
+	await showRegionsAndPoints(page);
 	// Off by default, like the other overlays that compete with the map.
 	await openLayers(page);
 	await expect(page.getByTestId('show-plates')).not.toBeChecked();

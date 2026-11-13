@@ -4,6 +4,7 @@ import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	FIELD_DISCHARGE,
 	FIELD_FLOW_ACCUMULATION,
+	FIELD_FLOW_DIRECTION,
 	FIELD_LAKES,
 	FIELD_LAND_POTENTIAL,
 	GRAPH_LAKES,
@@ -223,5 +224,45 @@ describe('river ends', () => {
 			if (a.intermittent) intermittent += 1;
 		});
 		expect(intermittent).toBeGreaterThan(0);
+	});
+});
+
+describe('micro-relief', () => {
+	it('stops plains draining in combs of parallel streams', async () => {
+		/** River cells running side by side, the same way, with a river cell beside them. */
+		const comb = async (micro: number, wander = 0) => {
+			const world = await generate('dune-7', [
+				['height', 'microRelief', micro],
+				['flow', 'wander', wander]
+			]);
+			const direction = world.fields.get(FIELD_FLOW_DIRECTION)!;
+			const discharge = world.fields.get(FIELD_DISCHARGE)!.data;
+			const lakes = world.fields.get(FIELD_LAKES)!.data;
+			const { width, height } = direction;
+			const { extent } = world.metadata;
+			const area = ((extent.maxX - extent.minX) * (extent.maxY - extent.minY)) / (width * height);
+			const threshold = 1.2 / area;
+			const river = (i: number) => discharge[i]! >= threshold && lakes[i]! === 0;
+			let parallel = 0;
+			let rivers = 0;
+			for (let r = 1; r < height - 1; r++) {
+				for (let c = 1; c < width - 1; c++) {
+					const i = r * width + c;
+					if (!river(i)) continue;
+					rivers += 1;
+					const d = direction.data[i]!;
+					// East or west: look above and below; north or south: either side.
+					const beside =
+						d === 4 || d === 5 ? [i - width, i + width] : d === 2 || d === 7 ? [i - 1, i + 1] : [];
+					if (beside.some((j) => river(j) && direction.data[j] === d)) parallel += 1;
+				}
+			}
+			return parallel / rivers;
+		};
+		const even = await comb(0);
+		const rolling = await comb(30);
+		const both = await comb(30, 1);
+		expect(rolling).toBeLessThan(even * 0.8);
+		expect(both).toBeLessThan(even * 0.5);
 	});
 });

@@ -28,3 +28,17 @@ export async function closeLayers(page: Page): Promise<void> {
 	const toggle = page.getByTestId('layers-toggle');
 	if ((await toggle.getAttribute('aria-expanded')) === 'true') await toggle.click();
 }
+
+/**
+ * The editing view: region borders shown, control points as the handles. The
+ * default view shows neither, so tests that click regions or drag points set
+ * this up first.
+ */
+export async function showRegionsAndPoints(page: Page): Promise<void> {
+	await openLayers(page);
+	if (!(await page.getByTestId('show-regions').isChecked())) {
+		await page.getByTestId('show-regions').check();
+	}
+	await page.getByTestId('handles-regions').click();
+	await closeLayers(page);
+}

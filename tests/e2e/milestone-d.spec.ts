@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers, chooseMap } from './layers.js';
+import { openLayers, chooseMap, showRegionsAndPoints } from './layers.js';
 
 declare global {
 	interface Window {
@@ -30,6 +30,8 @@ async function generateWorld(page: Page): Promise<void> {
 			timeout: 40_000
 		});
 	}
+	// The default view hides region borders and handles; these tests use them.
+	await showRegionsAndPoints(page);
 }
 
 /** Decodes the raster currently on the map and fingerprints its colours. */

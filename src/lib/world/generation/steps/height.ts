@@ -54,7 +54,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 		warpScale: 20,
 		tectonicInfluence: 0.75,
 		mountainHeight: 3800,
-		trenchDepth: 3500
+		trenchDepth: 3500,
+		microRelief: 30,
+		microScale: 1
 	},
 
 	paramSpecs: [
@@ -172,6 +174,24 @@ export const heightStep: GenerationStep<HeightParams> = {
 			max: 8000,
 			step: 100,
 			help: 'Depth a full-strength subduction trench adds.'
+		},
+		{
+			key: 'microRelief',
+			label: 'Micro-relief (m)',
+			kind: 'number',
+			min: 0,
+			max: 200,
+			step: 5,
+			help: 'Low rises and hollows over the land, strongest on plains. They gather the water of a plain into valleys; at 0 plains are even ramps, drained by rows of parallel streams.'
+		},
+		{
+			key: 'microScale',
+			label: 'Micro-relief size',
+			kind: 'number',
+			min: 0.2,
+			max: 5,
+			step: 0.1,
+			help: 'How wide those rises are, in world units (degrees).'
 		}
 	],
 

@@ -77,6 +77,11 @@ export interface WaterOutput {
 export const REFERENCE_RUNOFF = 450;
 /** Fewer cells than this is a pond the map cannot draw. */
 export const MIN_LAKE_CELLS = 3;
+/**
+ * A hollow shallower than this, in metres, holds no lake: the dips between
+ * the low rises of a plain are where water gathers into streams, not ponds.
+ */
+export const MIN_LAKE_DEPTH = 8;
 /** Discharge, in cells, that cuts a basin's rim by exactly `sillErosion`. */
 const INCISION_REFERENCE = 100;
 /** Open water evaporates a little faster than the land around it transpires. */
@@ -245,6 +250,9 @@ export function computeWater(input: WaterInput): WaterOutput {
 			return { reach: candidates.length, evaporated, overflows: true };
 		};
 		let candidates = sorted.filter((i) => elevation[i]! < basinSpill[b]!);
+		if (candidates.length === 0 || basinSpill[b]! - elevation[candidates[0]!]! < MIN_LAKE_DEPTH) {
+			return inflow;
+		}
 		let { reach, evaporated, overflows } = fill(candidates);
 		if (overflows) {
 			// What spills over cuts down through the rim, and the more water,

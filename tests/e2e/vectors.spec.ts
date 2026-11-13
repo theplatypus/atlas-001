@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers, chooseMap, closeLayers } from './layers.js';
+import { openLayers, chooseMap, closeLayers, showRegionsAndPoints } from './layers.js';
 
 declare global {
 	interface Window {
@@ -16,6 +16,8 @@ async function generateWorld(page: Page): Promise<void> {
 			timeout: 40_000
 		});
 	}
+	// The default view hides region borders and handles; these tests use them.
+	await showRegionsAndPoints(page);
 }
 
 /** Features of a source, however MapLibre has tiled them. */
@@ -44,16 +46,31 @@ test('draws the traced coastline by default', async ({ page }) => {
 	).toBe(true);
 });
 
-test('shows contour lines only when asked, and hides the coast on request', async ({ page }) => {
-	await generateWorld(page);
-	// Off by default: they compete with the colour ramps.
+test('the default view: contours on, no region borders, no handles', async ({ page }) => {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await page.getByTestId('apply-seed').click();
+	await expect(page.getByTestId('stage-contours')).toHaveAttribute('data-state', 'valid', {
+		timeout: 40_000
+	});
 	await openLayers(page);
-	await expect(page.getByTestId('show-contours')).not.toBeChecked();
-	expect(await featureCount(page, 'contours')).toBe(0);
+	await expect(page.getByTestId('show-contours')).toBeChecked();
+	await expect(page.getByTestId('show-regions')).not.toBeChecked();
+	await expect(page.getByTestId('handles-none')).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByTestId('tint-plain')).toHaveAttribute('aria-pressed', 'true');
+	const visible = (layer: string) =>
+		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
+	expect(await visible('region-line')).toBe('none');
+	expect(await visible('control-points')).toBe('none');
+	await page.waitForFunction(
+		() => window.__atlas001Map.querySourceFeatures('contours').length > 0,
+		undefined,
+		{ timeout: 20_000 }
+	);
+});
 
-	await openLayers(page);
-	await page.getByTestId('show-contours').check();
-	await closeLayers(page);
+test('contour lines and the coast can be hidden', async ({ page }) => {
+	await generateWorld(page);
 	await page.waitForFunction(
 		() => window.__atlas001Map.querySourceFeatures('contours').length > 0,
 		undefined,
@@ -67,6 +84,11 @@ test('shows contour lines only when asked, and hides the coast on request', asyn
 		].sort()
 	);
 	expect(kinds).toContain('elevation');
+
+	await openLayers(page);
+	await page.getByTestId('show-contours').uncheck();
+	await closeLayers(page);
+	await expect.poll(() => featureCount(page, 'contours')).toBe(0);
 
 	// The land and water stay in the source - vector relief and biomes stand
 	// on them - so hiding the coast hides its stroke, not its data.

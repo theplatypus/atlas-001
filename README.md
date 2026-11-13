@@ -40,8 +40,10 @@ debug colours - and their borders), then what is drawn on top (coast, rivers,
 lakes, contours, plate boundaries, sea ice), then which handles can be dragged,
 then the display (flat or globe, and one Detail control for how finely every
 vector feature is drawn). A click on the map closes the menu.
-Region borders stay on over every map, fading as it zooms out; hovering a
-region outlines it, and clicking selects it. Sea ice is drawn over any map, not
+The default view is the map itself, with contour lines and no region borders
+or handles; turn on "Borders and selection" to work with regions, and pick a
+kind of handle to edit. Region borders, when shown, stay on over every map,
+fading as it zooms out; hovering a region outlines it, and clicking selects it. Sea ice is drawn over any map, not
 only the biomes.
 
 Where biome borders run is a parameter of the biome stage, not of the view:
@@ -216,7 +218,10 @@ ranges over subduction trenches, island arcs, rift valleys, mid-ocean ridges.
 The result is an uplift field and the boundaries, as a graph and as lines by
 kind. The two are separate stages so a plate's motion can be edited like
 anything else - an edit replayed onto the plates - and only the consequences
-recomputed. `height` turns the mask into an elevation field, raising mountains where
+recomputed. `height` turns the mask into an elevation field, with micro-relief -
+low rises a few cells across and a few tens of metres high, strongest on plains -
+laid over everything, so a coastal plain is rolling ground whose water gathers
+into valleys rather than an even ramp drained by parallel streams. It raises mountains where
 the uplift field says (by "tectonic influence"; 0 leaves the relief to noise),
 and computes per-region elevation statistics;
 `flow` fills depressions and routes water over the bare ground. Steepest
@@ -238,7 +243,8 @@ reaches it. If it fills to the rim it overflows as a freshwater lake, and the
 overflow cuts the rim - deeper for more water, the stream power law - so the
 lake sits below the cut; a basin shallower than the cut drains away. If it
 evaporates everything first it is a saline lake with no outlet, and if almost
-nothing reaches it, a salt flat. With "climate influence" at 0 this is plain
+nothing reaches it, a salt flat. A hollow shallower than 8 m keeps no lake: the
+dips between the rises of a plain hold streams, not ponds. With "climate influence" at 0 this is plain
 flow accumulation, every basin overflows and every river reaches the sea.
 
 `rivers` thresholds that discharge rather than the bare catchment. A river ends

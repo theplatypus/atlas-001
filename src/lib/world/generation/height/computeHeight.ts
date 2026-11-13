@@ -22,6 +22,13 @@ import type { HeightInput, HeightOutput } from './types.js';
  *
  * The coastal ramp only takes elevation to zero at the shore; its reach varies
  * with the province so the interior is not a dome centred on the landmass.
+ *
+ * Over all of it lies micro-relief: low rises a few cells across, strongest on
+ * plains. Calm provinces deliberately lose their fine octaves, which left
+ * coastal plains as perfectly even ramps - and water on an even ramp runs off
+ * in parallel lines that never meet. Rises a few tens of metres high are
+ * nothing in the mountains but steer water on a plain into shallow valleys,
+ * where streams gather into networks as they do on real lowlands.
  * No erosion: that is a later stage.
  *
  * This module is imported by both the inline generator and the worker, so it
@@ -63,6 +70,7 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	const crestNoise = channel('crests');
 	const provinceNoise = channel('province');
 	const basinNoise = channel('basin');
+	const microNoise = channel('micro');
 	const warpX = channel('warpX');
 	const warpY = channel('warpY');
 	const frequency = 1 / Math.max(params.noiseScale, 1e-6);
@@ -97,6 +105,14 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					gridHeight
 				)
 			: undefined;
+	const microRelief = Math.max(0, params.microRelief ?? 0);
+	const microScale = Math.max(params.microScale ?? 1, 1e-6);
+	const microParams = {
+		octaves: Math.max(1, usableOctaves(2, microScale, 2, cellSize)),
+		frequency: 1 / microScale,
+		persistence: 0.5,
+		lacunarity: 2
+	};
 	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
 	const warpStrength = Math.max(0, params.warpStrength);
 
@@ -175,6 +191,13 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					params.terraceStrength * (1 - province)
 				);
 				value = params.maxElevation * inland * normalized * (1 - 0.25 * tectonicWeight);
+				if (microRelief > 0) {
+					// Rises only, never hollows below the ramp, so the land stays
+					// above the sea; nothing at the shore itself, where the coast is.
+					const rise = toUnit(microNoise.fbm(x, y, microParams));
+					const shore = smoothstep(0, cellSize * 1.5, distance);
+					value += microRelief * (1 - 0.7 * province) * shore * rise;
+				}
 				if (tectonicWeight > 0) {
 					// Ranges rise quickly from the shore: a coastal range like the
 					// Andes stands within a belt's width of the sea.

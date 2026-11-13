@@ -86,17 +86,17 @@ class EditorStore {
 	 * nodes or plate motion arrows. One kind at a time, so handles never sit
 	 * on top of each other and a click always means one thing.
 	 */
-	handles = $state<'regions' | 'rivers' | 'plates' | 'none'>('regions');
+	handles = $state<'regions' | 'rivers' | 'plates' | 'none'>('none');
 	/** Lakes, saline lakes and salt flats. */
 	showLakes = $state(true);
 	/** Region fills and borders; hidden, the map shows only the land beneath. */
-	showRegions = $state(true);
+	showRegions = $state(false);
 	showAdjacency = $state(false);
 	showRivers = $state(true);
 	/** The traced shoreline: crisp at any zoom, where the raster is blocks. */
 	showCoastline = $state(true);
-	/** Contour lines; off by default, since they compete with the colour ramps. */
-	showContours = $state(false);
+	/** Contour lines, over every map. */
+	showContours = $state(true);
 	/** Sea ice, over whichever map is showing. */
 	showSeaIce = $state(true);
 	/** Plate boundaries, coloured by what they do. */

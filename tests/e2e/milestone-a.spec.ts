@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers, closeLayers } from './layers.js';
+import { openLayers, closeLayers, showRegionsAndPoints } from './layers.js';
 
 /**
  * Milestone A definition of done, driven through the real UI.
@@ -44,6 +44,8 @@ async function generate(page: Page): Promise<void> {
 			timeout: 30_000
 		});
 	}
+	// The default view hides region borders and handles; these tests use them.
+	await showRegionsAndPoints(page);
 }
 
 /** Screen position of a rendered feature, in CSS pixels. */
@@ -193,8 +195,9 @@ test('generate, inspect, edit, regenerate, export and reload a world', async ({ 
 	await expect(page.getByTestId('geometry-count')).toHaveText(referenceGeometries);
 	await expect(page.getByTestId('edit-count')).toHaveText('1');
 
-	// The reload reset the view toggles, so hide the rivers again before
-	// clicking the same spot.
+	// The reload reset the view toggles, so show the regions and hide the
+	// rivers again before clicking the same spot.
+	await showRegionsAndPoints(page);
 	await hideRivers(page);
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 	await expect(page.getByTestId('region-id')).toHaveText(referenceRegion);
