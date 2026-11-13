@@ -209,17 +209,18 @@ describe('river geometry', () => {
 		});
 	});
 
-	it('lets small streams wander instead of running dead straight', async () => {
+	it('bends rivers more the bigger they are, and no stream runs dead straight', async () => {
 		// Sinuosity: the length of a reach against the straight line between its
-		// ends. Flow routing alone gives the smallest streams long straight
-		// runs; meanders should make them measurably longer than that.
-		const sinuosity = async (meander: number) => {
+		// ends. Meanders scale with the channel, so a big river gains far more
+		// from them than a brook; and flow routing that wanders keeps even
+		// unmeandered streams off the dead straight lines of plain D8.
+		const sinuosity = async (meander: number, big: boolean) => {
 			const world = await generate('meander', [['rivers', 'meander', meander]]);
 			const graph = world.graphs.get(GRAPH_RIVERS)!;
 			let ratio = 0;
 			let reaches = 0;
 			graph.forEachEdge((_e, a) => {
-				if ((a.order as number) !== 1) return;
+				if ((a.order as number) > 1 !== big) return;
 				const line = (world.geometries.get(a.geometryId as string) as { coordinates: Position[] })
 					.coordinates;
 				let path = 0;
@@ -237,8 +238,11 @@ describe('river geometry', () => {
 			});
 			return ratio / reaches;
 		};
-		const straight = await sinuosity(0);
-		const wandering = await sinuosity(riversStep.defaultParams.meander);
-		expect(wandering).toBeGreaterThan(straight * 1.03);
+		const meander = riversStep.defaultParams.meander;
+		const brook = (await sinuosity(meander, false)) / (await sinuosity(0, false));
+		const river = (await sinuosity(meander, true)) / (await sinuosity(0, true));
+		expect(river).toBeGreaterThan(1.03);
+		expect(river).toBeGreaterThan(brook);
+		expect(await sinuosity(0, false)).toBeGreaterThan(1.02);
 	});
 });

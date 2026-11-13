@@ -11,6 +11,13 @@ export interface FlowParams extends Record<string, unknown> {
 	fillEpsilon: number;
 	/** Treat the world border as an outlet, so water can leave the map. */
 	drainAtBorder: boolean;
+	/**
+	 * How much each cell's choice of downhill neighbour is jittered, 0 to 2:
+	 * each slope is scaled by a random factor within half this either side of 1.
+	 * At 0 water takes the steepest way, and on an even slope every cell
+	 * takes the same one: parallel channels that never meet.
+	 */
+	wander?: number;
 }
 
 /** Geometry of the grid the flow is routed over. */
@@ -32,6 +39,8 @@ export interface FlowInput {
 	landMask: Float32Array;
 	params: FlowParams;
 	geometry: FlowGeometry;
+	/** Seeds the jitter, so the same world always routes the same way. */
+	seed?: number;
 }
 
 export interface FlowOutput {

@@ -26,7 +26,7 @@ export const GEOMETRY_DETAIL: Record<
 			['relief', 'simplify', 0.05],
 			['biomeMap', 'simplify', 0.05],
 			['rivers', 'simplify', 0.03],
-			['rivers', 'smoothing', 3],
+			['rivers', 'smoothing', 4],
 			['regions', 'borderPoints', 12]
 		]
 	},
@@ -38,7 +38,7 @@ export const GEOMETRY_DETAIL: Record<
 			['relief', 'simplify', 0.25],
 			['biomeMap', 'simplify', 0.25],
 			['rivers', 'simplify', 0.08],
-			['rivers', 'smoothing', 2],
+			['rivers', 'smoothing', 3],
 			['regions', 'borderPoints', 8]
 		]
 	},
@@ -50,7 +50,7 @@ export const GEOMETRY_DETAIL: Record<
 			['relief', 'simplify', 0.75],
 			['biomeMap', 'simplify', 0.75],
 			['rivers', 'simplify', 0.2],
-			['rivers', 'smoothing', 1],
+			['rivers', 'smoothing', 2],
 			['regions', 'borderPoints', 4]
 		]
 	}

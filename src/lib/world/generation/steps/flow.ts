@@ -15,6 +15,7 @@ import { getFlowGenerator } from '../flow/generator.js';
 import type { FlowParams } from '../flow/types.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { resampleNearest } from '../resample.js';
+import { hashString } from '../rng.js';
 
 const STEP_ID = 'flow';
 
@@ -33,7 +34,7 @@ export const flowStep: GenerationStep<FlowParams> = {
 	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT],
 	outputs: [ARTIFACT_FLOW_DIRECTION, ARTIFACT_FLOW_ACCUMULATION],
 
-	defaultParams: { fillEpsilon: 0.01, drainAtBorder: true },
+	defaultParams: { fillEpsilon: 0.01, drainAtBorder: true, wander: 1 },
 
 	paramSpecs: [
 		{
@@ -50,10 +51,19 @@ export const flowStep: GenerationStep<FlowParams> = {
 			label: 'Drain at world edge',
 			kind: 'boolean',
 			help: 'Treat the map border as an outlet as well as the ocean.'
+		},
+		{
+			key: 'wander',
+			label: 'Wander',
+			kind: 'number',
+			min: 0,
+			max: 2,
+			step: 0.05,
+			help: 'How freely water picks between nearly equal ways down. 0 always takes the steepest, which on a plain gives rows of parallel streams that never join; higher makes them wander and run together into networks.'
 		}
 	],
 
-	async run(world, params): Promise<WorldPatch> {
+	async run(world, params, context): Promise<WorldPatch> {
 		const height = world.fields.get(FIELD_HEIGHT);
 		const landMask = world.fields.get(FIELD_LAND_MASK);
 		if (!height || !landMask) {
@@ -85,7 +95,8 @@ export const flowStep: GenerationStep<FlowParams> = {
 			height_: height.height,
 			landMask: mask,
 			params,
-			geometry: gridGeometry(world.metadata.extent, height.width, height.height)
+			geometry: gridGeometry(world.metadata.extent, height.width, height.height),
+			seed: hashString(`${context.seedNamespace}::wander`)[0]
 		});
 
 		const extent = world.metadata.extent;

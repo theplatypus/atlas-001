@@ -195,11 +195,16 @@ describe('river network', () => {
 		const world = await buildWorld();
 		const rivers = world.graphs.require(GRAPH_RIVERS);
 		const filled = world.fields.require(FIELD_FILLED_HEIGHT);
+		// Read at each node's cell: nodes are drawn on the smoothed river,
+		// a fraction of a cell off the cell centres the water ran through.
+		const atCell = (nodeId: string): number | undefined => {
+			const match = /^rv_r(\d+)c(\d+)$/.exec(nodeId);
+			return match ? filled.data[Number(match[1]) * filled.width + Number(match[2])] : undefined;
+		};
 		rivers.forEachEdge((edgeId, _attributes, source, target) => {
-			const from = rivers.getNodeAttributes(source);
-			const to = rivers.getNodeAttributes(target);
-			const upstream = filled.sample(from.x as number, from.y as number);
-			const downstream = filled.sample(to.x as number, to.y as number);
+			const upstream = atCell(source);
+			const downstream = atCell(target);
+			if (upstream === undefined || downstream === undefined) return;
 			expect(downstream, edgeId).toBeLessThanOrEqual(upstream + 1e-3);
 		});
 	});

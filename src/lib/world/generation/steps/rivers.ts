@@ -43,6 +43,8 @@ const METRES_PER_DEGREE = 111_320;
 const GENTLE_GRADIENT = 0.002;
 /** Wavelength of a meander, in grid cells. */
 const MEANDER_WAVELENGTH = 3.5;
+/** How far a river's cell path may be straightened before smoothing, in cells. */
+const STAIRCASE_TOLERANCE = 0.5;
 /** A reach that ends with less than this share of the most it carried is losing water. */
 const LOSING_SHARE = 0.85;
 /** A delta needs flat ground: its apex no higher than this, in metres. */
@@ -144,7 +146,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 
 	defaultParams: {
 		minCatchment: 1.2,
-		smoothing: 2,
+		smoothing: 3,
 		meander: 0.5,
 		simplify: 0.08,
 		deltaCatchment: 12
@@ -225,8 +227,10 @@ export const riversStep: GenerationStep<RiverParams> = {
 
 		// Lakes by the index the lake field stores, to name what rivers meet.
 		const lakeIds = new Map<number, string>();
+		const drains = new Set<number>();
 		world.graphs.get(GRAPH_LAKES)?.forEachNode((id, attributes) => {
 			lakeIds.set(attributes.index as number, id);
+			if ((attributes.outflow as number) > 0) drains.add(attributes.index as number);
 		});
 		const lakeAt = (i: number): number => lakeField.data[i]! - 1;
 
@@ -261,10 +265,12 @@ export const riversStep: GenerationStep<RiverParams> = {
 			if (isRiver[i]) downstream[i] = next[i]!;
 		}
 		// A lake's outflow starts on the cell its water leaves the lake into.
+		// Only a lake that overflows has one: a closed lake can still border
+		// a river that runs past it, which is not its outflow.
 		const fromLake = new Map<number, number>();
 		for (let i = 0; i < cells; i++) {
 			const j = next[i]!;
-			if (j >= 0 && isRiver[j] && lakeAt(i) >= 0 && lakeAt(j) < 0) fromLake.set(j, i);
+			if (j >= 0 && isRiver[j] && drains.has(lakeAt(i)) && lakeAt(j) < 0) fromLake.set(j, i);
 		}
 
 		const inDegree = new Int32Array(cells);
@@ -272,6 +278,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 			const after = downstream[i]!;
 			if (isRiver[i] && after >= 0 && isRiver[after]) inDegree[after] = inDegree[after]! + 1;
 		}
+		// A lake whose water joins a river already running past its shore has
+		// no outflow river of its own: only a river that starts there does.
+		for (const j of [...fromLake.keys()]) if (inDegree[j]! > 0) fromLake.delete(j);
 
 		// --- classify the cells where the network changes shape ---
 		const kindOf = new Map<number, RiverNodeKind>();
@@ -336,14 +345,15 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const addReach = (
 			from: string,
 			to: string,
-			positions: Position[],
+			smooth: Position[],
+			raw: Position[],
 			attributes: Omit<RiverEdgeAttributes, 'geometryId' | 'length' | 'slope'>,
 			wanderScale = 1
 		): void => {
 			let length = 0;
-			for (let i = 1; i < positions.length; i++) {
-				const a = positions[i - 1]!;
-				const b = positions[i]!;
+			for (let i = 1; i < raw.length; i++) {
+				const a = raw[i - 1]!;
+				const b = raw[i]!;
 				// Great-circle rather than planar, so a river at high latitude is
 				// not reported as longer than the same river at the equator.
 				length += arcDistance(a[0], a[1], b[0], b[1]);
@@ -354,8 +364,16 @@ export const riversStep: GenerationStep<RiverParams> = {
 			// Real channels wander. Gentle ground lets them wander most: the
 			// gradient here is metres of fall per metre of run.
 			const gradient = length > 0 ? attributes.drop / (length * METRES_PER_DEGREE) : 0;
+			// Meanders scale with the channel: a big lowland river swings in wide
+			// loops, a brook barely bends. Sizing every stream alike drew each
+			// tiny one on a plain as the same bold zigzag.
+			const size = Math.min(
+				1,
+				Math.max(0.25, 0.25 + 0.25 * Math.log2(Math.max(1, attributes.discharge / threshold)))
+			);
 			const wander =
 				wanderScale *
+				size *
 				Math.max(0, params.meander) *
 				cellSize *
 				(0.5 + 0.5 / (1 + gradient / GENTLE_GRADIENT));
@@ -363,9 +381,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 			// cells long flattens it to a fraction of its size, and that is
 			// exactly the wiggle a small stream needs.
 			const course = meander(
-				chaikin(positions, Math.max(0, Math.floor(params.smoothing))),
+				smooth,
 				wander,
-				cellSize,
+				cellSize * (0.6 + 0.4 * size),
 				meanderNoise,
 				`${from}__${to}`
 			);
@@ -430,8 +448,26 @@ export const riversStep: GenerationStep<RiverParams> = {
 
 		for (const [index, kind] of kindOf) addNode(index, kind);
 
-		// --- trace each run between two nodes into one edge ---
-		let traced = 0;
+		// --- trace each run between two nodes ---
+		/** One reach as flow routing found it, before it is smoothed and drawn. */
+		interface Reach {
+			from: string;
+			to: string;
+			/** The cells it runs through, both nodes' cells included. */
+			cells: number[];
+			/** Its cell path with any lake or coast ends, for its length. */
+			raw: Position[];
+			attributes: Omit<RiverEdgeAttributes, 'geometryId' | 'length' | 'slope'>;
+			/** Water arriving at its last cell from upstream: which inflow is the main stem. */
+			inflow: number;
+		}
+		const reaches: Reach[] = [];
+		const branchesToDraw: {
+			from: string;
+			to: string;
+			line: Position[];
+			attributes: Reach['attributes'];
+		}[] = [];
 		let deltas = 0;
 		/** The mouths of a delta's side branches, drawn a step thinner. */
 		const sideMouths = new Set<string>();
@@ -503,17 +539,22 @@ export const riversStep: GenerationStep<RiverParams> = {
 			if (branches.length > 0) {
 				const apex = path[apexAt]!;
 				const apexId = addNode(apex, 'delta');
-				addReach(
+				reaches.push({
 					from,
-					apexId,
-					positions.slice(0, offset + apexAt + 1),
-					reach(start, apex, apexAt + 1)
-				);
-				addReach(apexId, nodeId(end), positions.slice(offset + apexAt), {
-					...reach(apex, end, path.length - apexAt),
-					distributary: true
+					to: apexId,
+					cells: path.slice(0, apexAt + 1),
+					raw: positions.slice(0, offset + apexAt + 1),
+					attributes: reach(start, apex, apexAt + 1),
+					inflow: water[path[apexAt - 1]!]!
 				});
-				traced += 2;
+				reaches.push({
+					from: apexId,
+					to: nodeId(end),
+					cells: path.slice(apexAt),
+					raw: positions.slice(offset + apexAt),
+					attributes: { ...reach(apex, end, path.length - apexAt), distributary: true },
+					inflow: water[path[path.length - 2]!]!
+				});
 				deltas += 1;
 				branches.forEach((branch, k) => {
 					const mouthId = `${apexId}_d${k + 1}`;
@@ -531,11 +572,11 @@ export const riversStep: GenerationStep<RiverParams> = {
 					};
 					graph.addNode(mouthId, mouth);
 					sideMouths.add(mouthId);
-					addReach(
-						apexId,
-						mouthId,
-						branch,
-						{
+					branchesToDraw.push({
+						from: apexId,
+						to: mouthId,
+						line: branch,
+						attributes: {
 							cells: deltaCells,
 							drop: Math.max(0, height.data[apex]!),
 							accumulation: mouth.accumulation,
@@ -543,15 +584,136 @@ export const riversStep: GenerationStep<RiverParams> = {
 							order: 1,
 							intermittent: false,
 							distributary: true
-						},
-						0.3
-					);
-					traced += 1;
+						}
+					});
 				});
 				continue;
 			}
 
-			addReach(from, nodeId(end), positions, reach(start, end, path.length));
+			reaches.push({
+				from,
+				to: nodeId(end),
+				cells: path,
+				raw: positions,
+				attributes: reach(start, end, path.length),
+				inflow: water[path[path.length - 2]!]!
+			});
+		}
+
+		// --- smooth whole rivers, not reach by reach ---
+		// Smoothed reach by reach, a river bends sharply at every confluence,
+		// where one reach stops and the next starts. So reaches are joined
+		// into stems - each following the biggest inflow through every
+		// junction - and each stem is smoothed in one piece, then cut back
+		// into its reaches where its nodes ended up. Each node is moved onto
+		// its stem's curve, and the tributaries meeting it end exactly there.
+		const inflowsTo = new Map<string, Reach[]>();
+		const outflowFrom = new Map<string, Reach>();
+		for (const r of reaches) {
+			inflowsTo.set(r.to, [...(inflowsTo.get(r.to) ?? []), r]);
+			outflowFrom.set(r.from, r);
+		}
+		const mainInflow = new Map<string, Reach>();
+		for (const [node, inflows] of inflowsTo) {
+			const main = inflows.reduce((best, r) =>
+				r.inflow > best.inflow || (r.inflow === best.inflow && r.from < best.from) ? r : best
+			);
+			mainInflow.set(node, main);
+		}
+		const stems: Reach[][] = [];
+		const stemThrough = new Map<string, number>();
+		for (const head of reaches) {
+			if (inflowsTo.has(head.from)) continue;
+			const stem = [head];
+			let r = head;
+			while (mainInflow.get(r.to) === r && outflowFrom.has(r.to)) {
+				stemThrough.set(r.to, stems.length);
+				r = outflowFrom.get(r.to)!;
+				stem.push(r);
+			}
+			stems.push(stem);
+		}
+		// Downstream stems first, so the node a tributary ends on has already
+		// been placed by the time the tributary is smoothed.
+		const order: number[] = [];
+		const placed = new Set<number>();
+		const pending = stems.map((_s, k) => k);
+		while (pending.length > 0) {
+			const before = pending.length;
+			for (let n = pending.length - 1; n >= 0; n--) {
+				const k = pending[n]!;
+				const parent = stemThrough.get(stems[k]![stems[k]!.length - 1]!.to);
+				if (parent !== undefined && parent !== k && !placed.has(parent)) continue;
+				order.push(k);
+				placed.add(k);
+				pending.splice(n, 1);
+			}
+			if (pending.length === before) {
+				order.push(...pending);
+				break;
+			}
+		}
+		const display = new Map<string, Position>();
+		/** A position moved by whole turns of the world to sit nearest `near`. */
+		const nearest = (p: Position, near: Position): Position => {
+			if (!grid.wrapX) return p;
+			let x = p[0];
+			while (x - near[0] > spanX / 2) x -= spanX;
+			while (near[0] - x > spanX / 2) x += spanX;
+			return [x, p[1]];
+		};
+		const passes = Math.max(0, Math.floor(params.smoothing));
+		const smoothed = new Map<Reach, Position[]>();
+		for (const k of order) {
+			const stem = stems[k]!;
+			const cells = [stem[0]!.cells[0]!];
+			const joints: number[] = [];
+			for (const r of stem) {
+				if (cells.length > 1) joints.push(cells.length - 1);
+				cells.push(...r.cells.slice(1));
+			}
+			const points = toPositions(cells);
+			let shift = 0;
+			const first = stem[0]!;
+			const last = stem[stem.length - 1]!;
+			if (fromLake.has(first.cells[0]!)) {
+				points.unshift(nearest(endPoint(first.cells[0]!), points[0]!));
+				shift = 1;
+			}
+			const tailCell = last.cells[last.cells.length - 1]!;
+			const tail = display.get(last.to);
+			if (tail) {
+				points[points.length - 1] = nearest(tail, points[points.length - 1]!);
+			} else if (intoOf.has(tailCell)) {
+				const [ex, ey] = endPoint(tailCell);
+				const end = points[points.length - 1]!;
+				const shifted: Position = [end[0] + (ex - positionOf(tailCell)[0]), ey];
+				if (shifted[0] !== end[0] || shifted[1] !== end[1]) points.push(shifted);
+			}
+			const { line, anchors } = smoothThroughNodes(
+				points,
+				joints.map((j) => j + shift),
+				passes,
+				STAIRCASE_TOLERANCE * cellSize
+			);
+			const cuts = [0, ...anchors, line.length - 1];
+			stem.forEach((r, n) => smoothed.set(r, line.slice(cuts[n]!, cuts[n + 1]! + 1)));
+			anchors.forEach((index, n) => {
+				const node = stem[n]!.to;
+				display.set(node, line[index]!);
+				graph.mergeNodeAttributes(node, { x: line[index]![0], y: line[index]![1] });
+			});
+		}
+
+		let traced = 0;
+		for (const r of reaches) {
+			addReach(r.from, r.to, smoothed.get(r) ?? r.raw, r.raw, r.attributes);
+			traced += 1;
+		}
+		for (const b of branchesToDraw) {
+			const apex = display.get(b.from);
+			const line = apex ? [nearest(apex, b.line[0]!), ...b.line.slice(1)] : b.line;
+			addReach(b.from, b.to, line, line, b.attributes, 0.3);
 			traced += 1;
 		}
 
@@ -685,6 +847,58 @@ function unwrapPath(positions: Position[], wraps: boolean, span: number): Positi
 	return out;
 }
 
+/**
+ * A river's cell path smoothed in one piece, with the places its nodes end
+ * up on the smooth line.
+ *
+ * The cell path is a staircase of single-cell steps in eight directions;
+ * smoothed as it is, every step shows as a corner. So it is first
+ * straightened to within `tolerance`, between nodes, leaving only its real
+ * turns, which Chaikin corner cutting then rounds. Cutting moves a node's
+ * vertex off the line, but the midpoint of the two points cut either side of
+ * it stays on it - and stays a midpoint through every later pass, since
+ * Chaikin keeps each edge's midpoint. That point is inserted, and returned as
+ * where the node now is.
+ */
+function smoothThroughNodes(
+	points: Position[],
+	nodes: number[],
+	passes: number,
+	tolerance: number
+): { line: Position[]; anchors: number[] } {
+	const keys = [0, ...nodes, points.length - 1];
+	let line: Position[] = [points[0]!];
+	let anchors: number[] = [];
+	for (let k = 1; k < keys.length; k++) {
+		const piece = simplifyPolyline(points.slice(keys[k - 1]!, keys[k]! + 1), false, tolerance);
+		line.push(...piece.slice(1));
+		if (k < keys.length - 1) anchors.push(line.length - 1);
+	}
+	if (passes === 0 || line.length < 3) return { line, anchors };
+	// After the first pass vertex i sits between new points 2i and 2i + 1;
+	// after each further pass, edge e becomes edge 2e + 1.
+	line = chaikin(line, passes);
+	anchors = anchors.map((i) => {
+		let edge = 2 * i;
+		for (let pass = 1; pass < passes; pass++) edge = 2 * edge + 1;
+		return edge;
+	});
+	const out: Position[] = [];
+	const placed: number[] = [];
+	let next = 0;
+	for (let i = 0; i < line.length; i++) {
+		out.push(line[i]!);
+		if (anchors[next] === i) {
+			const a = line[i]!;
+			const b = line[i + 1]!;
+			out.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+			placed.push(out.length - 1);
+			next += 1;
+		}
+	}
+	return { line: out, anchors: placed };
+}
+
 /** Chaikin corner cutting; endpoints are preserved so nodes stay put. */
 function chaikin(points: Position[], iterations: number): Position[] {
 	let result = points;
@@ -708,8 +922,8 @@ function chaikin(points: Position[], iterations: number): Position[] {
  * The swing is a wave along the river's length rather than raw noise: noise
  * spends most of its time near zero, so a channel pushed by it barely moves,
  * where a wave swings fully every half wavelength. Noise instead varies the
- * wave - its height, its phase and, per reach, its wavelength - so no two
- * bends are alike and no stretch is a regular zigzag.
+ * wave - its height, its phase and, along the reach, how fast it advances -
+ * so no two bends are alike and no stretch is a regular zigzag.
  *
  * The line is first resampled every quarter of a cell, so each bend has the
  * points to be a curve. The swing fades to nothing within three quarters of a
@@ -757,7 +971,14 @@ function meander(
 	const slow = 1 / (wavelength * 3);
 	const taper = 0.75 * cellSize;
 	const last = samples.length - 1;
+	// The phase advances at a rate the slow noise speeds up and slows down,
+	// so bends come at uneven intervals instead of one regular wave.
+	let angle = phase;
 	return samples.map((p, i) => {
+		if (i > 0) {
+			angle +=
+				(2 * Math.PI * spacing) / (wavelength * (1 + 0.45 * noise.raw(p[0] - ox, p[1] - oy, slow)));
+		}
 		if (i === 0 || i === last) return p;
 		const s = Math.min(i * spacing, total);
 		const fade = smoothstep(0, taper, Math.min(s, total - s));
@@ -766,10 +987,8 @@ function meander(
 		const tx = after[0] - before[0];
 		const ty = after[1] - before[1];
 		const length = Math.hypot(tx, ty) || 1;
-		const height = amplitude * (0.65 + 0.35 * noise.raw(p[0] + ox, p[1] + oy, slow));
-		const angle =
-			phase + (2 * Math.PI * s) / wavelength + 0.9 * noise.raw(p[0] + oy, p[1] + ox, slow);
-		const push = height * fade * Math.sin(angle);
+		const height = amplitude * (0.55 + 0.45 * noise.raw(p[0] + ox, p[1] + oy, slow));
+		const push = height * fade * Math.sin(angle + 0.9 * noise.raw(p[0] + oy, p[1] + ox, slow));
 		return [p[0] - (ty / length) * push, p[1] + (tx / length) * push];
 	});
 }

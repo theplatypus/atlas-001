@@ -219,7 +219,11 @@ anything else - an edit replayed onto the plates - and only the consequences
 recomputed. `height` turns the mask into an elevation field, raising mountains where
 the uplift field says (by "tectonic influence"; 0 leaves the relief to noise),
 and computes per-region elevation statistics;
-`flow` fills depressions and routes water over the bare ground; `water` lets the
+`flow` fills depressions and routes water over the bare ground. Steepest
+descent alone sends every cell of an even slope the same way, so plains drained
+in combs of parallel streams that never met; each slope is jittered a little
+(by "wander") so near-equal ways down are taken at random, and paths that step
+into the same cell merge into branching networks. `water` lets the
 climate have its say, and `rivers` extracts the network. They are separate
 stages on purpose, so retuning what counts as a river does not redo the
 expensive fill and accumulation, nor the water balance.
@@ -364,6 +368,13 @@ it is validated explicitly before it is handed back: directed, acyclic, at most
 one outflow per node except at a delta, every path ending at a mouth or a
 sink. `validateRiverDag` returns the
 failures rather than throwing, and the stage turns them into an artifact error.
+
+Rivers are drawn smoothed along whole stems: reaches are joined through each
+confluence along the biggest inflow, the cell staircase is straightened to
+within half a cell, rounded, and cut back into reaches where the nodes land on
+the curve, so a river does not kink at every confluence. Meanders scale with
+the channel - wide loops on big lowland rivers, barely a bend on a brook - and
+advance unevenly, so no stream is a regular zigzag.
 
 Clicking a river on the map selects its edge and highlights the whole path to
 the sea. That question - "where does this water go" - is a walk over the graph,

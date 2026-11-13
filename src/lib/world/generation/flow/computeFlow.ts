@@ -11,7 +11,8 @@ import type { FlowInput, FlowOutput } from './types.js';
  *      dead end and water always has somewhere to go.
  *   2. D8 direction: steepest descent to one of the eight neighbours, measured
  *      on the filled surface and per unit distance so diagonals are not
- *      unfairly favoured.
+ *      unfairly favoured. Each slope is scaled by a little deterministic
+ *      jitter first (see `wander`).
  *   3. Accumulation: cells processed from high to low, each handing its total
  *      to its downstream neighbour. On a filled surface elevation order is a
  *      valid topological order, which is why no cycle detection is needed here.
@@ -52,6 +53,15 @@ export function computeFlow(input: FlowInput): FlowOutput {
 	}
 
 	// --- D8 direction ---
+	// Plain steepest descent sends every cell of an even slope the same way,
+	// so the water runs off in parallel lines, one per row, that never meet -
+	// a comb of identical streams across every plain. Real ground has small
+	// bumps that make neighbouring flows run together. Jittering each slope a
+	// little stands in for them: near-equal ways down are taken at random, so
+	// paths wander, and two that step into the same cell merge for good. Only
+	// strictly lower neighbours are ever chosen, so water still always drains.
+	const wander = Math.min(2, Math.max(0, params.wander ?? 0));
+	const seed = (input.seed ?? 0) | 0;
 	const direction = new Float32Array(cells);
 	for (let row = 0; row < height; row++) {
 		for (let col = 0; col < width; col++) {
@@ -64,7 +74,8 @@ export function computeFlow(input: FlowInput): FlowOutput {
 				const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
 				if (nr < 0 || nc < 0 || nr >= height) continue;
 				const j = nr * width + nc;
-				const slope = (filled[i]! - filled[j]!) / stepLength(row, d);
+				let slope = (filled[i]! - filled[j]!) / stepLength(row, d);
+				if (wander > 0 && slope > 0) slope *= 1 + wander * (cellNoise(i, d, seed) - 0.5);
 				if (slope > bestSlope) {
 					bestSlope = slope;
 					best = d;
@@ -194,6 +205,14 @@ function priorityFlood(
 		if (!Number.isFinite(filled[i]!)) filled[i] = input.height[i]!;
 	}
 	return { filled, order, reached };
+}
+
+/** A deterministic number in [0, 1) for a cell and a direction. */
+function cellNoise(cell: number, d: number, seed: number): number {
+	let h = (Math.imul(cell, 374761393) + Math.imul(d, 668265263) + seed) | 0;
+	h = Math.imul(h ^ (h >>> 13), 1274126177);
+	h ^= h >>> 16;
+	return (h >>> 0) / 4294967296;
 }
 
 /** Column of a horizontal neighbour: wrapped, or -1 when off the grid. */
