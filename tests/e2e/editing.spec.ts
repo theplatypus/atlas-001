@@ -51,7 +51,7 @@ async function landPoint(page: Page): Promise<{ x: number; y: number }> {
 		return { x: rect.left + best.x, y: rect.top + best.y };
 	});
 	await openLayers(page);
-	await page.getByTestId('show-points').uncheck();
+	await page.getByTestId('handles-none').click();
 	await openLayers(page);
 	await page.getByTestId('show-rivers').uncheck();
 	await closeLayers(page);
@@ -103,8 +103,68 @@ test('right click shows what the world knows about the place', async ({ page }) 
 	await expect(details).toContainText('Elevation');
 	await expect(details).toContainText('Region');
 	await expect(details).toContainText('Landmass');
+	await expect(page.getByTestId('place-pin')).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(details).toBeHidden();
+	await expect(page.getByTestId('place-pin')).toHaveCount(0);
+});
+
+test('the pin can be dragged, and its details follow it', async ({ page }) => {
+	await generateWorld(page);
+	const point = await landPoint(page);
+	await page.mouse.click(point.x, point.y, { button: 'right' });
+	const details = page.getByTestId('place-details');
+	await expect(details).toBeVisible();
+	const before = await details.locator('h4').first().innerText();
+	const pin = (await page.getByTestId('place-pin').boundingBox())!;
+	// The pin's tip is the bottom middle; grab it a little above.
+	await page.mouse.move(pin.x + pin.width / 2, pin.y + pin.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(pin.x + pin.width / 2 + 60, pin.y + pin.height / 2 + 40, { steps: 8 });
+	await page.mouse.up();
+	await expect.poll(() => details.locator('h4').first().innerText()).not.toBe(before);
+	// A click on the map selects as usual and leaves the pin where it is.
+	await page.mouse.click(point.x - 80, point.y - 60);
+	await expect(page.getByTestId('place-pin')).toBeVisible();
+	await details.locator('..').locator('.maplibregl-popup-close-button').click();
+	await expect(page.getByTestId('place-pin')).toHaveCount(0);
+});
+
+test('the layers menu closes when the map is clicked', async ({ page }) => {
+	await generateWorld(page);
+	await openLayers(page);
+	await expect(page.getByTestId('layers-menu')).toBeVisible();
+	const box = (await page.getByTestId('map').boundingBox())!;
+	await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.6);
+	await expect(page.getByTestId('layers-menu')).toBeHidden();
+});
+
+test('one kind of handle at a time: control points, river nodes or plate arrows', async ({
+	page
+}) => {
+	await generateWorld(page);
+	const visible = (layer: string) =>
+		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
+	const nodes = () =>
+		page.evaluate(() => window.__atlas001Map.querySourceFeatures('river-nodes').length);
+	await openLayers(page);
+	await expect(page.getByTestId('handles-regions')).toHaveAttribute('aria-pressed', 'true');
+	expect(await visible('control-points')).not.toBe('none');
+	expect(await nodes()).toBe(0);
+
+	await page.getByTestId('handles-rivers').click();
+	await expect.poll(() => visible('control-points')).toBe('none');
+	await expect.poll(nodes).toBeGreaterThan(0);
+
+	await page.getByTestId('handles-plates').click();
+	await expect.poll(nodes).toBe(0);
+	await expect.poll(() => visible('plate-tip')).not.toBe('none');
+	// Plate boundaries stay their own choice.
+	expect(await visible('plate-boundary')).toBe('none');
+
+	await page.getByTestId('handles-none').click();
+	await expect.poll(() => visible('plate-tip')).toBe('none');
+	expect(await visible('control-points')).toBe('none');
 });
 
 test('regions can be hidden', async ({ page }) => {
@@ -149,8 +209,11 @@ test('one control sets how finely every vector feature is drawn', async ({ page 
 test('a river node can be dragged, and the rivers bend to follow it', async ({ page }) => {
 	await generateWorld(page);
 	await page.getByTestId('mode-rivers').click();
+	await openLayers(page);
+	await page.getByTestId('handles-rivers').click();
+	await closeLayers(page);
 	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('river-nodes').length > 0
+		() => window.__atlas001Map.queryRenderedFeatures({ layers: ['river-nodes'] }).length > 0
 	);
 	const node = await page.evaluate(() => {
 		const map = window.__atlas001Map;
@@ -160,11 +223,11 @@ test('a river node can be dragged, and the rivers bend to follow it', async ({ p
 			kind: f.properties!.kind as string,
 			p: map.project((f.geometry as GeoJSON.Point).coordinates as [number, number])
 		}));
-		// A junction with no other node within reach of the cursor, so the drag
-		// can only pick up the one the test means.
+		// A confluence or a source with no other node within reach of the
+		// cursor, so the drag can only pick up the one the test means.
 		const found = all.find(
 			({ id, kind, p }) =>
-				kind === 'junction' &&
+				(kind === 'junction' || kind === 'source') &&
 				p.x > 80 &&
 				p.y > 80 &&
 				p.x < rect.width - 80 &&

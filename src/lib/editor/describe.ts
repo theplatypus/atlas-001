@@ -1,7 +1,9 @@
 import type { World } from '$world/model/types.js';
 import {
 	FIELD_BIOME,
+	FIELD_DISCHARGE,
 	FIELD_GROWING_SEASON,
+	FIELD_LAKES,
 	FIELD_HEIGHT,
 	FIELD_MOISTURE,
 	FIELD_TEMPERATURE,
@@ -9,6 +11,7 @@ import {
 	FIELD_TEMPERATURE_WINTER,
 	FIELD_TECTONICS,
 	GRAPH_COASTLINE,
+	GRAPH_LAKES,
 	GRAPH_PLATES,
 	GRAPH_REGIONS
 } from '$world/model/types.js';
@@ -21,6 +24,12 @@ import { plateVelocity } from '$world/generation/steps/plates.js';
 import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BiomeId } from '$world/biome/biomes.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
+import type { LakeAttributes } from '$world/generation/steps/water.js';
+import type { LakeKind } from '$world/generation/water/computeWater.js';
+import { REFERENCE_RUNOFF } from '$world/generation/water/computeWater.js';
+
+/** Seconds in a year, to turn a yearly volume into a flow. */
+const SECONDS_PER_YEAR = 3.156e7;
 
 /** Kilometres in a degree of arc on an Earth-sized sphere. */
 const KM_PER_DEGREE = 111.19;
@@ -51,6 +60,12 @@ export interface PlaceDetails {
 	};
 	/** The landmass or body of water the point falls in. */
 	body?: { id: string; kind: 'land' | 'water'; areaKm2: number };
+	/** Surface water: the lake the point is in, and the water flowing past it. */
+	water?: {
+		lake?: { id: string; kind: LakeKind; areaKm2: number; depth: number; drains: boolean };
+		/** Mean flow past the point, cubic metres a second. */
+		flow?: number;
+	};
 	/** The tectonic plate under the point, and how it moves here. */
 	plate?: {
 		id: string;
@@ -142,6 +157,40 @@ export function describePlace(world: World, lon: number, lat: number): PlaceDeta
 			heading: ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360,
 			uplift: tectonics?.sample(lon, lat)
 		};
+	}
+
+	// A category and a running total, so both sampled at the cell, not blended.
+	const u = (lon - extent.minX) / (extent.maxX - extent.minX);
+	const v = (lat - extent.minY) / (extent.maxY - extent.minY);
+	const lakes = field(FIELD_LAKES);
+	const discharge = field(FIELD_DISCHARGE);
+	if (lakes || discharge) {
+		details.water = {};
+		const index = lakes ? Math.round(lakes.sampleNormalized(u, v)) - 1 : -1;
+		world.graphs.get(GRAPH_LAKES)?.forEachNode((id, raw) => {
+			const a = raw as unknown as LakeAttributes;
+			if (a.index !== index) return;
+			details.water!.lake = {
+				id,
+				kind: a.kind,
+				areaKm2: a.area * KM_PER_DEGREE * KM_PER_DEGREE,
+				depth: a.depth,
+				drains: a.outflow > 0
+			};
+		});
+		if (discharge && !details.water.lake) {
+			// Discharge counts cells of reference runoff; a cell here is this
+			// much ground, so the flow is that runoff over that ground.
+			const cellKm2 =
+				((extent.maxX - extent.minX) / discharge.width) *
+				((extent.maxY - extent.minY) / discharge.height) *
+				Math.cos((lat * Math.PI) / 180) *
+				KM_PER_DEGREE *
+				KM_PER_DEGREE;
+			const cells = discharge.sampleNormalized(u, v);
+			const flow = (cells * (REFERENCE_RUNOFF / 1000) * cellKm2 * 1e6) / SECONDS_PER_YEAR;
+			if (flow > 0) details.water.flow = flow;
+		}
 	}
 
 	world.graphs.get(GRAPH_COASTLINE)?.forEachNode((id, raw) => {

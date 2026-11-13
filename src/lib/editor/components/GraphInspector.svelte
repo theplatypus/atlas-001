@@ -171,6 +171,12 @@
 				<dd>{riverStats.junctions}</dd>
 				<dt>Mouths</dt>
 				<dd>{riverStats.mouths}</dd>
+				<dt>Dry ends</dt>
+				<dd data-testid="river-sink-count">{riverStats.sinks}</dd>
+				<dt>Deltas</dt>
+				<dd data-testid="river-delta-count">{riverStats.deltas}</dd>
+				<dt>Lakes</dt>
+				<dd data-testid="lake-count">{riverStats.lakes}</dd>
 				<dt>Max order</dt>
 				<dd data-testid="river-max-order">{riverStats.maxOrder}</dd>
 			</dl>

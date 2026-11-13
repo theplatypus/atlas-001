@@ -5,6 +5,7 @@ import {
 	GRAPH_CONTOURS,
 	GRAPH_RELIEF,
 	GRAPH_CONTROL_POINTS,
+	GRAPH_LAKES,
 	GRAPH_PLATE_BOUNDARIES,
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
@@ -22,6 +23,8 @@ import { biomeById } from '$world/biome/biomes.js';
 import type { RegionAttributes } from '$world/generation/steps/regions.js';
 import type { ControlPointAttributes } from '$world/generation/steps/controlPoints.js';
 import type { RiverEdgeAttributes, RiverNodeAttributes } from '$world/generation/steps/rivers.js';
+import type { LakeAttributes } from '$world/generation/steps/water.js';
+import type { LakeKind } from '$world/generation/water/computeWater.js';
 import type { Geometry } from '$world/geometry/geometry.js';
 import { hashString } from '$world/generation/rng.js';
 
@@ -161,9 +164,38 @@ export function riversToGeoJSON(world: World): FeatureCollection {
 				target,
 				order: attributes.order,
 				accumulation: attributes.accumulation,
+				discharge: attributes.discharge,
 				length: attributes.length,
-				slope: attributes.slope
+				slope: attributes.slope,
+				intermittent: attributes.intermittent === true,
+				distributary: attributes.distributary === true
 			}
+		});
+	});
+	return { type: 'FeatureCollection', features };
+}
+
+/** Lake fill colours by kind: fresh water, a saline lake, a dry salt flat. */
+export const LAKE_COLORS: Record<LakeKind, string> = {
+	fresh: '#3f7fb3',
+	saline: '#4fa6a2',
+	playa: '#e6dcc0'
+};
+
+/** Lakes as polygons, coloured by kind. */
+export function lakesToGeoJSON(world: World): FeatureCollection {
+	const graph = world.graphs.get(GRAPH_LAKES);
+	if (!graph) return emptyCollection();
+	const features: Feature[] = [];
+	graph.forEachNode((lakeId, raw) => {
+		const attributes = raw as unknown as LakeAttributes;
+		const geometry = world.geometries.get(attributes.geometryId);
+		if (!geometry) return;
+		features.push({
+			type: 'Feature',
+			id: lakeId,
+			geometry,
+			properties: { lakeId, kind: attributes.kind, color: LAKE_COLORS[attributes.kind] }
 		});
 	});
 	return { type: 'FeatureCollection', features };

@@ -12,6 +12,7 @@ import { reliefStep } from '../generation/steps/relief.js';
 import { flowStep } from '../generation/steps/flow.js';
 import { riversStep } from '../generation/steps/rivers.js';
 import { climateStep } from '../generation/steps/climate.js';
+import { waterStep } from '../generation/steps/water.js';
 import { biomesStep } from '../generation/steps/biomes.js';
 import { biomeMapStep } from '../generation/steps/biomeMap.js';
 
@@ -32,8 +33,9 @@ export const STEPS: AnyGenerationStep[] = [
 	contoursStep as unknown as AnyGenerationStep,
 	reliefStep as unknown as AnyGenerationStep,
 	flowStep as unknown as AnyGenerationStep,
-	riversStep as unknown as AnyGenerationStep,
 	climateStep as unknown as AnyGenerationStep,
+	waterStep as unknown as AnyGenerationStep,
+	riversStep as unknown as AnyGenerationStep,
 	biomesStep as unknown as AnyGenerationStep,
 	biomeMapStep as unknown as AnyGenerationStep
 ];

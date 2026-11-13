@@ -127,6 +127,8 @@ test('biomes follow the climate by default, or the regions when the stage says s
 	});
 	await expect.poll(() => visibility('region-biome')).toBe('visible');
 	await expect.poll(() => visibility('biome-land')).toBe('none');
+	// The pipeline panel is outside the menu, so using it closed the menu.
+	await openLayers(page);
 	await expect(page.getByTestId('biome-borders-note')).toContainText('region borders');
 	// Regions are coloured by the biome most of their land is.
 	const colours = await page.evaluate(
@@ -164,7 +166,7 @@ test('sea ice can be drawn over any map', async ({ page }) => {
 test('hovering a region outlines it', async ({ page }) => {
 	await generateWorld(page);
 	await openLayers(page);
-	await page.getByTestId('show-points').uncheck();
+	await page.getByTestId('handles-none').click();
 	await closeLayers(page);
 	const box = (await page.getByTestId('map').boundingBox())!;
 	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

@@ -1,13 +1,14 @@
 <script lang="ts">
 	import maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { renderPlaceDetails } from '../placeDetails.js';
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import {
 		biomeColor,
 		biomeMapToGeoJSON,
 		seaIceToGeoJSON,
+		lakesToGeoJSON,
 		coastlineToGeoJSON,
 		platesToGeoJSON,
 		motionFromArrowTip,
@@ -53,12 +54,72 @@
 	let container: HTMLDivElement;
 	let map: maplibregl.Map | undefined;
 	let resizeObserver: ResizeObserver | undefined;
+	/**
+	 * Right click drops a pin, and the details of the place under it sit
+	 * above it; drag the pin and they follow, read live from the world. The
+	 * pin stays while the map is used - a click elsewhere selects as usual -
+	 * and goes when its details are closed or Escape is pressed.
+	 */
 	const detailsPopup = new maplibregl.Popup({
 		closeButton: true,
-		closeOnClick: true,
+		closeOnClick: false,
 		maxWidth: '280px',
-		className: 'place-details-popup'
+		className: 'place-details-popup',
+		offset: {
+			top: [0, 6],
+			'top-left': [4, 6],
+			'top-right': [-4, 6],
+			bottom: [0, -34],
+			'bottom-left': [4, -34],
+			'bottom-right': [-4, -34],
+			left: [12, -18],
+			right: [-12, -18],
+			center: [0, 0]
+		}
 	});
+	let pin: maplibregl.Marker | undefined;
+	let pinFrame = 0;
+	detailsPopup.on('close', () => {
+		pin?.remove();
+	});
+	const pinElement = (): HTMLElement => {
+		const element = document.createElement('div');
+		element.className = 'place-pin';
+		element.dataset.testid = 'place-pin';
+		element.title = 'Drag to explore; close the details to remove';
+		element.innerHTML =
+			'<svg viewBox="0 0 24 32" width="24" height="32" aria-hidden="true">' +
+			'<path d="M12 31s10-11.2 10-18.5C22 6.2 17.5 1.5 12 1.5S2 6.2 2 12.5C2 19.8 12 31 12 31z" ' +
+			'fill="#ffd166" stroke="#1d2433" stroke-width="1.5"/>' +
+			'<circle cx="12" cy="12.5" r="4" fill="#1d2433"/></svg>';
+		return element;
+	};
+	/** Shows what the world knows about the place under the pin. */
+	const describePin = (): void => {
+		if (!map || !pin) return;
+		const { lng, lat } = pin.getLngLat();
+		detailsPopup
+			.setLngLat([lng, lat])
+			.setDOMContent(renderPlaceDetails(editor.describeAt(lng, lat)));
+		if (!detailsPopup.isOpen()) detailsPopup.addTo(map);
+	};
+	const placePin = (lngLat: maplibregl.LngLat): void => {
+		if (!map) return;
+		if (!pin) {
+			pin = new maplibregl.Marker({ element: pinElement(), draggable: true, anchor: 'bottom' });
+			pin.on('drag', () => {
+				// Once a frame at most: describing a place samples every field.
+				if (pinFrame) return;
+				pinFrame = requestAnimationFrame(() => {
+					pinFrame = 0;
+					describePin();
+				});
+			});
+			pin.on('dragend', describePin);
+		}
+		pin.setLngLat(lngLat).addTo(map);
+		describePin();
+	};
 	/** Escape lets go of the selection and closes the details. */
 	const onKeyDown = (event: KeyboardEvent): void => {
 		if (event.key !== 'Escape') return;
@@ -153,7 +214,10 @@
 	});
 	const plates = $derived.by(() => {
 		trackWorld();
-		return editor.showPlates ? platesToGeoJSON(editor.world) : emptyCollection();
+		// Motion arrows come with the plates, and are the plates' handles.
+		return editor.showPlates || editor.handles === 'plates'
+			? platesToGeoJSON(editor.world)
+			: emptyCollection();
 	});
 	const relief = $derived.by(() => {
 		trackWorld();
@@ -180,9 +244,13 @@
 	});
 	const riverNodes = $derived.by(() => {
 		trackWorld();
-		return editor.showRivers && editor.graphMode === 'rivers'
+		return editor.showRivers && editor.handles === 'rivers'
 			? riverNodesToGeoJSON(editor.world)
 			: emptyCollection();
+	});
+	const lakes = $derived.by(() => {
+		trackWorld();
+		return editor.showLakes ? lakesToGeoJSON(editor.world) : emptyCollection();
 	});
 	/**
 	 * Smallest stream order worth drawing when the whole world is in view.
@@ -609,6 +677,7 @@
 				id: 'rivers',
 				type: 'line',
 				source: 'rivers',
+				filter: ['!=', ['get', 'intermittent'], true],
 				layout: { 'line-cap': 'round', 'line-join': 'round' },
 				paint: {
 					// Stream order reads better than raw discharge at map scale.
@@ -624,6 +693,48 @@
 						6,
 						['interpolate', ['linear'], ['get', 'order'], 1, 1.4, 3, 4, 6, 7]
 					]
+				}
+			});
+			map.addLayer({
+				id: 'rivers-intermittent',
+				type: 'line',
+				source: 'rivers',
+				filter: ['==', ['get', 'intermittent'], true],
+				layout: { 'line-join': 'round' },
+				paint: {
+					// Streams losing their water to dry ground: dashed, the usual
+					// sign for a river that does not always run.
+					'line-color': '#8cc6ea',
+					'line-dasharray': [2, 1.5],
+					// Width follows both order and zoom, so minor streams fade out
+					// when the whole world is in view instead of matting the land.
+					'line-width': [
+						'interpolate',
+						['linear'],
+						['zoom'],
+						2,
+						['interpolate', ['linear'], ['get', 'order'], 1, 0.5, 3, 1.6, 6, 3.2],
+						6,
+						['interpolate', ['linear'], ['get', 'order'], 1, 1.4, 3, 4, 6, 7]
+					]
+				}
+			});
+			// Lakes over the rivers, which run into them and out of them from
+			// inside, so each river meets the water exactly at the shore.
+			map.addSource('lakes', { type: 'geojson', data: lakes, promoteId: 'lakeId' });
+			map.addLayer({
+				id: 'lake-fill',
+				type: 'fill',
+				source: 'lakes',
+				paint: { 'fill-color': ['get', 'color'] }
+			});
+			map.addLayer({
+				id: 'lake-line',
+				type: 'line',
+				source: 'lakes',
+				paint: {
+					'line-color': ['match', ['get', 'kind'], 'playa', '#b5a479', '#6fb6ea'],
+					'line-width': 0.8
 				}
 			});
 			map.addLayer({
@@ -726,7 +837,7 @@
 				];
 				// In the river view a river node beats a control point on the same
 				// pixel, as it does for dragging.
-				const pointsFirst = editor.graphMode !== 'rivers';
+				const pointsFirst = editor.handles !== 'rivers';
 				const hit =
 					map.queryRenderedFeatures(box, { layers: ['plate-tip', 'plate-arrow'] })[0] ??
 					(pointsFirst
@@ -734,7 +845,7 @@
 						: undefined) ??
 					map.queryRenderedFeatures(box, { layers: ['river-nodes'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['control-points'] })[0] ??
-					map.queryRenderedFeatures(box, { layers: ['rivers'] })[0] ??
+					map.queryRenderedFeatures(box, { layers: ['rivers', 'rivers-intermittent'] })[0] ??
 					map.queryRenderedFeatures(event.point, { layers: ['region-fill'] })[0];
 				if (!hit) {
 					editor.clearSelection();
@@ -753,7 +864,7 @@
 					const id = hit.properties?.nodeId as string;
 					if (editor.isSelected('riverNode', id)) editor.clearSelection();
 					else editor.selectRiverNode(id);
-				} else if (hit.layer.id === 'rivers') {
+				} else if (hit.layer.id === 'rivers' || hit.layer.id === 'rivers-intermittent') {
 					const id = hit.properties?.edgeId as string;
 					if (editor.isSelected('riverEdge', id)) editor.clearSelection();
 					else editor.selectRiverEdge(id);
@@ -880,8 +991,7 @@
 			map.on('contextmenu', (event) => {
 				if (!map) return;
 				event.preventDefault();
-				const details = editor.describeAt(event.lngLat.lng, event.lngLat.lat);
-				detailsPopup.setLngLat(event.lngLat).setDOMContent(renderPlaceDetails(details)).addTo(map);
+				placePin(event.lngLat);
 			});
 
 			ready = true;
@@ -895,6 +1005,7 @@
 		return () => {
 			window.removeEventListener('keydown', onKeyDown);
 			detailsPopup.remove();
+			if (pinFrame) cancelAnimationFrame(pinFrame);
 			window.removeEventListener('mousemove', onDragMove);
 			window.removeEventListener('mouseup', onDragEnd);
 			delete (window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map;
@@ -968,21 +1079,24 @@
 		setData('rivers', rivers);
 	});
 	$effect(() => {
+		if (!ready) return;
+		setData('lakes', lakes);
+	});
+	// The pinned details follow the world as it is regenerated or edited.
+	$effect(() => {
+		trackWorld();
+		if (ready && pin && detailsPopup.isOpen()) untrack(describePin);
+	});
+	$effect(() => {
 		if (!ready || !map) return;
 		const floor = orderFloor;
 		const atLeast = (order: number): unknown =>
 			order <= 1 ? 1 : ['case', ['>=', ['get', 'order'], order], 1, 0];
 		// A zoom expression has to be the outermost one in MapLibre, so the step
 		// over zoom wraps the per-feature test rather than the other way round.
-		map.setPaintProperty('rivers', 'line-opacity', [
-			'step',
-			['zoom'],
-			atLeast(floor),
-			4,
-			atLeast(floor - 1),
-			6,
-			atLeast(1)
-		] as never);
+		const opacity = ['step', ['zoom'], atLeast(floor), 4, atLeast(floor - 1), 6, atLeast(1)];
+		map.setPaintProperty('rivers', 'line-opacity', opacity as never);
+		map.setPaintProperty('rivers-intermittent', 'line-opacity', opacity as never);
 	});
 	$effect(() => {
 		if (!ready) return;
@@ -1150,9 +1264,13 @@
 	});
 	$effect(() => {
 		if (!ready || !map) return;
-		const visibility = editor.showControlPoints ? 'visible' : 'none';
+		const visibility = editor.handles === 'regions' ? 'visible' : 'none';
 		map.setLayoutProperty('control-points', 'visibility', visibility);
 		map.setLayoutProperty('control-point-selected', 'visibility', visibility);
+		const arrows = editor.handles === 'plates' ? 'visible' : 'none';
+		map.setLayoutProperty('plate-arrow', 'visibility', arrows);
+		map.setLayoutProperty('plate-tip', 'visibility', arrows);
+		map.setLayoutProperty('plate-boundary', 'visibility', editor.showPlates ? 'visible' : 'none');
 	});
 </script>
 
@@ -1190,6 +1308,13 @@
 		white-space: nowrap;
 	}
 
+	:global(.place-pin) {
+		cursor: grab;
+		filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.5));
+	}
+	:global(.place-pin:active) {
+		cursor: grabbing;
+	}
 	/* The details popup lives outside this component's DOM, so its styles are global. */
 	:global(.place-details-popup .maplibregl-popup-content) {
 		background: #101826;

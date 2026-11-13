@@ -174,13 +174,14 @@ describe('river network', () => {
 		});
 	});
 
-	it('routes every river to the sea', async () => {
+	it('routes every river to the sea, a lake or a dry end', async () => {
 		const world = await buildWorld();
 		const rivers = world.graphs.require(GRAPH_RIVERS);
 		rivers.forEachNode((nodeId) => {
 			let current = nodeId;
 			const seen = new Set<string>();
-			while (rivers.getNodeAttribute(current, 'kind') !== 'mouth') {
+			const ends = (id: string) => ['mouth', 'sink'].includes(rivers.getNodeAttribute(id, 'kind'));
+			while (!ends(current)) {
 				expect(seen.has(current), `${nodeId} loops`).toBe(false);
 				seen.add(current);
 				const next = rivers.outNeighbors(current)[0];

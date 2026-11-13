@@ -24,6 +24,7 @@ import {
 	GRAPH_CONTROL_POINTS,
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
+	GRAPH_LAKES,
 	GRAPH_RIVERS
 } from '$world/model/types.js';
 import { WORLD_PRESETS, createWorld, recordEdit, setStepParameter } from '$world/model/world.js';
@@ -80,7 +81,14 @@ class EditorStore {
 		| 'tectonics'
 	>('elevation');
 	hillshade = $state(true);
-	showControlPoints = $state(true);
+	/**
+	 * Which handles the map offers to drag: region control points, river
+	 * nodes or plate motion arrows. One kind at a time, so handles never sit
+	 * on top of each other and a click always means one thing.
+	 */
+	handles = $state<'regions' | 'rivers' | 'plates' | 'none'>('regions');
+	/** Lakes, saline lakes and salt flats. */
+	showLakes = $state(true);
 	/** Region fills and borders; hidden, the map shows only the land beneath. */
 	showRegions = $state(true);
 	showAdjacency = $state(false);
@@ -497,12 +505,16 @@ class EditorStore {
 		let sources = 0;
 		let junctions = 0;
 		let mouths = 0;
+		let sinks = 0;
+		let deltas = 0;
 		let maxOrder = 0;
 		let totalLength = 0;
 		rivers.forEachNode((_id, attributes) => {
 			if (attributes.kind === 'source') sources += 1;
 			else if (attributes.kind === 'junction') junctions += 1;
 			else if (attributes.kind === 'mouth') mouths += 1;
+			else if (attributes.kind === 'sink') sinks += 1;
+			else if (attributes.kind === 'delta') deltas += 1;
 			if ((attributes.order as number) > maxOrder) maxOrder = attributes.order as number;
 		});
 		rivers.forEachEdge((_id, attributes) => {
@@ -514,6 +526,9 @@ class EditorStore {
 			sources,
 			junctions,
 			mouths,
+			sinks,
+			deltas,
+			lakes: this.#world.graphs.get(GRAPH_LAKES)?.order ?? 0,
 			maxOrder,
 			totalLength
 		};

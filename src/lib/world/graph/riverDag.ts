@@ -16,6 +16,9 @@ export interface RiverDagReport {
 	sources: number;
 	junctions: number;
 	mouths: number;
+	/** Rivers that dry up on land. */
+	sinks: number;
+	deltas: number;
 	maxOrder: number;
 }
 
@@ -26,6 +29,8 @@ export function validateRiverDag(graph: Graph): RiverDagReport {
 	let sources = 0;
 	let junctions = 0;
 	let mouths = 0;
+	let sinks = 0;
+	let deltas = 0;
 	let maxOrder = 0;
 
 	graph.forEachNode((nodeId, attributes) => {
@@ -33,14 +38,19 @@ export function validateRiverDag(graph: Graph): RiverDagReport {
 		if (kind === 'source') sources += 1;
 		else if (kind === 'junction') junctions += 1;
 		else if (kind === 'mouth') mouths += 1;
+		else if (kind === 'sink') sinks += 1;
+		else if (kind === 'delta') deltas += 1;
 		else errors.push(`node ${nodeId} has unknown kind "${kind}"`);
 
 		const out = graph.outDegree(nodeId);
-		// D8 gives every cell a single downstream neighbour, so a node that
-		// forks would mean the routing produced a delta, which it cannot.
-		if (out > 1) errors.push(`node ${nodeId} has ${out} outflows, expected at most 1`);
-		if (kind === 'mouth' && out !== 0) errors.push(`mouth ${nodeId} must not flow onwards`);
-		if (kind !== 'mouth' && out === 0) errors.push(`node ${nodeId} is a dead end but not a mouth`);
+		const terminal = kind === 'mouth' || kind === 'sink';
+		// D8 gives every cell a single downstream neighbour, so only a delta,
+		// which the river stage builds on purpose, may fork.
+		if (kind === 'delta') {
+			if (out < 2) errors.push(`delta ${nodeId} has ${out} outflows, expected at least 2`);
+		} else if (out > 1) errors.push(`node ${nodeId} has ${out} outflows, expected at most 1`);
+		if (terminal && out !== 0) errors.push(`${kind} ${nodeId} must not flow onwards`);
+		if (!terminal && out === 0) errors.push(`node ${nodeId} is a dead end but not a mouth`);
 		if (kind === 'source' && graph.inDegree(nodeId) !== 0) {
 			errors.push(`source ${nodeId} has upstream inflow`);
 		}
@@ -72,6 +82,8 @@ export function validateRiverDag(graph: Graph): RiverDagReport {
 		sources,
 		junctions,
 		mouths,
+		sinks,
+		deltas,
 		maxOrder
 	};
 }
@@ -117,7 +129,7 @@ function findCycles(graph: Graph, limit = 3): string[][] {
 	return cycles;
 }
 
-/** Nodes from which no mouth is reachable, following the flow direction. */
+/** Nodes from which no mouth or sink is reachable, following the flow direction. */
 function findNodesWithoutMouth(graph: Graph, limit = 5): string[] {
 	const reaches = new Map<string, boolean>();
 
@@ -130,7 +142,8 @@ function findNodesWithoutMouth(graph: Graph, limit = 5): string[] {
 				for (const node of chain) reaches.set(node, known);
 				return known;
 			}
-			if (graph.getNodeAttribute(current, 'kind') === 'mouth') {
+			const kind = graph.getNodeAttribute(current, 'kind');
+			if (kind === 'mouth' || kind === 'sink') {
 				reaches.set(current, true);
 				for (const node of chain) reaches.set(node, true);
 				return true;

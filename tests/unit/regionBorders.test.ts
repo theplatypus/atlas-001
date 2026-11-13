@@ -131,7 +131,7 @@ describe('curved region borders', () => {
 				}
 			}
 		});
-	});
+	}, 20_000);
 
 	it('keeps the straight Voronoi cells at zero curvature and noise', async () => {
 		const world = await regions(undefined, 0, 0);

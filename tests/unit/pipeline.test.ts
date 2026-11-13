@@ -42,8 +42,9 @@ describe('pipeline state and invalidation', () => {
 			'contours',
 			'relief',
 			'flow',
-			'rivers',
 			'climate',
+			'water',
+			'rivers',
 			'biomes',
 			'biomeMap'
 		]);

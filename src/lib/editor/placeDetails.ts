@@ -61,6 +61,29 @@ export function renderPlaceDetails(details: PlaceDetails): HTMLElement {
 			['Area', `${Math.round(r.areaKm2).toLocaleString()} km²`]
 		]);
 	}
+	const water = details.water;
+	if (water?.lake) {
+		const lake = water.lake;
+		heading(
+			lake.kind === 'playa'
+				? 'Salt flat'
+				: lake.kind === 'saline'
+					? 'Saline lake, no outlet'
+					: 'Freshwater lake'
+		);
+		rows([
+			['Area', `${Math.round(lake.areaKm2).toLocaleString()} km²`],
+			['Depth', lake.kind === 'playa' ? undefined : n(lake.depth, 'm')],
+			['Outlet', lake.drains ? 'Drains to a river' : 'None: water leaves by evaporation']
+		]);
+	} else if (water?.flow !== undefined && water.flow >= 1) {
+		rows([
+			[
+				'Water flow',
+				`${water.flow < 100 ? water.flow.toFixed(0) : Math.round(water.flow).toLocaleString()} m³/s`
+			]
+		]);
+	}
 	if (details.plate) {
 		const plate = details.plate;
 		heading(`Plate ${plate.id}`);

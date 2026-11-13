@@ -75,8 +75,7 @@ async function generateWithPlates(page: import('@playwright/test').Page): Promis
 		});
 	}
 	await openLayers(page);
-	await page.getByTestId('show-points').uncheck();
-	await openLayers(page);
+	await page.getByTestId('handles-plates').click();
 	await page.getByTestId('show-plates').check();
 	await closeLayers(page);
 	await page.waitForFunction(

@@ -31,6 +31,21 @@
 		{ value: 'summer', label: 'Warmest month' },
 		{ value: 'winter', label: 'Coldest month' }
 	];
+	const HANDLES: { value: typeof editor.handles; label: string; title: string }[] = [
+		{ value: 'regions', label: 'Regions', title: 'Control points: drag to reshape regions' },
+		{ value: 'rivers', label: 'Rivers', title: 'River nodes: drag to bend rivers' },
+		{
+			value: 'plates',
+			label: 'Plates',
+			title: 'Motion arrows: drag a tip to change how a plate moves'
+		},
+		{ value: 'none', label: 'None', title: 'No handles: the map is only for looking and selecting' }
+	];
+	let root: HTMLDivElement;
+	/** A press anywhere outside the menu - on the map most of all - closes it. */
+	function closeOutside(event: PointerEvent): void {
+		if (open && root && !root.contains(event.target as Node)) open = false;
+	}
 	const TINTS: { value: Tint; label: string }[] = [
 		{ value: 'plain', label: 'None' },
 		{ value: 'land', label: 'Land / sea' },
@@ -53,9 +68,12 @@
 	}
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (open = false)} />
+<svelte:window
+	onkeydown={(e) => e.key === 'Escape' && (open = false)}
+	onpointerdown={closeOutside}
+/>
 
-<div class="layers" class:open>
+<div class="layers" class:open bind:this={root}>
 	<button
 		class="toggle"
 		data-testid="layers-toggle"
@@ -74,7 +92,13 @@
 	</button>
 
 	{#if open}
-		<div class="menu" id="map-layers" data-testid="layers-menu" role="group" aria-label="Map layers">
+		<div
+			class="menu"
+			id="map-layers"
+			data-testid="layers-menu"
+			role="group"
+			aria-label="Map layers"
+		>
 			<section>
 				<h3>Map</h3>
 				<div class="chips">
@@ -152,11 +176,11 @@
 						Rivers
 					</label>
 					<label class="check">
-						<input
-							type="checkbox"
-							bind:checked={editor.showContours}
-							data-testid="show-contours"
-						/>
+						<input type="checkbox" bind:checked={editor.showLakes} data-testid="show-lakes" />
+						Lakes
+					</label>
+					<label class="check">
+						<input type="checkbox" bind:checked={editor.showContours} data-testid="show-contours" />
 						Contours
 					</label>
 					<label class="check">
@@ -168,17 +192,24 @@
 						Plate boundaries
 					</label>
 					<label class="check">
-						<input
-							type="checkbox"
-							bind:checked={editor.showControlPoints}
-							data-testid="show-points"
-						/>
-						Control points
-					</label>
-					<label class="check">
 						<input type="checkbox" bind:checked={editor.showAdjacency} />
 						Adjacency links
 					</label>
+				</div>
+			</section>
+
+			<section>
+				<h3>Handles</h3>
+				<div class="segmented" role="group" aria-label="Handles to drag">
+					{#each HANDLES as handle (handle.value)}
+						<button
+							class:active={editor.handles === handle.value}
+							aria-pressed={editor.handles === handle.value}
+							data-testid={`handles-${handle.value}`}
+							title={handle.title}
+							onclick={() => (editor.handles = handle.value)}>{handle.label}</button
+						>
+					{/each}
 				</div>
 			</section>
 

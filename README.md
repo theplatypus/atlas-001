@@ -24,19 +24,22 @@ they meet without gaps. Region borders are curves shared exactly by both cells.
 Stored coordinates are simplified and rounded to about a metre, which took a
 planet's geometry from 29 MB to 10 MB.
 
-Editing - drag control points to reshape regions, in the river view drag
-river nodes to bend the rivers that meet them, and with plate boundaries shown
-drag the tip of a plate's motion arrow (or type a speed and heading in its
-inspector) to change how it moves; all are replayable edits that survive
-regeneration. Click something selected to let it go, or press Escape.
-Right-click anywhere for what the world knows about that place.
+Editing - the layers menu's Handles row picks what can be dragged, one kind at
+a time so handles never sit on top of each other: region control points to
+reshape regions, river nodes to bend the rivers that meet them, or the tips of
+plate motion arrows (or type a speed and heading in a plate's inspector) to
+change how plates move. All are replayable edits that survive regeneration.
+Click something selected to let it go, or press Escape. Right-click drops a pin
+with everything the world knows about that place; drag the pin and the details
+follow it, and close them (or press Escape) to remove it.
 
 What the map shows is chosen from a layers menu on the map itself, in the order
 a map is read: the map (relief, biomes, a climate field, tectonic uplift or
 blank), then what the regions add over it (a tint - land and sea, plates or
-debug colours - and their borders), then the lines on top (coast, rivers,
-contours, plate boundaries, sea ice, control points), then the display (flat or
-globe, and one Detail control for how finely every vector feature is drawn).
+debug colours - and their borders), then what is drawn on top (coast, rivers,
+lakes, contours, plate boundaries, sea ice), then which handles can be dragged,
+then the display (flat or globe, and one Detail control for how finely every
+vector feature is drawn). A click on the map closes the menu.
 Region borders stay on over every map, fading as it zooms out; hovering a
 region outlines it, and clicking selects it. Sea ice is drawn over any map, not
 only the biomes.
@@ -56,7 +59,11 @@ can be viewed as a flat map or on a globe.
 Milestone C - hydrological world: depression filling, D8 flow routing and
 accumulation, a validated river DAG with Strahler stream order, river rendering,
 and a graph inspector that switches between the region graph and the river
-network.
+network. A water balance between the climate and the rivers gives them
+variety: runoff from rain and heat, channels drying up across dry country
+(drawn dashed where they lose water), freshwater lakes, saline lakes with no
+outlet and salt flats in the basins, and deltas where big rivers reach the sea
+over flat ground.
 
 ```bash
 npm install
@@ -192,8 +199,8 @@ These are enforced by review, by the type system and by tests:
 ## Pipeline
 
 ```
-controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► height ──┬─► flow ──► rivers
-                                                                             └─► climate ──► biomes
+controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► height ──┬─► flow ────┬─► water ──► rivers
+                                                                             └─► climate ─┴─► biomes
 ```
 
 `landMask` classifies each region as land or sea and draws the mask from those
@@ -212,9 +219,32 @@ anything else - an edit replayed onto the plates - and only the consequences
 recomputed. `height` turns the mask into an elevation field, raising mountains where
 the uplift field says (by "tectonic influence"; 0 leaves the relief to noise),
 and computes per-region elevation statistics;
-`flow` fills depressions and routes water; `rivers` extracts the network. Flow
-routing and river extraction are separate stages on purpose, so retuning what
-counts as a river does not redo the expensive fill and accumulation.
+`flow` fills depressions and routes water over the bare ground; `water` lets the
+climate have its say, and `rivers` extracts the network. They are separate
+stages on purpose, so retuning what counts as a river does not redo the
+expensive fill and accumulation, nor the water balance.
+
+`water` walks the flow directions upstream first. Each cell sheds its runoff
+(Pike's form of the Budyko curve: most of the rain where it is wet, almost none
+where it is dry); a channel crossing dry ground loses water at a rate set by
+its width, so the square root of its flow falls steadily and a great river
+crosses a desert that swallows a small one. Each basin flow routing filled
+keeps a lake, filled from its lowest cell until its surface evaporates what
+reaches it. If it fills to the rim it overflows as a freshwater lake, and the
+overflow cuts the rim - deeper for more water, the stream power law - so the
+lake sits below the cut; a basin shallower than the cut drains away. If it
+evaporates everything first it is a saline lake with no outlet, and if almost
+nothing reaches it, a salt flat. With "climate influence" at 0 this is plain
+flow accumulation, every basin overflows and every river reaches the sea.
+
+`rivers` thresholds that discharge rather than the bare catchment. A river ends
+at a mouth - on the sea coast as drawn, at the edge of the world, or in a lake
+
+- or at a sink where dry ground has taken its water; a lake's outflow starts
+  inside the lake. Reaches that end with much less water than they carried are
+  marked intermittent. A river big enough at the sea (by "delta catchment"),
+  reaching it over low ground, splits a few cells inland into a delta: its own
+  channel plus up to three branches fanning out to the coast.
 
 Each artifact carries a state: `missing`, `valid`, `dirty`, `computing`,
 `error`, `overridden`. Moving a control point leaves `controlPoints` valid and
@@ -325,13 +355,14 @@ say.
 Water is the clearest case for the graph-first model. The flow field says where
 each cell drains; the river network says what that _means_. Cells carrying
 enough upstream area become river cells, and the places where the network
-changes shape - headwaters, confluences, outlets - become nodes, with the runs
-between them as edges carrying length, drop, slope, discharge proxy and Strahler
-order.
+changes shape - headwaters, confluences, outlets, dry ends and delta apexes -
+become nodes, with the runs between them as edges carrying length, drop, slope,
+discharge and Strahler order.
 
-The result is a directed forest of in-trees rooted at the mouths, and it is
-validated explicitly before it is handed back: directed, acyclic, at most one
-outflow per node, every path ending at a mouth. `validateRiverDag` returns the
+The result is a directed forest of in-trees rooted at the mouths and sinks, and
+it is validated explicitly before it is handed back: directed, acyclic, at most
+one outflow per node except at a delta, every path ending at a mouth or a
+sink. `validateRiverDag` returns the
 failures rather than throwing, and the stage turns them into an artifact error.
 
 Clicking a river on the map selects its edge and highlights the whole path to
@@ -397,10 +428,16 @@ would replace.
 - Flow routing is D8: each cell sends all its water to a single neighbour. That
   makes crisp single-thread channels, at the cost of the more diffuse drainage a
   multiple-flow-direction algorithm would give on flat ground.
-- Depression filling is priority-flood with an epsilon gradient, so former
-  basins drain rather than becoming lakes. The filled surface is kept as a field
-  (`filledHeight`); where it exceeds the terrain is where lakes would go once
-  there is a stage for them.
+- Depression filling is priority-flood with an epsilon gradient, so flow
+  routing drains every basin; the water stage then decides which keep a lake.
+  Inside a basin water still follows the filled surface, so an open lake's
+  flats can carry water to the rim without passing through the lake. A closed
+  basin is corrected for this - whatever misses the lake carries nothing - but
+  nothing is rerouted towards the lake.
+- Lake evaporation and channel losses use a crude potential evaporation from
+  the mean temperature alone, and the climate does not feel the lakes back.
+- Deltas are drawn, not built: their branches are lines to the coast, and the
+  land does not grow a delta lobe.
 - Field samples sit at cell centres, and `ScalarField.sample` reads them that
   way. Treating them as corner values shifts every field half a cell against the
   geometry drawn over it.

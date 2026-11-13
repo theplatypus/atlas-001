@@ -166,6 +166,7 @@ export const GRAPH_RELIEF: GraphId = 'relief';
 export const GRAPH_BIOME_MAP: GraphId = 'biomeMap';
 export const GRAPH_PLATES: GraphId = 'plates';
 export const GRAPH_PLATE_BOUNDARIES: GraphId = 'plateBoundaries';
+export const GRAPH_LAKES: GraphId = 'lakes';
 
 export const ARTIFACT_CONTROL_POINTS: ArtifactId = 'controlPoints';
 export const ARTIFACT_REGIONS: ArtifactId = 'regions';
@@ -175,6 +176,7 @@ export const ARTIFACT_TECTONICS: ArtifactId = 'tectonics';
 export const ARTIFACT_HEIGHT: ArtifactId = 'height';
 export const ARTIFACT_FLOW_DIRECTION: ArtifactId = 'flowDirection';
 export const ARTIFACT_FLOW_ACCUMULATION: ArtifactId = 'flowAccumulation';
+export const ARTIFACT_WATER: ArtifactId = 'water';
 export const ARTIFACT_RIVERS: ArtifactId = 'rivers';
 export const ARTIFACT_COASTLINE: ArtifactId = 'coastline';
 export const ARTIFACT_CONTOURS: ArtifactId = 'contours';
@@ -208,6 +210,14 @@ export const FIELD_HEIGHT = 'height';
 export const FIELD_FLOW_DIRECTION = 'flowDirection';
 export const FIELD_FLOW_ACCUMULATION = 'flowAccumulation';
 export const FIELD_FILLED_HEIGHT = 'filledHeight';
+/**
+ * Water passing through each cell once the climate has had its say, in cells
+ * of reference runoff: flow accumulation, but with wet ground shedding more,
+ * dry ground less, and channels losing water across dry country.
+ */
+export const FIELD_DISCHARGE = 'discharge';
+/** Which lake covers each cell, as its index plus one, or 0 for none. */
+export const FIELD_LAKES = 'lakes';
 export const FIELD_TEMPERATURE = 'temperature';
 export const FIELD_TEMPERATURE_SUMMER = 'temperatureSummer';
 export const FIELD_TEMPERATURE_WINTER = 'temperatureWinter';
