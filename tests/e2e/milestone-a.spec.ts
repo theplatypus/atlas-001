@@ -276,6 +276,8 @@ test('a drag released outside the map still ends cleanly', async ({ page }) => {
 	// And a fresh world still renders consistently afterwards.
 	await page.getByTestId('apply-seed').click();
 	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
+	// A new world opens on the default view, without regions or points.
+	await showRegionsAndPoints(page);
 	const afterReset = await pointsOutsideOwnCell(page);
 	expect(afterReset.total).toBeGreaterThan(100);
 	expect(afterReset.bad).toBe(0);

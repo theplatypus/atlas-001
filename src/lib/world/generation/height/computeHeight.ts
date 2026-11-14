@@ -10,7 +10,13 @@ import type { HeightInput, HeightOutput } from './types.js';
 /**
  * Phase 5 terrain, as a pure function.
  *
- * The shape of a point comes from four things rather than one:
+ * Two kinds of height. Base relief - hills, uplands, plateaus - comes from
+ * noise and stays within `baseRelief` whatever the peaks do. Mountains come
+ * from the plates alone: they rise where plates converge, highest at the core
+ * of the hardest collisions, where they reach `maxElevation`. So raising the
+ * highest peaks makes ranges taller without lifting every plain with them.
+ *
+ * The shape of the base relief comes from four things rather than one:
  *
  *   province     a low-frequency mask deciding whether this part of the world
  *                is calm or mountainous, so plains and ranges are different
@@ -34,6 +40,9 @@ import type { HeightInput, HeightOutput } from './types.js';
  * This module is imported by both the inline generator and the worker, so it
  * must stay free of DOM and world-model dependencies.
  */
+/** Uplift at which a belt reaches the highest peaks: about what the hardest collisions make. */
+const FULL_UPLIFT = 0.6;
+
 export function computeHeight(input: HeightInput): HeightOutput {
 	const started = Date.now();
 	const { extent, params } = input;
@@ -113,6 +122,13 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		persistence: 0.5,
 		lacunarity: 2
 	};
+	const baseRelief = Math.max(0, Math.min(params.baseRelief ?? 1600, params.maxElevation));
+	// What mountains add on top of the base: enough for the strongest belt to
+	// reach the highest peaks.
+	const mountainRange = Math.max(0, params.maxElevation - baseRelief);
+	// Ranges reach their full height from half tectonic influence up; below
+	// that, the plates matter less and their ranges are lower.
+	const rangeShare = smoothstep(0, 0.5, tectonicWeight);
 	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
 	const warpStrength = Math.max(0, params.warpStrength);
 
@@ -190,7 +206,7 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					params.terraceSteps,
 					params.terraceStrength * (1 - province)
 				);
-				value = params.maxElevation * inland * normalized * (1 - 0.25 * tectonicWeight);
+				value = baseRelief * inland * normalized;
 				if (microRelief > 0) {
 					// Rises only, never hollows below the ramp, so the land stays
 					// above the sea; nothing at the shore itself, where the coast is.
@@ -204,15 +220,18 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					const steep = smoothstep(0, falloff * 0.5, distance);
 					if (tectonic > 0) {
 						// Crests and passes along the belt come from the same
-						// ridged noise as the rest of the relief.
-						const crest = 0.45 + 0.55 * crests;
-						value += params.mountainHeight * tectonicWeight * tectonic * crest * steep;
+						// ridged noise as the rest of the relief. The uplift is
+						// sharpened, so ranges stand at the core of a belt and
+						// fall away to foothills rather than swelling its width.
+						const crest = 0.55 + 0.45 * crests;
+						const core = Math.pow(clamp(tectonic / FULL_UPLIFT, 0, 1), 1.5);
+						value += mountainRange * rangeShare * core * crest * steep;
 					} else {
 						// A rift sinks the ground, but never below the sea: the
 						// mask says this is land.
 						value = Math.max(
 							value * (1 + tectonicWeight * tectonic),
-							value + params.mountainHeight * 0.25 * tectonicWeight * tectonic * steep,
+							value + baseRelief * 0.6 * tectonicWeight * tectonic * steep,
 							inland * 5
 						);
 					}
@@ -233,6 +252,7 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					value = Math.min(value, -5 * offshore);
 				}
 			}
+			if (value > params.maxElevation) value = params.maxElevation;
 			data[i] = value;
 			if (value < min) min = value;
 			if (value > max) max = value;

@@ -40,8 +40,12 @@ debug colours - and their borders), then what is drawn on top (coast, rivers,
 lakes, contours, plate boundaries, sea ice), then which handles can be dragged,
 then the display (flat or globe, and one Detail control for how finely every
 vector feature is drawn). A click on the map closes the menu.
-The default view is the map itself, with contour lines and no region borders
-or handles; turn on "Borders and selection" to work with regions, and pick a
+The default view - what "Generate new world" returns to - is the map itself,
+with contour lines and no region borders or handles. Opening a stage in the
+pipeline switches the view to what that stage is about: the regions with their
+control points, the land and sea, the plates with their motion arrows, the
+uplift field, the climate, the rivers with their nodes, the biomes (see
+`src/lib/editor/views.ts`). Otherwise, turn on "Borders and selection" to work with regions, and pick a
 kind of handle to edit. Region borders, when shown, stay on over every map,
 fading as it zooms out; hovering a region outlines it, and clicking selects it. Sea ice is drawn over any map, not
 only the biomes.
@@ -221,9 +225,14 @@ anything else - an edit replayed onto the plates - and only the consequences
 recomputed. `height` turns the mask into an elevation field, with micro-relief -
 low rises a few cells across and a few tens of metres high, strongest on plains -
 laid over everything, so a coastal plain is rolling ground whose water gathers
-into valleys rather than an even ramp drained by parallel streams. It raises mountains where
-the uplift field says (by "tectonic influence"; 0 leaves the relief to noise),
-and computes per-region elevation statistics;
+into valleys rather than an even ramp drained by parallel streams. Its heights are of
+two kinds. Hills, uplands and plateaus come from noise and stay within "upland
+relief" (1600 m by default), whatever the peaks do. Mountains come from the
+plates alone, where the uplift field says, highest at the core of the hardest
+collisions, where they reach "max elevation" - so raising the highest peaks
+makes the ranges taller without lifting the plains. "Tectonic influence" sets
+how much the plates decide; at 0 there are no mountains, only uplands. It also
+computes per-region elevation statistics;
 `flow` fills depressions and routes water over the bare ground. Steepest
 descent alone sends every cell of an even slope the same way, so plains drained
 in combs of parallel streams that never met; each slope is jittered a little

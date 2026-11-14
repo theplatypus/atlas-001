@@ -34,7 +34,12 @@ export const ELEVATION_RAMP: ElevationRampStop[] = [
 	{ at: 600, color: [92, 128, 74] },
 	{ at: 1400, color: [140, 122, 88] },
 	{ at: 2200, color: [122, 106, 98] },
-	{ at: 3200, color: [236, 238, 242] }
+	// Bare rock, then snow: high ranges keep their shape instead of turning
+	// into one white blob above the old top of the scale.
+	{ at: 3200, color: [142, 132, 126] },
+	{ at: 4400, color: [196, 194, 196] },
+	{ at: 5600, color: [236, 238, 242] },
+	{ at: 8000, color: [252, 252, 255] }
 ];
 
 /** Cold through temperate to hot, in degrees Celsius. */

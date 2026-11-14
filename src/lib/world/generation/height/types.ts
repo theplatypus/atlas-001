@@ -11,7 +11,17 @@ import type { WorldExtent } from '../../model/types.js';
 export interface HeightParams extends Record<string, unknown> {
 	/** Cells along the longer axis; the other follows the world aspect ratio. */
 	resolution: number;
+	/**
+	 * Height of the highest peaks, in metres: reached only where plates
+	 * collide hardest, and never exceeded.
+	 */
 	maxElevation: number;
+	/**
+	 * Height of hills and plateaus away from plate boundaries, in metres: the
+	 * relief noise makes on its own. Optional so worlds saved before it
+	 * existed still load.
+	 */
+	baseRelief?: number;
 	maxDepth: number;
 	noiseScale: number;
 	octaves: number;
@@ -33,13 +43,11 @@ export interface HeightParams extends Record<string, unknown> {
 	warpStrength: number;
 	warpScale: number;
 	/**
-	 * How much of the relief comes from plate tectonics, from 0 to 1. At 0
-	 * mountains come from noise provinces alone; at 1 they rise only where
-	 * plates collide.
+	 * How strongly the plates shape the land, from 0 to 1: how high their
+	 * ranges rise, and how much they rather than noise decide where ground is
+	 * rough. At 0 there are no mountains, only the base relief.
 	 */
 	tectonicInfluence: number;
-	/** Height a full-strength collision adds, in metres. */
-	mountainHeight: number;
 	/** Depth a full-strength trench adds, in metres. */
 	trenchDepth: number;
 	/**

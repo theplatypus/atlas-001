@@ -41,7 +41,11 @@
 					aria-expanded={openStep === step.id}
 					data-testid={`stage-${step.id}`}
 					data-state={state}
-					onclick={() => (openStep = openStep === step.id ? null : step.id)}
+					onclick={() => {
+						openStep = openStep === step.id ? null : step.id;
+						// Opening a stage shows what it is about; closing it leaves the map be.
+						if (openStep) editor.focusStep(step.id);
+					}}
 				>
 					<span class="glyph">{STATE_GLYPH[state]}</span>
 					<span class="label">{step.label}</span>

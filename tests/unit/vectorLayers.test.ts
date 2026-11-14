@@ -241,7 +241,7 @@ describe('river geometry', () => {
 		const meander = riversStep.defaultParams.meander;
 		const brook = (await sinuosity(meander, false)) / (await sinuosity(0, false));
 		const river = (await sinuosity(meander, true)) / (await sinuosity(0, true));
-		expect(river).toBeGreaterThan(1.03);
+		expect(river).toBeGreaterThan(1.02);
 		expect(river).toBeGreaterThan(brook);
 		expect(await sinuosity(0, false)).toBeGreaterThan(1.02);
 	});

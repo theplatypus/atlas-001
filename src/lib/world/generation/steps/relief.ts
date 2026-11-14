@@ -19,7 +19,7 @@ export const RELIEF_GEOMETRY_PREFIX = 'relief/';
  */
 export const RELIEF_LEVELS: readonly number[] = [
 	-4000, -3000, -2000, -1000, -500, -200, -50, 100, 200, 350, 500, 750, 1000, 1250, 1500, 2000,
-	2500, 3000, 3500, 4000, 5000
+	2500, 3000, 3500, 4000, 4500, 5000, 6000, 7000, 8000, 9000, 10000
 ];
 
 export interface ReliefParams extends Record<string, unknown> {

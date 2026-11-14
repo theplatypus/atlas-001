@@ -258,3 +258,33 @@ test('a river node can be dragged, and the rivers bend to follow it', async ({ p
 		)
 		.toBeGreaterThan(25);
 });
+
+test('opening a stage shows what it is about, and a new world the default view', async ({
+	page
+}) => {
+	await generateWorld(page);
+	const pressed = (id: string) => page.getByTestId(id).getAttribute('aria-pressed');
+	await page.getByTestId('stage-plates').click();
+	await openLayers(page);
+	expect(await pressed('tint-plate')).toBe('true');
+	expect(await pressed('handles-plates')).toBe('true');
+	await expect(page.getByTestId('show-plates')).toBeChecked();
+
+	await page.getByTestId('stage-climate').click();
+	await openLayers(page);
+	expect(await pressed('map-temperature')).toBe('true');
+	expect(await pressed('tint-plain')).toBe('true');
+	await expect(page.getByTestId('show-plates')).not.toBeChecked();
+
+	await page.getByTestId('stage-rivers').click();
+	await openLayers(page);
+	expect(await pressed('handles-rivers')).toBe('true');
+	await expect(page.getByTestId('river-counts')).toBeVisible();
+
+	await page.getByTestId('apply-seed').click();
+	await openLayers(page);
+	expect(await pressed('map-elevation')).toBe('true');
+	expect(await pressed('handles-none')).toBe('true');
+	await expect(page.getByTestId('show-contours')).toBeChecked();
+	await expect(page.getByTestId('show-regions')).not.toBeChecked();
+});

@@ -1,4 +1,6 @@
 import type { ControlPointId, RegionId, StepId } from '$world/model/ids.js';
+import { DEFAULT_VIEW, viewForStep } from '../views.js';
+import type { MapViewSettings } from '../views.js';
 import { GEOMETRY_DETAIL, matchingDetail } from '../geometryDetail.js';
 import type { GeometryDetail } from '../geometryDetail.js';
 import { describePlace } from '../describe.js';
@@ -47,7 +49,7 @@ export type Selection =
 	| null;
 
 /** Which graph the inspector is currently reading. */
-export type GraphMode = 'regions' | 'rivers';
+export type GraphMode = MapViewSettings['graphMode'];
 
 export const DEFAULT_SEED = 'atlas-01';
 
@@ -66,42 +68,34 @@ class EditorStore {
 	selection = $state<Selection>(null);
 	busy = $state(false);
 	message = $state('Empty world. Generate the control points to begin.');
+	// What the map shows. Initialised from DEFAULT_VIEW, which is where a new
+	// world returns them; see views.ts for what each means.
 	/** How region polygons are coloured. */
-	baseLayer = $state<'plain' | 'land' | 'plate' | 'debug'>('plain');
+	baseLayer = $state<MapViewSettings['baseLayer']>(DEFAULT_VIEW.baseLayer);
 	/** Which field is drawn underneath the regions, if any. */
-	fieldLayer = $state<
-		| 'none'
-		| 'elevation'
-		| 'temperature'
-		| 'summer'
-		| 'winter'
-		| 'growingSeason'
-		| 'moisture'
-		| 'biomes'
-		| 'tectonics'
-	>('elevation');
-	hillshade = $state(true);
+	fieldLayer = $state<MapViewSettings['fieldLayer']>(DEFAULT_VIEW.fieldLayer);
+	hillshade = $state(DEFAULT_VIEW.hillshade);
 	/**
 	 * Which handles the map offers to drag: region control points, river
 	 * nodes or plate motion arrows. One kind at a time, so handles never sit
 	 * on top of each other and a click always means one thing.
 	 */
-	handles = $state<'regions' | 'rivers' | 'plates' | 'none'>('none');
+	handles = $state<MapViewSettings['handles']>(DEFAULT_VIEW.handles);
 	/** Lakes, saline lakes and salt flats. */
-	showLakes = $state(true);
+	showLakes = $state(DEFAULT_VIEW.showLakes);
 	/** Region fills and borders; hidden, the map shows only the land beneath. */
-	showRegions = $state(false);
-	showAdjacency = $state(false);
-	showRivers = $state(true);
+	showRegions = $state(DEFAULT_VIEW.showRegions);
+	showAdjacency = $state(DEFAULT_VIEW.showAdjacency);
+	showRivers = $state(DEFAULT_VIEW.showRivers);
 	/** The traced shoreline: crisp at any zoom, where the raster is blocks. */
-	showCoastline = $state(true);
+	showCoastline = $state(DEFAULT_VIEW.showCoastline);
 	/** Contour lines, over every map. */
-	showContours = $state(true);
+	showContours = $state(DEFAULT_VIEW.showContours);
 	/** Sea ice, over whichever map is showing. */
-	showSeaIce = $state(true);
+	showSeaIce = $state(DEFAULT_VIEW.showSeaIce);
 	/** Plate boundaries, coloured by what they do. */
-	showPlates = $state(false);
-	graphMode = $state<GraphMode>('regions');
+	showPlates = $state(DEFAULT_VIEW.showPlates);
+	graphMode = $state<GraphMode>(DEFAULT_VIEW.graphMode);
 	/** Render on a sphere rather than a flat map. */
 	globeView = $state(false);
 	/** Id of the size preset the next world will be built at. */
@@ -171,8 +165,32 @@ class EditorStore {
 		await this.runAll();
 	}
 
+	/** A new world opens on the default view, whatever was being looked at. */
 	setSeed(seed: string): void {
+		this.applyView(DEFAULT_VIEW);
 		void this.newWorld(seed);
+	}
+
+	/** Shows the map as `view` says. */
+	applyView(view: MapViewSettings): void {
+		this.fieldLayer = view.fieldLayer;
+		this.baseLayer = view.baseLayer;
+		this.hillshade = view.hillshade;
+		this.showRegions = view.showRegions;
+		this.showRivers = view.showRivers;
+		this.showLakes = view.showLakes;
+		this.showCoastline = view.showCoastline;
+		this.showContours = view.showContours;
+		this.showPlates = view.showPlates;
+		this.showSeaIce = view.showSeaIce;
+		this.showAdjacency = view.showAdjacency;
+		this.handles = view.handles;
+		this.graphMode = view.graphMode;
+	}
+
+	/** Shows what a pipeline stage is about: its output, and the handles that edit it. */
+	focusStep(stepId: StepId): void {
+		this.applyView(viewForStep(stepId));
 	}
 
 	get presetExtent(): WorldExtent {

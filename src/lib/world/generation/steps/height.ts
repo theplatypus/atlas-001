@@ -36,7 +36,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 
 	defaultParams: {
 		resolution: 256,
-		maxElevation: 2600,
+		maxElevation: 7000,
+		baseRelief: 1600,
 		maxDepth: 4200,
 		noiseScale: 9,
 		octaves: 6,
@@ -53,7 +54,6 @@ export const heightStep: GenerationStep<HeightParams> = {
 		warpStrength: 2.5,
 		warpScale: 20,
 		tectonicInfluence: 0.75,
-		mountainHeight: 3800,
 		trenchDepth: 3500,
 		microRelief: 30,
 		microScale: 1
@@ -74,8 +74,18 @@ export const heightStep: GenerationStep<HeightParams> = {
 			label: 'Max elevation (m)',
 			kind: 'number',
 			min: 100,
-			max: 9000,
-			step: 100
+			max: 12000,
+			step: 100,
+			help: 'Height of the highest peaks, reached only where plates collide hardest. Raising it makes ranges taller, not the plains higher.'
+		},
+		{
+			key: 'baseRelief',
+			label: 'Upland relief (m)',
+			kind: 'number',
+			min: 0,
+			max: 5000,
+			step: 50,
+			help: 'Height of hills and plateaus away from plate boundaries. Calm provinces stay low plains whatever it is.'
 		},
 		{ key: 'maxDepth', label: 'Max depth (m)', kind: 'number', min: 100, max: 11000, step: 100 },
 		{ key: 'noiseScale', label: 'Noise scale', kind: 'number', min: 1, max: 100, step: 1 },
@@ -155,16 +165,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			min: 0,
 			max: 1,
 			step: 0.05,
-			help: 'How much of the relief comes from the plates. At 1 mountains rise only where plates collide; at 0 they come from noise alone.'
-		},
-		{
-			key: 'mountainHeight',
-			label: 'Mountain height (m)',
-			kind: 'number',
-			min: 0,
-			max: 9000,
-			step: 100,
-			help: 'Height a full-strength plate collision adds.'
+			help: 'How strongly the plates shape the land: how high ranges rise where plates collide, and how much they rather than noise decide where ground is rough. At 0 there are no mountains, only upland relief.'
 		},
 		{
 			key: 'trenchDepth',
