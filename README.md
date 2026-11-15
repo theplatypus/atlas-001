@@ -34,7 +34,9 @@ plate motion arrows (or type a speed and heading in a plate's inspector) to
 change how plates move. All are replayable edits that survive regeneration.
 Click something selected to let it go, or press Escape. Right-click drops a pin
 with everything the world knows about that place; drag the pin and the details
-follow it, and close them (or press Escape) to remove it.
+follow it, and close them (or press Escape) to remove it. The ruler beside the zoom buttons
+measures: click two points for the great-circle distance between them, drawn
+as the arc it follows; Escape puts it away.
 
 What the map shows is chosen from a layers menu on the map itself, in the order
 a map is read: the map (relief, biomes, a climate field, tectonic uplift or

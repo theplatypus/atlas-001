@@ -3,6 +3,7 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import { onMount, untrack } from 'svelte';
 	import { renderPlaceDetails } from '../placeDetails.js';
+	import { RulerControl } from '../ruler.js';
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import {
 		biomeColor,
@@ -78,6 +79,7 @@
 		}
 	});
 	let pin: maplibregl.Marker | undefined;
+	const ruler = new RulerControl();
 	let pinFrame = 0;
 	detailsPopup.on('close', () => {
 		pin?.remove();
@@ -385,6 +387,8 @@
 			attributionControl: false
 		});
 		map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+		// Added after the zoom buttons, so it sits just above them.
+		map.addControl(ruler, 'bottom-right');
 
 		/** The motion a plate's arrow dragged to (lng, lat) stands for, capped. */
 		const plateMotionAt = (
@@ -846,7 +850,8 @@
 			});
 
 			map.on('click', (event) => {
-				if (!map) return;
+				// While the ruler is out, a click measures; it selects nothing.
+				if (!map || ruler.active) return;
 				if (event.originalEvent.shiftKey) {
 					editor.addControlPoint(event.lngLat.lng, event.lngLat.lat);
 					return;
@@ -911,7 +916,7 @@
 				id: string,
 				event: MouseEvent
 			): void => {
-				if (!map) return;
+				if (!map || ruler.active) return;
 				dragging = { kind, id };
 				dragOrigin = { x: event.clientX, y: event.clientY };
 				map.dragPan.disable();
@@ -970,10 +975,10 @@
 				if (plateId) startDrag('plateTip', plateId, event.originalEvent);
 			});
 			map.on('mouseenter', 'plate-tip', () => {
-				if (map && !dragging) map.getCanvas().style.cursor = 'grab';
+				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = 'grab';
 			});
 			map.on('mouseleave', 'plate-tip', () => {
-				if (map && !dragging) map.getCanvas().style.cursor = '';
+				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = '';
 			});
 
 			// River nodes are only drawn in the river view, so only draggable there.
@@ -984,10 +989,10 @@
 				if (nodeId) startDrag('riverNode', nodeId, event.originalEvent);
 			});
 			map.on('mouseenter', 'river-nodes', () => {
-				if (map && !dragging) map.getCanvas().style.cursor = 'grab';
+				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = 'grab';
 			});
 			map.on('mouseleave', 'river-nodes', () => {
-				if (map && !dragging) map.getCanvas().style.cursor = '';
+				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = '';
 			});
 
 			// Hovering a region outlines it, so it is clear what a click will
@@ -999,7 +1004,7 @@
 				map.setFilter('region-hover-line', ['==', ['get', 'regionId'], id]);
 			};
 			map.on('mousemove', 'region-fill', (event) => {
-				if (!map || dragging || !editor.showRegions) return;
+				if (!map || dragging || ruler.active || !editor.showRegions) return;
 				hover((event.features?.[0]?.properties?.regionId as string | undefined) ?? '');
 				// Handles over the region keep their own grab cursor.
 				if (map.getCanvas().style.cursor !== 'grab') map.getCanvas().style.cursor = 'pointer';
@@ -1007,7 +1012,7 @@
 			map.on('mouseleave', 'region-fill', () => {
 				if (!map) return;
 				hover('');
-				if (!dragging) map.getCanvas().style.cursor = '';
+				if (!dragging && !ruler.active) map.getCanvas().style.cursor = '';
 			});
 
 			// Right click: everything the world knows about the place under the
@@ -1339,6 +1344,27 @@
 		white-space: nowrap;
 	}
 
+	:global(.ruler-button.active) {
+		background: #ffd166 !important;
+		color: #1d2433;
+	}
+	:global(.ruler-button) {
+		display: flex !important;
+		align-items: center;
+		justify-content: center;
+		color: #333;
+	}
+	:global(.ruler-label) {
+		padding: 2px 7px;
+		background: rgba(10, 15, 26, 0.92);
+		border: 1px solid #ffd166;
+		border-radius: 4px;
+		color: #ffd166;
+		font-size: 12px;
+		font-weight: 600;
+		white-space: nowrap;
+		pointer-events: none;
+	}
 	:global(.place-pin) {
 		cursor: grab;
 		filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.5));

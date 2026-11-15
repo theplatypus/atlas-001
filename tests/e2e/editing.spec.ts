@@ -318,3 +318,58 @@ test('a region tint shows without the borders, which alone turn selection on', a
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 	await expect(page.getByTestId('region-inspector')).toHaveCount(0);
 });
+
+test('the ruler measures the distance between two points', async ({ page }) => {
+	await generateWorld(page);
+	const box = (await page.getByTestId('map').boundingBox())!;
+	const a = { x: box.x + box.width * 0.35, y: box.y + box.height * 0.5 };
+	const b = { x: box.x + box.width * 0.65, y: box.y + box.height * 0.4 };
+	await page.getByTestId('ruler-toggle').click();
+	await expect(page.getByTestId('ruler-toggle')).toHaveAttribute('aria-pressed', 'true');
+	await page.mouse.click(a.x, a.y);
+	await page.mouse.move(b.x, b.y, { steps: 5 });
+	// The distance follows the cursor before the second click.
+	await expect(page.getByTestId('ruler-distance')).toBeVisible();
+	await page.mouse.click(b.x, b.y);
+	const expected = await page.evaluate(
+		({ a, b }) => {
+			const map = window.__atlas001Map;
+			const rect = map.getCanvas().getBoundingClientRect();
+			const p = map.unproject([a.x - rect.left, a.y - rect.top]);
+			const q = map.unproject([b.x - rect.left, b.y - rect.top]);
+			const r = Math.PI / 180;
+			const h =
+				Math.sin(((q.lat - p.lat) * r) / 2) ** 2 +
+				Math.cos(p.lat * r) * Math.cos(q.lat * r) * Math.sin(((q.lng - p.lng) * r) / 2) ** 2;
+			return ((2 * Math.asin(Math.sqrt(h)) * 180) / Math.PI) * 111.19;
+		},
+		{ a, b }
+	);
+	const shown = Number(
+		(await page.getByTestId('ruler-distance').innerText()).replace(/[^0-9.]/g, '')
+	);
+	expect(Math.abs(shown - expected) / expected).toBeLessThan(0.01);
+	// Measuring selects nothing.
+	await expect(page.getByTestId('region-inspector')).toHaveCount(0);
+	// Both ends are marked.
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() =>
+					new Set(
+						window.__atlas001Map
+							.querySourceFeatures('ruler')
+							.filter((f) => f.geometry.type === 'Point')
+							.map((f) => JSON.stringify((f.geometry as GeoJSON.Point).coordinates))
+					).size
+			)
+		)
+		.toBe(2);
+	await page.screenshot({
+		path: '/private/tmp/claude-501/-Users-theplatypus-Github-world-builder-claude/e058903a-f4d0-4b03-a662-5c0d5652a945/scratchpad/ruler.png'
+	});
+
+	await page.keyboard.press('Escape');
+	await expect(page.getByTestId('ruler-toggle')).toHaveAttribute('aria-pressed', 'false');
+	await expect(page.getByTestId('ruler-distance')).toHaveCount(0);
+});
