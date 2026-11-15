@@ -46,6 +46,11 @@
 	function closeOutside(event: PointerEvent): void {
 		if (open && root && !root.contains(event.target as Node)) open = false;
 	}
+	/**
+	 * Heights between contour lines on offer, in metres, on land and at sea
+	 * alike; every fourth is drawn heavier.
+	 */
+	const CONTOUR_INTERVALS = [50, 100, 250, 500, 1000];
 	const TINTS: { value: Tint; label: string }[] = [
 		{ value: 'plain', label: 'None' },
 		{ value: 'land', label: 'Land / sea' },
@@ -196,6 +201,16 @@
 						Adjacency links
 					</label>
 				</div>
+				{#if editor.showContours}
+					<label class="row wide">
+						<span>Contours every</span>
+						<select bind:value={editor.contourInterval} data-testid="contour-interval">
+							{#each CONTOUR_INTERVALS as interval (interval)}
+								<option value={interval}>{interval} m</option>
+							{/each}
+						</select>
+					</label>
+				{/if}
 			</section>
 
 			<section>
@@ -364,6 +379,9 @@
 		grid-template-columns: 3rem 1fr;
 		align-items: center;
 		gap: 0.4rem;
+	}
+	.row.wide {
+		grid-template-columns: auto 1fr;
 	}
 	.row select {
 		background: var(--surface-2);

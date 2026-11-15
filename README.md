@@ -16,7 +16,10 @@ classification per cell and per region, and selectable climate layers.
 Vector map - the land and water as polygons, the shoreline, contour lines,
 banded relief and biomes, all traced from the fields by marching squares and
 drawn as sharp shapes at any zoom, with the raster reduced to shading over
-them. Derived artifacts: the fields stay canonical. The coast is traced from the
+them. Derived artifacts: the fields stay canonical. Contour lines are not
+even that: they are a way of looking at the terrain, traced from the height
+field by the map when they are shown, at the interval the layers menu sets - on land and at sea alike -
+and never stored in the world. The coast is traced from the
 continuous field the land mask thresholds, so it falls between cells and agrees
 with the mask cell for cell; land and water are traced from the same values and
 tile the map exactly. Biomes are smoothed scores traced where neighbours tie, so
@@ -45,7 +48,8 @@ with contour lines and no region borders or handles. Opening a stage in the
 pipeline switches the view to what that stage is about: the regions with their
 control points, the land and sea, the plates with their motion arrows, the
 uplift field, the climate, the rivers with their nodes, the biomes (see
-`src/lib/editor/views.ts`). Otherwise, turn on "Borders and selection" to work with regions, and pick a
+`src/lib/editor/views.ts`); closing it goes back to the view from before. Otherwise, turn on "Borders and selection" to work with regions (a region tint shows
+without it; it adds the borders, hover and selection), and pick a
 kind of handle to edit. Region borders, when shown, stay on over every map,
 fading as it zooms out; hovering a region outlines it, and clicking selects it. Sea ice is drawn over any map, not
 only the biomes.

@@ -84,7 +84,6 @@ export const STEP_VIEWS: Partial<Record<StepId, Partial<MapViewSettings>>> = {
 	},
 	height: { showRivers: false, showLakes: false },
 	coastline: { showContours: false, showRivers: false, showLakes: false },
-	contours: { showRivers: false, showLakes: false },
 	relief: { showContours: false, showRivers: false, showLakes: false },
 	flow: { showContours: false },
 	climate: { fieldLayer: 'temperature', showContours: false, showRivers: false, showLakes: false },

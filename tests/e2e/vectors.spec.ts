@@ -11,7 +11,7 @@ async function generateWorld(page: Page): Promise<void> {
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
-	for (const stage of ['landMask', 'height', 'coastline', 'contours', 'relief', 'biomeMap']) {
+	for (const stage of ['landMask', 'height', 'coastline', 'relief', 'biomeMap']) {
 		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
 			timeout: 40_000
 		});
@@ -50,7 +50,7 @@ test('the default view: contours on, no region borders, no handles', async ({ pa
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-contours')).toHaveAttribute('data-state', 'valid', {
+	await expect(page.getByTestId('stage-relief')).toHaveAttribute('data-state', 'valid', {
 		timeout: 40_000
 	});
 	await openLayers(page);
@@ -85,6 +85,31 @@ test('contour lines and the coast can be hidden', async ({ page }) => {
 	);
 	expect(kinds).toContain('elevation');
 
+	// Contours are a view, not a stage: changing their interval redraws them
+	// at once, without running anything.
+	const levels = () =>
+		page.evaluate(
+			() =>
+				new Set(
+					window.__atlas001Map.querySourceFeatures('contours').map((f) => f.properties?.level)
+				).size
+		);
+	const at250 = await levels();
+	const status = await page.getByTestId('status').innerText();
+	await openLayers(page);
+	await page.getByTestId('contour-interval').selectOption('100');
+	await expect.poll(levels).toBeGreaterThan(at250);
+	// The same interval at sea as on land.
+	const depths = await page.evaluate(() =>
+		window.__atlas001Map
+			.querySourceFeatures('contours')
+			.filter((f) => f.properties?.kind === 'depth')
+			.map((f) => f.properties?.level as number)
+	);
+	expect(depths.length).toBeGreaterThan(0);
+	expect(depths.some((d) => d % 1000 !== 0)).toBe(true);
+	for (const d of depths) expect(Math.abs(d % 100)).toBe(0);
+	expect(await page.getByTestId('status').innerText()).toBe(status);
 	await openLayers(page);
 	await page.getByTestId('show-contours').uncheck();
 	await closeLayers(page);

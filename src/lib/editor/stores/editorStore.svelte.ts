@@ -1,5 +1,6 @@
 import type { ControlPointId, RegionId, StepId } from '$world/model/ids.js';
 import { DEFAULT_VIEW, viewForStep } from '../views.js';
+import { DEFAULT_CONTOURS } from '$rendering/contours.js';
 import type { MapViewSettings } from '../views.js';
 import { GEOMETRY_DETAIL, matchingDetail } from '../geometryDetail.js';
 import type { GeometryDetail } from '../geometryDetail.js';
@@ -91,6 +92,11 @@ class EditorStore {
 	showCoastline = $state(DEFAULT_VIEW.showCoastline);
 	/** Contour lines, over every map. */
 	showContours = $state(DEFAULT_VIEW.showContours);
+	/**
+	 * Height between contour lines, in metres. A way of looking at the
+	 * terrain, like the layers, so no view or stage changes it.
+	 */
+	contourInterval = $state(DEFAULT_CONTOURS.interval);
 	/** Sea ice, over whichever map is showing. */
 	showSeaIce = $state(DEFAULT_VIEW.showSeaIce);
 	/** Plate boundaries, coloured by what they do. */
@@ -167,8 +173,28 @@ class EditorStore {
 
 	/** A new world opens on the default view, whatever was being looked at. */
 	setSeed(seed: string): void {
+		this.#viewBeforeStep = null;
 		this.applyView(DEFAULT_VIEW);
 		void this.newWorld(seed);
+	}
+
+	/** The view as it stands. */
+	currentView(): MapViewSettings {
+		return {
+			fieldLayer: this.fieldLayer,
+			baseLayer: this.baseLayer,
+			hillshade: this.hillshade,
+			showRegions: this.showRegions,
+			showRivers: this.showRivers,
+			showLakes: this.showLakes,
+			showCoastline: this.showCoastline,
+			showContours: this.showContours,
+			showPlates: this.showPlates,
+			showSeaIce: this.showSeaIce,
+			showAdjacency: this.showAdjacency,
+			handles: this.handles,
+			graphMode: this.graphMode
+		};
 	}
 
 	/** Shows the map as `view` says. */
@@ -188,9 +214,24 @@ class EditorStore {
 		this.graphMode = view.graphMode;
 	}
 
+	/**
+	 * The view from before a stage was opened, to go back to when it is
+	 * closed. Kept while moving from one stage to the next, so closing the
+	 * last returns to where the user was before any of them.
+	 */
+	#viewBeforeStep: MapViewSettings | null = null;
+
 	/** Shows what a pipeline stage is about: its output, and the handles that edit it. */
 	focusStep(stepId: StepId): void {
+		this.#viewBeforeStep ??= this.currentView();
 		this.applyView(viewForStep(stepId));
+	}
+
+	/** Back to the view from before the stages were opened. */
+	leaveStep(): void {
+		if (!this.#viewBeforeStep) return;
+		this.applyView(this.#viewBeforeStep);
+		this.#viewBeforeStep = null;
 	}
 
 	get presetExtent(): WorldExtent {
@@ -250,6 +291,14 @@ class EditorStore {
 	/** The geometry detail preset the current parameters match, or 'custom'. */
 	get geometryDetail(): GeometryDetail | 'custom' {
 		return matchingDetail((step) => this.paramsOf(step));
+	}
+
+	/** How far contour lines are simplified, in grid cells: by the detail preset. */
+	get contourSimplify(): number {
+		const detail = this.geometryDetail;
+		return detail === 'custom'
+			? DEFAULT_CONTOURS.simplify
+			: GEOMETRY_DETAIL[detail].contourSimplify;
 	}
 
 	/** Sets every stage parameter a detail preset covers, then regenerates once. */

@@ -281,10 +281,40 @@ test('opening a stage shows what it is about, and a new world the default view',
 	expect(await pressed('handles-rivers')).toBe('true');
 	await expect(page.getByTestId('river-counts')).toBeVisible();
 
+	// Closing the stage goes back to the view from before any was opened.
+	await page.getByTestId('stage-rivers').click();
+	await openLayers(page);
+	expect(await pressed('handles-regions')).toBe('true');
+	expect(await pressed('map-elevation')).toBe('true');
+	await expect(page.getByTestId('show-regions')).toBeChecked();
+
 	await page.getByTestId('apply-seed').click();
 	await openLayers(page);
 	expect(await pressed('map-elevation')).toBe('true');
 	expect(await pressed('handles-none')).toBe('true');
 	await expect(page.getByTestId('show-contours')).toBeChecked();
 	await expect(page.getByTestId('show-regions')).not.toBeChecked();
+});
+
+test('a region tint shows without the borders, which alone turn selection on', async ({ page }) => {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await page.getByTestId('apply-seed').click();
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
+		timeout: 40_000
+	});
+	const visible = (layer: string) =>
+		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
+	await openLayers(page);
+	await expect(page.getByTestId('show-regions')).not.toBeChecked();
+	expect(await visible('region-fill')).toBe('none');
+	await page.getByTestId('tint-land').click();
+	await expect.poll(() => visible('region-fill')).toBe('visible');
+	expect(await visible('region-line')).toBe('none');
+	await closeLayers(page);
+	await page.getByTestId('toggle-right-panel').isVisible();
+	// With the borders off, a click on the map selects no region.
+	const box = (await page.getByTestId('map').boundingBox())!;
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+	await expect(page.getByTestId('region-inspector')).toHaveCount(0);
 });

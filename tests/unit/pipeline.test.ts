@@ -39,7 +39,6 @@ describe('pipeline state and invalidation', () => {
 			'tectonics',
 			'height',
 			'coastline',
-			'contours',
 			'relief',
 			'flow',
 			'climate',

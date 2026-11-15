@@ -12,7 +12,6 @@
 		coastlineToGeoJSON,
 		platesToGeoJSON,
 		motionFromArrowTip,
-		contoursToGeoJSON,
 		reliefBandColor,
 		reliefToGeoJSON,
 		controlPointsToGeoJSON,
@@ -22,6 +21,7 @@
 		riverNodesToGeoJSON,
 		riversToGeoJSON
 	} from '$rendering/geojson.js';
+	import { DEFAULT_CONTOURS, traceContours } from '$rendering/contours.js';
 	import { ARTIFACT_REGIONS, GRAPH_PLATES, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
 	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
 	import type { PlateAttributes } from '$world/generation/steps/plates.js';
@@ -234,9 +234,31 @@
 			? seaIceToGeoJSON(editor.world)
 			: emptyCollection();
 	});
+	/**
+	 * Contour lines are a way of looking at the terrain, not part of it: traced
+	 * here from the height field, and traced again only when the field or the
+	 * way they are drawn changes - not on every selection or edit that bumps
+	 * the world.
+	 */
+	let contourCache: { key: unknown[]; lines: ReturnType<typeof traceContours> } | undefined;
 	const contours = $derived.by(() => {
 		trackWorld();
-		return editor.showContours ? contoursToGeoJSON(editor.world) : emptyCollection();
+		const field = editor.heightField;
+		if (!editor.showContours || !field) return emptyCollection();
+		const key = [field, editor.contourInterval, editor.contourSimplify, editor.extent];
+		if (!contourCache || key.some((k, i) => k !== contourCache!.key[i])) {
+			contourCache = {
+				key,
+				lines: traceContours(field, editor.extent, {
+					...DEFAULT_CONTOURS,
+					// One interval on land and at sea, as the menu says.
+					interval: editor.contourInterval,
+					depthInterval: editor.contourInterval,
+					simplify: editor.contourSimplify
+				})
+			};
+		}
+		return contourCache.lines;
 	});
 	const rivers = $derived.by(() => {
 		trackWorld();
@@ -846,7 +868,9 @@
 					map.queryRenderedFeatures(box, { layers: ['river-nodes'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['control-points'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['rivers', 'rivers-intermittent'] })[0] ??
-					map.queryRenderedFeatures(event.point, { layers: ['region-fill'] })[0];
+					(editor.showRegions
+						? map.queryRenderedFeatures(event.point, { layers: ['region-fill'] })[0]
+						: undefined);
 				if (!hit) {
 					editor.clearSelection();
 					return;
@@ -975,7 +999,7 @@
 				map.setFilter('region-hover-line', ['==', ['get', 'regionId'], id]);
 			};
 			map.on('mousemove', 'region-fill', (event) => {
-				if (!map || dragging) return;
+				if (!map || dragging || !editor.showRegions) return;
 				hover((event.features?.[0]?.properties?.regionId as string | undefined) ?? '');
 				// Handles over the region keep their own grab cursor.
 				if (map.getCanvas().style.cursor !== 'grab') map.getCanvas().style.cursor = 'pointer';
@@ -1105,8 +1129,15 @@
 	$effect(() => {
 		if (!ready || !map) return;
 		const shown = editor.showRegions ? 'visible' : 'none';
-		for (const layer of [
+		// A tint is a way of colouring the map, asked for on its own: it shows
+		// whether or not the borders do. Borders, hover and selection are what
+		// "Borders and selection" turns on and off.
+		map.setLayoutProperty(
 			'region-fill',
+			'visibility',
+			editor.showRegions || editor.baseLayer !== 'plain' ? 'visible' : 'none'
+		);
+		for (const layer of [
 			'region-neighbor',
 			'region-selected',
 			'region-line',

@@ -12,11 +12,10 @@ import {
 } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	ARTIFACT_COASTLINE,
-	ARTIFACT_CONTOURS,
 	ARTIFACT_LAND_MASK,
+	FIELD_HEIGHT,
 	FIELD_LAND_MASK,
 	GRAPH_COASTLINE,
-	GRAPH_CONTOURS,
 	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
 import type { World, WorldExtent } from '../../src/lib/world/model/types.js';
@@ -27,7 +26,8 @@ import type {
 } from '../../src/lib/world/geometry/geometry.js';
 import { ringSignedArea } from '../../src/lib/world/geometry/geometry.js';
 import type { CoastlineNodeAttributes } from '../../src/lib/world/generation/steps/coastline.js';
-import type { ContourAttributes } from '../../src/lib/world/generation/steps/contours.js';
+import { DEFAULT_CONTOURS, traceContours } from '../../src/lib/rendering/contours.js';
+import type { ContourOptions } from '../../src/lib/rendering/contours.js';
 
 async function generate(seed: string, extent?: WorldExtent, simplify?: number): Promise<World> {
 	const world = createWorld(extent ? { seed, extent } : { seed });
@@ -224,24 +224,38 @@ describe('coastline stage', () => {
 	});
 });
 
-describe('contours stage', () => {
-	function levels(world: World, kind: 'elevation' | 'depth'): ContourAttributes[] {
-		return world.graphs
-			.get(GRAPH_CONTOURS)!
-			.mapNodes((_id, a) => a as ContourAttributes)
+describe('contour lines', () => {
+	interface Level {
+		level: number;
+		kind: 'elevation' | 'depth';
+		index: boolean;
+		coordinates: [number, number][][];
+	}
+	function levels(
+		world: World,
+		kind: Level['kind'],
+		options: Partial<ContourOptions> = {}
+	): Level[] {
+		const lines = traceContours(world.fields.get(FIELD_HEIGHT)!, world.metadata.extent, {
+			...DEFAULT_CONTOURS,
+			...options
+		});
+		return lines.features
+			.map((f) => ({
+				...(f.properties as Omit<Level, 'coordinates'>),
+				coordinates: (f.geometry as MultiLineStringGeometry).coordinates as [number, number][][]
+			}))
 			.filter((a) => a.kind === kind)
 			.sort((a, b) => Math.abs(a.level) - Math.abs(b.level));
 	}
 
 	it('draws a line at every interval and marks the index lines', async () => {
 		const world = await generate('contours');
-		expect(artifactState(world, ARTIFACT_CONTOURS)).toBe('valid');
 		const land = levels(world, 'elevation');
 		expect(land.length).toBeGreaterThan(2);
 		for (const a of land) {
 			expect(a.level % 250).toBe(0);
 			expect(a.index).toBe(a.level % 1000 === 0);
-			expect(world.geometries.get(a.geometryId)?.type).toBe('MultiLineString');
 		}
 		for (const a of levels(world, 'depth')) {
 			expect(a.level).toBeLessThan(0);
@@ -250,34 +264,33 @@ describe('contours stage', () => {
 	});
 
 	it('follows the interval it is given, and can draw nothing at sea', async () => {
-		const world = createWorld({ seed: 'contours' });
-		setStepParameter(world, 'contours', 'interval', 500);
-		setStepParameter(world, 'contours', 'depthInterval', 0);
-		await runStale(world);
-		expect(levels(world, 'depth')).toHaveLength(0);
-		for (const a of levels(world, 'elevation')) expect(a.level % 500).toBe(0);
+		const world = await generate('contours');
+		expect(levels(world, 'depth', { depthInterval: 0 })).toHaveLength(0);
+		for (const a of levels(world, 'elevation', { interval: 500 })) expect(a.level % 500).toBe(0);
 	});
 
 	it('leaves sea level to the coastline', async () => {
 		const world = await generate('contours');
-		world.graphs
-			.get(GRAPH_CONTOURS)!
-			.forEachNode((_id, a) => expect((a as ContourAttributes).level).not.toBe(0));
+		for (const a of [...levels(world, 'elevation'), ...levels(world, 'depth')]) {
+			expect(a.level).not.toBe(0);
+		}
+	});
+
+	it('is not part of the world', async () => {
+		const world = await generate('contours');
+		expect(world.geometries.ids().some((id) => id.startsWith('contours/'))).toBe(false);
 	});
 
 	it('keeps every line inside the world', async () => {
 		const world = await generate('contours', GLOBE_EXTENT);
 		const { extent } = world.metadata;
-		world.graphs.get(GRAPH_CONTOURS)!.forEachNode((_id, a) => {
-			const geometry = world.geometries.get(
-				(a as ContourAttributes).geometryId
-			) as MultiLineStringGeometry;
-			for (const [x, y] of geometry.coordinates.flat()) {
+		for (const a of [...levels(world, 'elevation'), ...levels(world, 'depth')]) {
+			for (const [x, y] of a.coordinates.flat()) {
 				expect(x).toBeGreaterThanOrEqual(extent.minX);
 				expect(x).toBeLessThanOrEqual(extent.maxX);
 				expect(y).toBeGreaterThanOrEqual(extent.minY);
 				expect(y).toBeLessThanOrEqual(extent.maxY);
 			}
-		});
+		}
 	}, 60000);
 });

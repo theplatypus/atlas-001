@@ -2,7 +2,6 @@ import type { World } from '$world/model/types.js';
 import {
 	GRAPH_BIOME_MAP,
 	GRAPH_COASTLINE,
-	GRAPH_CONTOURS,
 	GRAPH_RELIEF,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_LAKES,
@@ -12,7 +11,6 @@ import {
 	GRAPH_RIVERS
 } from '$world/model/types.js';
 import type { CoastlineNodeAttributes } from '$world/generation/steps/coastline.js';
-import type { ContourAttributes } from '$world/generation/steps/contours.js';
 import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BoundaryKind, PlateBoundaryAttributes } from '$world/generation/steps/tectonics.js';
 import { RELIEF_LEVELS } from '$world/generation/steps/relief.js';
@@ -407,30 +405,6 @@ export function motionFromArrowTip(
 		speed: Math.hypot(east, north) / ARROW_DEGREES_PER_CM,
 		heading: ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360
 	};
-}
-
-/** Contour lines, one feature per level, carrying the level and whether it is an index line. */
-export function contoursToGeoJSON(world: World): FeatureCollection {
-	const graph = world.graphs.get(GRAPH_CONTOURS);
-	if (!graph) return emptyCollection();
-	const features: Feature[] = [];
-	graph.forEachNode((contourId, raw) => {
-		const attributes = raw as unknown as ContourAttributes;
-		const geometry = world.geometries.get(attributes.geometryId);
-		if (!geometry) return;
-		features.push({
-			type: 'Feature',
-			id: contourId,
-			geometry,
-			properties: {
-				contourId,
-				level: attributes.level,
-				kind: attributes.kind,
-				index: attributes.index
-			}
-		});
-	});
-	return { type: 'FeatureCollection', features };
 }
 
 function hex([r, g, b]: [number, number, number]): string {

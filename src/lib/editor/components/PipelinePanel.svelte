@@ -43,8 +43,10 @@
 					data-state={state}
 					onclick={() => {
 						openStep = openStep === step.id ? null : step.id;
-						// Opening a stage shows what it is about; closing it leaves the map be.
+						// Opening a stage shows what it is about; closing it goes back
+						// to the view from before.
 						if (openStep) editor.focusStep(step.id);
+						else editor.leaveStep();
 					}}
 				>
 					<span class="glyph">{STATE_GLYPH[state]}</span>

@@ -7,7 +7,6 @@ import { platesStep } from '../generation/steps/plates.js';
 import { tectonicsStep } from '../generation/steps/tectonics.js';
 import { heightStep } from '../generation/steps/height.js';
 import { coastlineStep } from '../generation/steps/coastline.js';
-import { contoursStep } from '../generation/steps/contours.js';
 import { reliefStep } from '../generation/steps/relief.js';
 import { flowStep } from '../generation/steps/flow.js';
 import { riversStep } from '../generation/steps/rivers.js';
@@ -30,7 +29,6 @@ export const STEPS: AnyGenerationStep[] = [
 	tectonicsStep as unknown as AnyGenerationStep,
 	heightStep as unknown as AnyGenerationStep,
 	coastlineStep as unknown as AnyGenerationStep,
-	contoursStep as unknown as AnyGenerationStep,
 	reliefStep as unknown as AnyGenerationStep,
 	flowStep as unknown as AnyGenerationStep,
 	climateStep as unknown as AnyGenerationStep,
