@@ -53,6 +53,13 @@ export interface LandMaskParams extends Record<string, unknown> {
 	 * into headlands and inlets and adds small capes and bays.
 	 */
 	coastRoughness: number;
+	/**
+	 * Make every region touching the edge of a bounded world sea, so each
+	 * continent ends on a coast of its own instead of being cut by the frame.
+	 * No effect on a planet, which has no edge. Optional so worlds saved
+	 * before it existed load as they were.
+	 */
+	closedEdges?: boolean;
 }
 
 export interface ContinentSampler {
@@ -136,7 +143,8 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		continentBias: 0.35,
 		resolution: 256,
 		regionInfluence: 0.85,
-		coastRoughness: 0.5
+		coastRoughness: 0.5,
+		closedEdges: true
 	},
 
 	paramSpecs: [
@@ -181,6 +189,12 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			help: 'Bends region borders into headlands and inlets and adds small capes and bays, so the coast is not just the outline of the regions. 0 follows the borders exactly.'
 		},
 		{
+			key: 'closedEdges',
+			label: 'Closed edges',
+			kind: 'boolean',
+			help: 'Make the regions along the edge of the world sea, so every continent ends on its own coast instead of being cut off by the frame. No effect on a planet.'
+		},
+		{
 			key: 'resolution',
 			label: 'Mask resolution',
 			kind: 'number',
@@ -215,6 +229,21 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		const octaves = usableOctaves(params.octaves, params.noiseScale, params.lacunarity, cellSize);
 		const sample = createContinentSampler(noise, extent, { ...params, octaves });
 
+		// Which region each cell is in, from the regions as drawn - curved
+		// borders included.
+		const dims = fieldDimensions(extent, params.resolution);
+		const wrapX = spansGlobe(extent);
+		const order = regionOrder(regions);
+		const owner = rasterizeRegions(world, regions, extent, dims.width, dims.height, wrapX);
+
+		// The regions along the frame of a bounded world: sea, when edges are
+		// closed. Land is decided region by region, so a continent that would
+		// have run off the map ends one region short of it instead, on a coast
+		// bent and roughened like any other - rather than on the straight cut
+		// of the frame.
+		const closed = params.closedEdges === true && !wrapX;
+		const onEdge = closed ? edgeRegions(owner, dims.width, dims.height, order) : new Set<string>();
+
 		// --- region classification ---
 		const graphChanges: GraphPatch[] = [];
 		let land = 0;
@@ -223,7 +252,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		regions.forEachNode((regionId, rawAttributes) => {
 			const attributes = rawAttributes as unknown as RegionAttributes;
 			const [x, y] = attributes.site ?? attributes.centroid;
-			const isLand = sample(x, y) > params.seaLevel;
+			const isLand = !onEdge.has(regionId) && sample(x, y) > params.seaLevel;
 			landOf.set(regionId, isLand);
 			if (isLand) land += 1;
 			else ocean += 1;
@@ -238,7 +267,6 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		});
 
 		// --- raster mask ---
-		const dims = fieldDimensions(extent, params.resolution);
 		const data = new Float32Array(dims.width * dims.height);
 		// The value the mask thresholds, kept rather than thrown away: it says
 		// not only which side of the coast a cell is on but how far, which is
@@ -261,12 +289,8 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			}
 		}
 
-		// Which region each cell is in, from the regions as drawn - curved
-		// borders included - and whether that region is land. Smoothed so the
-		// coast rounds the corners of the cells it follows.
-		const wrapX = spansGlobe(extent);
-		const order = regionOrder(regions);
-		const owner = rasterizeRegions(world, regions, extent, dims.width, dims.height, wrapX);
+		// Whether each cell's region is land, smoothed below so the coast
+		// rounds the corners of the cells it follows.
 		const roughness = Math.max(0, params.coastRoughness);
 
 		// Each cell reads the region a short, noisy distance away, which bends
@@ -290,7 +314,10 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			const source = sources[i]!;
 			const index = owner[source]!;
 			regionCells[i] = index;
-			regionLand[i] = index < 0 ? (relief[source]! > 0 ? 1 : 0) : landOf.get(order[index]!) ? 1 : 0;
+			// Outside every region - a clip margin - the noise decides, unless
+			// the edges are closed.
+			regionLand[i] =
+				index < 0 ? (!closed && relief[source]! > 0 ? 1 : 0) : landOf.get(order[index]!) ? 1 : 0;
 		}
 		const shaped = gaussianBlur(regionLand, dims.width, dims.height, REGION_SMOOTHING, wrapX);
 
@@ -355,3 +382,33 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		};
 	}
 };
+
+/**
+ * Ids of the regions holding a cell on the frame of the grid. Where a clip
+ * margin leaves the frame outside every region, the first region in from it.
+ */
+function edgeRegions(
+	owner: Int32Array,
+	width: number,
+	height: number,
+	order: string[]
+): Set<string> {
+	const found = new Set<string>();
+	const walk = (start: number, step: number, count: number) => {
+		for (let k = 0, i = start; k < count; k++, i += step) {
+			if (owner[i]! >= 0) {
+				found.add(order[owner[i]!]!);
+				return;
+			}
+		}
+	};
+	for (let c = 0; c < width; c++) {
+		walk(c, width, height);
+		walk((height - 1) * width + c, -width, height);
+	}
+	for (let r = 0; r < height; r++) {
+		walk(r * width, 1, width);
+		walk(r * width + width - 1, -1, width);
+	}
+	return found;
+}

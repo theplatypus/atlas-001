@@ -106,6 +106,7 @@
 										<input
 											type="checkbox"
 											checked={params[spec.key] === true}
+											data-testid={`param-${step.id}-${spec.key}`}
 											onchange={(e) => editor.setParam(step.id, spec.key, e.currentTarget.checked)}
 										/>
 									{:else if spec.kind === 'choice'}

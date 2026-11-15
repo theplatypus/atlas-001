@@ -3,6 +3,7 @@ import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/m
 import { invalidateDownstream, runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_LAND_MASK,
 	FIELD_BIOME,
 	FIELD_LAND_MASK,
 	GRAPH_CONTROL_POINTS,
@@ -215,3 +216,54 @@ function landCellsOffTheirRegionBiome(world: World): number {
 	}
 	return off / landCells;
 }
+
+describe('closed edges', () => {
+	/** Land cells on the outermost rows and columns of the mask. */
+	function landOnFrame(world: World): number {
+		const field = world.fields.get(FIELD_LAND_MASK)!;
+		const { width, height } = field;
+		let count = 0;
+		for (let r = 0; r < height; r++) {
+			for (let c = 0; c < width; c++) {
+				if (r !== 0 && c !== 0 && r !== height - 1 && c !== width - 1) continue;
+				if (field.data[r * width + c]! >= 0.5) count += 1;
+			}
+		}
+		return count;
+	}
+
+	it('ends every continent on a coast of its own, inside the frame', async () => {
+		let open = 0;
+		for (const seed of ['atlas-01', 'edge-1', 'edge-2', 'edge-3']) {
+			const closed = await generate(seed);
+			expect(landOnFrame(closed), seed).toBe(0);
+			const cut = await generate(seed, (w) =>
+				setStepParameter(w, 'landMask', 'closedEdges', false)
+			);
+			open += landOnFrame(cut);
+		}
+		// Without it the frame does cut land, on at least one of these worlds.
+		expect(open).toBeGreaterThan(0);
+	});
+
+	it('still lets a region on the edge be made land by hand', async () => {
+		const world = await generate('atlas-01');
+		const regions = world.graphs.get(GRAPH_REGIONS)!;
+		const { extent } = world.metadata;
+		let edgeRegion = '';
+		regions.forEachNode((id, raw) => {
+			const a = raw as unknown as RegionAttributes;
+			if (!edgeRegion && a.site[0] - extent.minX < 1.5) edgeRegion = id;
+		});
+		expect(edgeRegion).not.toBe('');
+		expect(regions.getNodeAttribute(edgeRegion, 'land')).toBe(false);
+		recordEdit(world, {
+			kind: 'overrideRegionLandState',
+			target: ARTIFACT_LAND_MASK,
+			regionId: edgeRegion as `rg_${string}`,
+			land: true
+		});
+		expect(world.graphs.get(GRAPH_REGIONS)!.getNodeAttribute(edgeRegion, 'land')).toBe(true);
+		expect(landOnFrame(world)).toBeGreaterThan(0);
+	});
+});

@@ -217,7 +217,10 @@ controlPoints ──► regions ──► landMask ──► plates ──► te
 decisions, so the regions - and the control points that make them - shape the
 continents: fewer points give chunkier land, and dragging one moves the coast.
 "Region influence" blends back towards the plain noise coast, and "coast
-roughness" bends region borders into headlands and inlets. `plates` groups the
+roughness" bends region borders into headlands and inlets. On a bounded world
+the regions along the frame are sea ("closed edges"), so every continent ends
+on a coast of its own, one region short of the frame, instead of being cut off
+by it; a region there can still be made land by hand. `plates` groups the
 regions into tectonic plates, grown outwards from seed regions across the
 adjacency graph, and gives each a rotation about a pole on the sphere.
 `tectonics` works out what happens where plates meet: their relative motion and the crust on each side (continental for
