@@ -1,0 +1,61 @@
+# map-view Specification
+
+## Purpose
+
+Defines what the map shows and how the user chooses it: a layers menu on the map, a default view for new worlds, and views that follow the pipeline stage being worked on.
+
+## Requirements
+
+### Requirement: Layers menu on the map
+
+A layers menu SHALL open from a button on the map showing the current map, and offer, in order: the map (relief, biomes, temperature with annual, warmest and coldest month, moisture, growing season, tectonic uplift, blank) with hillshade; regions (a tint - none, land and sea, plates, debug colours - and "Borders and selection"); what is drawn on top (coastline, rivers, lakes, contours with their interval, sea ice, plate boundaries, adjacency links); handles; and display (flat map or globe, Detail). Escape or a press anywhere outside the menu SHALL close it.
+
+#### Scenario: Clicking the map closes the menu
+
+- **WHEN** the menu is open and the map is clicked
+- **THEN** the menu closes
+
+### Requirement: Region tint and borders are independent
+
+A region tint SHALL show whether or not region borders are shown. "Borders and selection" SHALL turn on region borders, which stay over every map and fade as the map zooms out, the hover outline, and selection of regions by clicking.
+
+#### Scenario: A tint without borders
+
+- **WHEN** borders are off and the tint is set to land and sea
+- **THEN** the tint is drawn, no borders are drawn, and clicking the map selects no region
+
+### Requirement: Overlays over any map
+
+Rivers (intermittent reaches dashed), lakes by kind (freshwater, saline, salt flat), sea ice and contour lines SHALL be drawable over any map, the field raster included. In the biome map, region-following biomes SHALL be drawn as the region polygons cut by the coast.
+
+#### Scenario: Sea ice over temperature
+
+- **WHEN** the temperature map is shown with sea ice on
+- **THEN** sea ice is drawn above the field and the region tint, beneath the region borders
+
+### Requirement: Default view
+
+A new world SHALL open on the default view: relief with hillshade, contours, coastline, rivers, lakes and sea ice shown; no region tint, no region borders, no plate boundaries and no handles; the inspector on the region graph.
+
+#### Scenario: Generating returns to the default view
+
+- **WHEN** a new world is generated after layers were changed
+- **THEN** the map shows the default view
+
+### Requirement: Views follow the pipeline stage
+
+Opening a stage in the pipeline SHALL switch the map to what that stage is about - control points and regions with borders and control point handles, the regions in debug colours, land and sea, plates with boundaries and motion arrows, the uplift field, the relief without water, temperature, moisture with rivers and lakes, rivers with node handles and the river inspector, biomes - as changes from the default view. Moving between stages SHALL keep the view from before the first was opened, and closing the stage SHALL restore it.
+
+#### Scenario: Opening and closing a stage
+
+- **WHEN** the plates stage is opened, then the rivers stage, then the rivers stage is closed
+- **THEN** the map first shows plates and their arrows, then river node handles, then returns to the view from before the plates stage was opened
+
+### Requirement: Flat map or globe
+
+The map SHALL switch between a flat map and a globe, framing a planet whole rather than fitting its bounds, and refitting only when the world's size or shape changes.
+
+#### Scenario: A planet on a globe
+
+- **WHEN** a planet is shown on the globe
+- **THEN** the whole planet is in view

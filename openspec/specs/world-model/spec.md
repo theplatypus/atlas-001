@@ -1,0 +1,80 @@
+# world-model Specification
+
+## Purpose
+
+Defines the canonical, renderer-independent world: geographic coordinates, the containers that hold its graphs, continuous fields and geometries, the stable identifiers that key them, and how a whole world is saved and loaded.
+
+## Requirements
+
+### Requirement: Geographic coordinates and world kinds
+
+The world SHALL use geographic coordinates, x as longitude and y as latitude in degrees. A world whose extent spans the full 360 degrees of longitude SHALL be treated as a planet that wraps in longitude; any narrower extent SHALL be a bounded region with real edges. Whether a world wraps SHALL be derived from its extent, never stored separately.
+
+#### Scenario: A full-longitude extent is a planet
+
+- **WHEN** a world is created with an extent from -180 to 180 degrees of longitude
+- **THEN** every grid, noise sample and distance in it wraps across the antimeridian
+
+#### Scenario: A narrower extent is a bounded region
+
+- **WHEN** a world is created with the default region extent
+- **THEN** it has edges, and nothing wraps across them
+
+### Requirement: Size presets scale detail with the world
+
+The world SHALL offer three size presets - region, continent and planet - and SHALL derive default detail (grid resolution, control point count, plate count) from the extent so that detail density stays constant across sizes, within caps that keep a planet's fields bounded.
+
+#### Scenario: A planet gets more regions, not bigger ones
+
+- **WHEN** a planet and a region are created with default parameters
+- **THEN** the planet has proportionally more control points and grid cells, so cell size and region density are about the same in both
+
+### Requirement: Continuous data lives in typed fields
+
+Continuous quantities (land mask, elevation, temperature, moisture, discharge and the like) SHALL be held as scalar fields over a regular grid backed by typed arrays, sampled at cell centres. Continuous data SHALL NOT be represented as a graph.
+
+#### Scenario: A field is sampled at a point
+
+- **WHEN** a field is sampled at a world position
+- **THEN** the value is read treating samples as cell centres, so the field lines up with geometry drawn over it
+
+### Requirement: Relational data lives in graphs, shapes in a geometry store
+
+Relational structures (control points, regions and their adjacency, plates and their boundaries, rivers, lakes) SHALL be graphs whose nodes and edges carry attributes, and shapes (polygons, lines, points) SHALL be held in a geometry store keyed by geometry id and referenced from graph attributes.
+
+#### Scenario: A region's polygon is found from its node
+
+- **WHEN** a region node is read
+- **THEN** its geometry id resolves to its polygon in the geometry store
+
+### Requirement: Stable identifiers
+
+Every entity SHALL have an identifier derived from what it is, never from its position in an array: generated control points `cp_g####` reproducible from the seed, hand-added control points `cp_m####`, regions `rg_*` derived from their control point, adjacency edges `adj_*`, plates from their seed region, rivers nodes from their grid cell, lakes from the cell they drain through.
+
+#### Scenario: Regenerating keeps identities
+
+- **WHEN** the same world is regenerated from the same seed and edits
+- **THEN** every region, plate, river node and lake keeps the identifier it had
+
+### Requirement: Rendering is never canonical
+
+The world model SHALL NOT import or store any rendering or UI object (no MapLibre, no Svelte). Views SHALL be derived from the world, never written back into it.
+
+#### Scenario: Contour lines are not part of the world
+
+- **WHEN** a world is generated and its contour lines are shown on the map
+- **THEN** no contour geometry exists in the world's geometry store
+
+### Requirement: Whole-world serialization
+
+A world SHALL round-trip through a versioned JSON document holding its metadata, graphs, fields (as base64 of little-endian float buffers), geometries, pipeline state, step parameters and edit log. Loading a document of an unsupported format version SHALL fail with an explicit error. Loading a world saved by an earlier build with a pipeline stage that no longer exists SHALL still succeed.
+
+#### Scenario: Export then import
+
+- **WHEN** a world is exported and the document imported again
+- **THEN** it has the same topology, geometry, parameters and edit log, and nothing needs regenerating
+
+#### Scenario: A world saved with a removed stage
+
+- **WHEN** a document carrying the former contours stage's parameters and artifact is loaded and regenerated
+- **THEN** it loads and runs without error
