@@ -1,5 +1,6 @@
 import type { ControlPointId, RegionId, StepId } from '$world/model/ids.js';
 import { DEFAULT_VIEW, viewForStep } from '../views.js';
+import { randomSeed } from '../randomSeed.js';
 import { DEFAULT_CONTOURS } from '$rendering/contours.js';
 import type { MapViewSettings } from '../views.js';
 import { GEOMETRY_DETAIL, matchingDetail } from '../geometryDetail.js';
@@ -68,7 +69,7 @@ class EditorStore {
 	version = $state(0);
 	selection = $state<Selection>(null);
 	busy = $state(false);
-	message = $state('Empty world. Generate the control points to begin.');
+	message = $state('No world yet: generate one to begin.');
 	// What the map shows. Initialised from DEFAULT_VIEW, which is where a new
 	// world returns them; see views.ts for what each means.
 	/** How region polygons are coloured. */
@@ -195,6 +196,13 @@ class EditorStore {
 			handles: this.handles,
 			graphMode: this.graphMode
 		};
+	}
+
+	/** A new world from a seed picked at random; returns that seed. */
+	generateRandomWorld(): string {
+		const seed = randomSeed();
+		this.setSeed(seed);
+		return seed;
 	}
 
 	/** Shows the map as `view` says. */

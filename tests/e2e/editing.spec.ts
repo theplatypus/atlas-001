@@ -373,3 +373,26 @@ test('the ruler measures the distance between two points', async ({ page }) => {
 	await expect(page.getByTestId('ruler-toggle')).toHaveAttribute('aria-pressed', 'false');
 	await expect(page.getByTestId('ruler-distance')).toHaveCount(0);
 });
+
+test('a visitor is offered a world from a random seed', async ({ page }) => {
+	await page.setViewportSize({ width: 1400, height: 900 });
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await expect(page.getByTestId('welcome')).toBeVisible();
+	await page.screenshot({
+		path: '/private/tmp/claude-501/-Users-theplatypus-Github-world-builder-claude/c45700cd-7d58-4ee0-923b-27ad1c2bf058/scratchpad/welcome.png'
+	});
+	await page.getByTestId('welcome-generate').click();
+	await expect(page.getByTestId('welcome')).toHaveCount(0);
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
+		timeout: 40_000
+	});
+	// The seed it picked is shown, so the world can be made again.
+	const seed = await page.getByTestId('seed-input').inputValue();
+	expect(seed).toMatch(/^[a-z]+-[a-z]+-\d{1,2}$/);
+	await expect(page.getByTestId('status')).not.toContainText('No world yet');
+	// The dice makes another.
+	await page.getByTestId('random-seed').click();
+	await expect.poll(() => page.getByTestId('seed-input').inputValue()).not.toBe(seed);
+	await expect(page.getByTestId('welcome')).toHaveCount(0);
+});

@@ -27,6 +27,11 @@ they meet without gaps. Region borders are curves shared exactly by both cells.
 Stored coordinates are simplified and rounded to about a metre, which took a
 planet's geometry from 29 MB to 10 MB.
 
+Opening the editor offers a world straight away: "Generate a world" picks a
+random, readable seed (`cobalt-fjord-42`) at the chosen size; the seed shows in
+the World panel so the same world can be made again, and the dice beside it
+makes another.
+
 Editing - the layers menu's Handles row picks what can be dragged, one kind at
 a time so handles never sit on top of each other: region control points to
 reshape regions, river nodes to bend the rivers that meet them, or the tips of

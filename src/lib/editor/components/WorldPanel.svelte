@@ -4,6 +4,16 @@
 
 	let seedInput = $state(editor.seed);
 	let fileInput: HTMLInputElement;
+	// The field shows the seed of the world on the map, however it got there -
+	// typed here, picked at random, or imported - but only when that changes,
+	// so a seed half typed is not overwritten by an unrelated edit.
+	let shownSeed = editor.seed;
+	$effect(() => {
+		const seed = editor.seed;
+		if (seed === shownSeed) return;
+		shownSeed = seed;
+		seedInput = seed;
+	});
 
 	function applySeed(): void {
 		const seed = seedInput.trim();
@@ -38,15 +48,42 @@
 <section class="panel">
 	<h2>World</h2>
 
-	<label class="seed">
-		<span>Seed</span>
+	<div class="seed">
+		<label for="seed-input">Seed</label>
 		<input
+			id="seed-input"
 			type="text"
 			bind:value={seedInput}
 			data-testid="seed-input"
 			onkeydown={(e) => e.key === 'Enter' && applySeed()}
 		/>
-	</label>
+		<button
+			class="dice"
+			title="Generate a world from a random seed"
+			aria-label="Generate a world from a random seed"
+			data-testid="random-seed"
+			disabled={editor.busy}
+			onclick={() => editor.generateRandomWorld()}
+		>
+			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+				<rect
+					x="1.5"
+					y="1.5"
+					width="13"
+					height="13"
+					rx="2.5"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.3"
+				/>
+				<circle cx="5" cy="5" r="1.2" fill="currentColor" />
+				<circle cx="11" cy="5" r="1.2" fill="currentColor" />
+				<circle cx="8" cy="8" r="1.2" fill="currentColor" />
+				<circle cx="5" cy="11" r="1.2" fill="currentColor" />
+				<circle cx="11" cy="11" r="1.2" fill="currentColor" />
+			</svg>
+		</button>
+	</div>
 	<label class="choice">
 		<span>Size</span>
 		<select bind:value={editor.worldPreset} data-testid="world-size">
@@ -90,10 +127,16 @@
 	}
 	.seed {
 		display: grid;
-		grid-template-columns: 2.6rem 1fr;
+		grid-template-columns: 2.6rem 1fr auto;
 		align-items: center;
 		gap: 0.4rem;
 		font-size: 0.78rem;
+	}
+	.dice {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0.25rem 0.4rem;
 	}
 	.help {
 		margin: -0.2rem 0 0.2rem;
