@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
-	import { WORLD_PRESETS } from '$world/model/world.js';
+	import SizePicker from './SizePicker.svelte';
 
 	let seedInput = $state(editor.seed);
 	let fileInput: HTMLInputElement;
@@ -84,14 +84,10 @@
 			</svg>
 		</button>
 	</div>
-	<label class="choice">
+	<div class="choice size">
 		<span>Size</span>
-		<select bind:value={editor.worldPreset} data-testid="world-size">
-			{#each WORLD_PRESETS as preset (preset.id)}
-				<option value={preset.id}>{preset.label}</option>
-			{/each}
-		</select>
-	</label>
+		<SizePicker testid="world-size" />
+	</div>
 
 	<button onclick={applySeed} data-testid="apply-seed" disabled={editor.busy}>
 		Generate new world
@@ -150,14 +146,11 @@
 		gap: 0.4rem;
 		font-size: 0.78rem;
 	}
-	.choice select {
-		background: var(--surface-2);
-		border: 1px solid var(--border);
-		color: var(--text);
-		border-radius: 3px;
-		padding: 0.22rem 0.3rem;
-		font-size: 0.78rem;
-		width: 100%;
+	.choice.size {
+		align-items: start;
+	}
+	.choice.size > span {
+		padding-top: 0.25rem;
 	}
 	.io {
 		display: flex;

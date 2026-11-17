@@ -294,7 +294,13 @@ output hashes, entity counts.
   regeneration: edits then only mark downstream stages dirty, and the map dims
   the region fills, dashes their borders and shows a banner saying the polygons
   no longer match the control points.
-- "Size" picks a bounded region, a larger continent, or a whole planet. "Shape"
+- "Size" picks a bounded region, a larger continent, a whole planet, or a
+  custom footprint: width and height in degrees and a centre latitude and
+  longitude, starting from the size selected before. A custom world is always a
+  bounded region - 5 to 359 degrees wide, 5 to 170 tall, within ±180 by ±85
+  degrees - and a centre that would cross a limit is moved, the footprint
+  actually used shown beneath. The welcome card and the World panel share the
+  choice, and an imported world shows its own size. "Shape"
   switches between the flat map and a globe; on a globe only the hemisphere
   facing you can be clicked, which is what you would expect. A planet is framed
   from far enough away to be seen whole rather than fitted to its bounds, which

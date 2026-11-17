@@ -31,7 +31,16 @@ import {
 	GRAPH_LAKES,
 	GRAPH_RIVERS
 } from '$world/model/types.js';
-import { WORLD_PRESETS, createWorld, recordEdit, setStepParameter } from '$world/model/world.js';
+import {
+	WORLD_PRESETS,
+	createWorld,
+	customExtent,
+	footprintOf,
+	presetMatching,
+	recordEdit,
+	setStepParameter
+} from '$world/model/world.js';
+import type { WorldFootprint } from '$world/model/world.js';
 import { STEPS, getStep } from '$world/pipeline/registry.js';
 import {
 	artifactState,
@@ -106,7 +115,10 @@ class EditorStore {
 	/** Render on a sphere rather than a flat map. */
 	globeView = $state(false);
 	/** Id of the size preset the next world will be built at. */
+	/** Id of the size the next world will be built at: a preset's, or 'custom'. */
 	worldPreset = $state<string>('region');
+	/** The footprint a Custom size stands for, as typed; limits apply when it is used. */
+	customSize = $state<WorldFootprint>(footprintOf(WORLD_PRESETS[0]!.extent));
 	/** Regenerate stale stages automatically after an edit (on drag end, not during). */
 	liveUpdate = $state(true);
 
@@ -242,9 +254,23 @@ class EditorStore {
 		this.#viewBeforeStep = null;
 	}
 
+	/** The extent the next world will be built at: the preset's, or the custom footprint's. */
 	get presetExtent(): WorldExtent {
+		if (this.worldPreset === 'custom') return customExtent(this.customSize);
 		const preset = WORLD_PRESETS.find((p) => p.id === this.worldPreset);
 		return preset?.extent ?? WORLD_PRESETS[0]!.extent;
+	}
+
+	/**
+	 * Picks the size of the next world. Switching to Custom starts from the
+	 * size selected before - made valid, so a planet starts Custom as the
+	 * widest region rather than as a width no custom world can have.
+	 */
+	selectSize(id: string): void {
+		if (id === 'custom' && this.worldPreset !== 'custom') {
+			this.customSize = footprintOf(customExtent(footprintOf(this.presetExtent)));
+		}
+		this.worldPreset = id;
 	}
 
 	get extent(): WorldExtent {
@@ -526,6 +552,15 @@ class EditorStore {
 	importJson(text: string): void {
 		this.#world = worldSerializer.parse(text);
 		this.selection = null;
+		// The size control follows the world that is now on the map.
+		const extent = this.#world.metadata.extent;
+		const preset = presetMatching(extent);
+		if (preset) {
+			this.worldPreset = preset;
+		} else {
+			this.customSize = footprintOf(extent);
+			this.worldPreset = 'custom';
+		}
 		this.bump(`Loaded world "${this.#world.metadata.name}".`);
 	}
 

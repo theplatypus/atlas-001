@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
-	import { WORLD_PRESETS } from '$world/model/world.js';
+	import SizePicker from './SizePicker.svelte';
 	import { ARTIFACT_CONTROL_POINTS } from '$world/model/types.js';
 
 	/**
@@ -18,14 +18,10 @@
 			Continents, plates, mountains, climate, rivers and biomes, generated from a seed and editable
 			as you go.
 		</p>
-		<label class="size">
+		<div class="size">
 			<span>Size</span>
-			<select bind:value={editor.worldPreset} data-testid="welcome-size">
-				{#each WORLD_PRESETS as preset (preset.id)}
-					<option value={preset.id}>{preset.label}</option>
-				{/each}
-			</select>
-		</label>
+			<SizePicker testid="welcome-size" />
+		</div>
 		<button
 			class="primary"
 			onclick={() => editor.generateRandomWorld()}
@@ -69,20 +65,13 @@
 		color: var(--muted);
 	}
 	.size {
-		display: flex;
-		align-items: center;
-		justify-content: center;
+		display: grid;
+		grid-template-columns: auto 1fr;
+		align-items: start;
 		gap: 0.5rem;
+		text-align: left;
 		font-size: 0.8rem;
 		color: var(--muted);
-	}
-	.size select {
-		background: var(--surface-2);
-		border: 1px solid var(--border);
-		color: var(--text);
-		border-radius: 4px;
-		padding: 0.25rem 0.4rem;
-		font-size: 0.8rem;
 	}
 	.primary {
 		padding: 0.6rem 1rem;

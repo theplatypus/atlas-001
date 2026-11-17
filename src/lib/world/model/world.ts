@@ -35,6 +35,82 @@ export const WORLD_PRESETS: { id: string; label: string; extent: WorldExtent }[]
 	{ id: 'planet', label: 'Planet (whole globe)', extent: GLOBE_EXTENT }
 ];
 
+/** A world's footprint as a person describes it: its size and where it sits. */
+export interface WorldFootprint {
+	/** Degrees of longitude, and of latitude. */
+	width: number;
+	height: number;
+	centerLon: number;
+	centerLat: number;
+}
+
+/** Limits of a custom footprint. Below 360 degrees wide, so it never becomes a planet. */
+export const CUSTOM_LIMITS = {
+	minWidth: 5,
+	maxWidth: 359,
+	minHeight: 5,
+	maxHeight: 170,
+	maxLon: 180,
+	maxLat: 85
+} as const;
+
+/**
+ * The extent of a custom footprint, made valid rather than refused.
+ *
+ * A custom world is always a bounded region: its width stops short of the
+ * whole globe, since a world spanning 360 degrees wraps and would silently
+ * become a planet with an arbitrary band of latitude. Width and height are
+ * clamped to their ranges; a centre that would push the footprint past ±180
+ * degrees of longitude or ±85 of latitude is moved just far enough to bring
+ * it back, keeping the size asked for.
+ */
+export function customExtent(footprint: WorldFootprint): WorldExtent {
+	const clamp = (v: number, lo: number, hi: number) =>
+		Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
+	const width = clamp(footprint.width, CUSTOM_LIMITS.minWidth, CUSTOM_LIMITS.maxWidth);
+	const height = clamp(footprint.height, CUSTOM_LIMITS.minHeight, CUSTOM_LIMITS.maxHeight);
+	const halfLon = CUSTOM_LIMITS.maxLon - width / 2;
+	const halfLat = CUSTOM_LIMITS.maxLat - height / 2;
+	const centerLon = clamp(
+		Number.isFinite(footprint.centerLon) ? footprint.centerLon : 0,
+		-halfLon,
+		halfLon
+	);
+	const centerLat = clamp(
+		Number.isFinite(footprint.centerLat) ? footprint.centerLat : 0,
+		-halfLat,
+		halfLat
+	);
+	return {
+		minX: centerLon - width / 2,
+		maxX: centerLon + width / 2,
+		minY: centerLat - height / 2,
+		maxY: centerLat + height / 2
+	};
+}
+
+/** The footprint of an extent: the inverse of `customExtent` for one it made. */
+export function footprintOf(extent: WorldExtent): WorldFootprint {
+	return {
+		width: extentWidth(extent),
+		height: extentHeight(extent),
+		centerLon: (extent.minX + extent.maxX) / 2,
+		centerLat: (extent.minY + extent.maxY) / 2
+	};
+}
+
+/** The id of the preset an extent is, if any - to within a hundredth of a degree. */
+export function presetMatching(extent: WorldExtent): string | undefined {
+	const close = (a: number, b: number) => Math.abs(a - b) < 0.01;
+	return WORLD_PRESETS.find(
+		({ extent: p }) =>
+			close(p.minX, extent.minX) &&
+			close(p.maxX, extent.maxX) &&
+			close(p.minY, extent.minY) &&
+			close(p.maxY, extent.maxY)
+	)?.id;
+}
+
 /** Target of parameter edits: no step outputs it, so it is never replayed. */
 export const PARAMS_ARTIFACT = '@params';
 
