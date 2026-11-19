@@ -143,6 +143,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 		ARTIFACT_WATER
 	],
 	outputs: [ARTIFACT_RIVERS],
+	contents: {
+		[ARTIFACT_RIVERS]: { graphs: [GRAPH_RIVERS], geometryPrefixes: [RIVER_GEOMETRY_PREFIX] }
+	},
 
 	defaultParams: {
 		minCatchment: 1.2,

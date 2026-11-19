@@ -38,6 +38,17 @@ export const climateStep: GenerationStep<ClimateParams> = {
 	description: 'Temperature from latitude and altitude; moisture carried inland by the wind.',
 	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT, ARTIFACT_REGIONS],
 	outputs: [ARTIFACT_TEMPERATURE, ARTIFACT_MOISTURE],
+	contents: {
+		[ARTIFACT_TEMPERATURE]: {
+			fields: [
+				FIELD_TEMPERATURE,
+				FIELD_TEMPERATURE_SUMMER,
+				FIELD_TEMPERATURE_WINTER,
+				FIELD_GROWING_SEASON
+			]
+		},
+		[ARTIFACT_MOISTURE]: { fields: [FIELD_MOISTURE] }
+	},
 
 	defaultParams: {
 		meanTemperature: 16,

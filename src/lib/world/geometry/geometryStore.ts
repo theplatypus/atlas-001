@@ -46,6 +46,13 @@ export class GeometryStore {
 		return [...this.#items.keys()].sort();
 	}
 
+	/** Ids starting with `prefix`, sorted, so the order never depends on insertion. */
+	idsWithPrefix(prefix: string): GeometryId[] {
+		const ids: GeometryId[] = [];
+		for (const id of this.#items.keys()) if (id.startsWith(prefix)) ids.push(id);
+		return ids.sort();
+	}
+
 	clear(): void {
 		this.#items.clear();
 	}

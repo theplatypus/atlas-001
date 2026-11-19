@@ -85,6 +85,9 @@ export const platesStep: GenerationStep<PlatesParams> = {
 	description: 'Groups regions into tectonic plates and sets each one moving.',
 	inputs: [ARTIFACT_REGIONS, ARTIFACT_LAND_MASK],
 	outputs: [ARTIFACT_PLATES],
+	contents: {
+		[ARTIFACT_PLATES]: { graphs: [GRAPH_PLATES] }
+	},
 
 	defaultParams: {
 		plateCount: 6,

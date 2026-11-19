@@ -33,6 +33,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 	description: 'Generates the height field and summarises elevation per region.',
 	inputs: [ARTIFACT_CONTROL_POINTS, ARTIFACT_REGIONS, ARTIFACT_LAND_MASK, ARTIFACT_TECTONICS],
 	outputs: [ARTIFACT_HEIGHT],
+	contents: {
+		[ARTIFACT_HEIGHT]: { fields: [FIELD_HEIGHT] }
+	},
 
 	defaultParams: {
 		resolution: 256,

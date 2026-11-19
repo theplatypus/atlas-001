@@ -1,4 +1,4 @@
-import type { ArtifactId, StepId } from '../model/ids.js';
+import type { ArtifactId, FieldId, GraphId, StepId } from '../model/ids.js';
 import type { ReadonlyWorld } from '../model/types.js';
 import type { WorldPatch } from './patch.js';
 import type { RngSource } from '../generation/rng.js';
@@ -57,6 +57,22 @@ export interface GenerationContext {
 	signal?: AbortSignal;
 }
 
+/**
+ * What an artifact is made of in the world's stores: the graphs, fields and
+ * geometries a step writes when it produces it.
+ *
+ * An artifact id is a name for a stage's result, not a key into any one store,
+ * and the two drift apart: the water stage's result is a discharge field, a
+ * lake field, a lakes graph and the lake outlines, none of them called
+ * `water`. Its provenance hash is taken over exactly what is listed here.
+ */
+export interface ArtifactContents {
+	graphs?: readonly GraphId[];
+	fields?: readonly FieldId[];
+	/** Every geometry whose id starts with one of these. */
+	geometryPrefixes?: readonly string[];
+}
+
 export interface GenerationStep<P extends Record<string, unknown> = Record<string, unknown>> {
 	id: StepId;
 	label: string;
@@ -64,6 +80,12 @@ export interface GenerationStep<P extends Record<string, unknown> = Record<strin
 
 	inputs: ArtifactId[];
 	outputs: ArtifactId[];
+	/**
+	 * What each output is made of: one entry per output, listing everything
+	 * the step writes for it. Provenance hashes an output over these and
+	 * nothing else, so anything written but not listed changes unseen.
+	 */
+	contents: Record<ArtifactId, ArtifactContents>;
 
 	defaultParams: P;
 	/** One control per parameter: every key of P, and nothing else. */

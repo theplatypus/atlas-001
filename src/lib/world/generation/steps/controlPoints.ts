@@ -35,6 +35,9 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 	description: 'Seeds the world with well-spread control points.',
 	inputs: [],
 	outputs: [ARTIFACT_CONTROL_POINTS],
+	contents: {
+		[ARTIFACT_CONTROL_POINTS]: { graphs: [GRAPH_CONTROL_POINTS] }
+	},
 
 	defaultParams: {
 		count: 180,

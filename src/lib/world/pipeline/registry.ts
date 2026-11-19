@@ -1,5 +1,5 @@
 import type { ArtifactId, StepId } from '../model/ids.js';
-import type { AnyGenerationStep, GenerationStep } from './step.js';
+import type { AnyGenerationStep, ArtifactContents, GenerationStep } from './step.js';
 import { controlPointsStep } from '../generation/steps/controlPoints.js';
 import { regionsStep } from '../generation/steps/regions.js';
 import { landMaskStep } from '../generation/steps/landMask.js';
@@ -46,6 +46,14 @@ export function getStep(id: StepId): AnyGenerationStep {
 
 export function stepProducing(artifactId: ArtifactId): AnyGenerationStep | undefined {
 	return STEPS.find((s) => s.outputs.includes(artifactId));
+}
+
+/** What an artifact is made of, as the step producing it declares; undefined if none does. */
+export function artifactContents(
+	artifactId: ArtifactId,
+	steps: AnyGenerationStep[] = STEPS
+): ArtifactContents | undefined {
+	return steps.find((s) => s.outputs.includes(artifactId))?.contents[artifactId];
 }
 
 /** artifact -> artifacts that directly depend on it. */

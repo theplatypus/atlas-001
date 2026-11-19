@@ -78,6 +78,13 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		ARTIFACT_MOISTURE
 	],
 	outputs: [ARTIFACT_WATER],
+	contents: {
+		[ARTIFACT_WATER]: {
+			fields: [FIELD_DISCHARGE, FIELD_LAKES],
+			graphs: [GRAPH_LAKES],
+			geometryPrefixes: [LAKE_GEOMETRY_PREFIX]
+		}
+	},
 
 	defaultParams: { climateInfluence: 1, channelLoss: 0.4, sillErosion: 40 },
 

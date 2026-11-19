@@ -107,6 +107,12 @@ export const regionsStep: GenerationStep<RegionParams> = {
 	description: 'Builds Voronoi cells and the region adjacency graph from the control points.',
 	inputs: [ARTIFACT_CONTROL_POINTS],
 	outputs: [ARTIFACT_REGIONS],
+	contents: {
+		[ARTIFACT_REGIONS]: {
+			graphs: [GRAPH_REGIONS],
+			geometryPrefixes: [REGION_GEOMETRY_PREFIX]
+		}
+	},
 
 	defaultParams: {
 		relaxation: 0,

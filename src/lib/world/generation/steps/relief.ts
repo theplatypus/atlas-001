@@ -53,6 +53,9 @@ export const reliefStep: GenerationStep<ReliefParams> = {
 	description: 'Traces the ground above each relief level as vector shapes, for banded relief.',
 	inputs: [ARTIFACT_HEIGHT],
 	outputs: [ARTIFACT_RELIEF],
+	contents: {
+		[ARTIFACT_RELIEF]: { graphs: [GRAPH_RELIEF], geometryPrefixes: [RELIEF_GEOMETRY_PREFIX] }
+	},
 
 	defaultParams: { simplify: 0.25 },
 

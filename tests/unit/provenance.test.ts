@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { createWorld, recordEdit } from '../../src/lib/world/model/world.js';
 import { applyPatch } from '../../src/lib/world/pipeline/applyPatch.js';
-import { hashArtifact, runStale } from '../../src/lib/world/pipeline/pipeline.js';
+import {
+	hashArtifact,
+	runStale,
+	runStep,
+	runStepAndDownstream
+} from '../../src/lib/world/pipeline/pipeline.js';
+import { STEPS, artifactContents } from '../../src/lib/world/pipeline/registry.js';
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
 import {
 	ARTIFACT_HEIGHT,
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
+	ARTIFACT_WATER,
+	GRAPH_LAKES,
 	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
 import type { World } from '../../src/lib/world/model/types.js';
@@ -112,6 +120,71 @@ describe('provenance hashes', () => {
 		const a = hashArtifact(world, ARTIFACT_HEIGHT);
 		world.fields.set(ARTIFACT_HEIGHT, falling);
 		expect(hashArtifact(world, ARTIFACT_HEIGHT)).not.toBe(a);
+	});
+});
+
+describe('artifact contents', () => {
+	it('are declared for every output of every step, and only for outputs', () => {
+		for (const step of STEPS) {
+			expect(Object.keys(step.contents).sort(), step.id).toEqual([...step.outputs].sort());
+		}
+	});
+
+	it('claim everything a generated world holds, each piece exactly once', async () => {
+		// Anything a step writes but no artifact lists would change without
+		// its provenance noticing - which is how the water stage's lakes went
+		// unhashed while its record said 'missing'.
+		const world = await generated();
+		const owners = new Map<string, string[]>();
+		const claim = (key: string, artifact: string): void => {
+			owners.set(key, [...(owners.get(key) ?? []), artifact]);
+		};
+		for (const step of STEPS) {
+			for (const output of step.outputs) {
+				const contents = artifactContents(output)!;
+				for (const id of contents.graphs ?? []) claim(`graph:${id}`, output);
+				for (const id of contents.fields ?? []) claim(`field:${id}`, output);
+				for (const prefix of contents.geometryPrefixes ?? []) {
+					for (const id of world.geometries.idsWithPrefix(prefix)) claim(`geometry:${id}`, output);
+				}
+				expect(hashArtifact(world, output), output).not.toBe('missing');
+			}
+		}
+		const held = [
+			...world.graphs.ids().map((id) => `graph:${id}`),
+			...world.fields.ids().map((id) => `field:${id}`),
+			...world.geometries.ids().map((id) => `geometry:${id}`)
+		];
+		const unclaimed = held.filter((key) => !owners.has(key));
+		const shared = [...owners].filter(([, artifacts]) => artifacts.length > 1);
+		expect(unclaimed).toEqual([]);
+		expect(shared).toEqual([]);
+	});
+});
+
+describe('water provenance', () => {
+	it('follows the lakes when the water stage re-runs', async () => {
+		const world = await generated();
+		const lakes = (): number => world.graphs.get(GRAPH_LAKES)?.order ?? 0;
+		const first = { ...world.pipeline.provenance.water!.outputHashes };
+		expect(first[ARTIFACT_WATER]).not.toBe('missing');
+
+		// Unchanged: the same content, the same hash.
+		await runStep(world, 'water');
+		expect(world.pipeline.provenance.water!.outputHashes).toEqual(first);
+
+		// Basins cut deeper drain more of their lakes.
+		const lakesBefore = lakes();
+		world.pipeline.stepParams.water = { ...world.pipeline.stepParams.water, sillErosion: 300 };
+		await runStepAndDownstream(world, 'water');
+		expect(lakes()).not.toBe(lakesBefore);
+		const second = world.pipeline.provenance.water!.outputHashes;
+		expect(second[ARTIFACT_WATER]).not.toBe(first[ARTIFACT_WATER]);
+
+		// And the rivers record the water they were actually built from.
+		expect(world.pipeline.provenance.rivers!.inputHashes[ARTIFACT_WATER]).toBe(
+			second[ARTIFACT_WATER]
+		);
 	});
 });
 

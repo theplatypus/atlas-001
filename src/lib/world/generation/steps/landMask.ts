@@ -133,6 +133,9 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 	description: 'Splits the world into land and ocean from a continental noise field.',
 	inputs: [ARTIFACT_REGIONS],
 	outputs: [ARTIFACT_LAND_MASK],
+	contents: {
+		[ARTIFACT_LAND_MASK]: { fields: [FIELD_LAND_MASK, FIELD_LAND_POTENTIAL, FIELD_REGION_CELLS] }
+	},
 
 	defaultParams: {
 		seaLevel: 0.42,

@@ -71,6 +71,12 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 	description: 'Traces each biome as smooth vector shapes that meet without gaps.',
 	inputs: [ARTIFACT_BIOMES, ARTIFACT_LAND_MASK],
 	outputs: [ARTIFACT_BIOME_MAP],
+	contents: {
+		[ARTIFACT_BIOME_MAP]: {
+			graphs: [GRAPH_BIOME_MAP],
+			geometryPrefixes: [BIOME_MAP_GEOMETRY_PREFIX]
+		}
+	},
 
 	defaultParams: { smoothing: 0.7, simplify: 0.25 },
 

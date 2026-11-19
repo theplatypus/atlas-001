@@ -1,5 +1,6 @@
 import type Graph from 'graphology';
 import type { ScalarField } from '../fields/scalarField.js';
+import type { Geometry, Position } from '../geometry/geometry.js';
 
 /**
  * Content digests for provenance. Not cryptographic.
@@ -145,5 +146,79 @@ export function digestField(field: ScalarField): string {
 	hash.word(words.length);
 	hash.word(h1);
 	hash.word(h2);
+	return hash.digest();
+}
+
+/**
+ * Digest of a set of geometries: each one's id, its type, and every
+ * coordinate's exact bits, in the order given.
+ *
+ * Coordinates go the way of a field's values - copied into one flat buffer per
+ * ring and read as raw words in a single loop - since a planet's region,
+ * coast and contour outlines run to hundreds of thousands of positions and
+ * the regions are an input to half the stages.
+ */
+export function digestGeometries(entries: Iterable<readonly [string, Geometry]>): string {
+	const hash = new Hasher();
+	let count = 0;
+	for (const [id, geometry] of entries) {
+		count += 1;
+		hash.string(id);
+		hash.string(geometry.type);
+		switch (geometry.type) {
+			case 'Point':
+				positions(hash, [geometry.coordinates]);
+				break;
+			case 'LineString':
+				positions(hash, geometry.coordinates);
+				break;
+			case 'MultiLineString':
+			case 'Polygon':
+				hash.word(geometry.coordinates.length);
+				for (const ring of geometry.coordinates) positions(hash, ring);
+				break;
+			case 'MultiPolygon':
+				hash.word(geometry.coordinates.length);
+				for (const polygon of geometry.coordinates) {
+					hash.word(polygon.length);
+					for (const ring of polygon) positions(hash, ring);
+				}
+				break;
+		}
+	}
+	hash.word(count);
+	return hash.digest();
+}
+
+/** Reused across rings and calls; grown, never shrunk. */
+let coordinateBuffer = new Float64Array(1024);
+
+function positions(hash: Hasher, list: readonly Position[]): void {
+	const n = list.length * 2;
+	if (coordinateBuffer.length < n) coordinateBuffer = new Float64Array(n * 2);
+	const buffer = coordinateBuffer;
+	for (let i = 0; i < list.length; i++) {
+		const position = list[i]!;
+		buffer[2 * i] = position[0];
+		buffer[2 * i + 1] = position[1];
+	}
+	const words = new Uint32Array(buffer.buffer, 0, n * 2);
+	let h1 = 1779033703 ^ n;
+	let h2 = 3144134277;
+	for (let i = 0; i < words.length; i++) {
+		const k = words[i]!;
+		h1 = Math.imul(h1 ^ k, 597399067);
+		h2 = Math.imul(h2 ^ k ^ (h1 >>> 15), 2869860233);
+	}
+	hash.word(list.length);
+	hash.word(h1);
+	hash.word(h2);
+}
+
+/** One digest standing for several, in the order given. */
+export function digestParts(parts: readonly string[]): string {
+	const hash = new Hasher();
+	hash.word(parts.length);
+	for (const part of parts) hash.string(part);
 	return hash.digest();
 }

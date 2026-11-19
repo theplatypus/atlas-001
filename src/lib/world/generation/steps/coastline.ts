@@ -81,6 +81,12 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 		'Traces the land as vector polygons and its shoreline, between the cells of the mask.',
 	inputs: [ARTIFACT_LAND_MASK],
 	outputs: [ARTIFACT_COASTLINE],
+	contents: {
+		[ARTIFACT_COASTLINE]: {
+			graphs: [GRAPH_COASTLINE],
+			geometryPrefixes: [COASTLINE_GEOMETRY_PREFIX]
+		}
+	},
 
 	defaultParams: { simplify: 0.25 },
 

@@ -3,10 +3,16 @@ import type { ArtifactState, PipelineState, World } from '../model/types.js';
 import { RngSource, digestJson } from '../generation/rng.js';
 import { applyPatch } from './applyPatch.js';
 import { replayEditsFor } from './replayEdits.js';
-import { STEPS, buildArtifactDependents, getStep, stepProducing } from './registry.js';
+import {
+	STEPS,
+	artifactContents,
+	buildArtifactDependents,
+	getStep,
+	stepProducing
+} from './registry.js';
 import type { AnyGenerationStep } from './step.js';
 import type Graph from 'graphology';
-import { digestField, digestGraph } from './digest.js';
+import { digestField, digestGeometries, digestGraph, digestParts } from './digest.js';
 
 export function createPipelineState(steps: AnyGenerationStep[] = STEPS): PipelineState {
 	const artifacts: PipelineState['artifacts'] = {};
@@ -90,16 +96,44 @@ export interface StepRunResult {
 /**
  * Content hash of an artifact, recorded in provenance.
  *
+ * Taken over what the producing step declares the artifact is made of - its
+ * `contents` - rather than over whatever store entry happens to share the
+ * artifact's id: most artifacts are several graphs, fields and geometries, and
+ * some (`water`) share their id with none of them. 'missing' when none of it
+ * is in the world.
+ *
  * Every step hashes all of its inputs and outputs, so this runs dozens of
  * times per pipeline and has to be cheap; it also has to identify the content,
  * or provenance says nothing. See `digest.ts` for how both are met.
  */
-export function hashArtifact(world: World, id: ArtifactId): string {
-	const graph = world.graphs.get(id);
-	if (graph) return graphDigest(graph);
-	const field = world.fields.get(id);
-	if (field) return digestField(field);
-	return 'missing';
+export function hashArtifact(
+	world: World,
+	id: ArtifactId,
+	steps: AnyGenerationStep[] = STEPS
+): string {
+	const contents = artifactContents(id, steps);
+	if (!contents) return 'missing';
+	const parts: string[] = [];
+	let present = false;
+	for (const graphId of contents.graphs ?? []) {
+		const graph = world.graphs.get(graphId);
+		if (graph) present = true;
+		parts.push(graph ? graphDigest(graph) : 'missing');
+	}
+	for (const fieldId of contents.fields ?? []) {
+		const field = world.fields.get(fieldId);
+		if (field) present = true;
+		parts.push(field ? digestField(field) : 'missing');
+	}
+	for (const prefix of contents.geometryPrefixes ?? []) {
+		const ids = world.geometries.idsWithPrefix(prefix);
+		if (ids.length > 0) present = true;
+		parts.push(digestGeometries(ids.map((g) => [g, world.geometries.require(g)] as const)));
+	}
+	if (!present) return 'missing';
+	// A lone graph or field keeps its own digest, as it was recorded before
+	// artifacts declared their contents.
+	return parts.length === 1 ? parts[0]! : digestParts(parts);
 }
 
 /**
@@ -157,7 +191,7 @@ export async function runStep(
 	for (const output of step.outputs) setState(world, output, 'computing');
 
 	const inputHashes: Record<ArtifactId, string> = {};
-	for (const input of step.inputs) inputHashes[input] = hashArtifact(world, input);
+	for (const input of step.inputs) inputHashes[input] = hashArtifact(world, input, steps);
 
 	const rng = new RngSource(world.metadata.seed);
 	const started = performance.now();
@@ -178,7 +212,7 @@ export async function runStep(
 		const durationMs = performance.now() - started;
 		const outputHashes: Record<ArtifactId, string> = {};
 		for (const output of step.outputs) {
-			outputHashes[output] = hashArtifact(world, output);
+			outputHashes[output] = hashArtifact(world, output, steps);
 			setState(world, output, 'valid');
 		}
 		for (const output of step.outputs) invalidateDownstream(world, output, steps);

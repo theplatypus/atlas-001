@@ -85,6 +85,13 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 	description: 'Works out where plates collide, part and slide, and the uplift that follows.',
 	inputs: [ARTIFACT_PLATES, ARTIFACT_REGIONS, ARTIFACT_LAND_MASK],
 	outputs: [ARTIFACT_TECTONICS],
+	contents: {
+		[ARTIFACT_TECTONICS]: {
+			fields: [FIELD_TECTONICS],
+			graphs: [GRAPH_PLATE_BOUNDARIES],
+			geometryPrefixes: [PLATES_GEOMETRY_PREFIX]
+		}
+	},
 
 	defaultParams: {
 		beltWidth: 1

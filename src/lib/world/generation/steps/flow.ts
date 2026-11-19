@@ -33,6 +33,11 @@ export const flowStep: GenerationStep<FlowParams> = {
 	description: 'Fills depressions, then computes D8 flow direction and accumulation.',
 	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT],
 	outputs: [ARTIFACT_FLOW_DIRECTION, ARTIFACT_FLOW_ACCUMULATION],
+	contents: {
+		// The filled surface is what the directions descend, so it goes with them.
+		[ARTIFACT_FLOW_DIRECTION]: { fields: [FIELD_FLOW_DIRECTION, FIELD_FILLED_HEIGHT] },
+		[ARTIFACT_FLOW_ACCUMULATION]: { fields: [FIELD_FLOW_ACCUMULATION] }
+	},
 
 	defaultParams: { fillEpsilon: 0.01, drainAtBorder: true, wander: 1 },
 

@@ -61,6 +61,9 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		ARTIFACT_HEIGHT
 	],
 	outputs: [ARTIFACT_BIOMES],
+	contents: {
+		[ARTIFACT_BIOMES]: { fields: [FIELD_BIOME] }
+	},
 
 	defaultParams: { moistureBias: 0, temperatureBias: 0, shapes: 'cells' },
 
