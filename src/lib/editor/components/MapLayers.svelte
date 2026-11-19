@@ -251,6 +251,27 @@
 						onclick={() => (editor.globeView = true)}>Globe</button
 					>
 				</div>
+				<label class="check">
+					<input type="checkbox" bind:checked={editor.terrain3d} data-testid="terrain-3d" />
+					3D relief
+				</label>
+				{#if editor.terrain3d}
+					<label class="row wide">
+						<span>Exaggeration</span>
+						<span class="range">
+							<input
+								type="range"
+								min="1"
+								max="5"
+								step="0.5"
+								bind:value={editor.terrainExaggeration}
+								data-testid="terrain-exaggeration"
+								title="How much heights are stretched"
+							/>
+							<output>{editor.terrainExaggeration.toFixed(1)}×</output>
+						</span>
+					</label>
+				{/if}
 				<label class="row">
 					<span>Detail</span>
 					<select
@@ -389,6 +410,22 @@
 	}
 	.row.wide {
 		grid-template-columns: auto 1fr;
+	}
+	.range {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.range input {
+		flex: 1;
+		min-width: 0;
+		margin: 0;
+	}
+	.range output {
+		font-variant-numeric: tabular-nums;
+		color: var(--muted);
+		min-width: 2.2rem;
+		text-align: right;
 	}
 	.row select {
 		background: var(--surface-2);

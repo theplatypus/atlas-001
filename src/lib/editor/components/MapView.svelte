@@ -7,6 +7,7 @@
 	import { onMount, untrack } from 'svelte';
 	import { renderPlaceDetails } from '../placeDetails.js';
 	import { RulerControl } from '../ruler.js';
+	import { onMapSurface } from '../surface.js';
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import {
 		biomeColor,
@@ -54,6 +55,28 @@
 	];
 
 	const ELEVATION_LAYER = 'elevation-raster';
+	/** The 3D relief's elevation (DEM) tiles. */
+	const TERRAIN_SOURCE = 'terrain-dem';
+	/** Relief and DEM tiles stop here: 256-pixel tiles one step past the last level of detail. */
+	const RELIEF_MAX_ZOOM = 19;
+	/** How far the map may tilt in 3D relief, and how far turning it on tilts it. */
+	const MAX_PITCH = 75;
+	const RAISED_PITCH = 55;
+
+	/** Lets the map be tilted and rotated by mouse, touch and keyboard, or not at all. */
+	function setTilting(target: maplibregl.Map, on: boolean): void {
+		if (on) {
+			target.dragRotate.enable();
+			target.touchPitch.enable();
+			target.touchZoomRotate.enableRotation();
+			target.keyboard.enableRotation();
+		} else {
+			target.dragRotate.disable();
+			target.touchPitch.disable();
+			target.touchZoomRotate.disableRotation();
+			target.keyboard.disableRotation();
+		}
+	}
 
 	let container: HTMLDivElement;
 	let map: maplibregl.Map | undefined;
@@ -395,9 +418,16 @@
 			},
 			center: [(extent.minX + extent.maxX) / 2, (extent.minY + extent.maxY) / 2],
 			zoom: 3,
+			// Seen from straight above, north up, until 3D relief is turned on.
+			maxPitch: 0,
 			attributionControl: false
 		});
-		map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+		setTilting(map, false);
+		// The compass and pitch only show in 3D relief (see the terrain effect).
+		map.addControl(
+			new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }),
+			'bottom-right'
+		);
 		// Added after the zoom buttons, so it sits just above them.
 		map.addControl(ruler, 'bottom-right');
 
@@ -824,6 +854,8 @@
 			map.on('click', (event) => {
 				// While the ruler is out, a click measures; it selects nothing.
 				if (!map || ruler.active) return;
+				// Sky above a tilted map's horizon is not a place.
+				if (!onMapSurface(map, event.point)) return;
 				if (event.originalEvent.shiftKey) {
 					editor.addControlPoint(event.lngLat.lng, event.lngLat.lat);
 					return;
@@ -1006,6 +1038,7 @@
 			map.on('contextmenu', (event) => {
 				if (!map) return;
 				event.preventDefault();
+				if (!onMapSurface(map, event.point)) return;
 				placePin(event.lngLat);
 			});
 
@@ -1270,8 +1303,16 @@
 		// should read as deep ocean; on a flat map it is the void around the
 		// world and stays dark.
 		map.setPaintProperty('background', 'background-color', globe ? '#15365c' : '#0a0f1a');
-		// The background layer becomes the surface of the sphere in globe mode,
-		// and the sky gives it an atmosphere to sit in.
+	});
+	/**
+	 * The sky: on a globe, an atmosphere for the sphere to sit in; on a flat
+	 * map tilted in 3D relief, a sky and horizon haze, so the far side of the
+	 * map does not end in a black void; on a flat map seen from above, none.
+	 */
+	$effect(() => {
+		if (!ready || !map) return;
+		const globe = editor.globeView;
+		const raised = editor.terrain3d;
 		map.setSky(
 			globe
 				? {
@@ -1281,7 +1322,17 @@
 						'sky-horizon-blend': 0.5,
 						'atmosphere-blend': 0.7
 					}
-				: { 'atmosphere-blend': 0 }
+				: raised
+					? {
+							'sky-color': '#0b1a30',
+							'horizon-color': '#3d6286',
+							'fog-color': '#1b2d45',
+							'sky-horizon-blend': 0.6,
+							'horizon-fog-blend': 0.5,
+							'fog-ground-blend': 0.85,
+							'atmosphere-blend': 0
+						}
+					: { 'atmosphere-blend': 0 }
 		);
 	});
 	/**
@@ -1308,7 +1359,11 @@
 	let reliefExtent = '';
 	const extentKey = (e: WorldExtent) => `${e.minX},${e.minY},${e.maxX},${e.maxY}`;
 
-	/** The relief tiles' source, bounded to the world so nothing is asked for beyond it. */
+	/**
+	 * The relief tiles' source, and the 3D relief's elevation (DEM) tiles on
+	 * the same lattice, both bounded to the world so nothing is asked for
+	 * beyond it. The DEM source asks for nothing until it raises the terrain.
+	 */
 	function addRelief(target: maplibregl.Map): void {
 		if (!tiles) return;
 		const e = editor.extent;
@@ -1317,9 +1372,10 @@
 			type: 'raster',
 			tiles: [tiles.reliefUrl(editor.hillshade)],
 			tileSize: 256,
-			maxzoom: 19,
+			maxzoom: RELIEF_MAX_ZOOM,
 			...(spansGlobe(e) ? {} : { bounds: [e.minX, e.minY, e.maxX, e.maxY] })
 		});
+		addTerrainSource(target);
 		target.addLayer(
 			{
 				id: 'relief-raster',
@@ -1329,6 +1385,26 @@
 			},
 			'biome-land-base'
 		);
+	}
+
+	/**
+	 * The 3D relief's elevation (DEM) tiles, on the relief tiles' lattice and
+	 * bounds. Re-made rather than re-pointed for a new world: MapLibre drops
+	 * the answer to a DEM tile asked for again while its first request is
+	 * still out, so re-pointing mid-regeneration could keep a half-built
+	 * world's heights.
+	 */
+	function addTerrainSource(target: maplibregl.Map): void {
+		if (!tiles) return;
+		const e = editor.extent;
+		target.addSource(TERRAIN_SOURCE, {
+			type: 'raster-dem',
+			tiles: [tiles.demUrl()],
+			encoding: 'terrarium',
+			tileSize: 256,
+			maxzoom: RELIEF_MAX_ZOOM,
+			...(spansGlobe(e) ? {} : { bounds: [e.minX, e.minY, e.maxX, e.maxY] })
+		});
 	}
 
 	/**
@@ -1459,6 +1535,10 @@
 		if (!changed) return;
 		untrack(() => {
 			const target = map!;
+			// The terrain lets go of its source while that is re-made for the new
+			// world (see addTerrainSource); the terrain effect raises it again.
+			target.setTerrain(null);
+			target.removeSource(TERRAIN_SOURCE);
 			if (extentKey(editor.extent) !== reliefExtent) {
 				target.removeLayer('relief-raster');
 				target.removeSource('relief-tiles');
@@ -1467,6 +1547,7 @@
 				(target.getSource('relief-tiles') as maplibregl.RasterTileSource).setTiles([
 					tiles!.reliefUrl(editor.hillshade)
 				]);
+				addTerrainSource(target);
 			}
 			(target.getSource('detail') as maplibregl.VectorTileSource).setTiles([
 				tiles!.vectorUrl(contourParam())
@@ -1502,6 +1583,39 @@
 		(map.getSource('relief-tiles') as maplibregl.RasterTileSource).setTiles([
 			tiles.reliefUrl(editor.hillshade)
 		]);
+	});
+
+	/**
+	 * 3D relief: the map raised by the DEM tiles, times the exaggeration -
+	 * changing which keeps the tiles - and tilting and rotating allowed only
+	 * while it is on. Turning it on tilts the camera to show the relief;
+	 * turning it off brings it back to straight above, north up.
+	 */
+	let raisedApplied = false;
+	$effect(() => {
+		if (!ready || !map || !tiles) return;
+		// Re-applied when the DEM source is rebuilt for a new extent.
+		void detailVersion;
+		const raised = editor.terrain3d;
+		const exaggeration = editor.terrainExaggeration;
+		const target = map;
+		untrack(() => {
+			target.setTerrain(raised ? { source: TERRAIN_SOURCE, exaggeration } : null);
+			target.getContainer().classList.toggle('terrain-off', !raised);
+			if (raised === raisedApplied) return;
+			raisedApplied = raised;
+			if (raised) {
+				target.setMaxPitch(MAX_PITCH);
+				setTilting(target, true);
+				if (target.getPitch() < 10) target.easeTo({ pitch: RAISED_PITCH, duration: 600 });
+			} else {
+				setTilting(target, false);
+				target.easeTo({ pitch: 0, bearing: 0, duration: 400 });
+				target.once('moveend', () => {
+					if (!editor.terrain3d) target.setMaxPitch(0);
+				});
+			}
+		});
 	});
 
 	let fittedExtent = '';
@@ -1565,6 +1679,10 @@
 		white-space: nowrap;
 	}
 
+	/* The compass only means something on a map that can turn: in 3D relief. */
+	.map:global(.terrain-off) :global(.maplibregl-ctrl-compass) {
+		display: none;
+	}
 	:global(.ruler-button.active) {
 		background: #ffd166 !important;
 		color: #1d2433;

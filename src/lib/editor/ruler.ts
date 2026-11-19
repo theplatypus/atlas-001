@@ -1,5 +1,6 @@
 import * as maplibregl from 'maplibre-gl';
 import { distanceKm, formatDistance, greatCirclePath } from './measure.js';
+import { onMapSurface } from './surface.js';
 
 type Point = [number, number];
 
@@ -83,6 +84,8 @@ export class RulerControl implements maplibregl.IControl {
 
 	#onClick = (event: maplibregl.MapMouseEvent): void => {
 		if (!this.#active) return;
+		// Sky above a tilted map's horizon is not a place to measure from.
+		if (!onMapSurface(event.target, event.point)) return;
 		const point: Point = [event.lngLat.lng, event.lngLat.lat];
 		this.#points = this.#points.length === 1 ? [this.#points[0]!, point] : [point];
 		this.#cursor = undefined;
@@ -91,6 +94,7 @@ export class RulerControl implements maplibregl.IControl {
 
 	#onMove = (event: maplibregl.MapMouseEvent): void => {
 		if (!this.#active || this.#points.length !== 1) return;
+		if (!onMapSurface(event.target, event.point)) return;
 		this.#cursor = [event.lngLat.lng, event.lngLat.lat];
 		this.#draw();
 	};

@@ -1,8 +1,15 @@
 import type { ReadonlyWorld, WorldExtent } from '../model/types.js';
-import { FIELD_HEIGHT, FIELD_LAND_POTENTIAL, GRAPH_REGIONS, GRAPH_RIVERS } from '../model/types.js';
+import {
+	FIELD_HEIGHT,
+	FIELD_LAND_POTENTIAL,
+	GRAPH_LAKES,
+	GRAPH_REGIONS,
+	GRAPH_RIVERS
+} from '../model/types.js';
 import type { Position } from '../geometry/geometry.js';
 import type { RegionAttributes } from '../generation/steps/regions.js';
 import type { RiverEdgeAttributes } from '../generation/steps/rivers.js';
+import type { LakeAttributes } from '../generation/steps/water.js';
 import { landMaskStep } from '../generation/steps/landMask.js';
 
 /** A stored field as plain data: cell-centre samples over an extent. */
@@ -36,6 +43,17 @@ export interface DetailSnapshot {
 	 * Strahler order. Delta distributaries are left out, so deltas stay flat.
 	 */
 	rivers: { points: Position[]; order: number }[];
+	/** The lakes, each as every ring of its stored outline (islands included), its water level and its bounds. */
+	lakes: DetailLake[];
+}
+
+/** A lake as the 3D relief flattens it: inside its rings by even-odd, the ground is its level. */
+export interface DetailLake {
+	rings: Position[][];
+	/** Water surface, metres. */
+	level: number;
+	/** Bounds of the rings: [minX, minY, maxX, maxY]. */
+	bbox: [number, number, number, number];
 }
 
 const fieldOf = (world: ReadonlyWorld, id: string): DetailField | undefined => {
@@ -74,6 +92,29 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 			rivers.push({ points: geometry.coordinates, order: attributes.order });
 		}
 	});
+	const lakes: DetailLake[] = [];
+	world.graphs.get(GRAPH_LAKES)?.forEachNode((_id, raw) => {
+		const attributes = raw as unknown as LakeAttributes;
+		const geometry = world.geometries.get(attributes.geometryId);
+		const polygons =
+			geometry?.type === 'MultiPolygon'
+				? geometry.coordinates
+				: geometry?.type === 'Polygon'
+					? [geometry.coordinates]
+					: [];
+		const rings = polygons.flat().filter((ring) => ring.length > 2);
+		if (rings.length === 0) return;
+		const bbox: DetailLake['bbox'] = [Infinity, Infinity, -Infinity, -Infinity];
+		for (const ring of rings) {
+			for (const [x, y] of ring) {
+				if (x! < bbox[0]) bbox[0] = x!;
+				if (y! < bbox[1]) bbox[1] = y!;
+				if (x! > bbox[2]) bbox[2] = x!;
+				if (y! > bbox[3]) bbox[3] = y!;
+			}
+		}
+		lakes.push({ rings, level: attributes.level, bbox });
+	});
 	return {
 		seed: world.metadata.seed,
 		extent: world.metadata.extent,
@@ -82,6 +123,7 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 		potential: fieldOf(world, FIELD_LAND_POTENTIAL),
 		regions,
 		neighbours,
-		rivers
+		rivers,
+		lakes
 	};
 }

@@ -77,8 +77,16 @@ a map is read: the map (relief, biomes, a climate field, tectonic uplift or
 blank), then what the regions add over it (a tint - land and sea, plates or
 debug colours - and their borders), then what is drawn on top (coast, rivers,
 lakes, contours with their interval and style, plate boundaries, sea ice), then which handles can be dragged,
-then the display (flat or globe, and one Detail control for how finely every
-vector feature is drawn). A click on the map closes the menu. Contours are
+then the display (flat or globe, 3D relief with its exaggeration, and one
+Detail control for how finely every vector feature is drawn). A click on the
+map closes the menu. 3D relief raises the map by its detailed elevation, on the
+flat map or the globe, with every map and overlay draped over it: the sea lies
+flat at sea level and each lake flat at its water level. Turning it on tilts the
+camera and lets the map be tilted and turned (right-drag, touch, or the compass
+beside the zoom buttons); turning it off returns to straight above, north up,
+and the map stays that way. The exaggeration (1× to 5×) stretches the heights
+without rebuilding any tile. Like flat or globe, it is a display choice that
+neither a new world nor a pipeline stage changes. Contours are
 plain or illuminated: illuminated (Tanaka) contours are light where their slope
 faces the light, dark where it turns away, and wider the more it does, which
 models the relief with lines alone. At close zoom contours are traced from the
@@ -512,6 +520,13 @@ would replace.
   detailed shore up close, and a carved valley follows its river's stored line,
   corners included; biomes stop at the detailed coast but keep their
   stored borders between each other.
+- 3D relief is raised by elevation tiles built in the same worker, on the same
+  lattice and from the same elevation as the relief tiles, which share it. Lakes
+  are flattened only there: the relief colours, contours and pin still read the
+  lake bed, and the detailed ground just outside a lake's outline can dip below
+  its level, leaving a small step at the shore. The relief shading stays baked
+  with its light from the north-west, so on a turned map the light comes from an
+  unusual side.
 - Climate is a single zonal pass: no seasons, no meridional transport, no
   feedback between moisture and temperature. It is a plausible-looking heuristic,
   not a conservation model - the water dropped as rain is not balanced against

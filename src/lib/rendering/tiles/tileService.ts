@@ -2,10 +2,9 @@ import * as maplibregl from 'maplibre-gl';
 import type { World } from '$world/model/types.js';
 import { createWorldDetail, snapshotForDetail } from '$world/detail/index.js';
 import type { DetailSnapshot, WorldDetail } from '$world/detail/index.js';
-import type { TileRequest, TileResponse } from './tile.worker.js';
+import type { TileKind, TileRequest, TileResponse } from './tile.worker.js';
+import { tileSignature } from './tileSignature.js';
 
-/** Stages whose output decides what close-zoom tiles hold. */
-const TILE_INPUTS = ['regions', 'landMask', 'plates', 'height', 'rivers', 'biomes'];
 export const TILE_PROTOCOL = 'wb';
 
 /**
@@ -26,7 +25,7 @@ export class TileService {
 	#detail: WorldDetail | undefined;
 	version = 0;
 	/** Milliseconds the last tiles took to build in the worker, and their size, for measuring. */
-	readonly timings: { kind: 'vector' | 'relief'; ms: number; bytes: number }[] = [];
+	readonly timings: { kind: TileKind; ms: number; bytes: number }[] = [];
 
 	constructor() {
 		this.#worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
@@ -43,13 +42,7 @@ export class TileService {
 	 * the version changed, so tile URLs need updating.
 	 */
 	setWorld(world: World, regionProps: Record<string, Record<string, unknown>>): boolean {
-		const provenance = world.pipeline.provenance;
-		const signature = JSON.stringify([
-			world.metadata.seed,
-			world.edits.length,
-			TILE_INPUTS.map((step) => provenance[step]?.outputHashes ?? null),
-			regionProps
-		]);
+		const signature = tileSignature(world, regionProps);
 		if (signature === this.#signature) return false;
 		this.#signature = signature;
 		this.version += 1;
@@ -81,9 +74,14 @@ export class TileService {
 		return `${TILE_PROTOCOL}://relief/${this.version}/{z}/{x}/{y}?shade=${shade ? 1 : 0}`;
 	}
 
+	/** 3D relief (DEM) tiles: terrarium-encoded detailed elevation, water flat. */
+	demUrl(): string {
+		return `${TILE_PROTOCOL}://dem/${this.version}/{z}/{x}/{y}`;
+	}
+
 	async #load(url: string): Promise<{ data: ArrayBuffer }> {
 		const match =
-			/^wb:\/\/(vector|relief)\/(\d+)\/(\d+)\/(\d+)\/(\d+)(?:\?(?:interval=(\d+)|shade=(\d)))?/.exec(
+			/^wb:\/\/(vector|relief|dem)\/(\d+)\/(\d+)\/(\d+)\/(\d+)(?:\?(?:interval=(\d+)|shade=(\d)))?/.exec(
 				url
 			);
 		if (!match) throw new Error(`Unknown tile ${url}`);
@@ -94,7 +92,7 @@ export class TileService {
 			this.#worker.postMessage({
 				type: 'tile',
 				id,
-				kind: kind as 'vector' | 'relief',
+				kind: kind as TileKind,
 				version: Number(version),
 				z: Number(z),
 				x: Number(x),
@@ -105,7 +103,7 @@ export class TileService {
 		});
 		if (response.ms > 0) {
 			this.timings.push({
-				kind: kind as 'vector' | 'relief',
+				kind: kind as TileKind,
 				ms: response.ms,
 				bytes: response.data?.byteLength ?? 0
 			});
@@ -115,7 +113,7 @@ export class TileService {
 		// A tile of a world the map is replacing: an empty vector tile is
 		// harmless, an image tile cannot be empty.
 		if (kind === 'vector') return { data: new ArrayBuffer(0) };
-		throw new Error('Stale relief tile');
+		throw new Error(`Stale ${kind} tile`);
 	}
 
 	dispose(): void {

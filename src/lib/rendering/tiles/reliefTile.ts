@@ -8,29 +8,42 @@ import type { TileLattice } from './tileGrid.js';
 export const RELIEF_TILE_SIZE = 256;
 
 /**
- * Pixels of the relief map at a zoom, as RGBA rows, starting at global pixel
- * (`left`, `top`) of the zoom level's lattice of 256-pixel tiles.
- *
- * Elevation is sampled at pixel centres with a one-pixel margin, and each
- * pixel's shade is taken from its neighbours across that margin, so a pixel
- * comes out the same whichever tile it is drawn in: tiles meet without a seam.
- * The map shows these tiles one zoom step finer than 512-pixel vector tiles,
- * so the level of detail is taken one zoom lower and both show the same
- * detail. Outside a bounded world pixels are transparent.
+ * Detailed elevation over an area of the relief map, at the centres of its
+ * pixels plus a one-pixel margin: what a relief tile is coloured and shaded
+ * from, and what a 3D relief (DEM) tile at the same position is raised by.
  */
-export function renderRelief(
+export interface ElevationGrid {
+	z: number;
+	/** Global pixel of the first pixel inside the margin, on the zoom's 256-pixel lattice. */
+	left: number;
+	top: number;
+	/** Pixels inside the margin. */
+	width: number;
+	height: number;
+	/** Longitude of each column and latitude of each row, margin included. */
+	lons: Float64Array;
+	lats: Float64Array;
+	/** (width + 2) by (height + 2) samples, rows from the north. */
+	elevation: Float32Array;
+}
+
+/**
+ * Detailed elevation at pixel centres of an area, starting at global pixel
+ * (`left`, `top`) of the zoom level's lattice of 256-pixel tiles, with a
+ * one-pixel margin. The map shows these tiles one zoom step finer than
+ * 512-pixel vector tiles, so the level of detail is taken one zoom lower and
+ * both show the same detail.
+ */
+export function reliefElevation(
 	detail: WorldDetail,
 	z: number,
 	left: number,
 	top: number,
 	width: number,
-	height: number,
-	shade: boolean
-): Uint8ClampedArray {
+	height: number
+): ElevationGrid {
 	const lattice: TileLattice = { z, x: 0, y: 0, size: RELIEF_TILE_SIZE };
 	const level = detail.levelForZoom(Math.max(0, z - 1));
-	const world = detail.extent;
-	const planet = spansGlobe(world);
 	const w = width + 2;
 	const h = height + 2;
 	const lons = new Float64Array(w);
@@ -48,6 +61,31 @@ export function renderRelief(
 	for (let j = 0; j < h; j++) {
 		for (let i = 0; i < w; i++) elevation[j * w + i] = area.elevation(lons[i]!, lats[j]!, level);
 	}
+	return { z, left, top, width, height, lons, lats, elevation };
+}
+
+/** One relief tile's elevation grid. */
+export function tileElevation(detail: WorldDetail, z: number, x: number, y: number): ElevationGrid {
+	const size = RELIEF_TILE_SIZE;
+	return reliefElevation(detail, z, x * size, y * size, size, size);
+}
+
+/**
+ * Pixels of the relief map from an elevation grid, as RGBA rows.
+ *
+ * Each pixel's shade is taken from its neighbours across the grid's margin,
+ * so a pixel comes out the same whichever tile it is drawn in: tiles meet
+ * without a seam. Outside a bounded world pixels are transparent.
+ */
+export function colourRelief(
+	detail: WorldDetail,
+	grid: ElevationGrid,
+	shade: boolean
+): Uint8ClampedArray {
+	const { z, width, height, lons, lats, elevation } = grid;
+	const world = detail.extent;
+	const planet = spansGlobe(world);
+	const w = width + 2;
 	const pixels = new Uint8ClampedArray(width * height * 4);
 	for (let j = 1; j <= height; j++) {
 		const lat = lats[j]!;
@@ -83,6 +121,19 @@ export function renderRelief(
 	return pixels;
 }
 
+/** Pixels of the relief map over an area: its elevation grid, coloured. */
+export function renderRelief(
+	detail: WorldDetail,
+	z: number,
+	left: number,
+	top: number,
+	width: number,
+	height: number,
+	shade: boolean
+): Uint8ClampedArray {
+	return colourRelief(detail, reliefElevation(detail, z, left, top, width, height), shade);
+}
+
 /** One relief tile's pixels. */
 export function buildReliefPixels(
 	detail: WorldDetail,
@@ -91,6 +142,5 @@ export function buildReliefPixels(
 	y: number,
 	shade: boolean
 ): Uint8ClampedArray {
-	const size = RELIEF_TILE_SIZE;
-	return renderRelief(detail, z, x * size, y * size, size, size, shade);
+	return colourRelief(detail, tileElevation(detail, z, x, y), shade);
 }

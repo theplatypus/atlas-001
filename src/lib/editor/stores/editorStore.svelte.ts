@@ -121,6 +121,13 @@ class EditorStore {
 	graphMode = $state<GraphMode>(DEFAULT_VIEW.graphMode);
 	/** Render on a sphere rather than a flat map. */
 	globeView = $state(false);
+	/**
+	 * Raise the map into 3D terrain by its detailed elevation, tiltable and
+	 * rotatable. Like the globe, a display choice: no view or stage changes it.
+	 */
+	terrain3d = $state(false);
+	/** How much heights are stretched in 3D relief, from 1 to 5. */
+	terrainExaggeration = $state(1.5);
 	/** Id of the size preset the next world will be built at. */
 	/** Id of the size the next world will be built at: a preset's, or 'custom'. */
 	worldPreset = $state<string>('region');
