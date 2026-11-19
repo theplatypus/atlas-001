@@ -8,7 +8,7 @@ Defines what the map shows and how the user chooses it: a layers menu on the map
 
 ### Requirement: Layers menu on the map
 
-A layers menu SHALL open from a button on the map showing the current map, and offer, in order: the map (relief, biomes, temperature with annual, warmest and coldest month, moisture, growing season, tectonic uplift, blank) with hillshade; regions (a tint - none, land and sea, plates, debug colours - and "Borders and selection"); what is drawn on top (coastline, rivers, lakes, contours with their interval and their style - plain or illuminated -, sea ice, plate boundaries, adjacency links); handles; and display (flat map or globe, Detail). Escape or a press anywhere outside the menu SHALL close it.
+A layers menu SHALL open from a button on the map showing the current map, and offer, in order: the map (relief, biomes, temperature with annual, warmest and coldest month, moisture, growing season, tectonic uplift, blank) with hillshade; regions (a tint - none, land and sea, plates, debug colours - and "Borders and selection"); what is drawn on top (coastline, rivers, lakes, contours with their interval and their style - plain or illuminated -, sea ice, plate boundaries, adjacency links); handles; and display (flat map or globe, 3D relief with its exaggeration, Detail). Escape or a press anywhere outside the menu SHALL close it.
 
 #### Scenario: Clicking the map closes the menu
 
@@ -19,6 +19,11 @@ A layers menu SHALL open from a button on the map showing the current map, and o
 
 - **WHEN** the layers menu is open with contours shown
 - **THEN** a style choice of plain or illuminated is offered beside the contour interval
+
+#### Scenario: 3D relief is a display choice
+
+- **WHEN** the layers menu is open
+- **THEN** the display section offers "3D relief" after flat map or globe, and its exaggeration only while it is on
 
 ### Requirement: Region tint and borders are independent
 
@@ -67,7 +72,7 @@ The map SHALL switch between a flat map and a globe, framing a planet whole rath
 
 ### Requirement: Relief drawn from elevation tiles
 
-The relief map SHALL be drawn from tiles of elevation - stored elevation at far zoom, detailed elevation at close zoom - coloured by height with the same elevation colours as before and hillshaded cartographically: slope taken in metres of rise per metre of ground, a vertical exaggeration that decreases as one zooms in, exaggerated slopes compressed so that the steepest stay short of vertical, light from several weighted directions around the north-west, and gentle darkening of steep slopes. Flat ground SHALL keep its elevation colour exactly, slopes turned away from the main light SHALL stay readable rather than black, and steep slopes facing the light SHALL stay about as bright as flat ground. "Shade the relief" SHALL turn the shading on and off. Neighbouring tiles SHALL show no seam in colour or shading, and nothing SHALL be drawn outside a bounded world. Other field maps (temperature, moisture, growing season, tectonic uplift) SHALL be drawn as before.
+The relief map SHALL be drawn from tiles of elevation - stored elevation at far zoom, detailed elevation at close zoom - coloured and hillshaded cartographically. Below 1,200 m the colours SHALL be the elevation colours as before. Above that, ground SHALL turn to bare rock tones where the warmest month at the detailed elevation is cool enough to be above the treeline, and snow SHALL lie only where the warmest month stays below freezing at the detailed elevation - the world's stored summer temperature corrected by the lapse rate for the difference between detailed and stored elevation, or a latitude-based snowline when the world has no climate - and only on slopes gentle enough to hold it, steep faces staying rock, with no hard edge between snow and rock. The hillshading SHALL take slope in metres of rise per metre of ground, with a vertical exaggeration that decreases as one zooms in and is no more than 20× at any zoom, exaggerated slopes compressed so that the steepest stay short of vertical, light from several weighted directions around the north-west, and gentle darkening of steep slopes. Flat ground SHALL keep its unshaded colour exactly, slopes turned away from the main light SHALL stay readable rather than black, and steep slopes facing the light SHALL stay about as bright as flat ground. "Shade the relief" SHALL turn the shading on and off. Neighbouring tiles SHALL show no seam in colour or shading, and nothing SHALL be drawn outside a bounded world. Other field maps (temperature, moisture, growing season, tectonic uplift) SHALL be drawn as before.
 
 #### Scenario: The relief sharpens as one zooms
 
@@ -87,7 +92,22 @@ The relief map SHALL be drawn from tiles of elevation - stored elevation at far 
 #### Scenario: Flat ground keeps its colour
 
 - **WHEN** shaded relief is drawn over flat land
-- **THEN** each pixel has exactly its elevation colour
+- **THEN** each pixel has exactly its unshaded colour
+
+#### Scenario: Lowland colours are unchanged
+
+- **WHEN** relief is drawn on ground below 1,200 m
+- **THEN** its unshaded colour is the elevation colour it had before this change
+
+#### Scenario: Snow follows the climate
+
+- **WHEN** two summits of the same height are drawn, one where the warmest month at that height stays below freezing and one where it does not
+- **THEN** the first is snow-covered on its gentle slopes and the second is bare rock
+
+#### Scenario: Steep faces stay rock
+
+- **WHEN** a slope steeper than about 40 degrees lies above the snowline
+- **THEN** it is drawn in rock tones, not snow
 
 #### Scenario: Exaggeration eases off up close
 

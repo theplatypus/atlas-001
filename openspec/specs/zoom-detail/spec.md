@@ -50,7 +50,15 @@ Land and sea at a level of detail SHALL come from the stored land potential, smo
 
 ### Requirement: Detailed elevation agrees with the coast
 
-Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus further octaves of the terrain's noise, each weighing less than half the one before so that the slope they add converges as levels are added. The added relief SHALL be larger on rough ground than on plains, SHALL lean towards rounded ridges on rough ground, and SHALL be bounded at any point by a quarter of the elevation range among the stored cell's neighbours plus 20 m, that bound varying smoothly without creases along stored cell lines. Past level 0, detailed elevation SHALL be carved along the world's stored river lines into valleys that are wider and deeper the higher the river's stream order - V-shaped for small streams, flat-floored for large rivers - with the added relief calmed on valley floors. Carving SHALL fade in over the first levels of detail and SHALL never take the ground below 30% of its uncarved height. Elevation SHALL be at least 1 m wherever the detailed land/sea function says land and below 0 wherever it says sea, at the same level. At level 0 it SHALL equal the stored elevation at stored cell centres, except at the few coastal cells where locking it to the coast raises it to 1 m or lowers it below 0.
+Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus further octaves of the terrain's noise, one more per level of detail, each fading in over two levels rather than appearing at full size.
+
+**Plains.** On plains the added relief SHALL be bounded at any point by a quarter of the elevation range among the stored cell's neighbours plus 20 m, and each octave SHALL weigh less than half the one before.
+
+**Mountains.** On mountainous ground the added relief SHALL be sized by how far the ground stands above the lowland around it, so that a high range gets hundreds to thousands of metres of relief within a stored cell, never more than that height. Octaves whose wavelength is at least about a kilometre SHALL each weigh more than half the one before, so slopes steepen as one zooms in. Octaves finer than that SHALL weigh less than half the one before, so the slope they add converges as levels are added. The added relief SHALL lean towards ridges, be rougher on high ground than on valley floors, and shift smoothly from plains to mountains, without creases along stored cell lines.
+
+**Valleys.** Past level 0, detailed elevation SHALL be carved along the world's stored river lines into valleys that are wider and deeper the higher the river's stream order - V-shaped for small streams, flat-floored for large rivers - and deeper where the relief is larger, with the added relief calmed on valley floors. Carving SHALL fade in over the first levels of detail and SHALL never take the ground below 30% of its uncarved height.
+
+**Coast and stored values.** Elevation SHALL be at least 1 m wherever the detailed land/sea function says land and below 0 wherever it says sea, at the same level. At level 0 it SHALL equal the stored elevation at stored cell centres, except at the few coastal cells where locking it to the coast raises it to 1 m or lowers it below 0.
 
 #### Scenario: No land below the sea
 
@@ -62,10 +70,25 @@ Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus fu
 - **WHEN** detail is added over a coastal plain and over a mountain range
 - **THEN** the added relief over the plain is much smaller than over the range
 
+#### Scenario: Mountains have mountain slopes
+
+- **WHEN** detailed elevation is sampled at the level of detail of zoom 11 over a 16 km square around the highest stored cell of a world whose highest range stands above 3,000 m
+- **THEN** the median slope is at least 20% and the square holds at least 800 m of relief
+
+#### Scenario: Plains keep gentle slopes
+
+- **WHEN** the same measure is taken over a lowland plain below 200 m, away from rivers
+- **THEN** the median slope stays under 5%
+
 #### Scenario: Finer levels add less slope
 
-- **WHEN** the mean slope of what each level adds over the level before is measured from level 2 to level 10
-- **THEN** each level adds less slope than the level before it
+- **WHEN** the mean slope of what each level adds over the level before is measured over a mountain range, for levels whose octave is finer than a kilometre
+- **THEN** each such level adds less slope than the level before it, and on plains every level from 2 on adds less slope than the one before
+
+#### Scenario: New detail fades in
+
+- **WHEN** detailed elevation at level 1 is compared with level 0 over a mountain range, away from rivers
+- **THEN** the root-mean-square difference is at most 60% of what the first octave adds at full weight
 
 #### Scenario: Rivers run in valleys
 
