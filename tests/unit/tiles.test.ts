@@ -1,0 +1,293 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createWorld } from '../../src/lib/world/model/world.js';
+import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
+import { FIELD_HEIGHT, FIELD_LAND_MASK } from '../../src/lib/world/model/types.js';
+import { facingOf, splitByFacing } from '../../src/lib/rendering/facing.js';
+import { DEFAULT_CONTOURS, traceContours } from '../../src/lib/rendering/contours.js';
+import type { World } from '../../src/lib/world/model/types.js';
+import { createWorldDetail, snapshotForDetail } from '../../src/lib/world/detail/index.js';
+import type { WorldDetail } from '../../src/lib/world/detail/index.js';
+import { buildVectorTile, VECTOR_TILE_SAMPLES } from '../../src/lib/rendering/tiles/vectorTile.js';
+import {
+	buildReliefPixels,
+	renderRelief,
+	RELIEF_TILE_SIZE
+} from '../../src/lib/rendering/tiles/reliefTile.js';
+import {
+	ELEVATION_RAMP,
+	reliefExaggeration,
+	sampleRamp,
+	shadeRelief
+} from '../../src/lib/rendering/fieldImage.js';
+import { latticeLat, latticeLon } from '../../src/lib/rendering/tiles/tileGrid.js';
+
+let world: World;
+let detail: WorldDetail;
+
+beforeAll(async () => {
+	world = createWorld({ seed: 'zoom-tiles' });
+	await runStale(world);
+	detail = createWorldDetail(snapshotForDetail(world));
+}, 60_000);
+
+const tileOf = (lon: number, lat: number, z: number) => {
+	const n = 2 ** z;
+	const x = Math.floor(((lon + 180) / 360) * n);
+	const r = (lat * Math.PI) / 180;
+	const y = Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n);
+	return { x, y };
+};
+
+/** Mask cells next to one of the other kind: places the coast passes. */
+function* coastPoints() {
+	const mask = world.fields.get(FIELD_LAND_MASK)!;
+	const { extent, width, height } = mask;
+	for (let r = 0; r < height; r += 3) {
+		for (let c = 0; c < width - 1; c += 3) {
+			const i = r * width + c;
+			if (mask.data[i]! !== mask.data[i + 1]!) {
+				yield [
+					extent.minX + ((c + 1) / width) * (extent.maxX - extent.minX),
+					extent.minY + ((r + 0.5) / height) * (extent.maxY - extent.minY)
+				] as const;
+			}
+		}
+	}
+}
+
+describe('vector tiles', () => {
+	it('lets a shore cross from one tile into the next without a seam', () => {
+		const z = detail.thresholdZoom + 3;
+		const options = { contourInterval: 250, indexEvery: 4 };
+		let checked = 0;
+		for (const [lon, lat] of coastPoints()) {
+			if (checked >= 3) break;
+			const { x, y } = tileOf(lon, lat, z);
+			const edgeLon = latticeLon(
+				{ z, x, y, size: VECTOR_TILE_SAMPLES },
+				(x + 1) * VECTOR_TILE_SAMPLES
+			);
+			const onEdge = (tile: ReturnType<typeof buildVectorTile>) =>
+				tile.layers
+					.shore!.flatMap((f) => (f.geometry as GeoJSON.LineString).coordinates)
+					.filter(([px]) => Math.abs(px! - edgeLon) < 1e-9)
+					.map(([px, py]) => `${px!.toFixed(10)},${py!.toFixed(10)}`)
+					.sort();
+			const left = onEdge(buildVectorTile(detail, z, x, y, options));
+			if (left.length === 0) continue;
+			const right = onEdge(buildVectorTile(detail, z, x + 1, y, options));
+			expect(right).toEqual(left);
+			checked += 1;
+		}
+		expect(checked).toBe(3);
+	});
+
+	it('encodes coast, contours and regions', () => {
+		const [lon, lat] = coastPoints().next().value!;
+		const z = detail.thresholdZoom + 1;
+		const { x, y } = tileOf(lon, lat, z);
+		const tile = buildVectorTile(detail, z, x, y, {
+			contourInterval: 100,
+			indexEvery: 4,
+			regionProps: {}
+		});
+		expect(tile.layers.land!.length + tile.layers.water!.length).toBeGreaterThan(0);
+		expect(tile.layers.shore!.length).toBeGreaterThan(0);
+		expect(tile.layers.regions!.length).toBeGreaterThan(0);
+		expect(tile.pbf.byteLength).toBeGreaterThan(100);
+	});
+});
+
+describe('contours in tiles', () => {
+	it('trace generalised contours that keep to the detailed land', () => {
+		const z = detail.thresholdZoom + 4;
+		const level = detail.levelForZoom(z);
+		let vertices = 0;
+		let tiles = 0;
+		for (const [lon, lat] of coastPoints()) {
+			if (tiles >= 4) break;
+			tiles++;
+			const { x, y } = tileOf(lon, lat, z);
+			const lattice = { z, x, y, size: VECTOR_TILE_SAMPLES };
+			const stepX = latticeLon(lattice, 1) - latticeLon(lattice, 0);
+			const tile = buildVectorTile(detail, z, x, y, { contourInterval: 50, indexEvery: 4 });
+			for (const f of tile.layers.contours!) {
+				if ((f.properties.level as number) <= 0) continue;
+				for (const [px, py] of (f.geometry as GeoJSON.LineString).coordinates) {
+					vertices++;
+					// At sea by the detailed coast at most within one lattice step of land.
+					let land = false;
+					for (const [dx, dy] of [
+						[0, 0],
+						[1, 0],
+						[-1, 0],
+						[0, 1],
+						[0, -1]
+					]) {
+						land ||= detail.isLand(px! + dx! * stepX, py! + dy! * stepX, level);
+					}
+					expect(land, `${px},${py}`).toBe(true);
+				}
+			}
+		}
+		expect(vertices).toBeGreaterThan(50);
+	});
+
+	it('mark each stretch of contour with how its slope faces the light, at close and far zoom', () => {
+		// Round a cone: the ground falls outwards, so the north-west side faces the light.
+		const ring: [number, number][] = Array.from({ length: 65 }, (_, k) => {
+			const a = (k / 64) * 2 * Math.PI;
+			return [Math.cos(a), Math.sin(a)];
+		});
+		const runs = splitByFacing(ring, (x, y) => [-x, -y]);
+		const facingAt = (x: number, y: number) =>
+			runs.find((r) => r.points.some(([px, py]) => Math.hypot(px - x, py - y) < 0.05))!.facing;
+		expect(facingAt(-Math.SQRT1_2, Math.SQRT1_2)).toBe(1);
+		expect(facingAt(Math.SQRT1_2, -Math.SQRT1_2)).toBe(-1);
+		expect(new Set(runs.map((r) => r.facing)).size).toBe(9);
+		for (let i = 1; i < runs.length; i++) {
+			expect(runs[i]!.points[0]).toEqual(runs[i - 1]!.points.at(-1));
+			expect(runs[i]!.facing).not.toBe(runs[i - 1]!.facing);
+		}
+		expect(facingOf([0, 0])).toBe(0);
+
+		const z = detail.thresholdZoom + 3;
+		const [lon, lat] = coastPoints().next().value!;
+		const { x, y } = tileOf(lon, lat, z);
+		const tile = buildVectorTile(detail, z, x, y, { contourInterval: 50, indexEvery: 4 });
+		expect(tile.layers.contours!.length).toBeGreaterThan(0);
+		for (const f of tile.layers.contours!) {
+			expect(Math.abs(f.properties.facing as number)).toBeLessThanOrEqual(1);
+		}
+		const far = traceContours(world.fields.get(FIELD_HEIGHT)!, world.metadata.extent, {
+			...DEFAULT_CONTOURS
+		});
+		const classes = new Set(far.features.map((f) => f.properties.facing));
+		expect(classes.size).toBeGreaterThan(5);
+	});
+});
+
+describe('relief tiles', () => {
+	const size = RELIEF_TILE_SIZE;
+
+	it('draw each pixel the same whichever tile it falls in', () => {
+		const [lon, lat] = coastPoints().next().value!;
+		const z = detail.thresholdZoom + 4;
+		const { x, y } = tileOf(lon, lat, z);
+		const left = buildReliefPixels(detail, z, x, y, true);
+		const right = buildReliefPixels(detail, z, x + 1, y, true);
+		// A tile's worth of pixels straddling the two, half from each.
+		const straddle = renderRelief(detail, z, x * size + size / 2, y * size, size, size, true);
+		for (let j = 0; j < size; j += 7) {
+			for (let i = 0; i < size; i++) {
+				const fromLeft = i < size / 2;
+				const source = fromLeft ? left : right;
+				const si = fromLeft ? i + size / 2 : i - size / 2;
+				for (let c = 0; c < 4; c++) {
+					expect(straddle[(j * size + i) * 4 + c]).toBe(source[(j * size + si) * 4 + c]);
+				}
+			}
+		}
+	});
+
+	it('colour by the elevation ramp, unshaded when asked', () => {
+		const [lon, lat] = coastPoints().next().value!;
+		const z = detail.thresholdZoom + 2;
+		const { x, y } = tileOf(lon, lat, z);
+		const pixels = buildReliefPixels(detail, z, x, y, false);
+		const lattice = { z, x, y, size };
+		const level = detail.levelForZoom(z - 1);
+		for (let k = 0; k < 100; k++) {
+			const i = (k * 37) % size;
+			const j = (k * 53) % size;
+			const e = detail.elevation(
+				latticeLon(lattice, x * size + i + 0.5),
+				latticeLat(lattice, y * size + j + 0.5),
+				level
+			);
+			const [r, g, b] = sampleRamp(ELEVATION_RAMP, e);
+			const p = (j * size + i) * 4;
+			expect([pixels[p], pixels[p + 1], pixels[p + 2], pixels[p + 3]]).toEqual([
+				Math.round(r),
+				Math.round(g),
+				Math.round(b),
+				255
+			]);
+		}
+	});
+
+	it('keep the exact elevation colour on flat ground when shaded', () => {
+		// A world all land at one height: every pixel is flat ground.
+		const snapshot = snapshotForDetail(world);
+		const flatDetail = createWorldDetail({
+			...snapshot,
+			height: { ...snapshot.height!, data: snapshot.height!.data.map(() => 300) },
+			potential: { ...snapshot.potential!, data: snapshot.potential!.data.map(() => 1) },
+			rivers: []
+		});
+		const [r, g, b] = sampleRamp(ELEVATION_RAMP, 300);
+		const [lon, lat] = coastPoints().next().value!;
+		// Far zoom, level 0: no fine relief, so the ground is truly flat.
+		const z = 3;
+		const { x, y } = tileOf(lon, lat, z);
+		const shaded = buildReliefPixels(flatDetail, z, x, y, true);
+		let opaque = 0;
+		for (let p = 0; p < shaded.length; p += 4) {
+			if (shaded[p + 3] === 0) continue;
+			opaque++;
+			expect([shaded[p], shaded[p + 1], shaded[p + 2]]).toEqual([
+				Math.round(r),
+				Math.round(g),
+				Math.round(b)
+			]);
+		}
+		expect(opaque).toBeGreaterThan(1000);
+		expect(shadeRelief(0, 0, 10)).toBe(1);
+	});
+
+	it('shade a slope less up close, and keep slopes away from the light readable', () => {
+		// How strongly a slope is shaded: the contrast between it facing the
+		// light (north-west) and facing away (south-east).
+		const contrast = (slope: number, zoom: number) =>
+			shadeRelief(slope * Math.SQRT1_2, -slope * Math.SQRT1_2, zoom) -
+			shadeRelief(-slope * Math.SQRT1_2, slope * Math.SQRT1_2, zoom);
+		expect(reliefExaggeration(13)).toBeLessThan(reliefExaggeration(7));
+		// Gentle and moderate slopes, short of where shading saturates.
+		for (const slope of [0.005, 0.02, 0.05]) {
+			expect(contrast(slope, 13), `slope ${slope}`).toBeLessThan(contrast(slope, 7));
+			expect(contrast(slope, 13)).toBeGreaterThan(0);
+		}
+		// Facing south-east, steep: darker than flat, never black.
+		const away = shadeRelief(-2 * Math.SQRT1_2, 2 * Math.SQRT1_2, 7);
+		expect(away).toBeLessThan(1);
+		expect(away).toBeGreaterThanOrEqual(0.35);
+		// Facing the light, steep: as bright as flat ground, not dulled.
+		for (const zoom of [2, 7, 13]) {
+			expect(shadeRelief(0.5 * Math.SQRT1_2, -0.5 * Math.SQRT1_2, zoom)).toBeGreaterThan(0.9);
+		}
+	});
+
+	it('leave the outside of a bounded world transparent', () => {
+		const { extent } = world.metadata;
+		// A tile straddling the world's western edge.
+		const z = 5;
+		const { x, y } = tileOf(extent.minX, (extent.minY + extent.maxY) / 2, z);
+		const pixels = buildReliefPixels(detail, z, x, y, true);
+		const lattice = { z, x, y, size };
+		let inside = 0;
+		let outside = 0;
+		for (let i = 0; i < size; i++) {
+			const lon = latticeLon(lattice, x * size + i + 0.5);
+			const alpha = pixels[(128 * size + i) * 4 + 3];
+			if (lon < extent.minX) {
+				expect(alpha).toBe(0);
+				outside += 1;
+			} else {
+				expect(alpha).toBe(255);
+				inside += 1;
+			}
+		}
+		expect(inside).toBeGreaterThan(0);
+		expect(outside).toBeGreaterThan(0);
+	});
+});

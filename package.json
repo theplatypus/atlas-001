@@ -36,9 +36,11 @@
 		"vitest": "^3.2.7"
 	},
 	"dependencies": {
+		"@maplibre/geojson-vt": "^6.1.1",
+		"@maplibre/vt-pbf": "^4.3.2",
 		"d3-delaunay": "^6.0.4",
 		"graphology": "^0.25.4",
 		"graphology-types": "^0.24.8",
-		"maplibre-gl": "^5.0.0"
+		"maplibre-gl": "^6.17.0"
 	}
 }

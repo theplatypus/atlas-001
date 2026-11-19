@@ -24,6 +24,7 @@ import { plateVelocity } from '$world/generation/steps/plates.js';
 import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BiomeId } from '$world/biome/biomes.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
+import type { WorldDetail } from '$world/detail/index.js';
 import type { LakeAttributes } from '$world/generation/steps/water.js';
 import type { LakeKind } from '$world/generation/water/computeWater.js';
 import { REFERENCE_RUNOFF } from '$world/generation/water/computeWater.js';
@@ -39,6 +40,8 @@ export interface PlaceDetails {
 	lat: number;
 	/** What the fields say at exactly this point. */
 	here: {
+		/** Land or sea, as shown at the level of detail asked for. */
+		surface?: 'land' | 'sea';
 		elevation?: number;
 		temperature?: number;
 		summer?: number;
@@ -85,7 +88,16 @@ export interface PlaceDetails {
  * found by its polygon even when regions are hidden or transparent, and the
  * fields are sampled where the cursor is rather than at a cell centre.
  */
-export function describePlace(world: World, lon: number, lat: number): PlaceDetails {
+export function describePlace(
+	world: World,
+	lon: number,
+	lat: number,
+	/**
+	 * The detail to read land or sea, elevation and the region from, at the
+	 * level the map is showing, so the details report what is drawn there.
+	 */
+	shown?: { detail: WorldDetail; level: number }
+): PlaceDetails {
 	const field = (id: string): ScalarField | undefined => world.fields.get(id);
 	const at = (id: string): number | undefined => {
 		const f = field(id);
@@ -117,6 +129,13 @@ export function describePlace(world: World, lon: number, lat: number): PlaceDeta
 		}
 	};
 
+	if (shown) {
+		const land = shown.detail.isLand(lon, lat, shown.level);
+		details.here.surface = land ? 'land' : 'sea';
+		details.here.elevation = shown.detail.elevation(lon, lat, shown.level);
+	}
+	const shownRegion = shown?.detail.regionAt(lon, lat, shown.level);
+
 	// Region rings run continuously across the antimeridian, so on a planet the
 	// point is also tried a world to either side.
 	const candidates: Position[] = [
@@ -130,7 +149,13 @@ export function describePlace(world: World, lon: number, lat: number): PlaceDeta
 		const a = raw as unknown as RegionAttributes;
 		const polygon = world.geometries.get(a.geometryId) as PolygonGeometry | undefined;
 		const ring = polygon?.coordinates[0];
-		if (!ring || !candidates.some(([x, y]) => pointInRing(ring, x, y))) return;
+		if (
+			shownRegion !== undefined
+				? id !== shownRegion
+				: !ring || !candidates.some(([x, y]) => pointInRing(ring, x, y))
+		) {
+			return;
+		}
 		details.region = {
 			id,
 			land: a.land === true,
@@ -203,6 +228,15 @@ export function describePlace(world: World, lon: number, lat: number): PlaceDeta
 		if (holes.some((hole) => pointInRing(hole, lon, lat))) return;
 		details.body = { id, kind: a.kind, areaKm2: a.area * KM_PER_DEGREE * KM_PER_DEGREE };
 	});
+	// A landmass or water body is stored at the stored scale: where the
+	// detail shows the other side of the coast, it is not this place's.
+	if (
+		details.body &&
+		details.here.surface &&
+		(details.body.kind === 'land') !== (details.here.surface === 'land')
+	) {
+		details.body = undefined;
+	}
 
 	return details;
 }

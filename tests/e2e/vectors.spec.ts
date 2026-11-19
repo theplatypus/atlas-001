@@ -127,7 +127,9 @@ test('contour lines and the coast can be hidden', async ({ page }) => {
 	);
 });
 
-test('draws relief and biomes as vector shapes, each in its own view', async ({ page }) => {
+test('draws relief from its tiles and biomes as vector shapes, each in its own view', async ({
+	page
+}) => {
 	await generateWorld(page);
 	const visible = (layer: string) =>
 		page.evaluate(
@@ -135,13 +137,8 @@ test('draws relief and biomes as vector shapes, each in its own view', async ({ 
 			layer
 		);
 
-	// Elevation is the default view: banded relief over the coastline's land.
-	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('relief').length > 0,
-		undefined,
-		{ timeout: 20_000 }
-	);
-	expect(await visible('relief-land-base')).toBe(true);
+	// Elevation is the default view: relief from its tiles.
+	expect(await visible('relief-raster')).toBe(true);
 	expect(await visible('biome-water')).toBe(false);
 
 	await chooseMap(page, 'biomes');
@@ -151,8 +148,7 @@ test('draws relief and biomes as vector shapes, each in its own view', async ({ 
 		{ timeout: 20_000 }
 	);
 	expect(await visible('biome-water')).toBe(true);
-	expect(await visible('relief-land-base')).toBe(false);
-	expect(await featureCount(page, 'relief')).toBe(0);
+	expect(await visible('relief-raster')).toBe(false);
 });
 
 test('biomes follow the climate by default, or the regions when the stage says so', async ({

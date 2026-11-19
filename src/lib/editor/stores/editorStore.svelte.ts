@@ -1,6 +1,7 @@
 import type { ControlPointId, RegionId, StepId } from '$world/model/ids.js';
 import { DEFAULT_VIEW, viewForStep } from '../views.js';
 import { randomSeed } from '../randomSeed.js';
+import type { WorldDetail } from '$world/detail/index.js';
 import { DEFAULT_CONTOURS } from '$rendering/contours.js';
 import type { MapViewSettings } from '../views.js';
 import { GEOMETRY_DETAIL, matchingDetail } from '../geometryDetail.js';
@@ -107,6 +108,12 @@ class EditorStore {
 	 * terrain, like the layers, so no view or stage changes it.
 	 */
 	contourInterval = $state(DEFAULT_CONTOURS.interval);
+	/**
+	 * How contour lines are drawn: plain, or illuminated (Tanaka) - light where
+	 * their slope faces the light, dark where it turns away. Like the interval,
+	 * no view or stage changes it.
+	 */
+	contourStyle = $state<'plain' | 'illuminated'>('plain');
 	/** Sea ice, over whichever map is showing. */
 	showSeaIce = $state(DEFAULT_VIEW.showSeaIce);
 	/** Plate boundaries, coloured by what they do. */
@@ -400,9 +407,13 @@ class EditorStore {
 	}
 
 	/** Everything the world knows about one place, for the details popup. */
-	describeAt(lon: number, lat: number): PlaceDetails {
+	describeAt(
+		lon: number,
+		lat: number,
+		shown?: { detail: WorldDetail; level: number }
+	): PlaceDetails {
 		this.#track();
-		return describePlace(this.#world, lon, lat);
+		return describePlace(this.#world, lon, lat, shown);
 	}
 
 	moveControlPoint(pointId: ControlPointId, x: number, y: number): void {

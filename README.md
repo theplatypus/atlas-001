@@ -13,10 +13,9 @@ generation in a Web Worker.
 Milestone D - ecological world: temperature and moisture fields, biome
 classification per cell and per region, and selectable climate layers.
 
-Vector map - the land and water as polygons, the shoreline, contour lines,
-banded relief and biomes, all traced from the fields by marching squares and
-drawn as sharp shapes at any zoom, with the raster reduced to shading over
-them. Derived artifacts: the fields stay canonical. Contour lines are not
+Vector map - the land and water as polygons, the shoreline, contour lines and
+biomes, all traced from the fields by marching squares and drawn as sharp
+shapes, with the raster reduced to shading over them. Derived artifacts: the fields stay canonical. Contour lines are not
 even that: they are a way of looking at the terrain, traced from the height
 field by the map when they are shown, at the interval the layers menu sets - on land and at sea alike -
 and never stored in the world. The coast is traced from the
@@ -26,6 +25,36 @@ tile the map exactly. Biomes are smoothed scores traced where neighbours tie, so
 they meet without gaps. Region borders are curves shared exactly by both cells.
 Stored coordinates are simplified and rounded to about a metre, which took a
 planet's geometry from 29 MB to 10 MB.
+
+Close zoom - past the zoom where a stored cell spans 8 screen pixels, the map
+keeps finding detail instead of stretching the stored fields: the coast grows
+finer bays and headlands, the relief finer ridges and the region borders finer
+wiggles, one level of detail per zoom level down to zoom 18. Nothing more is
+stored: the detail is a pure function of the world as saved - its seed and
+fields - computed when looked at (`src/lib/world/detail`), so the same world
+shows the same detail everywhere and export is unchanged. Each level samples
+the stored fields bicubically and continues the noise that made them with finer
+octaves; elevation always agrees with the detailed coast (land is above sea
+level, sea below), and both neighbours of a border share its detail exactly.
+Each finer octave of relief weighs less than half the one before, so the slope
+it adds shrinks and the shading settles as one zooms in, rather than turning to
+grain; on rough ground the broad octaves lean towards rounded ridges. Rivers
+carve their valleys: along every stored river line, past the stored scale, the
+ground is lowered into a valley that is wider and deeper the higher the
+river's stream order - V-shaped for streams, flat-floored for big rivers - with
+the fine relief calmed on its floor, never cutting away more than 70% of the
+ground's height. The relief map is shaded as a cartographer would: slope in
+metres, heights exaggerated less the closer one looks, light from four
+directions around the north-west so slopes facing away stay readable, and
+flat ground keeping its exact elevation colour.
+A Web Worker builds map tiles from it through a `wb://` protocol: vector tiles
+for the coast, contour lines and regions, and relief tiles that carry their
+colours and shading. Both sample on a lattice of the zoom level rather than of
+the tile, so tiles meet without a seam; tile URLs carry a version of the world,
+so an edit never shows an older tile. The relief map is drawn from relief tiles
+at every zoom. The place details and region selection read the detail of the
+current zoom, so they describe what is drawn: a pin in a bay that only shows
+up close reports sea there, and land again once zoomed out.
 
 Opening the editor offers a world straight away: "Generate a world" picks a
 random, readable seed (`cobalt-fjord-42`) at the chosen size; the seed shows in
@@ -47,9 +76,14 @@ What the map shows is chosen from a layers menu on the map itself, in the order
 a map is read: the map (relief, biomes, a climate field, tectonic uplift or
 blank), then what the regions add over it (a tint - land and sea, plates or
 debug colours - and their borders), then what is drawn on top (coast, rivers,
-lakes, contours, plate boundaries, sea ice), then which handles can be dragged,
+lakes, contours with their interval and style, plate boundaries, sea ice), then which handles can be dragged,
 then the display (flat or globe, and one Detail control for how finely every
-vector feature is drawn). A click on the map closes the menu.
+vector feature is drawn). A click on the map closes the menu. Contours are
+plain or illuminated: illuminated (Tanaka) contours are light where their slope
+faces the light, dark where it turns away, and wider the more it does, which
+models the relief with lines alone. At close zoom contours are traced from the
+relief two levels of detail coarser, as any contour map generalises its lines,
+still on the detailed coast; switching style only repaints them.
 The default view - what "Generate new world" returns to - is the map itself,
 with contour lines and no region borders or handles. Opening a stage in the
 pipeline switches the view to what that stage is about: the regions with their
@@ -104,9 +138,11 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
     height/             the height kernel and its worker boundary
     flow/               the flow-routing kernel and its worker boundary
     vector/             marching squares: field -> polygons and contour lines
+  detail/               close-zoom detail: a pure function of a world snapshot
   serialization/        WorldSerializer (JSON today, swappable)
 
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
+  tiles/                close-zoom vector and relief tiles, built in a worker
 src/lib/editor/         Svelte stores and components
 ```
 
@@ -309,9 +345,12 @@ output hashes, entity counts.
   collapsed when the window is too narrow for three columns.
 - "Field" switches the raster between elevation, temperature, moisture and
   biomes; every layer is shaded by the terrain relief, so a climate map still
-  reads as geography. "Regions" can colour the polygons by biome, using the same
+  reads as geography. The relief map comes from relief tiles, coloured and
+  shaded in the tile worker; "Shade the relief" asks for shaded or unshaded
+  tiles. "Regions" can colour the polygons by biome, using the same
   palette as the raster.
-- Click a region or a control point to select it; the graph inspector shows the
+- Click a region or a control point to select it - at close zoom, the region
+  whose detailed border holds the click; the graph inspector shows the
   node, its attributes and its adjacent nodes. Clicking a neighbour in the
   inspector re-selects it on the map, so selection is bidirectional.
 - Drag a control point to move it (regeneration happens on drag end). The drag
@@ -324,7 +363,9 @@ output hashes, entity counts.
 - Export/Import round-trips the whole world, including the edit log.
 
 `window.__atlas001Map` exposes the MapLibre instance for debugging and for
-end-to-end tests that need to project world coordinates to pixels.
+end-to-end tests that need to project world coordinates to pixels;
+`window.__atlas001Detail()` the close-zoom detail the map draws, and
+`window.__atlas001TileTimings()` how long the worker took over recent tiles.
 
 ## Climate
 
@@ -462,9 +503,15 @@ would replace.
   stamps that region's own, unbent polygon into the mask, so an overridden
   region keeps a polygon-shaped coastline, an honest reflection of a
   per-region decision.
-- The elevation raster goes to MapLibre as a PNG data URL on an image source.
+- Field rasters other than relief go to MapLibre as a PNG data URL on an image
+  source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
+- Close-zoom detail covers the coast, relief and region borders. Rivers, lakes
+  and sea ice keep their stored lines, so a river mouth can sit slightly off the
+  detailed shore up close, and a carved valley follows its river's stored line,
+  corners included; biomes stop at the detailed coast but keep their
+  stored borders between each other.
 - Climate is a single zonal pass: no seasons, no meridional transport, no
   feedback between moisture and temperature. It is a plausible-looking heuristic,
   not a conservation model - the water dropped as rain is not balanced against

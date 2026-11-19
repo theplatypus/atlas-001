@@ -1,6 +1,9 @@
 <script lang="ts">
-	import maplibregl from 'maplibre-gl';
+	import * as maplibregl from 'maplibre-gl';
 	import 'maplibre-gl/dist/maplibre-gl.css';
+	// MapLibre 6 looks for its worker next to its own module, which bundling
+	// moves; the worker file is emitted as an asset and pointed to instead.
+	import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 	import { onMount, untrack } from 'svelte';
 	import { renderPlaceDetails } from '../placeDetails.js';
 	import { RulerControl } from '../ruler.js';
@@ -13,8 +16,6 @@
 		coastlineToGeoJSON,
 		platesToGeoJSON,
 		motionFromArrowTip,
-		reliefBandColor,
-		reliefToGeoJSON,
 		controlPointsToGeoJSON,
 		emptyCollection,
 		regionAdjacencyToGeoJSON,
@@ -23,7 +24,9 @@
 		riversToGeoJSON
 	} from '$rendering/geojson.js';
 	import { DEFAULT_CONTOURS, traceContours } from '$rendering/contours.js';
+	import { TileService } from '$rendering/tiles/tileService.js';
 	import { ARTIFACT_REGIONS, GRAPH_PLATES, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
+	import type { WorldExtent } from '$world/model/types.js';
 	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
 	import type { PlateAttributes } from '$world/generation/steps/plates.js';
 	import {
@@ -79,6 +82,15 @@
 		}
 	});
 	let pin: maplibregl.Marker | undefined;
+	/** The detail the map is showing at its current zoom, for the details and selection. */
+	const shownDetail = () => {
+		const detail = tiles?.detail;
+		return detail && map ? { detail, level: detail.levelForZoom(map.getZoom()) } : undefined;
+	};
+	/** Close-zoom tiles from the world's detail; created once the map has loaded. */
+	let tiles: TileService | undefined;
+	/** Bumped whenever the tiles' world changes, for whatever reads the detail. */
+	let detailVersion = $state(0);
 	const ruler = new RulerControl();
 	let pinFrame = 0;
 	detailsPopup.on('close', () => {
@@ -102,7 +114,7 @@
 		const { lng, lat } = pin.getLngLat();
 		detailsPopup
 			.setLngLat([lng, lat])
-			.setDOMContent(renderPlaceDetails(editor.describeAt(lng, lat)));
+			.setDOMContent(renderPlaceDetails(editor.describeAt(lng, lat, shownDetail())));
 		if (!detailsPopup.isOpen()) detailsPopup.addTo(map);
 	};
 	const placePin = (lngLat: maplibregl.LngLat): void => {
@@ -179,6 +191,8 @@
 		const layer = editor.fieldLayer;
 		const field = editor.shownField;
 		if (layer === 'none' || !field) return undefined;
+		// The relief map shades itself from elevation tiles.
+		if (vectorLayer === 'relief') return undefined;
 		if (vectorLayer) {
 			const relief = editor.heightField;
 			return editor.hillshade && relief ? renderShadeImage(relief) : undefined;
@@ -220,10 +234,6 @@
 		return editor.showPlates || editor.handles === 'plates'
 			? platesToGeoJSON(editor.world)
 			: emptyCollection();
-	});
-	const relief = $derived.by(() => {
-		trackWorld();
-		return vectorLayer === 'relief' ? reliefToGeoJSON(editor.world) : emptyCollection();
 	});
 	const biomeMap = $derived.by(() => {
 		trackWorld();
@@ -374,6 +384,7 @@
 
 	onMount(() => {
 		const extent = editor.world.metadata.extent;
+		maplibregl.setWorkerUrl(maplibreWorkerUrl);
 		map = new maplibregl.Map({
 			container,
 			// No external basemap: the generated world is the only source of truth.
@@ -476,36 +487,9 @@
 			map.resize();
 			fitWorld(map, extent);
 
-			// Vector relief at the very bottom: the sea bands, the land as the
-			// coastline traced it, then the land bands over it, each sorted so
-			// higher ground covers lower. The shading raster goes in above these.
-			map.addSource('relief', { type: 'geojson', data: relief });
+			// The relief tiles go in at the very bottom (see addRelief).
 			map.addSource('coastline', { type: 'geojson', data: coastline });
-			map.addLayer({
-				id: 'relief-sea',
-				type: 'fill',
-				source: 'relief',
-				filter: ['==', ['get', 'kind'], 'depth'],
-				layout: { 'fill-sort-key': ['get', 'level'] },
-				paint: { 'fill-color': ['get', 'color'] }
-			});
-			map.addLayer({
-				id: 'relief-land-base',
-				type: 'fill',
-				source: 'coastline',
-				filter: ['==', ['get', 'part'], 'land'],
-				layout: { visibility: 'none' },
-				paint: { 'fill-color': reliefBandColor(0) }
-			});
-			map.addLayer({
-				id: 'relief-land',
-				type: 'fill',
-				source: 'relief',
-				filter: ['==', ['get', 'kind'], 'elevation'],
-				layout: { 'fill-sort-key': ['get', 'level'] },
-				paint: { 'fill-color': ['get', 'color'] }
-			});
-			// Biomes in the same place, shown instead of relief: land biomes, run
+			// Biomes, shown instead of relief: land biomes, run
 			// a little out to sea, then the water drawn over them so they stop
 			// exactly at the coast, then sea ice on the water. The land under
 			// them only shows through hairline gaps where three biomes meet.
@@ -628,21 +612,9 @@
 				id: 'contour-line',
 				type: 'line',
 				source: 'contours',
-				layout: { 'line-join': 'round' },
-				paint: {
-					// Brown on land and blue at sea, as on any topographic chart.
-					'line-color': ['case', ['==', ['get', 'kind'], 'depth'], '#4f86b8', '#5b4a32'],
-					'line-opacity': ['case', ['get', 'index'], 0.7, 0.4],
-					'line-width': [
-						'interpolate',
-						['linear'],
-						['zoom'],
-						2,
-						['case', ['get', 'index'], 0.8, 0.4],
-						7,
-						['case', ['get', 'index'], 1.8, 0.9]
-					]
-				}
+				// Round caps: lines come in stretches by how they face the light.
+				layout: { 'line-join': 'round', 'line-cap': 'round' },
+				paint: contourPaint(editor.contourStyle)
 			});
 			map.addLayer({
 				id: 'coastline-line',
@@ -872,10 +844,22 @@
 						: undefined) ??
 					map.queryRenderedFeatures(box, { layers: ['river-nodes'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['control-points'] })[0] ??
-					map.queryRenderedFeatures(box, { layers: ['rivers', 'rivers-intermittent'] })[0] ??
-					(editor.showRegions
-						? map.queryRenderedFeatures(event.point, { layers: ['region-fill'] })[0]
-						: undefined);
+					map.queryRenderedFeatures(box, { layers: ['rivers', 'rivers-intermittent'] })[0];
+				// The region is the one whose border, as drawn at this zoom,
+				// contains the click: read from the detail, not the stored fill.
+				const shown = shownDetail();
+				const clickedRegion =
+					!hit && editor.showRegions
+						? (shown?.detail.regionAt(event.lngLat.lng, event.lngLat.lat, shown.level) ??
+							(map.queryRenderedFeatures(event.point, { layers: ['region-fill'] })[0]?.properties
+								?.regionId as string | undefined))
+						: undefined;
+				if (!hit && clickedRegion) {
+					const id = clickedRegion as `rg_${string}`;
+					if (editor.isSelected('region', id)) editor.clearSelection();
+					else editor.selectRegion(id);
+					return;
+				}
 				if (!hit) {
 					editor.clearSelection();
 					return;
@@ -1003,17 +987,19 @@
 				hovered = id;
 				map.setFilter('region-hover-line', ['==', ['get', 'regionId'], id]);
 			};
-			map.on('mousemove', 'region-fill', (event) => {
+			const onHover = (event: maplibregl.MapLayerMouseEvent) => {
 				if (!map || dragging || ruler.active || !editor.showRegions) return;
 				hover((event.features?.[0]?.properties?.regionId as string | undefined) ?? '');
 				// Handles over the region keep their own grab cursor.
 				if (map.getCanvas().style.cursor !== 'grab') map.getCanvas().style.cursor = 'pointer';
-			});
-			map.on('mouseleave', 'region-fill', () => {
+			};
+			const onLeave = () => {
 				if (!map) return;
 				hover('');
 				if (!dragging && !ruler.active) map.getCanvas().style.cursor = '';
-			});
+			};
+			map.on('mousemove', 'region-fill', onHover);
+			map.on('mouseleave', 'region-fill', onLeave);
 
 			// Right click: everything the world knows about the place under the
 			// cursor, from the data rather than from what happens to be drawn.
@@ -1023,11 +1009,27 @@
 				placePin(event.lngLat);
 			});
 
+			addDetail(map);
+			// The same hover on the regions drawn from close-zoom tiles.
+			map.on('mousemove', twinOf('region-fill'), onHover);
+			map.on('mouseleave', twinOf('region-fill'), onLeave);
+			// Pinned details follow the zoom: they report what is drawn.
+			map.on('zoomend', () => {
+				if (pin && detailsPopup.isOpen()) describePin();
+			});
 			ready = true;
 			// Debug/test handle: lets end-to-end tests project world coordinates to
 			// screen pixels so they can click and drag exact features. Read-only as
 			// far as the world model is concerned.
 			(window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map = map;
+			// Likewise the detail the map shows, so tests can find places where it
+			// differs from the stored world.
+			(window as unknown as { __atlas001Detail?: () => unknown }).__atlas001Detail = () =>
+				tiles?.detail;
+			// And how long the worker took over the last tiles, for measuring.
+			(
+				window as unknown as { __atlas001TileTimings?: () => unknown }
+			).__atlas001TileTimings = () => tiles?.timings;
 		});
 
 		window.addEventListener('keydown', onKeyDown);
@@ -1038,6 +1040,11 @@
 			window.removeEventListener('mousemove', onDragMove);
 			window.removeEventListener('mouseup', onDragEnd);
 			delete (window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map;
+			delete (window as unknown as { __atlas001Detail?: unknown }).__atlas001Detail;
+			delete (window as unknown as { __atlas001TileTimings?: unknown })
+				.__atlas001TileTimings;
+			tiles?.dispose();
+			tiles = undefined;
 			resizeObserver?.disconnect();
 			resizeObserver = undefined;
 			map?.remove();
@@ -1068,16 +1075,10 @@
 	});
 	$effect(() => {
 		if (!ready) return;
-		setData('relief', relief);
-	});
-	$effect(() => {
-		if (!ready) return;
 		setData('biome-map', biomeMap);
 	});
 	$effect(() => {
 		if (!ready || !map) return;
-		const reliefShown = vectorLayer === 'relief' ? 'visible' : 'none';
-		map.setLayoutProperty('relief-land-base', 'visibility', reliefShown);
 		const biomesShown = vectorLayer === 'biomes' ? 'visible' : 'none';
 		const byRegion = vectorLayer === 'biomes' && editor.biomesFollowRegions;
 		map.setLayoutProperty('biome-land-base', 'visibility', biomesShown);
@@ -1283,6 +1284,226 @@
 				: { 'atmosphere-blend': 0 }
 		);
 	});
+	/**
+	 * Layers that switch to close-zoom tiles past the world's detail
+	 * threshold, and the tile layer each reads. Each gets a twin reading the
+	 * `detail` source; the original stops at the threshold, the twin starts.
+	 */
+	const DETAIL_TWINS: Record<string, string> = {
+		'biome-land-base': 'land',
+		'biome-water': 'water',
+		'region-fill': 'regions',
+		'region-neighbor': 'regions',
+		'region-selected': 'regions',
+		'region-line': 'regions',
+		'region-hover-line': 'regions',
+		'region-selected-line': 'regions',
+		'region-biome': 'regions',
+		'contour-line': 'contours',
+		'coastline-line': 'shore'
+	};
+	const twinOf = (id: string) => `${id}-detail`;
+
+	/** The extent the relief source is bounded to. */
+	let reliefExtent = '';
+	const extentKey = (e: WorldExtent) => `${e.minX},${e.minY},${e.maxX},${e.maxY}`;
+
+	/** The relief tiles' source, bounded to the world so nothing is asked for beyond it. */
+	function addRelief(target: maplibregl.Map): void {
+		if (!tiles) return;
+		const e = editor.extent;
+		reliefExtent = extentKey(e);
+		target.addSource('relief-tiles', {
+			type: 'raster',
+			tiles: [tiles.reliefUrl(editor.hillshade)],
+			tileSize: 256,
+			maxzoom: 19,
+			...(spansGlobe(e) ? {} : { bounds: [e.minX, e.minY, e.maxX, e.maxY] })
+		});
+		target.addLayer(
+			{
+				id: 'relief-raster',
+				type: 'raster',
+				source: 'relief-tiles',
+				paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' }
+			},
+			'biome-land-base'
+		);
+	}
+
+	/**
+	 * Sets up close-zoom drawing: the tile service and its protocol, the
+	 * vector and elevation sources, and a twin of each layer that switches to
+	 * tiles. Every filter, paint or layout change later made to a layer is made
+	 * to its twin too, so the rest of this component never needs to know.
+	 */
+	function addDetail(target: maplibregl.Map): void {
+		tiles = new TileService();
+		tiles.setWorld(editor.world, regionProps());
+		target.addSource('detail', {
+			type: 'vector',
+			tiles: [tiles.vectorUrl(contourParam())],
+			maxzoom: 18
+		});
+		addRelief(target);
+		const style = target.getStyle().layers;
+		for (const [id, sourceLayer] of Object.entries(DETAIL_TWINS)) {
+			const index = style.findIndex((l) => l.id === id);
+			const layer = style[index] as maplibregl.LayerSpecification & { source: string };
+			const before = style[index + 1]?.id;
+			const twin = { ...layer, id: twinOf(id), source: 'detail', 'source-layer': sourceLayer };
+			target.addLayer(twin as maplibregl.LayerSpecification, before);
+		}
+		for (const method of ['setFilter', 'setPaintProperty', 'setLayoutProperty'] as const) {
+			const original = target[method].bind(target) as (id: string, ...rest: unknown[]) => unknown;
+			(target as unknown as Record<string, unknown>)[method] = (id: string, ...rest: unknown[]) => {
+				const result = original(id, ...rest);
+				if (id in DETAIL_TWINS && target.getLayer(twinOf(id))) original(twinOf(id), ...rest);
+				return result;
+			};
+		}
+		applyDetailZoom(target);
+	}
+
+	/**
+	 * How contour lines are painted. Plain: brown on land and blue at sea, as on
+	 * any topographic chart. Illuminated (Tanaka): each stretch lighter the more
+	 * squarely its slope faces the light, darker the more it turns away, and
+	 * wider the more it does either - read from the `facing` every stretch
+	 * carries, so switching style restyles without tracing anything again.
+	 */
+	function contourPaint(style: 'plain' | 'illuminated'): {
+		'line-color': maplibregl.ExpressionSpecification;
+		'line-opacity': maplibregl.ExpressionSpecification;
+		'line-width': maplibregl.ExpressionSpecification;
+	} {
+		const expression = (value: unknown) => value as maplibregl.ExpressionSpecification;
+		const depth = ['==', ['get', 'kind'], 'depth'];
+		const index = ['get', 'index'];
+		if (style === 'plain') {
+			return {
+				'line-color': expression(['case', depth, '#4f86b8', '#5b4a32']),
+				'line-opacity': expression(['case', index, 0.7, 0.4]),
+				'line-width': expression([
+					'interpolate',
+					['linear'],
+					['zoom'],
+					2,
+					['case', index, 0.8, 0.4],
+					7,
+					['case', index, 1.8, 0.9]
+				])
+			};
+		}
+		const facing = ['coalesce', ['get', 'facing'], 0];
+		const spread = ['+', 0.5, ['*', 1.2, ['abs', facing]]];
+		const tone = (dark: string, plain: string, light: string) => [
+			'interpolate',
+			['linear'],
+			facing,
+			-1,
+			dark,
+			0,
+			plain,
+			1,
+			light
+		];
+		return {
+			'line-color': expression([
+				'case',
+				depth,
+				tone('#1c3a58', '#4f86b8', '#a8c8e6'),
+				tone('#2a2118', '#5b4a32', '#fbf6e8')
+			]),
+			'line-opacity': expression(['case', index, 0.95, 0.8]),
+			'line-width': expression([
+				'interpolate',
+				['linear'],
+				['zoom'],
+				2,
+				['*', ['case', index, 0.8, 0.4], spread],
+				7,
+				['*', ['case', index, 1.8, 0.9], spread]
+			])
+		};
+	}
+
+	/** Contour interval asked of vector tiles: 0 when contours are off, so none are traced. */
+	const contourParam = () => (editor.showContours ? editor.contourInterval : 0);
+
+	/** Region feature properties for tiles, from the same adapter the regions source uses. */
+	function regionProps(): Record<string, Record<string, unknown>> {
+		const out: Record<string, Record<string, unknown>> = {};
+		for (const feature of untrack(() => regions).features) {
+			out[feature.properties.regionId as string] = feature.properties;
+		}
+		return out;
+	}
+
+	/** Splits each twinned layer at the world's detail threshold. */
+	function applyDetailZoom(target: maplibregl.Map): void {
+		const threshold = tiles?.detail?.thresholdZoom ?? 24;
+		for (const id of Object.keys(DETAIL_TWINS)) {
+			target.setLayerZoomRange(id, 0, threshold);
+			target.setLayerZoomRange(twinOf(id), threshold, 24);
+		}
+	}
+
+	// Keep the tiles on the world on the map: a new version re-points both
+	// sources, and a new extent rebuilds the bounded elevation source.
+	$effect(() => {
+		if (!ready || !map || !tiles) return;
+		trackWorld();
+		void regions;
+		const changed = untrack(() => tiles!.setWorld(editor.world, regionProps()));
+		if (!changed) return;
+		untrack(() => {
+			const target = map!;
+			if (extentKey(editor.extent) !== reliefExtent) {
+				target.removeLayer('relief-raster');
+				target.removeSource('relief-tiles');
+				addRelief(target);
+			} else {
+				(target.getSource('relief-tiles') as maplibregl.RasterTileSource).setTiles([
+					tiles!.reliefUrl(editor.hillshade)
+				]);
+			}
+			(target.getSource('detail') as maplibregl.VectorTileSource).setTiles([
+				tiles!.vectorUrl(contourParam())
+			]);
+			applyDetailZoom(target);
+			detailVersion += 1;
+		});
+	});
+	// A new contour style restyles the lines, far and close (the twin follows).
+	$effect(() => {
+		if (!ready || !map) return;
+		const paint = contourPaint(editor.contourStyle);
+		map.setPaintProperty('contour-line', 'line-color', paint['line-color']);
+		map.setPaintProperty('contour-line', 'line-opacity', paint['line-opacity']);
+		map.setPaintProperty('contour-line', 'line-width', paint['line-width']);
+	});
+	// A new contour interval, or contours turned on or off, re-asks for vector tiles.
+	$effect(() => {
+		if (!ready || !map || !tiles) return;
+		const url = tiles.vectorUrl(contourParam());
+		(map.getSource('detail') as maplibregl.VectorTileSource).setTiles([url]);
+	});
+	// The relief map from relief tiles, shaded or not as asked.
+	$effect(() => {
+		if (!ready || !map || !tiles) return;
+		// Re-applied when the relief source is rebuilt for a new extent.
+		void detailVersion;
+		map.setLayoutProperty(
+			'relief-raster',
+			'visibility',
+			editor.fieldLayer === 'elevation' ? 'visible' : 'none'
+		);
+		(map.getSource('relief-tiles') as maplibregl.RasterTileSource).setTiles([
+			tiles.reliefUrl(editor.hillshade)
+		]);
+	});
+
 	let fittedExtent = '';
 	$effect(() => {
 		if (!ready || !map) return;

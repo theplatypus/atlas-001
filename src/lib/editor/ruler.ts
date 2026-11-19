@@ -1,4 +1,4 @@
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import { distanceKm, formatDistance, greatCirclePath } from './measure.js';
 
 type Point = [number, number];

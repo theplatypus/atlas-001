@@ -290,16 +290,81 @@ export function renderShadeImage(relief: ScalarField, strength = 1.4): FieldImag
 function lambertShade(field: ScalarField, lon: number, lat: number, strength: number): number {
 	const stepX = (field.extent.maxX - field.extent.minX) / field.width;
 	const stepY = (field.extent.maxY - field.extent.minY) / field.height;
-	// Vertical exaggeration: elevation is in metres, the grid in degrees.
-	const scale = (strength * 1e-3) / Math.max(stepX, 1e-9);
-	const dzdx = (field.sample(lon + stepX, lat) - field.sample(lon - stepX, lat)) / 2;
-	const dzdy = (field.sample(lon, lat + stepY) - field.sample(lon, lat - stepY)) / 2;
-	const nx = -dzdx * scale;
-	const ny = -dzdy * scale;
+	const dzdx = (field.sample(lon + stepX, lat) - field.sample(lon - stepX, lat)) / (2 * stepX);
+	const dzdy = (field.sample(lon, lat + stepY) - field.sample(lon, lat - stepY)) / (2 * stepX);
+	return shadeFromGradient(dzdx, dzdy, strength);
+}
+
+/**
+ * The shading multiplier for a slope, given as metres of rise per degree east
+ * and per degree north: the field images' shading (the relief map has its own,
+ * `shadeRelief`).
+ */
+export function shadeFromGradient(dzdx: number, dzdy: number, strength: number): number {
+	// Vertical exaggeration: elevation is in metres, the ground in degrees.
+	const nx = -dzdx * strength * 1e-3;
+	const ny = -dzdy * strength * 1e-3;
 	const length = Math.hypot(nx, ny, 1);
 	// Light direction: north-west, 45 degrees above the horizon.
-	const shade = (nx * -0.5 + ny * 0.5 + 0.707) / (length * 1.0);
+	const shade = (nx * -0.5 + ny * 0.5 + 0.707) / length;
 	return Math.min(1.25, Math.max(0.45, 0.55 + 0.65 * shade));
+}
+
+/** Metres along a degree of the sphere the surface noise uses (radius 6371 km). */
+export const METRES_PER_DEGREE = 111_195;
+
+/** The lights of the relief map: azimuth clockwise from north and weight, all 45 degrees up. */
+const RELIEF_LIGHTS = [
+	[315, 0.45],
+	[270, 0.2],
+	[0, 0.2],
+	[225, 0.15]
+].map(([azimuth, weight]) => {
+	const a = (azimuth! * Math.PI) / 180;
+	return {
+		x: Math.sin(a) * Math.SQRT1_2,
+		y: Math.cos(a) * Math.SQRT1_2,
+		z: Math.SQRT1_2,
+		weight: weight!
+	};
+});
+
+/** The exaggerated slope the relief shading tends to, however steep the ground. */
+const STEEPEST_SHADED = 1.5;
+
+/** How many times the relief map stretches heights at a zoom of its 256-pixel tiles: less the closer one looks. */
+export function reliefExaggeration(zoom: number): number {
+	return Math.min(60, Math.max(5, 5 * 2 ** ((11 - zoom) / 3)));
+}
+
+/**
+ * The relief map's shading multiplier for a slope, given in metres of rise per
+ * metre east and north, at a zoom of its tiles.
+ *
+ * Shaded as a cartographer would: heights exaggerated less the closer one
+ * looks and steep slopes compressed, light from four weighted directions
+ * around the north-west so slopes facing away stay readable, and steep ground
+ * darkened a little. Flat ground is exactly 1, keeping its elevation colour.
+ */
+export function shadeRelief(dzdx: number, dzdy: number, zoom: number): number {
+	if (dzdx === 0 && dzdy === 0) return 1;
+	const exaggeration = reliefExaggeration(zoom);
+	let nx = -dzdx * exaggeration;
+	let ny = -dzdy * exaggeration;
+	// Exaggerated slopes are compressed towards 1.5 (about 56 degrees): steeper
+	// than the light, sunlit faces would dull and every shaded face would sink
+	// to the same dark, losing the mountains' detail.
+	const compress = 1 / (1 + Math.hypot(nx, ny) / STEEPEST_SHADED);
+	nx *= compress;
+	ny *= compress;
+	const length = Math.hypot(nx, ny, 1);
+	let lit = 0;
+	for (const light of RELIEF_LIGHTS) {
+		lit += light.weight * Math.max(0, (nx * light.x + ny * light.y + light.z) / length);
+	}
+	const steepness = Math.sin(Math.atan(Math.hypot(nx, ny)));
+	const shade = (1 + 1.1 * (lit - Math.SQRT1_2)) * (1 - 0.22 * steepness);
+	return Math.min(1.2, Math.max(0.35, shade));
 }
 
 function createCanvas(width: number, height: number): HTMLCanvasElement | undefined {

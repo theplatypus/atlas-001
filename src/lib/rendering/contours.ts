@@ -4,6 +4,9 @@ import type { ScalarField } from '$world/fields/scalarField.js';
 import { gridGeometry } from '$world/generation/gridGeometry.js';
 import { traceLines } from '$world/generation/vector/contour.js';
 import { quantize } from '$world/geometry/simplify.js';
+import type { Position } from '$world/geometry/geometry.js';
+import { sampleBilinear } from '$world/detail/bicubic.js';
+import { splitByFacing } from './facing.js';
 
 /** More levels than this would draw a solid mat of lines, not a map. */
 const MAX_LEVELS = 200;
@@ -68,23 +71,50 @@ export function traceContours(
 	);
 	const every = Math.max(1, Math.round(options.indexEvery));
 	const features: Feature[] = [];
+	// The slope under a point, rising per metre east and north: a degree of
+	// longitude shrinks with latitude.
+	const half = cellSize / 2;
+	const field = {
+		width: height.width,
+		height: height.height,
+		extent,
+		data: height.data as Float32Array
+	};
+	const slope = (x: number, y: number): [number, number] => [
+		(sampleBilinear(field, x + half, y) - sampleBilinear(field, x - half, y)) /
+			Math.max(0.05, Math.cos((y * Math.PI) / 180)),
+		sampleBilinear(field, x, y + half) - sampleBilinear(field, x, y - half)
+	];
 	for (const { level, kind } of levels) {
 		const lines = traced.get(level) ?? [];
 		if (lines.length === 0) continue;
 		const magnitude = Math.abs(level);
 		const step = kind === 'elevation' ? options.interval : options.depthInterval;
-		const contourId = `ct_${kind === 'elevation' ? 'e' : 'd'}${magnitude}`;
-		features.push({
-			type: 'Feature',
-			id: contourId,
-			geometry: { type: 'MultiLineString', coordinates: lines.map(quantize) },
-			properties: {
-				contourId,
-				level,
-				kind,
-				index: Math.round(magnitude / step) % every === 0
+		// One feature per level and facing class: illuminated contours colour
+		// each stretch by how its slope faces the light.
+		const byFacing = new Map<number, Position[][]>();
+		for (const line of lines) {
+			for (const run of splitByFacing(line, slope)) {
+				const runs = byFacing.get(run.facing) ?? [];
+				runs.push(quantize(run.points));
+				byFacing.set(run.facing, runs);
 			}
-		});
+		}
+		for (const [facing, runs] of [...byFacing].sort((a, b) => a[0] - b[0])) {
+			const contourId = `ct_${kind === 'elevation' ? 'e' : 'd'}${magnitude}_f${facing}`;
+			features.push({
+				type: 'Feature',
+				id: contourId,
+				geometry: { type: 'MultiLineString', coordinates: runs },
+				properties: {
+					contourId,
+					level,
+					kind,
+					index: Math.round(magnitude / step) % every === 0,
+					facing
+				}
+			});
+		}
 	}
 	return { type: 'FeatureCollection', features };
 }

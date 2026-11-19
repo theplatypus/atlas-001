@@ -28,6 +28,13 @@ export interface SurfaceNoise {
 	 * different place on the globe instead of changing the feature size.
 	 */
 	raw(x: number, y: number, frequency: number): number;
+	/**
+	 * The weighted sum of `raw` at several frequencies - `weights[k] *
+	 * raw(x, y, frequencies[k])` for every k - placing the point once.
+	 */
+	rawSum(x: number, y: number, frequencies: Float64Array, weights: Float64Array): number;
+	/** `raw` at each of several frequencies, written into `out`, placing the point once. */
+	rawEach(x: number, y: number, frequencies: Float64Array, out: Float64Array): void;
 	/** Fractal Brownian motion, normalized to roughly [-1, 1]. */
 	fbm(x: number, y: number, params: FbmParams): number;
 	/** Ridged multifractal, normalized to roughly [0, 1]. */
@@ -45,6 +52,20 @@ export function createSurfaceNoise(rng: Rng, extent: WorldExtent): SurfaceNoise 
 		return {
 			spherical: false,
 			raw: (x, y, frequency) => noise(x * frequency, y * frequency),
+			rawSum: (x, y, frequencies, weights) => {
+				let sum = 0;
+				for (let k = 0; k < frequencies.length; k++) {
+					const f = frequencies[k]!;
+					sum += weights[k]! * noise(x * f, y * f);
+				}
+				return sum;
+			},
+			rawEach: (x, y, frequencies, out) => {
+				for (let k = 0; k < frequencies.length; k++) {
+					const f = frequencies[k]!;
+					out[k] = noise(x * f, y * f);
+				}
+			},
 			fbm: (x, y, params) => accumulate(params, (f) => noise(x * f, y * f)),
 			ridged: (x, y, params) => accumulateRidged(params, (f) => noise(x * f, y * f))
 		};
@@ -68,6 +89,24 @@ export function createSurfaceNoise(rng: Rng, extent: WorldExtent): SurfaceNoise 
 		raw: (x, y, frequency) => {
 			project(x, y);
 			return noise(point.x * frequency, point.y * frequency, point.z * frequency);
+		},
+		rawSum: (x, y, frequencies, weights) => {
+			project(x, y);
+			const { x: px, y: py, z: pz } = point;
+			let sum = 0;
+			for (let k = 0; k < frequencies.length; k++) {
+				const f = frequencies[k]!;
+				sum += weights[k]! * noise(px * f, py * f, pz * f);
+			}
+			return sum;
+		},
+		rawEach: (x, y, frequencies, out) => {
+			project(x, y);
+			const { x: px, y: py, z: pz } = point;
+			for (let k = 0; k < frequencies.length; k++) {
+				const f = frequencies[k]!;
+				out[k] = noise(px * f, py * f, pz * f);
+			}
 		},
 		fbm: (x, y, params) => {
 			project(x, y);

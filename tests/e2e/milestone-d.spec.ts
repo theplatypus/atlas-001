@@ -59,8 +59,7 @@ test('the same geography can be read under every climate layer', async ({ page }
 
 	// Each layer draws the same world through a different lens, so each must
 	// produce a different picture rather than silently falling back to
-	// elevation. Continuous climate fields are colour rasters; relief and
-	// biomes are vector shapes, with the raster reduced to shading over them.
+	// elevation. Continuous climate fields are colour rasters.
 	const fingerprints = new Map<string, string>();
 	for (const layer of ['temperature', 'moisture']) {
 		await chooseMap(page, layer);
@@ -72,29 +71,38 @@ test('the same geography can be read under every climate layer', async ({ page }
 	}
 	expect(new Set(fingerprints.values()).size).toBe(fingerprints.size);
 
-	for (const [layer, source] of [
-		['elevation', 'relief'],
-		['biomes', 'biome-map']
-	] as const) {
-		await chooseMap(page, layer);
-		await expect
-			.poll(
-				async () =>
-					page.evaluate(
-						(id) =>
-							new Set(
-								window.__atlas001Map.querySourceFeatures(id).map((f) => f.properties?.color)
-							).size,
-						source
-					),
-				{ timeout: 15_000 }
-			)
-			.toBeGreaterThan(3);
-		// The raster is shading only: black and white at varying strength.
-		await expect
-			.poll(async () => (await rasterFingerprint(page)).colours, { timeout: 15_000 })
-			.toBeLessThanOrEqual(2);
-	}
+	// Biomes are vector shapes, with the raster reduced to shading over them.
+	await chooseMap(page, 'biomes');
+	await expect
+		.poll(
+			async () =>
+				page.evaluate(
+					() =>
+						new Set(
+							window.__atlas001Map
+								.querySourceFeatures('biome-map')
+								.map((f) => f.properties?.color)
+						).size
+				),
+			{ timeout: 15_000 }
+		)
+		.toBeGreaterThan(3);
+	// The raster is shading only: black and white at varying strength.
+	await expect
+		.poll(async () => (await rasterFingerprint(page)).colours, { timeout: 15_000 })
+		.toBeLessThanOrEqual(2);
+
+	// Relief is drawn from its own tiles, coloured and shaded there, with no
+	// field raster over it.
+	await chooseMap(page, 'elevation');
+	await expect
+		.poll(async () =>
+			page.evaluate(() => ({
+				relief: window.__atlas001Map.getLayoutProperty('relief-raster', 'visibility'),
+				field: Boolean(window.__atlas001Map.getLayer('elevation-raster'))
+			}))
+		)
+		.toEqual({ relief: 'visible', field: false });
 
 	// Turning the field off leaves the vector world behind.
 	await chooseMap(page, 'none');

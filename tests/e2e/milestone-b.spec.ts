@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers, closeLayers, showRegionsAndPoints } from './layers.js';
+import { openLayers, chooseMap, closeLayers, showRegionsAndPoints } from './layers.js';
 
 declare global {
 	interface Window {
@@ -33,12 +33,20 @@ test('generates a physical world: land mask, elevation field and raster', async 
 	await openApp(page);
 	await generateWorld(page);
 
-	// The elevation raster is a real layer on the map, under the vector regions.
+	// The relief map is drawn from relief tiles, under the vector regions.
 	const layers = await page.evaluate(() =>
 		window.__atlas001Map.getStyle().layers.map((layer) => layer.id)
 	);
-	expect(layers).toContain('elevation-raster');
-	expect(layers.indexOf('elevation-raster')).toBeLessThan(layers.indexOf('region-fill'));
+	expect(layers).toContain('relief-raster');
+	expect(layers.indexOf('relief-raster')).toBeLessThan(layers.indexOf('region-fill'));
+
+	// Other field maps are a raster image of the field, under the regions too.
+	await chooseMap(page, 'temperature');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map.getLayer('elevation-raster')));
+	const fieldLayers = await page.evaluate(() =>
+		window.__atlas001Map.getStyle().layers.map((layer) => layer.id)
+	);
+	expect(fieldLayers.indexOf('elevation-raster')).toBeLessThan(fieldLayers.indexOf('region-fill'));
 
 	// It carries a decodable image, not a placeholder.
 	const raster = await page.evaluate(async () => {

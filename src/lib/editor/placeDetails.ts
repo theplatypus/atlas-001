@@ -36,6 +36,7 @@ export function renderPlaceDetails(details: PlaceDetails): HTMLElement {
 	heading(`${latitude} ${longitude}`);
 	const { here } = details;
 	rows([
+		['Surface', here.surface === undefined ? undefined : here.surface === 'land' ? 'Land' : 'Sea'],
 		['Elevation', n(here.elevation, 'm')],
 		['Biome', here.biome],
 		['Temperature', n(here.temperature, '°C', 1)],

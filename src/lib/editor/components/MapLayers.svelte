@@ -210,6 +210,13 @@
 							{/each}
 						</select>
 					</label>
+					<label class="row wide">
+						<span>Contour style</span>
+						<select bind:value={editor.contourStyle} data-testid="contour-style">
+							<option value="plain">Plain</option>
+							<option value="illuminated">Illuminated</option>
+						</select>
+					</label>
 				{/if}
 			</section>
 
