@@ -158,13 +158,79 @@ describe('contours in tiles', () => {
 		const tile = buildVectorTile(detail, z, x, y, { contourInterval: 50, indexEvery: 4 });
 		expect(tile.layers.contours!.length).toBeGreaterThan(0);
 		for (const f of tile.layers.contours!) {
+			if (f.properties.label === true) continue;
 			expect(Math.abs(f.properties.facing as number)).toBeLessThanOrEqual(1);
 		}
 		const far = traceContours(world.fields.get(FIELD_HEIGHT)!, world.metadata.extent, {
 			...DEFAULT_CONTOURS
 		});
-		const classes = new Set(far.features.map((f) => f.properties.facing));
+		const classes = new Set(
+			far.features.filter((f) => f.properties.label !== true).map((f) => f.properties.facing)
+		);
 		expect(classes.size).toBeGreaterThan(5);
+	});
+
+	it('mark index lines by their height, also on tiles across the coast', () => {
+		// The levels skip sea level, so a tile whose lowest line is at -250 m
+		// has -250 and 250 as its first two: they are not the interval apart.
+		let across = 0;
+		for (const z of [detail.thresholdZoom + 2, detail.thresholdZoom + 3]) {
+			for (const [lon, lat] of coastPoints()) {
+				if (across >= 3) break;
+				const { x, y } = tileOf(lon, lat, z);
+				const tile = buildVectorTile(detail, z, x, y, { contourInterval: 250, indexEvery: 4 });
+				const levels = tile.layers.contours!.map((f) => f.properties.level as number);
+				if (Math.min(...levels) !== -250 || Math.max(...levels) < 1000) continue;
+				across++;
+				for (const f of tile.layers.contours!) {
+					const level = f.properties.level as number;
+					const index = f.properties.label === true || f.properties.index === true;
+					expect(index, `level ${level}`).toBe(Math.abs(level) % 1000 === 0);
+				}
+			}
+		}
+		expect(across).toBeGreaterThan(0);
+	});
+
+	it('carry whole index lines for height labels over the highest range', () => {
+		const height = world.fields.get(FIELD_HEIGHT)!;
+		const { extent } = world.metadata;
+		let top = 0;
+		for (let i = 1; i < height.data.length; i++) if (height.data[i]! > height.data[top]!) top = i;
+		const cellX = (extent.maxX - extent.minX) / height.width;
+		const cellY = (extent.maxY - extent.minY) / height.height;
+		const lon = extent.minX + ((top % height.width) + 0.5) * cellX;
+		// Rows run north from the world's southern edge.
+		const lat = extent.minY + (Math.floor(top / height.width) + 0.5) * cellY;
+		const z = detail.thresholdZoom + 2;
+		const { x, y } = tileOf(lon, lat, z);
+		const tile = buildVectorTile(detail, z, x, y, { contourInterval: 50, indexEvery: 4 });
+		const all = tile.layers.contours!;
+		const labels = all.filter((f) => f.properties.label === true);
+		const stretches = all.filter((f) => f.properties.label !== true);
+		expect(labels.length).toBeGreaterThan(0);
+		const indexLevels = new Set(
+			stretches.filter((f) => f.properties.index === true).map((f) => f.properties.level)
+		);
+		expect(new Set(labels.map((f) => f.properties.level))).toEqual(indexLevels);
+		const segments = (features: typeof all) =>
+			new Set(
+				features.flatMap((f) => {
+					const line = (f.geometry as GeoJSON.LineString).coordinates;
+					return line.slice(1).map((b, i) => JSON.stringify([line[i], b]));
+				})
+			);
+		for (const level of indexLevels) {
+			const whole = labels.filter((f) => f.properties.level === level);
+			for (const f of whole) {
+				expect(f.properties.height).toBe(Math.abs(level as number));
+				expect(f.properties.kind).toBe((level as number) > 0 ? 'elevation' : 'depth');
+				expect(f.properties.facing).toBeUndefined();
+			}
+			const parts = stretches.filter((f) => f.properties.level === level);
+			expect(whole.length).toBeLessThanOrEqual(parts.length);
+			expect(segments(whole)).toEqual(segments(parts));
+		}
 	});
 });
 

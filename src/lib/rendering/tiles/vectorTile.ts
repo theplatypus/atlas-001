@@ -164,10 +164,9 @@ export function buildVectorTile(
 		}
 
 		if (elevation) {
-			const levels = contourLevels(elevation, options.contourInterval);
+			const { levels, step } = contourLevels(elevation, options.contourInterval);
 			const traced = traceLines(grid(elevation), levels, 0);
 			const every = Math.max(1, Math.round(options.indexEvery));
-			const step = levels.length > 1 ? Math.abs(levels[1]! - levels[0]!) : options.contourInterval;
 			// The slope under a point of the tile, rising east and north, for
 			// illuminated contours: the lattice is conformal, so its steps are
 			// alike both ways.
@@ -194,7 +193,23 @@ export function buildVectorTile(
 					index: Math.round(Math.abs(level) / step) % every === 0
 				};
 				for (const chain of traced.get(level) ?? []) {
-					for (const run of splitByFacing(simplify(chain), slope)) {
+					const simplified = simplify(chain);
+					// Index chains also come whole, for their height labels.
+					if (properties.index) {
+						for (const line of lines(simplified, true)) {
+							layers.contours!.push({
+								type: 'Feature',
+								properties: {
+									label: true,
+									level,
+									kind: properties.kind,
+									height: Math.abs(level)
+								},
+								geometry: { type: 'LineString', coordinates: line }
+							});
+						}
+					}
+					for (const run of splitByFacing(simplified, slope)) {
 						for (const line of lines(run.points, true)) {
 							layers.contours!.push({
 								type: 'Feature',
@@ -234,9 +249,13 @@ export function buildVectorTile(
 	return { layers, pbf: fromGeojsonVt(encoded, { version: 2, extent: EXTENT }) };
 }
 
-/** Multiples of the interval within the sampled range, but not sea level; widened past 200. */
-function contourLevels(values: Float32Array, interval: number): number[] {
-	if (!(interval > 0)) return [];
+/**
+ * Multiples of the interval within the sampled range, but not sea level;
+ * widened past 200. The step comes with them: across the coast the levels
+ * skip sea level, so it cannot be read from the first two.
+ */
+function contourLevels(values: Float32Array, interval: number): { levels: number[]; step: number } {
+	if (!(interval > 0)) return { levels: [], step: interval };
 	let min = Infinity;
 	let max = -Infinity;
 	for (const v of values) {
@@ -248,5 +267,5 @@ function contourLevels(values: Float32Array, interval: number): number[] {
 	for (let level = Math.ceil(min / step) * step; level <= max; level += step) {
 		if (level !== 0) out.push(level);
 	}
-	return out;
+	return { levels: out, step };
 }

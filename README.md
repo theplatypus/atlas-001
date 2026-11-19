@@ -90,7 +90,7 @@ What the map shows is chosen from a layers menu on the map itself, in the order
 a map is read: the map (relief, biomes, a climate field, tectonic uplift or
 blank), then what the regions add over it (a tint - land and sea, plates or
 debug colours - and their borders), then what is drawn on top (coast, rivers,
-lakes, contours with their interval and style, plate boundaries, sea ice), then which handles can be dragged,
+lakes, contours with their interval, style and "Contour heights", plate boundaries, sea ice), then which handles can be dragged,
 then the display (flat or globe, 3D relief with its exaggeration, and one
 Detail control for how finely every vector feature is drawn). A click on the
 map closes the menu. 3D relief raises the map by its detailed elevation, on the
@@ -105,7 +105,11 @@ plain or illuminated: illuminated (Tanaka) contours are light where their slope
 faces the light, dark where it turns away, and wider the more it does, which
 models the relief with lines alone. At close zoom contours are traced from the
 relief two levels of detail coarser, as any contour map generalises its lines,
-still on the detailed coast; switching style only repaints them.
+still on the detailed coast; switching style only repaints them. "Contour
+heights", on by default, labels every index contour (every fourth line) with
+its height in metres - depths at sea as positive numbers, in blue - along the
+whole line, upright and never overlapping, at any zoom, on the globe and in 3D;
+turning it off only hides the labels.
 The default view - what "Generate new world" returns to - is the map itself,
 with contour lines and no region borders or handles. Opening a stage in the
 pipeline switches the view to what that stage is about: the regions with their
@@ -166,7 +170,18 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
   tiles/                close-zoom vector and relief tiles, built in a worker
 src/lib/editor/         Svelte stores and components
+static/glyphs/          the map's font glyphs (see below)
+scripts/                build-glyphs.mjs, which makes them
 ```
+
+The map draws text only from signed distance field glyphs, served by the app
+itself so it never asks another origin for fonts. `static/glyphs/Noto Sans
+Regular/0-255.pbf` holds the Latin-1 range of Noto Sans Regular (© The Noto
+Project Authors, SIL Open Font License 1.1, in `OFL.txt` beside it). To rebuild
+it, download the font from the URL in `scripts/build-glyphs.mjs` and run
+`node scripts/build-glyphs.mjs <NotoSans-Regular.ttf>`: the script checks the
+font's SHA-256, renders the glyphs in Playwright's Chromium with TinySDF and
+MapLibre's glyph settings, and writes the same file byte for byte.
 
 ## Detail scales with the world
 

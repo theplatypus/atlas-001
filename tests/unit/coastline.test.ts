@@ -241,6 +241,7 @@ describe('contour lines', () => {
 			...options
 		});
 		return lines.features
+			.filter((f) => f.properties.label !== true)
 			.map((f) => ({
 				...(f.properties as Omit<Level, 'coordinates'>),
 				coordinates: (f.geometry as MultiLineStringGeometry).coordinates as [number, number][][]
@@ -279,6 +280,35 @@ describe('contour lines', () => {
 	it('is not part of the world', async () => {
 		const world = await generate('contours');
 		expect(world.geometries.ids().some((id) => id.startsWith('contours/'))).toBe(false);
+	});
+
+	it('adds each index level once more as whole lines, labelled with its height', async () => {
+		const world = await generate('contours');
+		const { features } = traceContours(world.fields.get(FIELD_HEIGHT)!, world.metadata.extent, {
+			...DEFAULT_CONTOURS
+		});
+		const segments = (lines: [number, number][][]) =>
+			new Set(lines.flatMap((line) => line.slice(1).map((b, i) => JSON.stringify([line[i], b]))));
+		const labels = features.filter((f) => f.properties.label === true);
+		const indexLevels = new Set(
+			features.filter((f) => f.properties.index === true).map((f) => f.properties.level)
+		);
+		expect(labels.length).toBeGreaterThan(0);
+		expect(new Set(labels.map((f) => f.properties.level))).toEqual(indexLevels);
+		for (const label of labels) {
+			const { level, kind, height } = label.properties as Record<string, number | string>;
+			expect(height).toBe(Math.abs(level as number));
+			expect(kind).toBe((level as number) > 0 ? 'elevation' : 'depth');
+			const stretches = features
+				.filter((f) => f.properties.label !== true && f.properties.level === level)
+				.flatMap(
+					(f) => (f.geometry as MultiLineStringGeometry).coordinates as [number, number][][]
+				);
+			const whole = (label.geometry as MultiLineStringGeometry).coordinates as [number, number][][];
+			// Fewer, longer lines, with exactly the stretches' segments.
+			expect(whole.length).toBeLessThanOrEqual(stretches.length);
+			expect(segments(whole)).toEqual(segments(stretches));
+		}
 	});
 
 	it('keeps every line inside the world', async () => {

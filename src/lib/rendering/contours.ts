@@ -38,8 +38,10 @@ export const DEFAULT_CONTOURS: ContourOptions = {
  * draws it from the land mask so it agrees with what everything else calls
  * land.
  *
- * Each feature is one level, with its height, whether it is above or below
- * the sea, and whether it is an index line.
+ * Each feature is one level and facing class, with its height, whether it is
+ * above or below the sea, and whether it is an index line. Each index level
+ * also has one feature of its whole lines, marked `label`, that only the
+ * height labels draw.
  */
 export function traceContours(
 	height: ScalarField,
@@ -100,6 +102,18 @@ export function traceContours(
 				byFacing.set(run.facing, runs);
 			}
 		}
+		const index = Math.round(magnitude / step) % every === 0;
+		// Index lines also come whole, for their height labels: the facing
+		// stretches are too short to carry one.
+		if (index) {
+			const labelId = `ct_${kind === 'elevation' ? 'e' : 'd'}${magnitude}_label`;
+			features.push({
+				type: 'Feature',
+				id: labelId,
+				geometry: { type: 'MultiLineString', coordinates: lines.map((line) => quantize(line)) },
+				properties: { contourId: labelId, label: true, level, kind, height: magnitude }
+			});
+		}
 		for (const [facing, runs] of [...byFacing].sort((a, b) => a[0] - b[0])) {
 			const contourId = `ct_${kind === 'elevation' ? 'e' : 'd'}${magnitude}_f${facing}`;
 			features.push({
@@ -110,7 +124,7 @@ export function traceContours(
 					contourId,
 					level,
 					kind,
-					index: Math.round(magnitude / step) % every === 0,
+					index,
 					facing
 				}
 			});

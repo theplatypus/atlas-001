@@ -114,6 +114,8 @@ class EditorStore {
 	 * no view or stage changes it.
 	 */
 	contourStyle = $state<'plain' | 'illuminated'>('plain');
+	/** Index contours labelled with their height. Like the style, no view or stage changes it. */
+	contourLabels = $state(true);
 	/** Sea ice, over whichever map is showing. */
 	showSeaIce = $state(DEFAULT_VIEW.showSeaIce);
 	/** Plate boundaries, coloured by what they do. */

@@ -217,6 +217,14 @@
 							<option value="illuminated">Illuminated</option>
 						</select>
 					</label>
+					<label class="check">
+						<input
+							type="checkbox"
+							bind:checked={editor.contourLabels}
+							data-testid="contour-labels"
+						/>
+						Contour heights
+					</label>
 				{/if}
 			</section>
 

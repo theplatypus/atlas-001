@@ -5,6 +5,7 @@
 	// moves; the worker file is emitted as an asset and pointed to instead.
 	import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 	import { onMount, untrack } from 'svelte';
+	import { base } from '$app/paths';
 	import { renderPlaceDetails } from '../placeDetails.js';
 	import { RulerControl } from '../ruler.js';
 	import { onMapSurface } from '../surface.js';
@@ -413,6 +414,9 @@
 			// No external basemap: the generated world is the only source of truth.
 			style: {
 				version: 8,
+				// Glyphs for text, served by the app itself: never another origin.
+				// MapLibre needs an absolute template, its tokens left as they are.
+				glyphs: `${location.origin}${base}/glyphs/{fontstack}/{range}.pbf`,
 				sources: {},
 				layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#0a0f1a' } }]
 			},
@@ -642,6 +646,8 @@
 				id: 'contour-line',
 				type: 'line',
 				source: 'contours',
+				// Whole index lines are there only to carry height labels.
+				filter: ['!=', ['get', 'label'], true],
 				// Round caps: lines come in stretches by how they face the light.
 				layout: { 'line-join': 'round', 'line-cap': 'round' },
 				paint: contourPaint(editor.contourStyle)
@@ -763,6 +769,30 @@
 				paint: {
 					'line-color': ['match', ['get', 'kind'], 'playa', '#b5a479', '#6fb6ea'],
 					'line-width': 0.8
+				}
+			});
+			// Index contours' heights, over the water they may cross and under
+			// selections and handles.
+			map.addLayer({
+				id: 'contour-label',
+				type: 'symbol',
+				source: 'contours',
+				filter: ['==', ['get', 'label'], true],
+				layout: {
+					visibility: editor.showContours && editor.contourLabels ? 'visible' : 'none',
+					'symbol-placement': 'line',
+					'symbol-spacing': 320,
+					'text-max-angle': 25,
+					'text-keep-upright': true,
+					'text-padding': 4,
+					'text-field': ['to-string', ['get', 'height']],
+					'text-font': ['Noto Sans Regular'],
+					'text-size': ['interpolate', ['linear'], ['zoom'], 4, 10, 10, 12]
+				},
+				paint: {
+					'text-color': ['case', ['==', ['get', 'kind'], 'depth'], '#2c5f8e', '#3f3220'],
+					'text-halo-color': 'rgba(255, 255, 255, 0.75)',
+					'text-halo-width': 1.2
 				}
 			});
 			map.addLayer({
@@ -1351,6 +1381,7 @@
 		'region-selected-line': 'regions',
 		'region-biome': 'regions',
 		'contour-line': 'contours',
+		'contour-label': 'contours',
 		'coastline-line': 'shore'
 	};
 	const twinOf = (id: string) => `${id}-detail`;
@@ -1563,6 +1594,15 @@
 		map.setPaintProperty('contour-line', 'line-color', paint['line-color']);
 		map.setPaintProperty('contour-line', 'line-opacity', paint['line-opacity']);
 		map.setPaintProperty('contour-line', 'line-width', paint['line-width']);
+	});
+	// Height labels shown or hidden, far and close: nothing is traced again.
+	$effect(() => {
+		if (!ready || !map) return;
+		map.setLayoutProperty(
+			'contour-label',
+			'visibility',
+			editor.showContours && editor.contourLabels ? 'visible' : 'none'
+		);
 	});
 	// A new contour interval, or contours turned on or off, re-asks for vector tiles.
 	$effect(() => {
