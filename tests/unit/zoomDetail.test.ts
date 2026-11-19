@@ -6,6 +6,7 @@ import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	FIELD_HEIGHT,
 	FIELD_LAND_MASK,
+	FIELD_TEMPERATURE_SUMMER,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS
 } from '../../src/lib/world/model/types.js';
@@ -20,6 +21,7 @@ import {
 	sampleBicubic,
 	sampleBilinear,
 	sampleBSpline,
+	reliefFields,
 	snapshotForDetail
 } from '../../src/lib/world/detail/index.js';
 import type { DetailField } from '../../src/lib/world/detail/index.js';
@@ -85,7 +87,7 @@ const heightCell = () => {
 	);
 };
 
-/** The fine-relief bound: a quarter of the elevation range around each cell, plus 20 m. */
+/** The plain fine-relief amplitude: a quarter of the elevation range around each cell, plus 20 m. */
 function amplitudeOf(field: DetailField): DetailField {
 	const { width, height, data } = field;
 	const out = new Float32Array(width * height);
@@ -109,6 +111,131 @@ function amplitudeOf(field: DetailField): DetailField {
 	}
 	return { ...field, data: out };
 }
+
+/** Metres along a degree of the sphere the detail uses. */
+const METRES_PER_DEGREE = 111_195;
+
+interface ReliefMeasure {
+	/** Median and 90th-percentile slope, in metres per metre. */
+	median: number;
+	p90: number;
+	/** Highest minus lowest elevation in the square, metres. */
+	relief: number;
+	level: number;
+}
+
+/**
+ * The relief a map shows around a point at a zoom: detailed elevation at that
+ * zoom's level of detail over a square `sizeKm` across, sampled at the zoom's
+ * pixel size (MapLibre's 512-pixel tiles), with slopes between neighbouring
+ * samples.
+ */
+function measureRelief(
+	d: WorldDetail,
+	cx: number,
+	cy: number,
+	zoom: number,
+	sizeKm = 16
+): ReliefMeasure {
+	const level = d.levelForZoom(zoom);
+	const step = 360 / (512 * 2 ** zoom);
+	const metresX = METRES_PER_DEGREE * Math.cos((cy * Math.PI) / 180);
+	const n = Math.ceil((sizeKm * 1000) / (step * METRES_PER_DEGREE));
+	const stepX = step * (METRES_PER_DEGREE / metresX);
+	const x0 = cx - (n / 2) * stepX;
+	const y0 = cy - (n / 2) * step;
+	const area = d.within({
+		minX: x0,
+		maxX: x0 + (n + 1) * stepX,
+		minY: y0,
+		maxY: y0 + (n + 1) * step
+	});
+	const w = n + 1;
+	const grid = new Float64Array(w * w);
+	let min = Infinity;
+	let max = -Infinity;
+	for (let r = 0; r < w; r++) {
+		for (let c = 0; c < w; c++) {
+			const e = area.elevation(x0 + c * stepX, y0 + r * step, level);
+			grid[r * w + c] = e;
+			if (r < n && c < n) {
+				min = Math.min(min, e);
+				max = Math.max(max, e);
+			}
+		}
+	}
+	const metres = step * METRES_PER_DEGREE;
+	const slopes: number[] = [];
+	for (let r = 0; r < n; r++) {
+		for (let c = 0; c < n; c++) {
+			const e = grid[r * w + c]!;
+			slopes.push(Math.hypot(grid[r * w + c + 1]! - e, grid[(r + 1) * w + c]! - e) / metres);
+		}
+	}
+	slopes.sort((a, b) => a - b);
+	return {
+		median: slopes[slopes.length >> 1]!,
+		p90: slopes[Math.floor(slopes.length * 0.9)]!,
+		relief: max - min,
+		level
+	};
+}
+
+/** The centre of the highest stored cell, and its height. */
+function highestCell(): { x: number; y: number; height: number } {
+	const f = world.fields.get(FIELD_HEIGHT)!;
+	let best = 0;
+	for (let i = 1; i < f.data.length; i++) if (f.data[i]! > f.data[best]!) best = i;
+	const [x, y] = cellCentre(f, best);
+	return { x, y, height: f.data[best]! };
+}
+
+function cellCentre(
+	f: { width: number; height: number; extent: World['metadata']['extent'] },
+	i: number
+): Position {
+	return [
+		f.extent.minX + ((i % f.width) + 0.5) * ((f.extent.maxX - f.extent.minX) / f.width),
+		f.extent.minY + (Math.floor(i / f.width) + 0.5) * ((f.extent.maxY - f.extent.minY) / f.height)
+	];
+}
+
+/**
+ * The calmest lowland plain: a stored cell between 20 and 200 m, well inland,
+ * whose neighbourhood out to two cells is all below 200 m and at least three
+ * cells from any river.
+ */
+function lowlandPlain(): Position {
+	const f = world.fields.get(FIELD_HEIGHT)!;
+	const cell = heightCell();
+	const rivers = snapshotForDetail(world).rivers.flatMap((r) => r.points);
+	let best: { p: Position; range: number } | undefined;
+	for (let r = 2; r < f.height - 2; r++) {
+		for (let c = 2; c < f.width - 2; c++) {
+			const i = r * f.width + c;
+			const h = f.data[i]!;
+			if (h < 20 || h > 200) continue;
+			let lo = Infinity;
+			let hi = -Infinity;
+			for (let dr = -2; dr <= 2; dr++) {
+				for (let dc = -2; dc <= 2; dc++) {
+					const v = f.data[(r + dr) * f.width + c + dc]!;
+					lo = Math.min(lo, v);
+					hi = Math.max(hi, v);
+				}
+			}
+			if (lo < 5 || hi > 200) continue;
+			const p = cellCentre(f, i);
+			if (rivers.some(([x, y]) => Math.hypot(x - p[0], y - p[1]) < 3 * cell)) continue;
+			if (!best || hi - lo < best.range) best = { p, range: hi - lo };
+		}
+	}
+	if (!best) throw new Error('no lowland plain');
+	return best.p;
+}
+
+const percent = (m: ReliefMeasure) =>
+	`level ${m.level}: median ${(100 * m.median).toFixed(1)}%, p90 ${(100 * m.p90).toFixed(1)}%, relief ${m.relief.toFixed(0)} m`;
 
 /** A point on the stored coast: a mask cell next to one of the other kind. */
 function coastPoint(): Position {
@@ -317,19 +444,25 @@ describe('detailed elevation', () => {
 		expect(spread(flat.slice(0, 40)) * 5).toBeLessThan(spread(steep.slice(0, 40)));
 	});
 
-	it('adds less slope at each finer level', () => {
+	it('adds less slope at each finer level: on plains from level 2, in mountains past a kilometre', () => {
 		const { extent } = world.metadata;
 		const cell = heightCell();
-		// Inland places, well clear of the coast at every level.
-		const places: Position[] = [];
-		for (let k = 0; places.length < 150 && k < 20000; k++) {
+		const { amplitude, mountain } = reliefFields(snapshotForDetail(world).height!);
+		// Inland places, well clear of the coast at every level: calm plains and mountains.
+		const plains: Position[] = [];
+		const ranges: Position[] = [];
+		for (let k = 0; (plains.length < 150 || ranges.length < 150) && k < 60000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
-			if (detail.potential(x, y, 0) > 0.3 && detail.elevation(x, y, 0) > 20) places.push([x, y]);
+			if (detail.potential(x, y, 0) <= 0.3 || detail.elevation(x, y, 0) <= 20) continue;
+			const m = sampleBSpline(mountain, x, y);
+			if (m === 0 && sampleBSpline(amplitude, x, y) < 120) {
+				if (plains.length < 150) plains.push([x, y]);
+			} else if (m > 0.9 && ranges.length < 150) ranges.push([x, y]);
 		}
-		expect(places.length).toBe(150);
-		const added: number[] = [];
-		for (let level = 2; level <= 10; level++) {
+		expect(plains.length).toBe(150);
+		expect(ranges.length).toBeGreaterThan(60);
+		const addedSlope = (places: Position[], level: number) => {
 			// A step well inside the finest wavelength added at this level.
 			const h = cell / 2 ** (level + 3);
 			const gain = (x: number, y: number) =>
@@ -339,43 +472,237 @@ describe('detailed elevation', () => {
 				const g = gain(x, y);
 				sum += Math.hypot(gain(x + h, y) - g, gain(x, y + h) - g) / h;
 			}
-			added.push(sum / places.length);
+			return sum / places.length;
+		};
+		for (let level = 3; level <= 10; level++) {
+			expect(addedSlope(plains, level), `plains, level ${level}`).toBeLessThan(
+				addedSlope(plains, level - 1)
+			);
 		}
-		for (let i = 1; i < added.length; i++)
-			expect(added[i]!, `level ${i + 2}`).toBeLessThan(added[i - 1]!);
+		// Levels whose new octave is finer than a kilometre.
+		const cellMetres =
+			cell * METRES_PER_DEGREE * Math.cos((((extent.minY + extent.maxY) / 2) * Math.PI) / 180);
+		let first = 1;
+		while (cellMetres / 2 ** (first - 1) >= 1000) first++;
+		const steep: number[] = [];
+		for (let level = first - 1; level <= 11; level++) steep.push(addedSlope(ranges, level));
+		console.log(
+			`mountains, slope added from level ${first - 1}: ${steep.map((v) => v.toFixed(3)).join(', ')}`
+		);
+		for (let i = 1; i < steep.length; i++) {
+			expect(steep[i]!, `mountains, level ${first - 1 + i}`).toBeLessThan(steep[i - 1]!);
+		}
 	});
 
-	it('keeps the added relief within its bound, and ridges only where it is rough', () => {
+	it('keeps the added relief within its amplitude, and plains as they were', () => {
 		const snap = snapshotForDetail(world);
 		const plain = createWorldDetail({ ...snap, rivers: [] });
 		const field = snap.height!;
-		const amplitude = amplitudeOf(field);
+		const { amplitude, mountain } = reliefFields(field);
 		const cell = heightCell();
 		const noise = createSurfaceNoise(rngFromString(`${snap.seed}::height::relief`), snap.extent);
 		const { extent } = world.metadata;
 		let calm = 0;
-		for (let k = 0; k < 3000; k++) {
+		let steep = 0;
+		for (let k = 0; k < 4000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
 			if (plain.potential(x, y, 0) < 0.3) continue;
 			const base = sampleBicubic(field, x, y);
 			if (base < 5) continue;
 			const a = sampleBSpline(amplitude, x, y);
-			for (const level of [3, 8]) {
+			const m = sampleBSpline(mountain, x, y);
+			for (const level of [1, 3, 8]) {
 				const added = plain.elevation(x, y, level) - base;
-				expect(Math.abs(added)).toBeLessThanOrEqual(a + 1e-6);
-				if (a < 120) {
-					// Calm ground: plain octaves, no ridging.
+				if (plain.elevation(x, y, level) > 1) {
+					expect(Math.abs(added)).toBeLessThanOrEqual(a + 1e-6);
+				}
+				if (m > 0.9) steep++;
+				if (a < 120 && m === 0) {
+					// Calm plains: the plain octaves as before, the newest at half weight.
 					let expected = 0;
-					for (let o = 0; o < level; o++)
-						expected += 0.5 * 0.42 ** o * noise.raw(x, y, 2 ** o / cell);
+					for (let o = 0; o < level; o++) {
+						const share = o === level - 1 ? 0.5 : 1;
+						expected += share * 0.5 * 0.42 ** o * noise.raw(x, y, 2 ** o / cell);
+					}
 					expect(added).toBeCloseTo(Math.max(base + a * expected, 1) - base, 6);
 					calm++;
 				}
 			}
 		}
 		expect(calm).toBeGreaterThan(50);
+		expect(steep).toBeGreaterThan(50);
 	});
+
+	it('fades new detail in: level 1 adds at most 60% of the first octave over a range', () => {
+		const snap = snapshotForDetail(world);
+		// Away from rivers: no valleys.
+		const plain = createWorldDetail({ ...snap, rivers: [] });
+		const field = snap.height!;
+		const { amplitude, mountain } = reliefFields(field);
+		const cell = heightCell();
+		const { extent } = world.metadata;
+		const noise = createSurfaceNoise(rngFromString(`${snap.seed}::height::relief`), snap.extent);
+		// The first octave's full mountain weight: the mountain spectrum normalised to sum to 1.
+		const cellMetres =
+			cell * METRES_PER_DEGREE * Math.cos((((extent.minY + extent.maxY) / 2) * Math.PI) / 180);
+		let raw = 1;
+		let total = 0;
+		for (let k = 0; k < 64; k++) {
+			if (k > 0) raw *= cellMetres / 2 ** k >= 1000 ? 0.58 : 0.42;
+			total += raw;
+		}
+		let change = 0;
+		let octave = 0;
+		let count = 0;
+		for (let k = 0; k < 20000 && count < 300; k++) {
+			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
+			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
+			const m = sampleBSpline(mountain, x, y);
+			if (m < 0.9 || plain.potential(x, y, 1) < 0.3) continue;
+			const a = sampleBSpline(amplitude, x, y);
+			const weight = 0.5 + (1 / total - 0.5) * m;
+			const n = noise.raw(x, y, 1 / cell);
+			// Leaning towards a ridge as the detail does: still within -1 to 1, so
+			// at most as large as the octave is.
+			const rough = Math.min(1, Math.max(0, (a - 120) / 400));
+			const soft = 0.1 - 0.05 * m;
+			const ridge =
+				1 -
+				(2 * (Math.sqrt(n * n + soft) - Math.sqrt(soft))) / (Math.sqrt(1 + soft) - Math.sqrt(soft));
+			const value = n + (ridge - n) * (0.6 + 0.4 * m) * rough;
+			change += (plain.elevation(x, y, 1) - plain.elevation(x, y, 0)) ** 2;
+			octave += (a * weight * value) ** 2;
+			count++;
+		}
+		expect(count).toBeGreaterThan(60);
+		expect(Math.sqrt(change / count)).toBeLessThanOrEqual(0.6 * Math.sqrt(octave / count));
+		expect(Math.sqrt(change / count)).toBeGreaterThan(0.3 * Math.sqrt(octave / count));
+	});
+});
+
+describe('mountain relief field', () => {
+	it('keeps plains as they were, and a range within its height above the lowland', () => {
+		const field = snapshotForDetail(world).height!;
+		const { amplitude, mountain } = reliefFields(field);
+		const old = amplitudeOf(field);
+		const { width, height, data } = field;
+		let plains = 0;
+		let ranges = 0;
+		for (let i = 0; i < data.length; i++) {
+			if (mountain.data[i] === 0) {
+				expect(amplitude.data[i]).toBeCloseTo(old.data[i]!, 3);
+				plains++;
+			}
+			if (mountain.data[i] === 1) {
+				// Height above the lowest stored cell within four cells, never below the sea.
+				const r = Math.floor(i / width);
+				const c = i % width;
+				let lowland = Infinity;
+				for (let dr = -4; dr <= 4; dr++) {
+					for (let dc = -4; dc <= 4; dc++) {
+						const rr = Math.min(height - 1, Math.max(0, r + dr));
+						const cc = Math.min(width - 1, Math.max(0, c + dc));
+						lowland = Math.min(lowland, data[rr * width + cc]!);
+					}
+				}
+				expect(amplitude.data[i]!).toBeLessThanOrEqual(data[i]! - Math.max(0, lowland) + 1e-3);
+				ranges++;
+			}
+		}
+		expect(plains).toBeGreaterThan(100);
+		expect(ranges).toBeGreaterThan(20);
+		const summit = highestCell();
+		const best = data.indexOf(Math.max(...data));
+		expect(amplitude.data[best]!).toBeLessThanOrEqual(summit.height);
+		expect(amplitude.data[best]!).toBeGreaterThan(500);
+	});
+
+	it('shows no crease along stored cell lines', () => {
+		const field = snapshotForDetail(world).height!;
+		const { amplitude } = reliefFields(field);
+		const cellX = (field.extent.maxX - field.extent.minX) / field.width;
+		const cellY = (field.extent.maxY - field.extent.minY) / field.height;
+		// The second difference over a step h: it shrinks as h squared where the
+		// field is smooth, but only as h across a crease.
+		const bend = (x: number, y: number, h: number) =>
+			Math.abs(
+				sampleBSpline(amplitude, x + h, y) -
+					2 * sampleBSpline(amplitude, x, y) +
+					sampleBSpline(amplitude, x - h, y)
+			);
+		let checked = 0;
+		for (let k = 0; k < 400; k++) {
+			const c = 10 + ((k * 37) % (field.width - 20));
+			const y = field.extent.minY + (10 + ((k * 53) % (field.height - 20)) + 0.3) * cellY;
+			// Cell edges and centres both: the spline's knots sit at centres.
+			for (const at of [0, 0.5]) {
+				const x = field.extent.minX + (c + at) * cellX;
+				const coarse = bend(x, y, cellX * 1e-2);
+				if (coarse < 1e-6) continue;
+				expect(bend(x, y, cellX * 1e-3) / coarse).toBeLessThan(0.02);
+				checked++;
+			}
+		}
+		expect(checked).toBeGreaterThan(300);
+	});
+});
+
+describe('climate in the detail', () => {
+	it('gives the stored summer temperature on the stored surface, colder higher up', () => {
+		const snap = snapshotForDetail(world);
+		const summer = world.fields.get(FIELD_TEMPERATURE_SUMMER)!;
+		expect(snap.summer).toBeDefined();
+		expect(snap.lapseRate).toBe(6.5);
+		let checked = 0;
+		for (const { i, x, y } of centres(summer)) {
+			if (i % 7 !== 0) continue;
+			const e = detail.elevation(x, y, 0);
+			// Where the coast corrects the stored height, the surface moves a metre.
+			expect(detail.warmestMonth(x, y, e)).toBeCloseTo(summer.data[i]!, 1);
+			if (e > 0) {
+				expect(detail.warmestMonth(x, y, e + 1000)).toBeCloseTo(summer.data[i]! - 6.5, 1);
+			}
+			checked++;
+		}
+		expect(checked).toBeGreaterThan(1000);
+	});
+
+	it('falls back to a latitude snowline without a climate', () => {
+		const snap = snapshotForDetail(world);
+		const bare = createWorldDetail({ ...snap, summer: undefined });
+		for (const lat of [-60, -20, 0, 35, 70]) {
+			const snowline = 600 + 4600 * Math.cos((lat * Math.PI) / 180) ** 1.5;
+			expect(bare.warmestMonth(10, lat, snowline)).toBeCloseTo(0, 9);
+			expect(bare.warmestMonth(10, lat, snowline + 1000)).toBeCloseTo(-6.5, 9);
+		}
+	});
+});
+
+describe('relief as the map shows it', () => {
+	it('gives the highest range mountain slopes at zoom 11', () => {
+		const summit = highestCell();
+		expect(summit.height).toBeGreaterThan(3000);
+		// Slopes steepen as one zooms in, down to the hillslope.
+		let previous = 0;
+		for (const zoom of [7, 9, 11, 13]) {
+			const at = measureRelief(detail, summit.x, summit.y, zoom);
+			console.log(`zoom ${zoom}, range: ${percent(at)}`);
+			if (zoom <= 11) expect(at.median).toBeGreaterThan(previous);
+			previous = at.median;
+		}
+		const m = measureRelief(detail, summit.x, summit.y, 11);
+		console.log(`zoom 11, range (${summit.height.toFixed(0)} m): ${percent(m)}`);
+		expect(m.median).toBeGreaterThanOrEqual(0.2);
+		expect(m.relief).toBeGreaterThanOrEqual(800);
+	}, 60_000);
+
+	it('keeps lowland plains gentle at zoom 11', () => {
+		const [x, y] = lowlandPlain();
+		const m = measureRelief(detail, x, y, 11);
+		console.log(`zoom 11, plain: ${percent(m)}`);
+		expect(m.median).toBeLessThan(0.05);
+	}, 60_000);
 });
 
 /** Whether any two segments of these lines cross, binned so it stays quick. */
@@ -618,7 +945,7 @@ describe('river-guided valleys', () => {
 		const s = snap();
 		const plain = createWorldDetail({ ...s, rivers: [] });
 		const valleys = createValleys(s.rivers, s.extent, heightCell());
-		const amplitude = amplitudeOf(s.height!);
+		const { amplitude } = reliefFields(s.height!);
 		const sample: ValleySample = { carve: 0, near: 1 };
 		let carved = 0;
 		for (const { points } of s.rivers) {

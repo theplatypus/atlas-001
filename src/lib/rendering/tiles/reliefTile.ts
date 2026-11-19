@@ -1,6 +1,6 @@
 import type { WorldDetail } from '$world/detail/index.js';
 import { spansGlobe } from '$world/model/types.js';
-import { ELEVATION_RAMP, METRES_PER_DEGREE, sampleRamp, shadeRelief } from '../fieldImage.js';
+import { METRES_PER_DEGREE, reliefColour, shadeRelief } from '../fieldImage.js';
 import { latticeLat, latticeLon } from './tileGrid.js';
 import type { TileLattice } from './tileGrid.js';
 
@@ -73,9 +73,12 @@ export function tileElevation(detail: WorldDetail, z: number, x: number, y: numb
 /**
  * Pixels of the relief map from an elevation grid, as RGBA rows.
  *
- * Each pixel's shade is taken from its neighbours across the grid's margin,
+ * Each pixel's slope is taken from its neighbours across the grid's margin,
  * so a pixel comes out the same whichever tile it is drawn in: tiles meet
- * without a seam. Outside a bounded world pixels are transparent.
+ * without a seam. Its colour follows its elevation and, high up, the warmest
+ * month there and its true slope (snow and rock); its shade follows the
+ * slope, exaggerated for the zoom. Outside a bounded world pixels are
+ * transparent.
  */
 export function colourRelief(
 	detail: WorldDetail,
@@ -99,14 +102,20 @@ export function colourRelief(
 				continue;
 			}
 			const e = elevation[j * w + i]!;
-			let [r, g, b] = sampleRamp(ELEVATION_RAMP, e);
-			if (shade && e > 0) {
-				// Slope in metres per metre: a degree of longitude shrinks with latitude.
+			// Slope in metres per metre: a degree of longitude shrinks with latitude.
+			let dzdx = 0;
+			let dzdy = 0;
+			if (e > 0) {
 				const east =
 					(lons[i + 1]! - lons[i - 1]!) * METRES_PER_DEGREE * Math.cos((lat * Math.PI) / 180);
 				const north = (lats[j - 1]! - lats[j + 1]!) * METRES_PER_DEGREE;
-				const dzdx = (elevation[j * w + i + 1]! - elevation[j * w + i - 1]!) / east;
-				const dzdy = (elevation[(j - 1) * w + i]! - elevation[(j + 1) * w + i]!) / north;
+				dzdx = (elevation[j * w + i + 1]! - elevation[j * w + i - 1]!) / east;
+				dzdy = (elevation[(j - 1) * w + i]! - elevation[(j + 1) * w + i]!) / north;
+			}
+			// The warmest month only matters high up, where snow and rock begin.
+			const warmest = e > 1200 ? detail.warmestMonth(lon, lat, e) : 0;
+			let [r, g, b] = reliefColour(e, warmest, Math.hypot(dzdx, dzdy));
+			if (shade && e > 0) {
 				const s = shadeRelief(dzdx, dzdy, z);
 				r *= s;
 				g *= s;

@@ -1,5 +1,5 @@
 export { snapshotForDetail } from './snapshot.js';
 export type { DetailField, DetailLake, DetailSnapshot } from './snapshot.js';
-export { createWorldDetail, DETAIL_THRESHOLD_PX, MAX_DETAIL_ZOOM } from './detail.js';
+export { createWorldDetail, DETAIL_THRESHOLD_PX, MAX_DETAIL_ZOOM, reliefFields } from './detail.js';
 export type { Bounds, WorldDetail } from './detail.js';
 export { sampleBicubic, sampleBilinear, sampleBSpline } from './bicubic.js';

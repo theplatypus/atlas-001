@@ -64,6 +64,17 @@ describe('tile signature', () => {
 		await runStep(copy, 'water');
 		expect(tileSignature(copy, {})).not.toBe(before);
 	}, 60_000);
+
+	it('changes the tile signature when the climate changes, and only then', async () => {
+		const copy = createWorld({ seed: 'zoom-tiles' });
+		await runStale(copy);
+		const before = tileSignature(copy, {});
+		await runStep(copy, 'climate');
+		expect(tileSignature(copy, {})).toBe(before);
+		copy.pipeline.stepParams.climate = { lapseRate: 8 };
+		await runStep(copy, 'climate');
+		expect(tileSignature(copy, {})).not.toBe(before);
+	}, 60_000);
 });
 
 const tileOf = (lon: number, lat: number, z: number) => {

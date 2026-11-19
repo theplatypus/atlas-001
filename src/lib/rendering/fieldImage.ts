@@ -42,6 +42,63 @@ export const ELEVATION_RAMP: ElevationRampStop[] = [
 	{ at: 8000, color: [252, 252, 255] }
 ];
 
+/**
+ * Bare rock by height: darker low down, lighter higher up, where weathered
+ * rock and scree pale. What ground above the treeline is drawn in, and the
+ * relief map's colour above 2,200 m, where its elevation colours stop: snow
+ * there comes from the climate, not from height alone.
+ */
+const ROCK_RAMP: RampStop[] = [
+	{ at: 1200, color: [116, 106, 96] },
+	{ at: 2200, color: [122, 106, 98] },
+	{ at: 3500, color: [138, 130, 126] },
+	{ at: 5000, color: [160, 156, 154] },
+	{ at: 8000, color: [184, 182, 182] }
+];
+
+/** The relief map's elevation colours: the elevation ramp up to 2,200 m, rock above. */
+export const RELIEF_RAMP: RampStop[] = [
+	...ELEVATION_RAMP.filter((stop) => stop.at <= 2200),
+	...ROCK_RAMP.filter((stop) => stop.at > 2200)
+];
+
+const SNOW: [number, number, number] = [244, 246, 250];
+
+/** Hermite step from 0 at `from` to 1 at `to`; `from` may be above `to`. */
+function smoothstep(from: number, to: number, value: number): number {
+	const t = Math.min(1, Math.max(0, (value - from) / (to - from)));
+	return t * t * (3 - 2 * t);
+}
+
+/**
+ * The relief map's colour for ground at `elevation` metres whose warmest
+ * month averages `warmest` degrees, on a slope of `slope` metres per metre.
+ *
+ * Below 1,200 m, the elevation colours as they always were. Above, ground
+ * fades to bare rock where the warmest month is too cool for trees (about
+ * 10 degrees), and snow lies where it stays below freezing - shed by slopes
+ * steeper than about 31 to 42 degrees, which stay rock. Every boundary is a
+ * blend, so there is no hard edge.
+ */
+export function reliefColour(
+	elevation: number,
+	warmest: number,
+	slope: number
+): [number, number, number] {
+	const base = sampleRamp(RELIEF_RAMP, elevation);
+	if (elevation <= 1200) return base;
+	const high = smoothstep(1200, 1600, elevation);
+	const rock = high * smoothstep(12, 8, warmest);
+	const snow = high * smoothstep(0, -2, warmest) * (1 - smoothstep(0.6, 0.9, slope));
+	const stone = sampleRamp(ROCK_RAMP, elevation);
+	const out: [number, number, number] = [0, 0, 0];
+	for (let c = 0; c < 3; c++) {
+		const ground = base[c]! + (stone[c]! - base[c]!) * rock;
+		out[c] = Math.round(ground + (SNOW[c]! - ground) * snow);
+	}
+	return out;
+}
+
 /** Cold through temperate to hot, in degrees Celsius. */
 export const TEMPERATURE_RAMP: RampStop[] = [
 	{ at: -40, color: [40, 50, 110] },
@@ -332,9 +389,13 @@ const RELIEF_LIGHTS = [
 /** The exaggerated slope the relief shading tends to, however steep the ground. */
 const STEEPEST_SHADED = 1.5;
 
-/** How many times the relief map stretches heights at a zoom of its 256-pixel tiles: less the closer one looks. */
+/**
+ * How many times the relief map stretches heights at a zoom of its 256-pixel
+ * tiles: less the closer one looks, and never more than 20 times - up close
+ * mountains have real slopes to show.
+ */
 export function reliefExaggeration(zoom: number): number {
-	return Math.min(60, Math.max(5, 5 * 2 ** ((11 - zoom) / 3)));
+	return Math.min(20, Math.max(2.5, 3 * 2 ** ((11 - zoom) / 3)));
 }
 
 /**

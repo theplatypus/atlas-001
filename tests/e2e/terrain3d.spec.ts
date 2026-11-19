@@ -484,27 +484,32 @@ test('clicking the sky over a tilted map does nothing', async ({ page }) => {
 	await expect(page.getByTestId('place-details')).toHaveCount(0);
 });
 
-test('elevation tiles build within budget', async ({ page }) => {
+test('relief, vector and elevation tiles build within budget over the highest range', async ({
+	page
+}) => {
 	await generate(page);
 	await setTerrain(page, true);
 	const { summit } = await summitAndPlain(page);
-	for (const zoom of [8, 10, 12, 14]) {
+	for (const zoom of [8, 9, 10, 11, 12, 13, 14]) {
 		await page.evaluate(
 			([x, y, z]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
 			[summit.x, summit.y, zoom]
 		);
 		await settle(page);
 	}
-	const times = await page.evaluate(() =>
-		((window as unknown as Hooks).__atlas001TileTimings() ?? [])
-			.filter((t) => t.kind === 'dem')
+	const timings = await page.evaluate(
+		() => (window as unknown as Hooks).__atlas001TileTimings() ?? []
+	);
+	for (const kind of ['dem', 'relief', 'vector'] as const) {
+		const times = timings
+			.filter((t) => t.kind === kind)
 			.map((t) => t.ms)
-			.sort((a, b) => a - b)
-	);
-	expect(times.length).toBeGreaterThan(10);
-	const median = times[times.length >> 1]!;
-	console.log(
-		`DEM tiles: ${times.length}, median ${median.toFixed(1)} ms, max ${times.at(-1)!.toFixed(1)} ms`
-	);
-	expect(median).toBeLessThanOrEqual(50);
+			.sort((a, b) => a - b);
+		expect(times.length, kind).toBeGreaterThan(10);
+		const median = times[times.length >> 1]!;
+		console.log(
+			`${kind} tiles: ${times.length}, median ${median.toFixed(1)} ms, max ${times.at(-1)!.toFixed(1)} ms`
+		);
+		expect(median, kind).toBeLessThanOrEqual(50);
+	}
 });

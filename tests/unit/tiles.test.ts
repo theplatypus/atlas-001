@@ -15,6 +15,7 @@ import {
 } from '../../src/lib/rendering/tiles/reliefTile.js';
 import {
 	ELEVATION_RAMP,
+	reliefColour,
 	reliefExaggeration,
 	sampleRamp,
 	shadeRelief
@@ -190,13 +191,14 @@ describe('relief tiles', () => {
 		}
 	});
 
-	it('colour by the elevation ramp, unshaded when asked', () => {
+	it('colour lowlands by the elevation ramp, unshaded when asked', () => {
 		const [lon, lat] = coastPoints().next().value!;
 		const z = detail.thresholdZoom + 2;
 		const { x, y } = tileOf(lon, lat, z);
 		const pixels = buildReliefPixels(detail, z, x, y, false);
 		const lattice = { z, x, y, size };
 		const level = detail.levelForZoom(z - 1);
+		let lowland = 0;
 		for (let k = 0; k < 100; k++) {
 			const i = (k * 37) % size;
 			const j = (k * 53) % size;
@@ -205,6 +207,8 @@ describe('relief tiles', () => {
 				latticeLat(lattice, y * size + j + 0.5),
 				level
 			);
+			if (e > 1200) continue;
+			lowland++;
 			const [r, g, b] = sampleRamp(ELEVATION_RAMP, e);
 			const p = (j * size + i) * 4;
 			expect([pixels[p], pixels[p + 1], pixels[p + 2], pixels[p + 3]]).toEqual([
@@ -214,6 +218,76 @@ describe('relief tiles', () => {
 				255
 			]);
 		}
+		expect(lowland).toBeGreaterThan(50);
+	});
+
+	it('keep lowland colours, and place snow and rock by the climate up high', () => {
+		// Below 1,200 m, the elevation colours as before, whatever the climate or slope.
+		for (let e = -6000; e <= 1200; e += 37) {
+			for (const [t, slope] of [
+				[-20, 0],
+				[5, 0.3],
+				[30, 2]
+			] as const) {
+				expect(reliefColour(e, t, slope)).toEqual(sampleRamp(ELEVATION_RAMP, e));
+			}
+		}
+		const snow = reliefColour(2500, -3, 0.1);
+		expect(Math.min(...snow)).toBeGreaterThan(235);
+		expect(Math.min(...reliefColour(1800, -2, 0.2))).toBeGreaterThan(235);
+		// No snow until the warmest month is below freezing.
+		expect(reliefColour(2500, 0, 0.1)).toEqual(reliefColour(2500, 3, 0.1));
+		// Warm: no snow, whatever the slope.
+		for (const slope of [0, 0.5, 1]) {
+			expect(Math.min(...reliefColour(2500, 15, slope))).toBeLessThan(200);
+		}
+		// Above the treeline but not frozen: rock, greyer than the elevation colour.
+		const rock = reliefColour(2000, 5, 0.2);
+		const grey = (c: number[]) => Math.max(...c) - Math.min(...c);
+		expect(grey(rock)).toBeLessThan(grey(sampleRamp(ELEVATION_RAMP, 2000)));
+		// Steeper than about 40 degrees, above the snowline: rock, not snow.
+		const face = reliefColour(3000, -8, 1);
+		expect(Math.min(...face)).toBeLessThan(200);
+		expect(grey(face)).toBeLessThan(20);
+		// The blend is gradual: a little warmer, a little less snow.
+		const partly = reliefColour(2500, -1, 0.1);
+		expect(partly[0]).toBeLessThan(snow[0]!);
+		expect(partly[0]).toBeGreaterThan(reliefColour(2500, 3, 0.1)[0]!);
+	});
+
+	it('cover the cold one of two equal summits in snow and leave the warm one rock', () => {
+		const snapshot = snapshotForDetail(world);
+		const field = snapshot.height!;
+		const { minX, maxX } = field.extent;
+		const middle = (minX + maxX) / 2;
+		// A high flat plateau, all land; its summer temperature cold in the west, mild in the east.
+		const summer = new Float32Array(field.width * field.height).map((_, i) =>
+			i % field.width < field.width / 2 ? -8 : 5
+		);
+		const plateau = createWorldDetail({
+			...snapshot,
+			height: { ...field, data: field.data.map(() => 3000) },
+			potential: { ...snapshot.potential!, data: snapshot.potential!.data.map(() => 1) },
+			summer: { ...field, data: summer },
+			rivers: []
+		});
+		const z = 4;
+		const colourAt = (lon: number) => {
+			const lat = (field.extent.minY + field.extent.maxY) / 2;
+			const { x, y } = tileOf(lon, lat, z);
+			const pixels = buildReliefPixels(plateau, z, x, y, true);
+			const lattice = { z, x, y, size };
+			let i = 0;
+			while (latticeLon(lattice, x * size + i + 0.5) < lon) i++;
+			let j = 0;
+			while (latticeLat(lattice, y * size + j + 0.5) > lat) j++;
+			const p = (j * size + i) * 4;
+			return [pixels[p]!, pixels[p + 1]!, pixels[p + 2]!];
+		};
+		const cold = colourAt(minX + (middle - minX) * 0.4);
+		const warm = colourAt(middle + (maxX - middle) * 0.6);
+		expect(Math.min(...cold)).toBeGreaterThan(235);
+		expect(Math.max(...warm)).toBeLessThan(200);
 	});
 
 	it('keep the exact elevation colour on flat ground when shaded', () => {
@@ -243,6 +317,16 @@ describe('relief tiles', () => {
 		}
 		expect(opaque).toBeGreaterThan(1000);
 		expect(shadeRelief(0, 0, 10)).toBe(1);
+		// High flat ground too, snow or rock: shading leaves it its unshaded colour.
+		const highDetail = createWorldDetail({
+			...snapshot,
+			height: { ...snapshot.height!, data: snapshot.height!.data.map(() => 3000) },
+			potential: { ...snapshot.potential!, data: snapshot.potential!.data.map(() => 1) },
+			rivers: []
+		});
+		expect(buildReliefPixels(highDetail, z, x, y, true)).toEqual(
+			buildReliefPixels(highDetail, z, x, y, false)
+		);
 	});
 
 	it('shade a slope less up close, and keep slopes away from the light readable', () => {
@@ -252,6 +336,10 @@ describe('relief tiles', () => {
 			shadeRelief(slope * Math.SQRT1_2, -slope * Math.SQRT1_2, zoom) -
 			shadeRelief(-slope * Math.SQRT1_2, slope * Math.SQRT1_2, zoom);
 		expect(reliefExaggeration(13)).toBeLessThan(reliefExaggeration(7));
+		for (let zoom = 0; zoom <= 20; zoom += 0.5) {
+			expect(reliefExaggeration(zoom)).toBeLessThanOrEqual(20);
+			expect(reliefExaggeration(zoom + 0.5)).toBeLessThanOrEqual(reliefExaggeration(zoom));
+		}
 		// Gentle and moderate slopes, short of where shading saturates.
 		for (const slope of [0.005, 0.02, 0.05]) {
 			expect(contrast(slope, 13), `slope ${slope}`).toBeLessThan(contrast(slope, 7));

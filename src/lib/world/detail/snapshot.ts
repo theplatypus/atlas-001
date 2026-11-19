@@ -2,6 +2,7 @@ import type { ReadonlyWorld, WorldExtent } from '../model/types.js';
 import {
 	FIELD_HEIGHT,
 	FIELD_LAND_POTENTIAL,
+	FIELD_TEMPERATURE_SUMMER,
 	GRAPH_LAKES,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS
@@ -11,6 +12,7 @@ import type { RegionAttributes } from '../generation/steps/regions.js';
 import type { RiverEdgeAttributes } from '../generation/steps/rivers.js';
 import type { LakeAttributes } from '../generation/steps/water.js';
 import { landMaskStep } from '../generation/steps/landMask.js';
+import { climateStep } from '../generation/steps/climate.js';
 
 /** A stored field as plain data: cell-centre samples over an extent. */
 export interface DetailField {
@@ -45,6 +47,10 @@ export interface DetailSnapshot {
 	rivers: { points: Position[]; order: number }[];
 	/** The lakes, each as every ring of its stored outline (islands included), its water level and its bounds. */
 	lakes: DetailLake[];
+	/** The warmest month's mean temperature at the stored surface, when the climate has run. */
+	summer?: DetailField;
+	/** The climate's lapse rate, degrees per kilometre of height. */
+	lapseRate: number;
 }
 
 /** A lake as the 3D relief flattens it: inside its rings by even-odd, the ground is its level. */
@@ -70,6 +76,7 @@ const fieldOf = (world: ReadonlyWorld, id: string): DetailField | undefined => {
 /** The world's detail inputs, as plain data. */
 export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 	const params = { ...landMaskStep.defaultParams, ...(world.pipeline.stepParams.landMask ?? {}) };
+	const climate = { ...climateStep.defaultParams, ...(world.pipeline.stepParams.climate ?? {}) };
 	const regions: DetailSnapshot['regions'] = [];
 	const neighbours: DetailSnapshot['neighbours'] = [];
 	const graph = world.graphs.get(GRAPH_REGIONS);
@@ -124,6 +131,8 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 		regions,
 		neighbours,
 		rivers,
-		lakes
+		lakes,
+		summer: fieldOf(world, FIELD_TEMPERATURE_SUMMER),
+		lapseRate: Number(climate.lapseRate) || 0
 	};
 }

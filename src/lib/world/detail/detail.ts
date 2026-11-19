@@ -6,7 +6,7 @@ import { sharedRuns } from '../geometry/sharedRuns.js';
 import { createSurfaceNoise } from '../generation/surfaceNoise.js';
 import { createNoise2D } from '../generation/noise.js';
 import { hashString, rngFromString } from '../generation/rng.js';
-import { sampleBicubic, sampleBSpline } from './bicubic.js';
+import { sampleBicubic, sampleBilinear, sampleBSpline } from './bicubic.js';
 import { createValleys } from './valleys.js';
 import type { Valleys, ValleySample } from './valleys.js';
 import type { DetailField, DetailSnapshot } from './snapshot.js';
@@ -29,21 +29,63 @@ const COAST_OCTAVES = 3;
 const COAST_NORM = 1 + 0.5 + 0.25;
 
 /**
- * Fine relief: each octave weighs this much of the one before. Under a half,
- * so each adds less slope than the last (0.42 x 2 = 0.84) and the shading
- * converges as levels are added instead of being ruled by the finest octave.
+ * Fine relief on plains: each octave weighs this much of the one before. Under
+ * a half, so each adds less slope than the last (0.42 x 2 = 0.84) and the
+ * shading converges as levels are added instead of being ruled by the finest
+ * octave.
  */
 const RELIEF_PERSISTENCE = 0.42;
-/** Relief amplitude from which ground counts as mountainous, and over how much it becomes fully so. */
-const MOUNTAIN_FROM = 120;
-const MOUNTAIN_OVER = 400;
-/** How far the broadest octave leans towards ridges in mountains, and how fast finer ones lean less. */
+/** Weight of the broadest octave on plains: the plain octaves sum to 0.86 of the amplitude. */
+const PLAIN_FIRST_WEIGHT = 0.5;
+/**
+ * Fine relief in mountains: each octave down to `STEEP_DOWN_TO` metres weighs
+ * this much of the one before. Over a half, so slopes steepen as one zooms in
+ * (0.58 x 2 = 1.16), as on real ranges down to the hillslope; finer octaves
+ * fall to `FINE_PERSISTENCE`, so slope converges - clearly, even at the level
+ * where a steep octave is still fading in beside the first fine one.
+ */
+const MOUNTAIN_PERSISTENCE = 0.58;
+const FINE_PERSISTENCE = 0.38;
+const STEEP_DOWN_TO = 1000;
+/**
+ * Mountains: ground standing this far above the lowland around it (the lowest
+ * stored height within `LOWLAND_REACH` cells) starts and finishes becoming a
+ * mountain, and its relief is `MOUNTAIN_SHARE` of that height.
+ */
+const MOUNTAIN_FROM = 300;
+const MOUNTAIN_TO = 1500;
+const MOUNTAIN_SHARE = 0.55;
+const LOWLAND_REACH = 4;
+/** Relief amplitude from which ground leans towards ridges, and over how much it fully does. */
+const RIDGE_FROM = 120;
+const RIDGE_OVER = 400;
+/**
+ * How far the broadest octave leans towards ridges, and how fast finer ones
+ * lean less: on rough plains, and in mountains, where finer octaves keep
+ * their crests and every crest is sharper.
+ */
 const RIDGE_SHARE = 0.6;
 const RIDGE_DECAY = 0.55;
-/** How round ridge crests are: larger is rounder. */
+const RIDGE_MOUNTAIN_SHARE = 1;
+const RIDGE_MOUNTAIN_DECAY = 0.75;
+/**
+ * How round ridge crests are, larger being rounder: on rough plains and in
+ * mountains. Sharper still and the noise's lattice shows as straight creases.
+ */
 const RIDGE_SOFTNESS = 0.1;
-const RIDGE_ROOT = Math.sqrt(RIDGE_SOFTNESS);
-const RIDGE_SPAN = Math.sqrt(1 + RIDGE_SOFTNESS) - RIDGE_ROOT;
+const RIDGE_MOUNTAIN_SOFTNESS = 0.05;
+/**
+ * In mountains, finer octaves are scaled down to this share in the hollows of
+ * the coarser ones and kept whole on their heights: rough crests, calm floors.
+ */
+const HOLLOW_DETAIL = 0.2;
+/** Share of its weight an octave has at the first level that adds it: detail fades in over two levels. */
+const NEW_OCTAVE_SHARE = 0.5;
+/** Metres along a degree of the sphere the surface noise uses (radius 6371 km). */
+const METRES_PER_DEGREE = 111_195;
+/** The snowline without a climate: this high at the poles, rising by this much more at the equator. */
+const POLAR_SNOWLINE = 600;
+const EQUATORIAL_SNOWLINE_RISE = 4600;
 /** Levels over which valleys deepen to their full depth. */
 const VALLEY_FADE_LEVELS = 3;
 /** Share of the ground's height a valley may cut away. */
@@ -80,6 +122,14 @@ export interface WorldDetail {
 	 * `level`.
 	 */
 	elevation(x: number, y: number, level: number, reliefLevel?: number): number;
+	/**
+	 * The warmest month's mean temperature, in degrees, on ground at
+	 * `elevation` metres at a place: the stored summer temperature, corrected
+	 * by the lapse rate for how far the ground stands above or below the
+	 * stored surface. Without a climate, 0 at a snowline that falls from the
+	 * equator to the poles.
+	 */
+	warmestMonth(x: number, y: number, elevation: number): number;
 	/**
 	 * A region's outline at a level, its shared borders detailed. Only the
 	 * stretches near `near` are detailed when it is given; the rest keep their
@@ -168,28 +218,58 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	};
 
 	// --- elevation ---
-	// How much fine relief a place can take: a quarter of the elevation range
-	// around each stored cell, plus a little, sampled as a smooth spline so no
-	// crease along the stored cells shows in the shading.
-	const reliefScale = heightField ? amplitudeField(heightField) : undefined;
+	// How much fine relief a place can take, and how mountainous it is, as
+	// fields on the stored grid sampled as smooth splines, so no crease along
+	// the stored cells shows in the shading.
+	const relief = heightField ? reliefFields(heightField) : undefined;
 	const reliefNoise = createSurfaceNoise(rngFromString(`${seed}::height::relief`), extent);
-	const reliefOctaves = octavesByLevel((k) => [2 ** k / heightCell, 0.5 * RELIEF_PERSISTENCE ** k]);
+	// An octave's wavelength in metres, at the world's middle latitude.
+	const cellMetres =
+		heightCell * METRES_PER_DEGREE * Math.cos((((extent.minY + extent.maxY) / 2) * Math.PI) / 180);
+	const reliefOctaves = reliefSpectrum(heightCell, cellMetres);
 	const octaveValues = new Float64Array(64);
-	/** The fine relief's noise, -1 to 1 in all, leaning towards round ridges in mountains. */
-	const fineNoise = (x: number, y: number, level: number, amplitude: number): number => {
-		const [frequencies, weights] = reliefOctaves(level);
-		const mountain = Math.min(1, Math.max(0, (amplitude - MOUNTAIN_FROM) / MOUNTAIN_OVER));
-		if (mountain === 0) return reliefNoise.rawSum(x, y, frequencies, weights);
+	/**
+	 * The fine relief's noise, -1 to 1 in all. Plains sum plain octaves; rough
+	 * ground leans towards round ridges, and mountains take the mountain
+	 * spectrum, with finer octaves calmed in the hollows of coarser ones.
+	 */
+	const fineNoise = (
+		x: number,
+		y: number,
+		level: number,
+		amplitude: number,
+		mountain: number
+	): number => {
+		const { frequencies, plain, steep } = reliefOctaves(level);
+		const rough = Math.min(1, Math.max(0, (amplitude - RIDGE_FROM) / RIDGE_OVER));
+		if (rough === 0 && mountain === 0) return reliefNoise.rawSum(x, y, frequencies, plain);
 		reliefNoise.rawEach(x, y, frequencies, octaveValues);
 		let sum = 0;
-		let lean = RIDGE_SHARE * mountain;
+		let coarse = 0;
+		let coarseWeight = 0;
+		let lean = (RIDGE_SHARE + (RIDGE_MOUNTAIN_SHARE - RIDGE_SHARE) * mountain) * rough;
+		const decay = RIDGE_DECAY + (RIDGE_MOUNTAIN_DECAY - RIDGE_DECAY) * mountain;
+		const softness = RIDGE_SOFTNESS + (RIDGE_MOUNTAIN_SOFTNESS - RIDGE_SOFTNESS) * mountain;
+		const root = Math.sqrt(softness);
+		const span = Math.sqrt(1 + softness) - root;
 		for (let k = 0; k < level; k++) {
 			const n = octaveValues[k]!;
 			// A ridge with a rounded crest where the noise crosses zero, 1 on the
 			// crest to -1 where the noise peaks: blended, the octave stays within -1 to 1.
-			const ridge = 1 - (2 * (Math.sqrt(n * n + RIDGE_SOFTNESS) - RIDGE_ROOT)) / RIDGE_SPAN;
-			sum += weights[k]! * (n + (ridge - n) * lean);
-			lean *= RIDGE_DECAY;
+			const ridge = 1 - (2 * (Math.sqrt(n * n + softness) - root)) / span;
+			const value = n + (ridge - n) * lean;
+			const weight = plain[k]! + (steep[k]! - plain[k]!) * mountain;
+			let scale = 1;
+			if (k > 0 && mountain > 0) {
+				// Where the coarser octaves so far stand, -1 (hollow) to 1 (height).
+				const height = coarse / coarseWeight;
+				const kept = HOLLOW_DETAIL + ((1 - HOLLOW_DETAIL) * (height + 1)) / 2;
+				scale = 1 + (Math.min(1, Math.max(HOLLOW_DETAIL, kept)) - 1) * mountain;
+			}
+			sum += weight * scale * value;
+			coarse += weight * value;
+			coarseWeight += weight;
+			lean *= decay;
 		}
 		return sum;
 	};
@@ -200,9 +280,10 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		(x: number, y: number, level: number, reliefLevel = level): number => {
 			if (!heightField) return 0;
 			let value = sampleBicubic(heightField, x, y);
-			if (reliefLevel > 0 && reliefScale) {
-				const amplitude = sampleBSpline(reliefScale, x, y);
-				const fine = amplitude * fineNoise(x, y, reliefLevel, amplitude);
+			if (reliefLevel > 0 && relief) {
+				const amplitude = sampleBSpline(relief.amplitude, x, y);
+				const mountain = sampleBSpline(relief.mountain, x, y);
+				const fine = amplitude * fineNoise(x, y, reliefLevel, amplitude, mountain);
 				valleys.at(x, y, amplitude, valley);
 				if (valley.near < 1) {
 					// Valley floors are calm, and the valley cuts but never drowns the ground.
@@ -217,6 +298,21 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			return landAt(x, y, level) ? Math.max(value, 1) : Math.min(value, -1);
 		};
 	const elevation = elevationWith(valleys);
+
+	// --- climate ---
+	const summer = snapshot.summer;
+	const lapse = snapshot.lapseRate;
+	const warmestMonth = (x: number, y: number, e: number): number => {
+		const ground = Math.max(0, e);
+		if (summer && heightField) {
+			// The climate is stored for the stored surface, sea level at sea.
+			const stored = Math.max(0, sampleBicubic(heightField, x, y));
+			return sampleBilinear(summer, x, y) - (lapse * (ground - stored)) / 1000;
+		}
+		const snowline =
+			POLAR_SNOWLINE + EQUATORIAL_SNOWLINE_RISE * Math.cos((y * Math.PI) / 180) ** 1.5;
+		return (lapse * (snowline - ground)) / 1000;
+	};
 
 	// --- borders ---
 	const rings = new Map(snapshot.regions.map((r) => [r.id, r.ring]));
@@ -439,6 +535,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		potential,
 		isLand: landAt,
 		elevation,
+		warmestMonth,
 		regionRing,
 		regionAt,
 		regionsIn,
@@ -474,27 +571,98 @@ function ease(t: number): number {
 	return c * c * (3 - 2 * c);
 }
 
-/** A quarter of the elevation range around each cell, plus 20 m. */
-function amplitudeField(field: DetailField): DetailField {
+/**
+ * The fine relief's octaves at each level, built once per level: their
+ * frequencies, and their weights on plains and in mountains. The newest
+ * octave of a level comes in at `NEW_OCTAVE_SHARE` of its weight.
+ *
+ * Plain weights fall by `RELIEF_PERSISTENCE` from `PLAIN_FIRST_WEIGHT`, as
+ * they always have. Mountain weights fall by `MOUNTAIN_PERSISTENCE` while the
+ * octave's wavelength is at least `STEEP_DOWN_TO` metres and by
+ * `FINE_PERSISTENCE` after, normalised so the whole endless series sums to 1:
+ * the relief never exceeds its amplitude.
+ */
+function reliefSpectrum(
+	cell: number,
+	cellMetres: number
+): (level: number) => { frequencies: Float64Array; plain: Float64Array; steep: Float64Array } {
+	const OCTAVES = 64;
+	const steepAll = new Float64Array(OCTAVES);
+	let raw = 1;
+	let total = 0;
+	for (let k = 0; k < OCTAVES; k++) {
+		if (k > 0) {
+			raw *= cellMetres / 2 ** k >= STEEP_DOWN_TO ? MOUNTAIN_PERSISTENCE : FINE_PERSISTENCE;
+		}
+		steepAll[k] = raw;
+		total += raw;
+	}
+	for (let k = 0; k < OCTAVES; k++) steepAll[k]! /= total;
+	const byLevel: { frequencies: Float64Array; plain: Float64Array; steep: Float64Array }[] = [];
+	return (level) => {
+		let octaves = byLevel[level];
+		if (!octaves) {
+			const frequencies = new Float64Array(level);
+			const plain = new Float64Array(level);
+			const steep = new Float64Array(level);
+			for (let k = 0; k < level; k++) {
+				const share = k === level - 1 ? NEW_OCTAVE_SHARE : 1;
+				frequencies[k] = 2 ** k / cell;
+				plain[k] = share * PLAIN_FIRST_WEIGHT * RELIEF_PERSISTENCE ** k;
+				steep[k] = share * steepAll[k]!;
+			}
+			octaves = byLevel[level] = { frequencies, plain, steep };
+		}
+		return octaves;
+	};
+}
+
+/** Hermite step from 0 at `from` to 1 at `to`. */
+function smoothstep(from: number, to: number, value: number): number {
+	return ease((value - from) / (to - from));
+}
+
+/**
+ * The fine relief's amplitude and mountainness at each stored cell.
+ *
+ * On plains the amplitude is a quarter of the elevation range around the
+ * cell, plus 20 m. A cell standing well above the lowland around it - the
+ * lowest stored height within `LOWLAND_REACH` cells, never below the sea - is
+ * a mountain, and its amplitude moves to `MOUNTAIN_SHARE` of that height: a
+ * range gets relief in proportion to how far it rises, never more than it.
+ */
+export function reliefFields(field: DetailField): {
+	amplitude: DetailField;
+	mountain: DetailField;
+} {
 	const { width, height, data } = field;
-	const out = new Float32Array(width * height);
+	const amplitude = new Float32Array(width * height);
+	const mountain = new Float32Array(width * height);
+	const at = (r: number, c: number) =>
+		data[Math.min(height - 1, Math.max(0, r)) * width + Math.min(width - 1, Math.max(0, c))]!;
 	for (let r = 0; r < height; r++) {
 		for (let c = 0; c < width; c++) {
 			let lo = Infinity;
 			let hi = -Infinity;
-			for (let dr = -1; dr <= 1; dr++) {
-				const rr = Math.min(height - 1, Math.max(0, r + dr));
-				for (let dc = -1; dc <= 1; dc++) {
-					const cc = Math.min(width - 1, Math.max(0, c + dc));
-					const v = data[rr * width + cc]!;
-					if (v < lo) lo = v;
-					if (v > hi) hi = v;
+			let lowland = Infinity;
+			for (let dr = -LOWLAND_REACH; dr <= LOWLAND_REACH; dr++) {
+				for (let dc = -LOWLAND_REACH; dc <= LOWLAND_REACH; dc++) {
+					const v = at(r + dr, c + dc);
+					if (v < lowland) lowland = v;
+					if (Math.abs(dr) <= 1 && Math.abs(dc) <= 1) {
+						if (v < lo) lo = v;
+						if (v > hi) hi = v;
+					}
 				}
 			}
-			out[r * width + c] = 0.25 * (hi - lo) + 20;
+			const plain = 0.25 * (hi - lo) + 20;
+			const prominence = Math.max(0, data[r * width + c]! - Math.max(0, lowland));
+			const m = smoothstep(MOUNTAIN_FROM, MOUNTAIN_TO, prominence);
+			amplitude[r * width + c] = plain + m * (MOUNTAIN_SHARE * prominence - plain);
+			mountain[r * width + c] = m;
 		}
 	}
-	return { ...field, data: out };
+	return { amplitude: { ...field, data: amplitude }, mountain: { ...field, data: mountain } };
 }
 
 function boundsOf(ring: Position[]): Bounds {

@@ -36,17 +36,31 @@ shows the same detail everywhere and export is unchanged. Each level samples
 the stored fields bicubically and continues the noise that made them with finer
 octaves; elevation always agrees with the detailed coast (land is above sea
 level, sea below), and both neighbours of a border share its detail exactly.
-Each finer octave of relief weighs less than half the one before, so the slope
-it adds shrinks and the shading settles as one zooms in, rather than turning to
-grain; on rough ground the broad octaves lean towards rounded ridges. Rivers
+On plains each finer octave of relief weighs less than half the one before, so
+the slope it adds shrinks and the shading settles as one zooms in, rather than
+turning to grain; on rough ground the broad octaves lean towards rounded
+ridges. Mountains get mountain relief: ground standing well above the lowland
+around it (the lowest stored height within about 230 km) takes relief in
+proportion to that height, so a high range holds over a kilometre of relief in
+a 16 km view and slopes of 20-25% at zoom 11. Down to about a kilometre each
+octave keeps more than half the weight of the one before, so mountain slopes
+steepen as one zooms in, as real ones do down to the hillslope; finer octaves
+fall off again. Mountain crests are sharp, detail piles up on high ground and
+thins in hollows, and each new octave fades in over two zoom levels instead of
+popping in. Rivers
 carve their valleys: along every stored river line, past the stored scale, the
 ground is lowered into a valley that is wider and deeper the higher the
 river's stream order - V-shaped for streams, flat-floored for big rivers - with
 the fine relief calmed on its floor, never cutting away more than 70% of the
-ground's height. The relief map is shaded as a cartographer would: slope in
-metres, heights exaggerated less the closer one looks, light from four
-directions around the north-west so slopes facing away stay readable, and
-flat ground keeping its exact elevation colour.
+ground's height. The relief map keeps its elevation colours below 1,200 m;
+above, ground turns to bare rock where the warmest month is too cool for trees,
+and snow lies where the warmest month stays below freezing at the detailed
+height - the climate's summer temperature corrected by its lapse rate, or a
+latitude snowline before the climate has run - except on faces steeper than
+about 35 degrees, which stay rock. It is shaded as a cartographer would: slope
+in metres, heights exaggerated less the closer one looks (never more than 20
+times), light from four directions around the north-west so slopes facing away
+stay readable, and flat ground keeping its exact unshaded colour.
 A Web Worker builds map tiles from it through a `wb://` protocol: vector tiles
 for the coast, contour lines and regions, and relief tiles that carry their
 colours and shading. Both sample on a lattice of the zoom level rather than of
@@ -515,6 +529,11 @@ would replace.
   source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
+- Mountain relief is noise shaped to look eroded, not erosion: there is no
+  drainage finer than the stored rivers, so between them ridges and hollows
+  have no downhill order, hollows can be closed basins, and from afar a range
+  reads as a field of even bumps rather than branching valleys.
+- Without a climate, snow follows an Earth-like snowline by latitude.
 - Close-zoom detail covers the coast, relief and region borders. Rivers, lakes
   and sea ice keep their stored lines, so a river mouth can sit slightly off the
   detailed shore up close, and a carved valley follows its river's stored line,
