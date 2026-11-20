@@ -318,8 +318,18 @@ relief" (1600 m by default), whatever the peaks do. Mountains come from the
 plates alone, where the uplift field says, highest at the core of the hardest
 collisions, where they reach "max elevation" - so raising the highest peaks
 makes the ranges taller without lifting the plains. "Tectonic influence" sets
-how much the plates decide; at 0 there are no mountains, only uplands. It also
-computes per-region elevation statistics;
+how much the plates decide; at 0 there are no mountains, only uplands. Last,
+the water that drains the land wears it down ("Erosion", 1 by default): water
+is routed over the ground as `flow` routes it, and each cell is lowered by the
+stream-power law, faster the more ground drains through it and the steeper it
+falls, solved implicitly in a dozen steps. Valleys cut back into every range and
+branch, so massifs break into ridges and spurs and the rivers `flow` traces
+afterwards lie at their floors; summits, which drain only themselves, lose
+little, and lowlands below a few hundred metres are not cut at all. Erosion only
+lowers land, never moves the coast and saves nothing more: the worn field is the
+elevation. Worlds saved before it existed load with erosion 0 and regenerate as
+they were made. It also computes per-region elevation statistics, from the worn
+ground;
 `flow` fills depressions and routes water over the bare ground. Steepest
 descent alone sends every cell of an even slope the same way, so plains drained
 in combs of parallel streams that never met; each slope is jittered a little
@@ -526,7 +536,13 @@ would replace.
   Bridson can replace it behind the same signature.
 - The whole world is serialized as JSON. Field encoding is base64 and will not
   scale, which is fine until fields get large.
-- No erosion, no hydrology yet. Elevation comes from a province mask (how calm
+- Erosion is detachment-limited stream power on the stored grid, driven by
+  drained area rather than the climate's rainfall (the climate comes after the
+  elevation it depends on). Nothing is deposited: rivers do not build alluvial
+  plains or deltas, so lowlands are simply left uncut rather than filled, and
+  there are no hillslope processes beyond what the noise gives. Valleys are as
+  fine as the stored grid; finer gullies are the close-zoom detail's.
+- Before erosion, elevation comes from a province mask (how calm
   or mountainous a place is), fBm blended towards ridged noise, a redistribution
   exponent and terracing, with a short coastal ramp that only takes elevation to
   zero at the shore. Tuning it is a matter of the `height` stage parameters:

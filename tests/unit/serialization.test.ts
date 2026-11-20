@@ -77,6 +77,36 @@ describe('world serialization', () => {
 		}
 	});
 
+	it('keeps erosion for new worlds, and none for worlds saved before it existed', () => {
+		const world = createWorld({ seed: 'erosion-params' });
+		expect(world.pipeline.stepParams.height!.erosion).toBe(1);
+		expect(
+			worldSerializer.parse(worldSerializer.stringify(world)).pipeline.stepParams.height!.erosion
+		).toBe(1);
+		const doc = worldSerializer.serialize(world) as {
+			pipeline: { stepParams: Record<string, Record<string, unknown>> };
+		};
+		delete doc.pipeline.stepParams.height!.erosion;
+		expect(worldSerializer.deserialize(doc).pipeline.stepParams.height!.erosion).toBe(0);
+	});
+
+	it('saves nothing more for an eroded world', async () => {
+		const fieldsOf = async (erosion: number) => {
+			const world = createWorld({ seed: 'erosion-saved' });
+			world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, erosion };
+			await runStale(world);
+			const doc = worldSerializer.serialize(world) as {
+				fields: Record<string, { width: number; height: number; data: string }>;
+			};
+			return doc.fields;
+		};
+		const eroded = await fieldsOf(1);
+		const plain = await fieldsOf(0);
+		expect(Object.keys(eroded).sort()).toEqual(Object.keys(plain).sort());
+		expect(eroded.height!.data.length).toBe(plain.height!.data.length);
+		expect(eroded.height!.data).not.toBe(plain.height!.data);
+	}, 60_000);
+
 	it('rejects an unknown format version', () => {
 		expect(() => worldSerializer.deserialize({ formatVersion: 999 })).toThrow(
 			/Unsupported world format version/

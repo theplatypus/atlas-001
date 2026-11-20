@@ -182,8 +182,8 @@ function measureRelief(
 }
 
 /** The centre of the highest stored cell, and its height. */
-function highestCell(): { x: number; y: number; height: number } {
-	const f = world.fields.get(FIELD_HEIGHT)!;
+function highestCell(of: World = world): { x: number; y: number; height: number } {
+	const f = of.fields.get(FIELD_HEIGHT)!;
 	let best = 0;
 	for (let i = 1; i < f.data.length; i++) if (f.data[i]! > f.data[best]!) best = i;
 	const [x, y] = cellCentre(f, best);
@@ -504,7 +504,7 @@ describe('detailed elevation', () => {
 		const { extent } = world.metadata;
 		let calm = 0;
 		let steep = 0;
-		for (let k = 0; k < 4000; k++) {
+		for (let k = 0; k < 6000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
 			if (plain.potential(x, y, 0) < 0.3) continue;
@@ -680,8 +680,13 @@ describe('climate in the detail', () => {
 });
 
 describe('relief as the map shows it', () => {
-	it('gives the highest range mountain slopes at zoom 11', () => {
-		const summit = highestCell();
+	it('gives the highest range mountain slopes at zoom 11', async () => {
+		// A world whose highest range stands above 3,000 m, as the scenario asks:
+		// the shared world's highest range is lower once eroded.
+		const ranged = createWorld({ seed: 'zoom-detail-range' });
+		await runStale(ranged);
+		const detail = createWorldDetail(snapshotForDetail(ranged));
+		const summit = highestCell(ranged);
 		expect(summit.height).toBeGreaterThan(3000);
 		// Slopes steepen as one zooms in, down to the hillslope.
 		let previous = 0;

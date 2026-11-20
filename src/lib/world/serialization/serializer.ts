@@ -103,12 +103,17 @@ export class JsonWorldSerializer implements WorldSerializer {
 				})
 			);
 		}
+		const pipeline = structuredClone(doc.pipeline);
+		// Erosion came later: a world saved before it regenerates uneroded, as
+		// it was made, rather than taking the new default.
+		const heightParams = pipeline?.stepParams?.height;
+		if (heightParams && !('erosion' in heightParams)) heightParams.erosion = 0;
 		return {
 			metadata: structuredClone(doc.metadata),
 			graphs: GraphStore.import(doc.graphs ?? {}),
 			geometries: GeometryStore.import(doc.geometries ?? {}),
 			fields,
-			pipeline: structuredClone(doc.pipeline),
+			pipeline,
 			edits: structuredClone(doc.edits ?? [])
 		};
 	}

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
+import {
+	createWorld,
+	recordEdit,
+	setStepParameter,
+	WORLD_PRESETS
+} from '../../src/lib/world/model/world.js';
 import { artifactState, runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	ARTIFACT_HEIGHT,
@@ -7,9 +12,20 @@ import {
 	ARTIFACT_REGIONS,
 	FIELD_HEIGHT,
 	FIELD_LAND_MASK,
+	FIELD_TECTONICS,
 	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
 import { computeHeight } from '../../src/lib/world/generation/height/computeHeight.js';
+import type {
+	HeightInput,
+	HeightOutput,
+	HeightParams
+} from '../../src/lib/world/generation/height/types.js';
+import { computeFlow } from '../../src/lib/world/generation/flow/computeFlow.js';
+import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
+import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+import { resampleNearest } from '../../src/lib/world/generation/resample.js';
+import { hashString } from '../../src/lib/world/generation/rng.js';
 import { inlineHeightGenerator } from '../../src/lib/world/generation/height/generator.js';
 import type { World } from '../../src/lib/world/model/types.js';
 
@@ -327,4 +343,212 @@ describe('land overrides', () => {
 		).mean;
 		expect(meanAfter).toBeGreaterThan(meanBefore);
 	});
+});
+
+/** The height kernel's input for a generated world, as the height stage builds it, with a given erosion. */
+function heightInputFor(world: World, erosion: number): HeightInput {
+	const landMask = world.fields.require(FIELD_LAND_MASK);
+	const tectonics = world.fields.get(FIELD_TECTONICS);
+	const regions = world.graphs.require(GRAPH_REGIONS);
+	const ids = regions.nodes().slice().sort();
+	const sites = new Float64Array(ids.length * 2);
+	ids.forEach((id, k) => {
+		const a = regions.getNodeAttributes(id) as {
+			site?: [number, number];
+			centroid: [number, number];
+		};
+		[sites[2 * k], sites[2 * k + 1]] = a.site ?? a.centroid;
+	});
+	return {
+		seed: `${world.metadata.seed}::height`,
+		extent: world.metadata.extent,
+		landMask: landMask.data as Float32Array,
+		landMaskWidth: landMask.width,
+		landMaskHeight: landMask.height,
+		params: { ...(world.pipeline.stepParams.height as HeightParams), erosion },
+		sites,
+		routingSeed: hashString(`${world.metadata.seed}::flow::wander`)[0],
+		...(tectonics
+			? {
+					tectonics: tectonics.data as Float32Array,
+					tectonicsWidth: tectonics.width,
+					tectonicsHeight: tectonics.height
+				}
+			: {})
+	};
+}
+
+/** Water routed over a height field as the flow stage routes it. */
+function flowOver(world: World, output: HeightOutput) {
+	const land = world.fields.require(FIELD_LAND_MASK);
+	return computeFlow({
+		extent: world.metadata.extent,
+		height: output.data,
+		width: output.width,
+		height_: output.height,
+		landMask: resampleNearest(
+			land.data as Float32Array,
+			land.width,
+			land.height,
+			output.width,
+			output.height
+		),
+		params: { fillEpsilon: 0.01, drainAtBorder: true, wander: 1 },
+		geometry: gridGeometry(world.metadata.extent, output.width, output.height),
+		seed: hashString(`${world.metadata.seed}::flow::wander`)[0]
+	});
+}
+
+/** Share of river cells (≥ 20 draining cells, above 1000 m) lower than the ground two cells away on both sides. */
+function riversInValleys(
+	output: HeightOutput,
+	flow: ReturnType<typeof computeFlow>
+): { share: number; count: number } {
+	const { width, height, data } = output;
+	let inValley = 0;
+	let count = 0;
+	for (let row = 2; row < height - 2; row++) {
+		for (let col = 2; col < width - 2; col++) {
+			const i = row * width + col;
+			const d = flow.direction[i]!;
+			if (d === 0 || flow.accumulation[i]! < 20 || data[i]! <= 1000) continue;
+			// Across the flow: its direction turned a quarter.
+			const dr = DIRECTION_COL[d]!;
+			const dc = -DIRECTION_ROW[d]!;
+			const a = data[(row + 2 * dr) * width + col + 2 * dc]!;
+			const b = data[(row - 2 * dr) * width + col - 2 * dc]!;
+			count++;
+			if (data[i]! < a && data[i]! < b) inValley++;
+		}
+	}
+	return { share: inValley / Math.max(1, count), count };
+}
+
+function median(values: number[]): number {
+	const sorted = [...values].sort((a, b) => a - b);
+	return sorted[sorted.length >> 1] ?? 0;
+}
+
+describe('erosion', () => {
+	it('only wears land down, keeps it above the sea and leaves the sea floor alone', async () => {
+		const world = await buildWorld('erosion-bounds');
+		const before = computeHeight(heightInputFor(world, 0));
+		const after = computeHeight(heightInputFor(world, 1));
+		let lowered = 0;
+		for (let i = 0; i < before.data.length; i++) {
+			if (before.data[i]! > 0) {
+				expect(after.data[i]!).toBeLessThanOrEqual(before.data[i]!);
+				expect(after.data[i]!).toBeGreaterThan(0);
+				if (after.data[i]! < before.data[i]!) lowered++;
+			} else {
+				expect(after.data[i]).toBe(before.data[i]);
+			}
+		}
+		expect(lowered).toBeGreaterThan(100);
+	});
+
+	it('is today’s terrain at 0, and when the parameter is absent', async () => {
+		const world = await buildWorld('erosion-off');
+		const off = computeHeight(heightInputFor(world, 0));
+		const absent = heightInputFor(world, 0);
+		delete absent.params.erosion;
+		expect(computeHeight(absent).data).toEqual(off.data);
+		expect(world.fields.require(FIELD_HEIGHT).data).not.toEqual(off.data);
+	});
+
+	it('takes region statistics from the worn ground, the same on every run', async () => {
+		const world = await buildWorld('erosion-stats');
+		const input = heightInputFor(world, 1);
+		const output = computeHeight(input);
+		expect(computeHeight(structuredClone(input)).data).toEqual(output.data);
+		expect(Math.max(...output.regionMax)).toBe(output.max);
+		expect(Math.min(...output.regionMin)).toBe(output.min);
+		const regions = world.graphs.require(GRAPH_REGIONS);
+		const ids = regions.nodes().slice().sort();
+		ids.forEach((id, k) => {
+			const { elevation } = regions.getNodeAttributes(id) as { elevation: { mean: number } };
+			expect(elevation.mean).toBeCloseTo(output.regionMean[k]!, 3);
+		});
+	});
+});
+
+/** Erosion's spec measures on a world at its full resolution. */
+async function erosionMeasures(seed: string, preset?: string) {
+	const world = createWorld({
+		seed,
+		...(preset ? { extent: WORLD_PRESETS.find((p) => p.id === preset)!.extent } : {})
+	});
+	await runStale(world);
+	const before = computeHeight(heightInputFor(world, 0));
+	const after = computeHeight(heightInputFor(world, 1));
+	const flowBefore = flowOver(world, before);
+	const flowAfter = flowOver(world, after);
+	const { width, height } = after;
+	const wet: number[] = [];
+	const dry: number[] = [];
+	let plainWorst = 0;
+	for (let row = 2; row < height - 2; row++) {
+		for (let col = 0; col < width; col++) {
+			const i = row * width + col;
+			const h = before.data[i]!;
+			if (h <= 0) continue;
+			const lowered = h - after.data[i]!;
+			if (h > 1000) {
+				if (flowAfter.accumulation[i]! >= 50) wet.push(lowered);
+				else if (flowAfter.accumulation[i]! === 1) dry.push(lowered);
+			}
+			if (h < 200 && col >= 2 && col < width - 2) {
+				let top = 0;
+				for (let dr = -2; dr <= 2; dr++) {
+					for (let dc = -2; dc <= 2; dc++) top = Math.max(top, before.data[i + dr * width + dc]!);
+				}
+				if (top < 300) plainWorst = Math.max(plainWorst, lowered);
+			}
+		}
+	}
+	const valleys = {
+		before: riversInValleys(before, flowBefore),
+		after: riversInValleys(after, flowAfter)
+	};
+	const measures = {
+		valleyRatio: median(wet) / Math.max(1e-6, median(dry)),
+		wet: wet.length,
+		dry: dry.length,
+		riversBefore: valleys.before.share,
+		riversAfter: valleys.after.share,
+		rivers: valleys.after.count,
+		plainWorst,
+		peakBefore: before.max,
+		peakAfter: after.max,
+		maxElevation: (world.pipeline.stepParams.height as HeightParams).maxElevation
+	};
+	console.log(
+		`erosion on ${preset ?? 'region'}: ${JSON.stringify(measures, (_k, v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v))}`
+	);
+	return measures;
+}
+
+function expectErosionScenarios(m: Awaited<ReturnType<typeof erosionMeasures>>): void {
+	// Valleys are cut where water gathers.
+	expect(m.wet).toBeGreaterThan(20);
+	expect(m.valleyRatio).toBeGreaterThanOrEqual(3);
+	// Rivers run in valleys.
+	expect(m.rivers).toBeGreaterThan(20);
+	expect(m.riversAfter).toBeGreaterThanOrEqual(0.8);
+	expect(m.riversAfter).toBeGreaterThan(m.riversBefore);
+	// Plains stay plains.
+	expect(m.plainWorst).toBeLessThanOrEqual(30);
+	// The highest peaks survive erosion.
+	expect(m.peakAfter).toBeGreaterThanOrEqual(0.9 * m.peakBefore);
+	expect(m.peakAfter).toBeLessThanOrEqual(m.maxElevation);
+}
+
+describe('erosion as the spec measures it', () => {
+	it('cuts valleys and lays rivers in them on a region, sparing plains and summits', async () => {
+		expectErosionScenarios(await erosionMeasures('erosion-region'));
+	}, 120_000);
+
+	it('does the same on a planet', async () => {
+		expectErosionScenarios(await erosionMeasures('erosion-planet', 'planet'));
+	}, 300_000);
 });

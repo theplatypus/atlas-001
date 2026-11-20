@@ -5,6 +5,7 @@ import { signedCoastDistance } from '../distanceField.js';
 import { fieldDimensions, gridGeometry, usableOctaves } from '../gridGeometry.js';
 import { resampleBilinear, resampleNearest } from '../resample.js';
 import { rngFromString } from '../rng.js';
+import { erodeHeight } from './erosion.js';
 import type { HeightInput, HeightOutput } from './types.js';
 
 /**
@@ -35,7 +36,9 @@ import type { HeightInput, HeightOutput } from './types.js';
  * in parallel lines that never meet. Rises a few tens of metres high are
  * nothing in the mountains but steer water on a plain into shallow valleys,
  * where streams gather into networks as they do on real lowlands.
- * No erosion: that is a later stage.
+ * Last, the water that drains the land wears it down (`erodeHeight`):
+ * valleys cut back into ranges where much water gathers, and the region
+ * statistics are taken from the worn ground.
  *
  * This module is imported by both the inline generator and the worker, so it
  * must stay free of DOM and world-model dependencies.
@@ -133,18 +136,13 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	const warpStrength = Math.max(0, params.warpStrength);
 
 	const data = new Float32Array(gridWidth * gridHeight);
-	let min = Infinity;
-	let max = -Infinity;
 
-	// Per-region aggregation shares this pass over the grid: a cell belongs to
-	// the region whose site is nearest, which is the definition of a Voronoi
-	// cell. Walking row-major makes the previous result a good search hint.
+	// Each cell belongs to the region whose site is nearest, which is the
+	// definition of a Voronoi cell, found in this pass: walking row-major makes
+	// the previous result a good search hint. The statistics are taken after
+	// erosion, from the worn ground.
 	const siteCount = input.sites.length / 2;
-	const regionMin = new Float32Array(siteCount).fill(Infinity);
-	const regionMax = new Float32Array(siteCount).fill(-Infinity);
-	const regionMean = new Float32Array(siteCount);
-	const regionSum = new Float64Array(siteCount);
-	const regionCount = new Float64Array(siteCount);
+	const siteOf = new Int32Array(gridWidth * gridHeight).fill(-1);
 	const delaunay = siteCount > 0 ? new Delaunay(input.sites) : undefined;
 	let hint = 0;
 
@@ -254,17 +252,36 @@ export function computeHeight(input: HeightInput): HeightOutput {
 			}
 			if (value > params.maxElevation) value = params.maxElevation;
 			data[i] = value;
-			if (value < min) min = value;
-			if (value > max) max = value;
 
 			if (delaunay) {
 				hint = delaunay.find(x, y, hint);
-				if (value < regionMin[hint]!) regionMin[hint] = value;
-				if (value > regionMax[hint]!) regionMax[hint] = value;
-				regionSum[hint] = regionSum[hint]! + value;
-				regionCount[hint] = regionCount[hint]! + 1;
+				siteOf[i] = hint;
 			}
 		}
+	}
+
+	erodeHeight(data, mask, gridWidth, gridHeight, extent, {
+		strength: params.erosion ?? 0,
+		seed: input.routingSeed ?? 0
+	});
+
+	let min = Infinity;
+	let max = -Infinity;
+	const regionMin = new Float32Array(siteCount).fill(Infinity);
+	const regionMax = new Float32Array(siteCount).fill(-Infinity);
+	const regionMean = new Float32Array(siteCount);
+	const regionSum = new Float64Array(siteCount);
+	const regionCount = new Float64Array(siteCount);
+	for (let i = 0; i < data.length; i++) {
+		const value = data[i]!;
+		if (value < min) min = value;
+		if (value > max) max = value;
+		const site = siteOf[i]!;
+		if (site < 0) continue;
+		if (value < regionMin[site]!) regionMin[site] = value;
+		if (value > regionMax[site]!) regionMax[site] = value;
+		regionSum[site] = regionSum[site]! + value;
+		regionCount[site] = regionCount[site]! + 1;
 	}
 
 	for (let i = 0; i < siteCount; i++) {

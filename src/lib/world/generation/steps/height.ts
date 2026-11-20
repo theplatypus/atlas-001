@@ -13,6 +13,7 @@ import {
 } from '../../model/types.js';
 import type { RegionAttributes } from './regions.js';
 import { getHeightGenerator } from '../height/generator.js';
+import { hashString } from '../rng.js';
 import type { HeightParams } from '../height/types.js';
 
 const STEP_ID = 'height';
@@ -59,7 +60,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 		tectonicInfluence: 0.75,
 		trenchDepth: 3500,
 		microRelief: 30,
-		microScale: 1
+		microScale: 1,
+		erosion: 1
 	},
 
 	paramSpecs: [
@@ -196,6 +198,15 @@ export const heightStep: GenerationStep<HeightParams> = {
 			max: 5,
 			step: 0.1,
 			help: 'How wide those rises are, in world units (degrees).'
+		},
+		{
+			key: 'erosion',
+			label: 'Erosion',
+			kind: 'number',
+			min: 0,
+			max: 3,
+			step: 0.1,
+			help: 'How much the water that drains the land wears it down. Valleys cut back into ranges where much water gathers on steep ground, and rivers come to lie at their floors; summits and plains barely change. 0 leaves the terrain as built.'
 		}
 	],
 
@@ -230,6 +241,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 			landMaskHeight: landMask.height,
 			params,
 			sites,
+			// The flow stage's jitter (see its step), so erosion cuts the valleys
+			// the rivers will follow.
+			routingSeed: hashString(`${world.metadata.seed}::flow::wander`)[0],
 			...(tectonics
 				? {
 						tectonics: tectonics.data,

@@ -1,5 +1,17 @@
 import { DIRECTION_COL, DIRECTION_ROW } from './types.js';
-import type { FlowInput, FlowOutput } from './types.js';
+import type { FlowGeometry, FlowInput, FlowOutput } from './types.js';
+
+/**
+ * A grid water is routed over: its size, its geometry, and which cells are
+ * land. Plain data, shared by the flow stage and by erosion in the height
+ * kernel, which route water the same way.
+ */
+export interface RoutingGrid extends FlowGeometry {
+	width: number;
+	height: number;
+	/** 1 for land, 0 for ocean. */
+	landMask: Float32Array;
+}
 
 /**
  * Depression filling, D8 flow direction and flow accumulation.
@@ -19,54 +31,103 @@ import type { FlowInput, FlowOutput } from './types.js';
  *      The flood in step 1 already visits cells in that order, so it is
  *      recorded there and replayed backwards rather than sorted for.
  *
- * No hydraulic erosion: this only routes water over the terrain as given.
+ * Each pass is exported on its own: erosion in the height kernel routes water
+ * the same way, many times over.
  */
 export function computeFlow(input: FlowInput): FlowOutput {
 	const started = Date.now();
-	const width = input.width;
-	const height = input.height_;
-	const cells = width * height;
-	const { params, geometry } = input;
-	const { wrapX, cellWidth, cellHeight } = geometry;
-
-	/**
-	 * Length of a D8 step taken from a given row, in world units.
-	 *
-	 * Cell width varies by row because a degree of longitude covers less ground
-	 * towards the poles, and a diagonal step spans two rows, so it uses the mean
-	 * of their widths.
-	 */
-	const stepLength = (row: number, d: number): number => {
-		const dRow = DIRECTION_ROW[d]!;
-		const dCol = DIRECTION_COL[d]!;
-		if (dCol === 0) return cellHeight;
-		const here = cellWidth[row]!;
-		if (dRow === 0) return here;
-		const dx = (here + (cellWidth[row + dRow] ?? here)) / 2;
-		return Math.hypot(dx, cellHeight);
+	const grid: RoutingGrid = {
+		...input.geometry,
+		width: input.width,
+		height: input.height_,
+		landMask: input.landMask
 	};
-
-	const { filled, order: floodOrder, reached } = priorityFlood(input, width, height);
+	const cells = grid.width * grid.height;
+	const { params } = input;
+	const { filled, order, reached } = priorityFlood(
+		grid,
+		input.height,
+		params.fillEpsilon,
+		params.drainAtBorder
+	);
 	let filledCells = 0;
 	for (let i = 0; i < cells; i++) {
 		if (filled[i]! > input.height[i]! + 1e-6) filledCells += 1;
 	}
+	const direction = steepestDescent(grid, filled, params.wander ?? 0, input.seed ?? 0);
+	const accumulation = accumulate(grid, direction, order, reached, filled);
+	let maxAccumulation = 0;
+	for (let i = 0; i < cells; i++) {
+		if (grid.landMask[i]! >= 0.5 && accumulation[i]! > maxAccumulation) {
+			maxAccumulation = accumulation[i]!;
+		}
+	}
+	return {
+		direction,
+		accumulation,
+		filled,
+		width: grid.width,
+		height: grid.height,
+		filledCells,
+		maxAccumulation,
+		computeMs: Date.now() - started
+	};
+}
 
-	// --- D8 direction ---
-	// Plain steepest descent sends every cell of an even slope the same way,
-	// so the water runs off in parallel lines, one per row, that never meet -
-	// a comb of identical streams across every plain. Real ground has small
-	// bumps that make neighbouring flows run together. Jittering each slope a
-	// little stands in for them: near-equal ways down are taken at random, so
-	// paths wander, and two that step into the same cell merge for good. Only
-	// strictly lower neighbours are ever chosen, so water still always drains.
-	const wander = Math.min(2, Math.max(0, params.wander ?? 0));
-	const seed = (input.seed ?? 0) | 0;
-	const direction = new Float32Array(cells);
+/**
+ * Length of a D8 step taken from a given row, in world units.
+ *
+ * Cell width varies by row because a degree of longitude covers less ground
+ * towards the poles, and a diagonal step spans two rows, so it uses the mean
+ * of their widths.
+ */
+export function stepLength(grid: FlowGeometry, row: number, d: number): number {
+	const dRow = DIRECTION_ROW[d]!;
+	const dCol = DIRECTION_COL[d]!;
+	if (dCol === 0) return grid.cellHeight;
+	const here = grid.cellWidth[row]!;
+	if (dRow === 0) return here;
+	const dx = (here + (grid.cellWidth[row + dRow] ?? here)) / 2;
+	return Math.hypot(dx, grid.cellHeight);
+}
+
+/** The cell a D8 code leads to from a cell, or -1 off the grid or for no outflow. */
+export function receiverOf(grid: RoutingGrid, i: number, d: number): number {
+	if (d === 0) return -1;
+	const row = (i / grid.width) | 0;
+	const nr = row + DIRECTION_ROW[d]!;
+	const nc = wrapColumn((i % grid.width) + DIRECTION_COL[d]!, grid.width, grid.wrapX);
+	if (nr < 0 || nc < 0 || nr >= grid.height) return -1;
+	return nr * grid.width + nc;
+}
+
+/**
+ * D8 directions: each land cell's steepest way down on the filled surface.
+ *
+ * Plain steepest descent sends every cell of an even slope the same way,
+ * so the water runs off in parallel lines, one per row, that never meet -
+ * a comb of identical streams across every plain. Real ground has small
+ * bumps that make neighbouring flows run together. Jittering each slope a
+ * little (`wander`, 0 to 2) stands in for them: near-equal ways down are
+ * taken at random, so paths wander, and two that step into the same cell
+ * merge for good. Only strictly lower neighbours are ever chosen, so water
+ * still always drains.
+ */
+export function steepestDescent(
+	grid: RoutingGrid,
+	filled: Float32Array,
+	wanderParam: number,
+	seedParam: number,
+	out: Float32Array = new Float32Array(grid.width * grid.height)
+): Float32Array {
+	const { width, height, wrapX, landMask } = grid;
+	const wander = Math.min(2, Math.max(0, wanderParam));
+	const seed = seedParam | 0;
 	for (let row = 0; row < height; row++) {
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
-			if (input.landMask[i]! < 0.5) continue;
+			out[i] = 0;
+			if (landMask[i]! < 0.5) continue;
 			let best = 0;
 			let bestSlope = 0;
 			for (let d = 1; d <= 8; d++) {
@@ -74,39 +135,48 @@ export function computeFlow(input: FlowInput): FlowOutput {
 				const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
 				if (nr < 0 || nc < 0 || nr >= height) continue;
 				const j = nr * width + nc;
-				let slope = (filled[i]! - filled[j]!) / stepLength(row, d);
+				let slope = (filled[i]! - filled[j]!) / stepLength(grid, row, d);
 				if (wander > 0 && slope > 0) slope *= 1 + wander * (cellNoise(i, d, seed) - 0.5);
 				if (slope > bestSlope) {
 					bestSlope = slope;
 					best = d;
 				}
 			}
-			direction[i] = best;
+			out[i] = best;
 		}
 	}
+	return out;
+}
 
-	// --- accumulation ---
-	const accumulation = new Float32Array(cells);
+/**
+ * Upstream totals: each land cell's own weight (1, the cell count, unless
+ * `weights` are given) plus everything that drains through it.
+ *
+ * Every cell drains to a neighbour whose filled elevation is strictly lower,
+ * and the flood pops cells in non-decreasing order of exactly that value, so
+ * a cell's downstream neighbour always left the heap before it did. Walking
+ * the flood's order backwards therefore hands every total downstream before
+ * that downstream cell passes its own on - a topological order at no cost.
+ */
+export function accumulate(
+	grid: RoutingGrid,
+	direction: Float32Array,
+	order: Int32Array,
+	reached: number,
+	filled: Float32Array,
+	weights?: Float32Array | Float64Array,
+	out: Float32Array = new Float32Array(grid.width * grid.height)
+): Float32Array {
+	const cells = grid.width * grid.height;
+	const { landMask } = grid;
 	for (let i = 0; i < cells; i++) {
-		if (input.landMask[i]! >= 0.5) accumulation[i] = 1;
+		out[i] = landMask[i]! >= 0.5 ? (weights ? weights[i]! : 1) : 0;
 	}
-	// Every cell drains to a neighbour whose filled elevation is strictly lower,
-	// and the flood pops cells in non-decreasing order of exactly that value, so
-	// a cell's downstream neighbour always left the heap before it did. Walking
-	// the flood's order backwards therefore hands every total downstream before
-	// that downstream cell passes its own on - the topological order the sort
-	// used to produce, at no cost. (That sort was a quarter of this stage.)
 	const handOn = (i: number): void => {
-		const d = direction[i]!;
-		if (d === 0) return;
-		const row = (i / width) | 0;
-		const col = i % width;
-		const nr = row + DIRECTION_ROW[d]!;
-		const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
-		if (nr < 0 || nc < 0 || nr >= height) return;
-		accumulation[nr * width + nc] = accumulation[nr * width + nc]! + accumulation[i]!;
+		const j = receiverOf(grid, i, direction[i]!);
+		if (j >= 0) out[j] = out[j]! + out[i]!;
 	};
-	for (let k = reached - 1; k >= 0; k--) handOn(floodOrder[k]!);
+	for (let k = reached - 1; k >= 0; k--) handOn(order[k]!);
 	// Cells the flood never reached - possible only with no ocean and no
 	// draining edge - form basins with no reached neighbour, since the flood
 	// visits every neighbour of everything it pops. They exchange water only
@@ -115,29 +185,12 @@ export function computeFlow(input: FlowInput): FlowOutput {
 	if (reached < cells) {
 		const stranded: number[] = [];
 		const seen = new Uint8Array(cells);
-		for (let k = 0; k < reached; k++) seen[floodOrder[k]!] = 1;
+		for (let k = 0; k < reached; k++) seen[order[k]!] = 1;
 		for (let i = 0; i < cells; i++) if (!seen[i]) stranded.push(i);
 		stranded.sort((a, b) => filled[b]! - filled[a]!);
 		for (const i of stranded) handOn(i);
 	}
-	let maxAccumulation = 0;
-	for (let i = 0; i < cells; i++) {
-		if (input.landMask[i]! >= 0.5 && accumulation[i]! > maxAccumulation) {
-			maxAccumulation = accumulation[i]!;
-		}
-	}
-
-	void params;
-	return {
-		direction,
-		accumulation,
-		filled,
-		width,
-		height,
-		filledCells,
-		maxAccumulation,
-		computeMs: Date.now() - started
-	};
+	return out;
 }
 
 /**
@@ -145,37 +198,44 @@ export function computeFlow(input: FlowInput): FlowOutput {
  *
  * Ocean cells - and optionally the world border - are outlets. Everything else
  * is raised to the lowest elevation at which it can still reach one, plus an
- * epsilon per step so filled basins retain a drainable gradient.
+ * epsilon per step so filled basins retain a drainable gradient. The order
+ * cells leave the heap in is non-decreasing filled elevation, which doubles
+ * as the accumulation order.
+ *
+ * With `landOnly`, only ocean cells touching land are outlets, and the open
+ * sea is left out of the heap and the order altogether: what land drains to
+ * is the same, for a fraction of the work on a world that is mostly sea.
  */
-function priorityFlood(
-	input: FlowInput,
-	width: number,
-	height: number
+export function priorityFlood(
+	grid: RoutingGrid,
+	elevation: Float32Array,
+	fillEpsilon: number,
+	drainAtBorder: boolean,
+	landOnly = false
 ): { filled: Float32Array; order: Int32Array; reached: number } {
+	const { width, height, wrapX, landMask } = grid;
 	const cells = width * height;
 	const filled = new Float32Array(cells);
-	// The order cells leave the heap in, which is non-decreasing filled
-	// elevation and so doubles as the accumulation order.
 	const order = new Int32Array(cells);
 	let reached = 0;
 	const visited = new Uint8Array(cells);
 	const heap = new MinHeap(cells);
-	const epsilon = Math.max(input.params.fillEpsilon, 0);
+	const epsilon = Math.max(fillEpsilon, 0);
 
 	for (let row = 0; row < height; row++) {
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
-			const isOcean = input.landMask[i]! < 0.5;
+			const isOcean = landMask[i]! < 0.5;
 			// With a wrapped grid the left and right columns are interior, so only
 			// the poles can act as an edge outlet.
-			const atEdge = input.geometry.wrapX
+			const atEdge = wrapX
 				? row === 0 || row === height - 1
 				: row === 0 || col === 0 || row === height - 1 || col === width - 1;
-			const isBorder = input.params.drainAtBorder && atEdge;
+			const isBorder = drainAtBorder && atEdge;
 			if (isOcean || isBorder) {
-				filled[i] = input.height[i]!;
+				filled[i] = elevation[i]!;
 				visited[i] = 1;
-				heap.push(i, filled[i]!);
+				if (!landOnly || isBorder || touchesLand(grid, row, col)) heap.push(i, filled[i]!);
 			} else {
 				filled[i] = Infinity;
 			}
@@ -190,21 +250,32 @@ function priorityFlood(
 		const level = filled[i]!;
 		for (let d = 1; d <= 8; d++) {
 			const nr = row + DIRECTION_ROW[d]!;
-			const nc = wrapColumn(col + DIRECTION_COL[d]!, width, input.geometry.wrapX);
+			const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
 			if (nr < 0 || nc < 0 || nr >= height) continue;
 			const j = nr * width + nc;
 			if (visited[j]) continue;
 			visited[j] = 1;
-			filled[j] = Math.max(input.height[j]!, level + epsilon);
+			filled[j] = Math.max(elevation[j]!, level + epsilon);
 			heap.push(j, filled[j]!);
 		}
 	}
 
 	// Any cell the flood could not reach keeps its original elevation.
 	for (let i = 0; i < cells; i++) {
-		if (!Number.isFinite(filled[i]!)) filled[i] = input.height[i]!;
+		if (!Number.isFinite(filled[i]!)) filled[i] = elevation[i]!;
 	}
 	return { filled, order, reached };
+}
+
+/** Whether any of a cell's eight neighbours is land. */
+function touchesLand(grid: RoutingGrid, row: number, col: number): boolean {
+	for (let d = 1; d <= 8; d++) {
+		const nr = row + DIRECTION_ROW[d]!;
+		const nc = wrapColumn(col + DIRECTION_COL[d]!, grid.width, grid.wrapX);
+		if (nr < 0 || nc < 0 || nr >= grid.height) continue;
+		if (grid.landMask[nr * grid.width + nc]! >= 0.5) return true;
+	}
+	return false;
 }
 
 /** A deterministic number in [0, 1) for a cell and a direction. */

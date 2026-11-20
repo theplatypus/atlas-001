@@ -57,6 +57,12 @@ export interface HeightParams extends Record<string, unknown> {
 	microRelief?: number;
 	/** Their size, in world units. */
 	microScale?: number;
+	/**
+	 * How much the water that drains the land wears it down, 0 for none:
+	 * valleys cut into ranges where much water gathers on steep ground.
+	 * Optional so worlds saved before it existed still load; absent is none.
+	 */
+	erosion?: number;
 }
 
 export interface HeightInput {
@@ -81,6 +87,11 @@ export interface HeightInput {
 	tectonics?: Float32Array;
 	tectonicsWidth?: number;
 	tectonicsHeight?: number;
+	/**
+	 * Seeds the jitter erosion routes water with: the flow stage's own, so
+	 * valleys are cut where the rivers will later be traced.
+	 */
+	routingSeed?: number;
 }
 
 export interface HeightOutput {
