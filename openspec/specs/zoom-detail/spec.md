@@ -56,7 +56,7 @@ Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus fu
 
 **Mountains.** On mountainous ground the added relief SHALL be sized by how far the ground stands above the lowland around it, so that a high range gets hundreds to thousands of metres of relief within a stored cell, never more than that height. Octaves whose wavelength is at least about a kilometre SHALL each weigh more than half the one before, so slopes steepen as one zooms in. Octaves finer than that SHALL weigh less than half the one before, so the slope they add converges as levels are added. The added relief SHALL lean towards ridges, be rougher on high ground than on valley floors, and shift smoothly from plains to mountains, without creases along stored cell lines.
 
-**Valleys.** Past level 0, detailed elevation SHALL be carved along the world's stored river lines into valleys that are wider and deeper the higher the river's stream order - V-shaped for small streams, flat-floored for large rivers - and deeper where the relief is larger, with the added relief calmed on valley floors. Carving SHALL fade in over the first levels of detail and SHALL never take the ground below 30% of its uncarved height.
+**Valleys.** Past level 0, detailed elevation SHALL be carved along the world's stored river lines into valleys that are wider and deeper the higher the river's stream order - V-shaped for small streams, flat-floored for large rivers - and deeper where the relief is larger, with the added relief calmed on valley floors. Where glaciers ran - glaciation on, and the valley floor within reach of the snowline - a valley SHALL instead be a trough: wider, with a broad flat floor and steep walls, shifting smoothly from the river's shape as the floor falls further below the snowline. Carving SHALL fade in over the first levels of detail and SHALL never take the ground below 30% of its uncarved height.
 
 **Coast and stored values.** Elevation SHALL be at least 1 m wherever the detailed land/sea function says land and below 0 wherever it says sea, at the same level. At level 0 it SHALL equal the stored elevation at stored cell centres, except at the few coastal cells where locking it to the coast raises it to 1 m or lowers it below 0.
 
@@ -94,6 +94,11 @@ Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus fu
 
 - **WHEN** elevation is sampled across a stored river of stream order 2 or more at level 4 or deeper
 - **THEN** the ground at the river line is lower than the ground a valley's width away on either side
+
+#### Scenario: Glaciated valleys are troughs
+
+- **WHEN** elevation is sampled across a stored river of stream order 2 or more whose floor lies above the snowline less 700 m, at level 4 or deeper, with glaciation on
+- **THEN** the valley is at least half as wide again as a river valley of the same order, and the ground a third of the way out from its axis rises by at most 15% of what it rises at its edge
 
 #### Scenario: Valleys cut but do not drown
 
