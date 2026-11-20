@@ -1,14 +1,6 @@
 import type { WorldExtent } from '../../model/types.js';
-import { gridGeometry } from '../gridGeometry.js';
-import { priorityFlood, receiverOf, steepestDescent, stepLength } from '../flow/computeFlow.js';
-import type { RoutingGrid } from '../flow/computeFlow.js';
+import { createRouter } from './routing.js';
 
-/** Metres along a degree of arc (radius 6371 km), as the rest of the world measures. */
-const METRES_PER_DEGREE = 111_195;
-/** The flow stage's defaults, so erosion routes water exactly as the rivers will run. */
-const FILL_EPSILON = 0.01;
-const DRAIN_AT_BORDER = true;
-const WANDER = 1;
 /**
  * Erosion's work at strength 1, `K · Δt` over the whole run: how far a cell
  * draining only itself, one cell above its receiver, moves towards it. The
@@ -76,69 +68,42 @@ export function erodeHeight(
 	const strength = Math.max(0, options.strength);
 	if (strength === 0) return;
 	const steps = Math.max(1, Math.round(options.steps ?? EROSION_STEPS));
-	const geometry = gridGeometry(extent, width, height);
-	const grid: RoutingGrid = { ...geometry, width, height, landMask };
+	const router = createRouter(extent, width, height, landMask, options.seed);
+	const { area } = router;
 	const cells = width * height;
 
-	// Each land cell's area in square metres, and the lowest it may be worn to.
-	const area = new Float64Array(cells);
+	// The lowest each cell may be worn to, and how readily it wears.
 	const floor = new Float32Array(cells);
 	const erodibility = new Float32Array(cells);
-	for (let row = 0; row < height; row++) {
-		const cellArea =
-			geometry.cellWidth[row]! * geometry.cellHeight * METRES_PER_DEGREE * METRES_PER_DEGREE;
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			area[i] = cellArea;
-			floor[i] = Math.min(data[i]!, 1);
-			const t = Math.min(1, Math.max(0, (data[i]! - CUT_FROM) / (CUT_TO - CUT_FROM)));
-			erodibility[i] = t * t * (3 - 2 * t);
-		}
+	for (let i = 0; i < cells; i++) {
+		floor[i] = Math.min(data[i]!, 1);
+		const t = Math.min(1, Math.max(0, (data[i]! - CUT_FROM) / (CUT_TO - CUT_FROM)));
+		erodibility[i] = t * t * (3 - 2 * t);
 	}
 
 	const work = (ERODIBILITY * strength) / steps;
-	const direction = new Float32Array(cells);
-	const receiver = new Int32Array(cells);
 	const drained = new Float64Array(cells);
 	// Each eroding cell's `F / (K · Δt)` on the current routing, and the
 	// cells to solve, receivers first.
 	const factor = new Float64Array(cells);
 	const solve = new Int32Array(cells);
 	let solving = 0;
+	let receiver: Int32Array = new Int32Array(0);
 	for (let step = 0; step < steps; step++) {
 		if (step % ROUTE_EVERY === 0) {
-			const { filled, order, reached } = priorityFlood(
-				grid,
-				data,
-				FILL_EPSILON,
-				DRAIN_AT_BORDER,
-				true
-			);
-			steepestDescent(grid, filled, WANDER, options.seed, direction);
-			for (let k = 0; k < reached; k++) {
-				const i = order[k]!;
-				receiver[i] = landMask[i]! >= 0.5 ? receiverOf(grid, i, direction[i]!) : -1;
-				drained[i] = landMask[i]! >= 0.5 ? area[i]! : 0;
-			}
-			// The flood's order is non-decreasing filled height: replayed
-			// backwards, every cell hands its total on before its receiver does.
-			for (let k = reached - 1; k >= 0; k--) {
-				const i = order[k]!;
-				const r = receiver[i]!;
-				if (r >= 0) drained[r] = drained[r]! + drained[i]!;
-			}
+			const routing = router.route(data);
+			receiver = routing.receiver;
+			router.accumulate(area, drained);
 			solving = 0;
-			for (let k = 0; k < reached; k++) {
-				const i = order[k]!;
-				const r = receiver[i]!;
-				if (r < 0 || erodibility[i] === 0) continue;
-				const distance = stepLength(geometry, (i / width) | 0, direction[i]!) * METRES_PER_DEGREE;
+			for (let k = 0; k < routing.reached; k++) {
+				const i = routing.order[k]!;
+				if (receiver[i]! < 0 || erodibility[i] === 0) continue;
 				// √A / L for a cell draining only itself, raised to m by how many
 				// cells' worth of ground drains through it.
 				const own = area[i]!;
 				factor[i] =
 					(erodibility[i]! * Math.pow(drained[i]! / own, AREA_EXPONENT) * Math.sqrt(own)) /
-					distance;
+					router.distance(i);
 				solve[solving++] = i;
 			}
 		}

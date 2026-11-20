@@ -29,6 +29,7 @@ import { createSurfaceNoise } from '../../src/lib/world/generation/surfaceNoise.
 import { rngFromString } from '../../src/lib/world/generation/rng.js';
 import type { Bounds, WorldDetail } from '../../src/lib/world/detail/index.js';
 import { traceLines } from '../../src/lib/world/generation/vector/contour.js';
+import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
 
 let world: World;
 let detail: WorldDetail;
@@ -1033,5 +1034,85 @@ describe('determinism', () => {
 			}
 		}
 		expect(saved()).toBe(before);
+	});
+});
+
+describe('glacial troughs', () => {
+	// A straight river of order 3 running north along x = 0, on a region.
+	const box = { minX: -10, minY: -10, maxX: 10, maxY: 10 };
+	const cell = 0.25;
+	const rivers = [
+		{
+			points: Array.from({ length: 21 }, (_, k) => [0, -5 + k * 0.5] as Position),
+			order: 3
+		}
+	];
+	const profile = (glacial?: (x: number, y: number) => number) => {
+		const valleys = createValleys(rivers, box, cell, glacial);
+		const sample: ValleySample = { carve: 0, near: 1 };
+		return (x: number) => valleys.at(x, 0.1, 1000, sample).carve;
+	};
+	const edgeOf = (carve: (x: number) => number) => {
+		let x = 0;
+		while (carve(x) > 0) x += 0.0005;
+		return x;
+	};
+
+	it('makes a glaciated valley a trough: wider, with a broad flat floor', () => {
+		const river = profile();
+		const trough = profile(() => 1);
+		const riverEdge = edgeOf(river);
+		const troughEdge = edgeOf(trough);
+		expect(troughEdge).toBeGreaterThanOrEqual(1.5 * riverEdge);
+		const depth = trough(0);
+		expect(depth).toBeGreaterThan(0);
+		// A third of the way out, the ground has barely risen.
+		expect(depth - trough(troughEdge / 3)).toBeLessThanOrEqual(0.15 * depth);
+		// The river valley, by contrast, is already well up its sides there.
+		expect(river(0) - river(riverEdge / 3)).toBeGreaterThan(0.15 * river(0));
+	});
+
+	it('shifts smoothly from river valley to trough, and changes nothing without glaciers', () => {
+		const river = profile();
+		const none = profile(() => 0);
+		for (let x = 0; x < 0.5; x += 0.003) expect(none(x)).toBe(river(x));
+		const half = profile(() => 0.5);
+		const full = profile(() => 1);
+		expect(edgeOf(half)).toBeGreaterThan(edgeOf(river));
+		expect(edgeOf(half)).toBeLessThan(edgeOf(full));
+	});
+
+	it('carves troughs in a glaciated world, and only river valleys far below the snowline', async () => {
+		// A world whose ranges rise above the snowline.
+		const ranged = createWorld({ seed: 'zoom-detail-range' });
+		await runStale(ranged);
+		const snap = snapshotForDetail(ranged);
+		const glaciated = createWorldDetail({ ...snap, glaciation: 1 });
+		const plain = createWorldDetail({ ...snap, glaciation: 0 });
+		const { extent } = ranged.metadata;
+		let differ = 0;
+		let checked = 0;
+		for (let k = 0; k < 3000; k++) {
+			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
+			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
+			const a = glaciated.elevation(x, y, 6);
+			const b = plain.elevation(x, y, 6);
+			// Far below any glacier, valleys are the rivers'.
+			if (sampleBicubic(snap.height!, x, y) < latitudeSnowline(y) - 2000) {
+				expect(a).toBe(b);
+				checked++;
+			}
+		}
+		// Beside the stored rivers whose floor nears the snowline, troughs widen the valleys.
+		for (const { points } of snap.rivers) {
+			for (const [x, y] of points) {
+				if (sampleBicubic(snap.height!, x, y) < latitudeSnowline(y) - 1000) continue;
+				for (const dx of [-0.08, -0.04, 0.04, 0.08]) {
+					if (glaciated.elevation(x + dx, y, 6) !== plain.elevation(x + dx, y, 6)) differ++;
+				}
+			}
+		}
+		expect(checked).toBeGreaterThan(500);
+		expect(differ).toBeGreaterThan(10);
 	});
 });

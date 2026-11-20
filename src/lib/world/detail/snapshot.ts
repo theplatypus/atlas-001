@@ -51,6 +51,8 @@ export interface DetailSnapshot {
 	summer?: DetailField;
 	/** The climate's lapse rate, degrees per kilometre of height. */
 	lapseRate: number;
+	/** How much glaciers carved the ranges, 0 for none: where they did, valleys are troughs. */
+	glaciation: number;
 }
 
 /** A lake as the 3D relief flattens it: inside its rings by even-odd, the ground is its level. */
@@ -133,6 +135,7 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 		rivers,
 		lakes,
 		summer: fieldOf(world, FIELD_TEMPERATURE_SUMMER),
-		lapseRate: Number(climate.lapseRate) || 0
+		lapseRate: Number(climate.lapseRate) || 0,
+		glaciation: Number(world.pipeline.stepParams.height?.glaciation) || 0
 	};
 }

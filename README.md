@@ -327,9 +327,16 @@ branch, so massifs break into ridges and spurs and the rivers `flow` traces
 afterwards lie at their floors; summits, which drain only themselves, lose
 little, and lowlands below a few hundred metres are not cut at all. Erosion only
 lowers land, never moves the coast and saves nothing more: the worn field is the
-elevation. Worlds saved before it existed load with erosion 0 and regenerate as
-they were made. It also computes per-region elevation statistics, from the worn
-ground;
+elevation. Then glaciers carve the ranges that rise above the snowline
+("Glaciation", 1 by default): ice gathers above it, flows down the valleys the
+water took and melts below it, and the more ice runs down a valley the deeper
+it grinds the floor, whatever its slope - so it digs below the lip where the
+glacier ended, and leaves basins the water stage fills into lakes, the great
+lakes in and at the foot of glaciated ranges. At close zoom the valleys along
+the stored rivers whose floor nears the snowline become troughs: wider, with
+broad flat floors and steep walls. Worlds saved before erosion or glaciation
+existed load with them at 0 and regenerate as they were made. It also computes
+per-region elevation statistics, from the worn ground;
 `flow` fills depressions and routes water over the bare ground. Steepest
 descent alone sends every cell of an even slope the same way, so plains drained
 in combs of parallel streams that never met; each slope is jittered a little
@@ -542,6 +549,13 @@ would replace.
   plains or deltas, so lowlands are simply left uncut rather than filled, and
   there are no hillslope processes beyond what the noise gives. Valleys are as
   fine as the stored grid; finer gullies are the close-zoom detail's.
+- Glaciers follow a snowline from latitude alone (about 600 m at the poles,
+  5200 m at the equator), not the climate, which comes after the elevation: a
+  dry range is glaciated like a wet one. Ice is a mass balance routed down the
+  valleys, not an ice-flow model; there are no moraines or fjords, and the coast
+  does not move. A lake covers at least three stored cells, about 26 km each, so
+  glacial lakes are great piedmont lakes, never cirque tarns. Close-zoom troughs
+  follow the stored rivers, which rarely reach the highest valleys.
 - Before erosion, elevation comes from a province mask (how calm
   or mountainous a place is), fBm blended towards ridged noise, a redistribution
   exponent and terracing, with a short coastal ramp that only takes elevation to

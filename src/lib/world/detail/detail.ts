@@ -8,6 +8,7 @@ import { createNoise2D } from '../generation/noise.js';
 import { hashString, rngFromString } from '../generation/rng.js';
 import { sampleBicubic, sampleBilinear, sampleBSpline } from './bicubic.js';
 import { createValleys } from './valleys.js';
+import { latitudeSnowline } from '../generation/snowline.js';
 import type { Valleys, ValleySample } from './valleys.js';
 import type { DetailField, DetailSnapshot } from './snapshot.js';
 
@@ -83,9 +84,13 @@ const HOLLOW_DETAIL = 0.2;
 const NEW_OCTAVE_SHARE = 0.5;
 /** Metres along a degree of the sphere the surface noise uses (radius 6371 km). */
 const METRES_PER_DEGREE = 111_195;
-/** The snowline without a climate: this high at the poles, rising by this much more at the equator. */
-const POLAR_SNOWLINE = 600;
-const EQUATORIAL_SNOWLINE_RISE = 4600;
+/**
+ * Valleys are glacial troughs where their stored floor stands within
+ * `GLACIAL_FULL` metres of the snowline or above it, and river valleys
+ * further than `GLACIAL_REACH` below it.
+ */
+const GLACIAL_FULL = 700;
+const GLACIAL_REACH = 1500;
 /** Levels over which valleys deepen to their full depth. */
 const VALLEY_FADE_LEVELS = 3;
 /** Share of the ground's height a valley may cut away. */
@@ -273,7 +278,20 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		}
 		return sum;
 	};
-	const valleys = createValleys(snapshot.rivers ?? [], extent, heightCell);
+	// Glaciers ran where the valley floor reaches near the snowline: there,
+	// valleys are troughs.
+	const glacial =
+		heightField && (snapshot.glaciation ?? 0) > 0
+			? (x: number, y: number) => {
+					const snowline = latitudeSnowline(y);
+					return smoothstep(
+						snowline - GLACIAL_REACH,
+						snowline - GLACIAL_FULL,
+						sampleBicubic(heightField, x, y)
+					);
+				}
+			: undefined;
+	const valleys = createValleys(snapshot.rivers ?? [], extent, heightCell, glacial);
 	const valley: ValleySample = { carve: 0, near: 1 };
 	const elevationWith =
 		(valleys: Valleys) =>
@@ -309,8 +327,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			const stored = Math.max(0, sampleBicubic(heightField, x, y));
 			return sampleBilinear(summer, x, y) - (lapse * (ground - stored)) / 1000;
 		}
-		const snowline =
-			POLAR_SNOWLINE + EQUATORIAL_SNOWLINE_RISE * Math.cos((y * Math.PI) / 180) ** 1.5;
+		const snowline = latitudeSnowline(y);
 		return (lapse * (snowline - ground)) / 1000;
 	};
 

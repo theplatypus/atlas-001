@@ -77,7 +77,7 @@ describe('world serialization', () => {
 		}
 	});
 
-	it('keeps erosion for new worlds, and none for worlds saved before it existed', () => {
+	it('keeps erosion and glaciation for new worlds, and none for worlds saved before them', () => {
 		const world = createWorld({ seed: 'erosion-params' });
 		expect(world.pipeline.stepParams.height!.erosion).toBe(1);
 		expect(
@@ -87,7 +87,11 @@ describe('world serialization', () => {
 			pipeline: { stepParams: Record<string, Record<string, unknown>> };
 		};
 		delete doc.pipeline.stepParams.height!.erosion;
-		expect(worldSerializer.deserialize(doc).pipeline.stepParams.height!.erosion).toBe(0);
+		delete doc.pipeline.stepParams.height!.glaciation;
+		const loaded = worldSerializer.deserialize(doc).pipeline.stepParams.height!;
+		expect(loaded.erosion).toBe(0);
+		expect(loaded.glaciation).toBe(0);
+		expect(world.pipeline.stepParams.height!.glaciation).toBe(1);
 	});
 
 	it('saves nothing more for an eroded world', async () => {

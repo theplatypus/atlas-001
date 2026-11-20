@@ -13,6 +13,9 @@ import {
 	FIELD_HEIGHT,
 	FIELD_LAND_MASK,
 	FIELD_TECTONICS,
+	FIELD_FLOW_ACCUMULATION,
+	FIELD_LAKES,
+	GRAPH_LAKES,
 	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
 import { computeHeight } from '../../src/lib/world/generation/height/computeHeight.js';
@@ -26,6 +29,7 @@ import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flo
 import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
 import { hashString } from '../../src/lib/world/generation/rng.js';
+import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
 import { inlineHeightGenerator } from '../../src/lib/world/generation/height/generator.js';
 import type { World } from '../../src/lib/world/model/types.js';
 
@@ -345,8 +349,8 @@ describe('land overrides', () => {
 	});
 });
 
-/** The height kernel's input for a generated world, as the height stage builds it, with a given erosion. */
-function heightInputFor(world: World, erosion: number): HeightInput {
+/** The height kernel's input for a generated world, as the height stage builds it, with a given erosion and glaciation. */
+function heightInputFor(world: World, erosion: number, glaciation = 0): HeightInput {
 	const landMask = world.fields.require(FIELD_LAND_MASK);
 	const tectonics = world.fields.get(FIELD_TECTONICS);
 	const regions = world.graphs.require(GRAPH_REGIONS);
@@ -365,7 +369,7 @@ function heightInputFor(world: World, erosion: number): HeightInput {
 		landMask: landMask.data as Float32Array,
 		landMaskWidth: landMask.width,
 		landMaskHeight: landMask.height,
-		params: { ...(world.pipeline.stepParams.height as HeightParams), erosion },
+		params: { ...(world.pipeline.stepParams.height as HeightParams), erosion, glaciation },
 		sites,
 		routingSeed: hashString(`${world.metadata.seed}::flow::wander`)[0],
 		...(tectonics
@@ -458,7 +462,7 @@ describe('erosion', () => {
 
 	it('takes region statistics from the worn ground, the same on every run', async () => {
 		const world = await buildWorld('erosion-stats');
-		const input = heightInputFor(world, 1);
+		const input = heightInputFor(world, 1, 1);
 		const output = computeHeight(input);
 		expect(computeHeight(structuredClone(input)).data).toEqual(output.data);
 		expect(Math.max(...output.regionMax)).toBe(output.max);
@@ -551,4 +555,143 @@ describe('erosion as the spec measures it', () => {
 	it('does the same on a planet', async () => {
 		expectErosionScenarios(await erosionMeasures('erosion-planet', 'planet'));
 	}, 300_000);
+});
+
+/** A world at its full resolution: its ranges rise above the snowline. */
+async function fullWorld(seed: string): Promise<World> {
+	const world = createWorld({ seed });
+	await runStale(world);
+	return world;
+}
+
+describe('glaciation', () => {
+	it('only wears land down, keeps it above the sea and leaves the sea floor alone', async () => {
+		const world = await fullWorld('zoom-detail-range');
+		const before = computeHeight(heightInputFor(world, 1, 0));
+		const after = computeHeight(heightInputFor(world, 1, 1));
+		let lowered = 0;
+		for (let i = 0; i < before.data.length; i++) {
+			if (before.data[i]! > 0) {
+				expect(after.data[i]!).toBeLessThanOrEqual(before.data[i]!);
+				expect(after.data[i]!).toBeGreaterThan(0);
+				if (before.data[i]! < 200) expect(after.data[i]).toBe(before.data[i]);
+				if (after.data[i]! < before.data[i]!) lowered++;
+			} else {
+				expect(after.data[i]).toBe(before.data[i]);
+			}
+		}
+		expect(lowered).toBeGreaterThan(20);
+	});
+
+	it('is the rivers\u2019 terrain at 0 and when the parameter is absent', async () => {
+		const world = await fullWorld('glaciation-off');
+		const off = computeHeight(heightInputFor(world, 1, 0));
+		const absent = heightInputFor(world, 1, 0);
+		delete absent.params.glaciation;
+		expect(computeHeight(absent).data).toEqual(off.data);
+		expect(computeHeight(heightInputFor(world, 1, 1)).data).not.toEqual(off.data);
+	});
+
+	it('leaves a range that stays below the snowline as it was', async () => {
+		// Peaks capped at 2000 m, under a snowline of 2800 m or more below 52\u00b0.
+		const world = await buildWorld('glaciation-low', { maxElevation: 2000, baseRelief: 1200 });
+		const extent = world.metadata.extent;
+		expect(
+			latitudeSnowline(Math.max(Math.abs(extent.minY), Math.abs(extent.maxY)))
+		).toBeGreaterThan(1500);
+		const input = (glaciation: number) => {
+			const i = heightInputFor(world, 1, glaciation);
+			// Keep the whole world below the snowline everywhere: a low ceiling.
+			i.params.maxElevation = 1400;
+			i.params.baseRelief = 1000;
+			return i;
+		};
+		const off = computeHeight(input(0));
+		expect(off.max).toBeLessThan(1500);
+		expect(computeHeight(input(1)).data).toEqual(off.data);
+	});
+
+	it('takes region statistics from the glaciated ground', async () => {
+		const world = await fullWorld('glaciation-stats');
+		const output = computeHeight(heightInputFor(world, 1, 1));
+		expect(Math.max(...output.regionMax)).toBe(output.max);
+		expect(Math.min(...output.regionMin)).toBe(output.min);
+	});
+});
+
+/** Glaciation's spec measures: a world with and without glaciers, and without any erosion. */
+async function glacialMeasures(seed: string, preset?: string) {
+	const build = async (params: Record<string, number>) => {
+		const world = createWorld({
+			seed,
+			...(preset ? { extent: WORLD_PRESETS.find((p) => p.id === preset)!.extent } : {})
+		});
+		world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, ...params };
+		await runStale(world);
+		return world;
+	};
+	const on = await build({ glaciation: 1 });
+	const off = await build({ glaciation: 0 });
+	const raw = await build({ glaciation: 0, erosion: 0 });
+	const h = on.fields.require(FIELD_HEIGHT);
+	const before = off.fields.require(FIELD_HEIGHT).data;
+	const accumulation = on.fields.require(FIELD_FLOW_ACCUMULATION).data;
+	const lakeField = on.fields.require(FIELD_LAKES).data;
+	const { width, height, extent } = h;
+	const deepened: number[] = [];
+	let plainChanged = 0;
+	const lakesInBasins = new Set<number>();
+	for (let i = 0; i < h.data.length; i++) {
+		const lowered = before[i]! - h.data[i]!;
+		if (before[i]! < 200 && lowered !== 0) plainChanged++;
+		const lake = lakeField[i]!;
+		if (lake >= 0 && lowered > 1) lakesInBasins.add(lake);
+		const row = Math.floor(i / width);
+		const snowline = latitudeSnowline(
+			extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY)
+		);
+		if (accumulation[i]! >= 5 && before[i]! > snowline) deepened.push(lowered);
+	}
+	const lakes = (w: World) => w.graphs.get(GRAPH_LAKES)?.order ?? 0;
+	const max = (a: ArrayLike<number>) => {
+		let m = -Infinity;
+		for (let i = 0; i < a.length; i++) m = Math.max(m, a[i]!);
+		return m;
+	};
+	const measures = {
+		deepening: median(deepened),
+		glacialValleys: deepened.length,
+		lakesOn: lakes(on),
+		lakesOff: lakes(off),
+		lakesInBasins: lakesInBasins.size,
+		plainChanged,
+		peakDrop: max(raw.fields.require(FIELD_HEIGHT).data) - max(h.data),
+		maxElevation: (on.pipeline.stepParams.height as HeightParams).maxElevation
+	};
+	console.log(
+		`glaciation on ${seed} ${preset ?? 'region'}: ${JSON.stringify(measures, (_k, v) => (typeof v === 'number' ? Math.round(v) : v))}`
+	);
+	return measures;
+}
+
+describe('glaciation as the spec measures it', () => {
+	for (const [seed, preset] of [
+		['zoom-detail-range'],
+		['bench'],
+		['terrain'],
+		['bench', 'planet']
+	] as [string, string?][]) {
+		it(`deepens glaciated valleys and leaves lakes in their basins on ${seed}${preset ? ` (${preset})` : ''}`, async () => {
+			const m = await glacialMeasures(seed, preset);
+			// Valleys deepened where ice ran.
+			expect(m.glacialValleys).toBeGreaterThan(5);
+			expect(m.deepening).toBeGreaterThanOrEqual(200);
+			// Lakes in and below glaciated ranges.
+			expect(m.lakesOn).toBeGreaterThan(m.lakesOff);
+			expect(m.lakesInBasins).toBeGreaterThanOrEqual(1);
+			// Plains and summits are kept.
+			expect(m.plainChanged).toBe(0);
+			expect(m.peakDrop).toBeLessThanOrEqual(0.1 * m.maxElevation);
+		}, 300_000);
+	}
 });

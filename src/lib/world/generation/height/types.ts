@@ -63,6 +63,12 @@ export interface HeightParams extends Record<string, unknown> {
 	 * Optional so worlds saved before it existed still load; absent is none.
 	 */
 	erosion?: number;
+	/**
+	 * How much glaciers carve the ranges above the snowline, 0 for none:
+	 * broad troughs, and basins that hold lakes. Optional so worlds saved
+	 * before it existed still load; absent is none.
+	 */
+	glaciation?: number;
 }
 
 export interface HeightInput {

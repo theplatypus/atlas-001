@@ -6,6 +6,7 @@ import { fieldDimensions, gridGeometry, usableOctaves } from '../gridGeometry.js
 import { resampleBilinear, resampleNearest } from '../resample.js';
 import { rngFromString } from '../rng.js';
 import { erodeHeight } from './erosion.js';
+import { glaciateHeight } from './glaciation.js';
 import type { HeightInput, HeightOutput } from './types.js';
 
 /**
@@ -37,8 +38,9 @@ import type { HeightInput, HeightOutput } from './types.js';
  * nothing in the mountains but steer water on a plain into shallow valleys,
  * where streams gather into networks as they do on real lowlands.
  * Last, the water that drains the land wears it down (`erodeHeight`):
- * valleys cut back into ranges where much water gathers, and the region
- * statistics are taken from the worn ground.
+ * valleys cut back into ranges where much water gathers. Then glaciers carve
+ * the ranges above the snowline (`glaciateHeight`) into broad troughs with
+ * basins, and the region statistics are taken from the worn ground.
  *
  * This module is imported by both the inline generator and the worker, so it
  * must stay free of DOM and world-model dependencies.
@@ -262,6 +264,10 @@ export function computeHeight(input: HeightInput): HeightOutput {
 
 	erodeHeight(data, mask, gridWidth, gridHeight, extent, {
 		strength: params.erosion ?? 0,
+		seed: input.routingSeed ?? 0
+	});
+	glaciateHeight(data, mask, gridWidth, gridHeight, extent, {
+		strength: params.glaciation ?? 0,
 		seed: input.routingSeed ?? 0
 	});
 

@@ -61,7 +61,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 		trenchDepth: 3500,
 		microRelief: 30,
 		microScale: 1,
-		erosion: 1
+		erosion: 1,
+		glaciation: 1
 	},
 
 	paramSpecs: [
@@ -207,6 +208,15 @@ export const heightStep: GenerationStep<HeightParams> = {
 			max: 3,
 			step: 0.1,
 			help: 'How much the water that drains the land wears it down. Valleys cut back into ranges where much water gathers on steep ground, and rivers come to lie at their floors; summits and plains barely change. 0 leaves the terrain as built.'
+		},
+		{
+			key: 'glaciation',
+			label: 'Glaciation',
+			kind: 'number',
+			min: 0,
+			max: 3,
+			step: 0.1,
+			help: 'How much glaciers carve the ranges that rise above the snowline (from latitude: about 600 m at the poles, 5200 m at the equator). Ice flowing down the valleys widens them into broad troughs and digs basins that fill with lakes. 0 leaves the valleys as the rivers cut them.'
 		}
 	],
 

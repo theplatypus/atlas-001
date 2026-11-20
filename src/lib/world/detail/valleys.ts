@@ -12,6 +12,14 @@ const DEPTH_CAP = 1.5;
 /** Share of a big river's valley that is flat floor, by order past 2. */
 const FLOOR_PER_ORDER = 0.12;
 const FLOOR_CAP = 0.45;
+/**
+ * Where glaciers ran, a valley is a trough: this much wider (times its
+ * glacial weight), with this share of its half-width flat floor, and walls
+ * that rise late and steeply.
+ */
+const TROUGH_WIDENING = 0.8;
+const TROUGH_FLOOR = 0.6;
+const TROUGH_WALL = 4;
 /** Longitude is scaled by cos(latitude), no less than this near the poles. */
 const MIN_LON_SCALE = 0.2;
 
@@ -41,6 +49,8 @@ export interface Valleys {
 /**
  * Valleys carved along the stored rivers, wider and deeper the higher the
  * stream order: V-shaped for small streams, flat-floored for large rivers.
+ * Where `glacial` says glaciers ran (0 to 1, at a segment's middle), a valley
+ * shifts towards a trough: wider, with a broad flat floor and steep walls.
  *
  * River segments are kept in a grid of buckets one valley half-width at the
  * highest order across, so a point only measures the segments of the buckets
@@ -49,7 +59,8 @@ export interface Valleys {
 export function createValleys(
 	rivers: { points: Position[]; order: number }[],
 	extent: WorldExtent,
-	cell: number
+	cell: number,
+	glacial?: (x: number, y: number) => number
 ): Valleys {
 	const planet = spansGlobe(extent);
 	const turn = extent.maxX - extent.minX;
@@ -66,6 +77,9 @@ export function createValleys(
 	const bx = new Float64Array(segments);
 	const by = new Float64Array(segments);
 	const order = new Uint8Array(segments);
+	// Each segment's glacial weight, and its valley's half-width with it.
+	const ice = new Float32Array(segments);
+	const width = new Float64Array(segments);
 	let n = 0;
 	for (const river of rivers) {
 		for (let i = 1; i < river.points.length; i++) {
@@ -79,12 +93,15 @@ export function createValleys(
 			bx[n] = x1!;
 			by[n] = y1!;
 			order[n] = Math.min(255, river.order);
+			ice[n] = glacial ? Math.min(1, Math.max(0, glacial((x0! + x1!) / 2, (y0! + y1) / 2))) : 0;
+			width[n] = halfWidth(order[n]!) * (1 + TROUGH_WIDENING * ice[n]!);
 			n++;
 		}
 	}
 
 	// Buckets, compressed: the segments of bucket b are entries[starts[b]] to entries[starts[b + 1]].
-	const size = halfWidth(maxOrder);
+	let size = halfWidth(maxOrder);
+	for (let k = 0; k < n; k++) size = Math.max(size, width[k]!);
 	const columns = Math.max(1, Math.ceil(turn / size));
 	const rows = Math.max(1, Math.ceil((extent.maxY - extent.minY) / size));
 	const column = (x: number) => {
@@ -190,13 +207,17 @@ export function createValleys(
 			let near = 1;
 			const count = search(x, y);
 			for (let e = 0; e < count; e++) {
-				const o = order[found[e]!]!;
-				const t = distances[e]! / halfWidth(o);
+				const k = found[e]!;
+				const o = order[k]!;
+				const g = ice[k]!;
+				const t = distances[e]! / width[k]!;
 				if (t >= 1) continue;
 				if (t < near) near = t;
-				const floor = Math.min(FLOOR_CAP, Math.max(0, (o - 2) * FLOOR_PER_ORDER));
+				const riverFloor = Math.min(FLOOR_CAP, Math.max(0, (o - 2) * FLOOR_PER_ORDER));
+				const floor = riverFloor + (TROUGH_FLOOR - riverFloor) * g;
 				const u = Math.max(0, (t - floor) / (1 - floor));
-				const shape = o <= 2 ? (1 - u) ** 1.4 : 1 - u * u * (3 - 2 * u);
+				const river = o <= 2 ? (1 - u) ** 1.4 : 1 - u * u * (3 - 2 * u);
+				const shape = g > 0 ? river + (1 - u ** TROUGH_WALL - river) * g : river;
 				const depth = Math.min(DEPTH_CAP, DEPTH_BASE + DEPTH_PER_ORDER * o) * amplitude;
 				if (depth * shape > carve) carve = depth * shape;
 			}
@@ -217,7 +238,7 @@ export function createValleys(
 			const scale = Math.max(MIN_LON_SCALE, Math.cos((Math.min(90, lat + size) * Math.PI) / 180));
 			const picked: number[] = [];
 			for (let k = 0; k < n; k++) {
-				const grow = halfWidth(order[k]!);
+				const grow = width[k]!;
 				if (Math.min(ay[k]!, by[k]!) - grow > bounds.maxY) continue;
 				if (Math.max(ay[k]!, by[k]!) + grow < bounds.minY) continue;
 				let x0 = Math.min(ax[k]!, bx[k]!) - grow / scale;

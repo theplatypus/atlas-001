@@ -104,10 +104,12 @@ export class JsonWorldSerializer implements WorldSerializer {
 			);
 		}
 		const pipeline = structuredClone(doc.pipeline);
-		// Erosion came later: a world saved before it regenerates uneroded, as
-		// it was made, rather than taking the new default.
+		// Erosion and glaciation came later: a world saved before them
+		// regenerates as it was made, rather than taking the new defaults.
 		const heightParams = pipeline?.stepParams?.height;
-		if (heightParams && !('erosion' in heightParams)) heightParams.erosion = 0;
+		for (const key of ['erosion', 'glaciation']) {
+			if (heightParams && !(key in heightParams)) heightParams[key] = 0;
+		}
 		return {
 			metadata: structuredClone(doc.metadata),
 			graphs: GraphStore.import(doc.graphs ?? {}),
