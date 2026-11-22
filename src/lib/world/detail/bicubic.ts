@@ -43,6 +43,43 @@ export function sampleBSpline(field: DetailField, x: number, y: number): number 
 	return sample4x4(field, x, y, bSpline);
 }
 
+/**
+ * `sampleBSpline` of several fields on the same grid at once, into `out`:
+ * the weights and cells are found once. Each value is exactly what
+ * `sampleBSpline` gives for its field.
+ */
+export function sampleBSplines(
+	fields: readonly DetailField[],
+	x: number,
+	y: number,
+	out: Float64Array
+): void {
+	const { width, height, extent } = fields[0]!;
+	const u = ((x - extent.minX) / (extent.maxX - extent.minX)) * width - 0.5;
+	const v = ((y - extent.minY) / (extent.maxY - extent.minY)) * height - 0.5;
+	const i0 = Math.floor(u);
+	const j0 = Math.floor(v);
+	bSpline(u - i0, wx);
+	bSpline(v - j0, wy);
+	const wrap = spansGlobe(extent);
+	for (let a = 0; a < 4; a++) {
+		const i = i0 - 1 + a;
+		columns[a] = wrap ? ((i % width) + width) % width : Math.min(width - 1, Math.max(0, i));
+		rows[a] = Math.min(height - 1, Math.max(0, j0 - 1 + a)) * width;
+	}
+	for (let f = 0; f < fields.length; f++) {
+		const data = fields[f]!.data;
+		let sum = 0;
+		for (let b = 0; b < 4; b++) {
+			const r = rows[b]!;
+			let line = 0;
+			for (let a = 0; a < 4; a++) line += wx[a]! * data[r + columns[a]!]!;
+			sum += wy[b]! * line;
+		}
+		out[f] = sum;
+	}
+}
+
 /** Writes the weights of the four samples around a point a fraction t past the second. */
 type Weights = (t: number, out: Float64Array) => void;
 

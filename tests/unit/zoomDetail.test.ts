@@ -22,7 +22,9 @@ import {
 	sampleBilinear,
 	sampleBSpline,
 	reliefFields,
-	snapshotForDetail
+	snapshotForDetail,
+	storedValley,
+	valleyCalm
 } from '../../src/lib/world/detail/index.js';
 import type { DetailField } from '../../src/lib/world/detail/index.js';
 import { createSurfaceNoise } from '../../src/lib/world/generation/surfaceNoise.js';
@@ -1115,4 +1117,150 @@ describe('glacial troughs', () => {
 		expect(checked).toBeGreaterThan(500);
 		expect(differ).toBeGreaterThan(10);
 	});
+});
+
+/** A world's stored cell, in degrees. */
+const cellOfWorld = (w: World) => {
+	const f = w.fields.get(FIELD_HEIGHT)!;
+	return Math.max(
+		(f.extent.maxX - f.extent.minX) / f.width,
+		(f.extent.maxY - f.extent.minY) / f.height
+	);
+};
+
+/**
+ * How calm the stored valleys are: on mountain cells, with river valleys
+ * set aside, the root-mean-square of the relief `level` adds over level 0
+ * in the cells lying furthest below the mean of the stored ground within two
+ * cells, over that in the cells standing furthest above it.
+ */
+function measureValleyCalm(
+	w: World,
+	level: number
+): { valleys: number; ridges: number; ratio: number } {
+	const snap = snapshotForDetail(w);
+	const d = createWorldDetail({ ...snap, rivers: [] });
+	const cell = cellOfWorld(w);
+	const { mountain } = reliefFields(snap.height!);
+	const f = w.fields.get(FIELD_HEIGHT)!;
+	const cells: { x: number; y: number; index: number }[] = [];
+	for (let r = 2; r < f.height - 2; r++) {
+		for (let c = 2; c < f.width - 2; c++) {
+			const i = r * f.width + c;
+			if (mountain.data[i]! < 0.5) continue;
+			const [x, y] = cellCentre(f, i);
+			if (!d.isLand(x, y, 0)) continue;
+			let sum = 0;
+			for (let dr = -2; dr <= 2; dr++) {
+				for (let dc = -2; dc <= 2; dc++) sum += f.data[(r + dr) * f.width + c + dc]!;
+			}
+			cells.push({ x, y, index: f.data[i]! - sum / 25 });
+		}
+	}
+	cells.sort((a, b) => a.index - b.index);
+	const quarter = Math.min(150, Math.floor(cells.length / 4));
+	const rms = (group: { x: number; y: number }[]) => {
+		let s = 0;
+		let n = 0;
+		for (const { x, y } of group) {
+			for (const [u, v] of [
+				[-0.25, -0.25],
+				[0.25, -0.25],
+				[-0.25, 0.25],
+				[0.25, 0.25]
+			] as const) {
+				const px = x + u * cell;
+				const py = y + v * cell;
+				const added = d.elevation(px, py, level) - d.elevation(px, py, 0);
+				s += added * added;
+				n++;
+			}
+		}
+		return Math.sqrt(s / n);
+	};
+	const valleys = rms(cells.slice(0, quarter));
+	const ridges = rms(cells.slice(-quarter));
+	return { valleys, ridges, ratio: valleys / ridges };
+}
+
+describe('calm stored valleys', () => {
+	let planet: World;
+	let ranged: World;
+	const plains = JSON.parse(
+		readFileSync(join(__dirname, 'fixtures', 'plainsDetail.json'), 'utf8')
+	) as Record<string, { points: [number, number][]; levels: number[][] }>;
+
+	beforeAll(async () => {
+		// A region with high ranges, and a planet.
+		ranged = createWorld({ seed: 'zoom-detail-range' });
+		await runStale(ranged);
+		planet = createWorld({
+			seed: 'erosion-noise-planet',
+			extent: WORLD_PRESETS.find((p) => p.id === 'planet')!.extent
+		});
+		await runStale(planet);
+	}, 120_000);
+
+	it('leaves plains exactly as they were', () => {
+		for (const [name, w] of [
+			['region', world],
+			['planet', planet]
+		] as const) {
+			const d = createWorldDetail(snapshotForDetail(w));
+			const { points, levels } = plains[name]!;
+			for (let level = 1; level <= 9; level++) {
+				points.forEach(([x, y], k) => {
+					expect(d.elevation(x, y, level), `${name} level ${level}`).toBe(levels[level - 1]![k]);
+				});
+			}
+		}
+	});
+
+	it('finds stored valleys between crests, and calms their relief, not the plains', () => {
+		// A narrow range across a lowland: crests at columns 4 and 8, a valley at 6.
+		const profile = [0, 0, 0, 1500, 3000, 2400, 1800, 2400, 3000, 1500];
+		const width = 20;
+		const height = 12;
+		const data = new Float32Array(width * height);
+		for (let r = 0; r < height; r++) {
+			for (let c = 0; c < width; c++) data[r * width + c] = profile[c] ?? 0;
+		}
+		const field: DetailField = {
+			width,
+			height,
+			extent: { minX: 0, minY: 0, maxX: width / 4, maxY: height / 4 },
+			data
+		};
+		const { around, reach, mountain } = reliefFields(field);
+		const row = 6 * width;
+		const valleyAt = (c: number) =>
+			storedValley(data[row + c]!, around.data[row + c]!, reach.data[row + c]!);
+		expect(valleyAt(6)).toBeGreaterThan(0.9);
+		expect(valleyAt(4)).toBe(0);
+		expect(valleyAt(8)).toBe(0);
+		// The valley floor stands well above the lowland, so it is a mountain,
+		// and keeps a third of its fine relief; the crests keep all of theirs.
+		expect(mountain.data[row + 6]).toBe(1);
+		expect(valleyCalm(valleyAt(6), 1)).toBeLessThan(0.4);
+		expect(valleyCalm(valleyAt(4), 1)).toBe(1);
+		// Plains keep all of theirs, valley or not.
+		expect(valleyCalm(1, 0)).toBe(1);
+	});
+
+	it('gives stored valleys at most half the relief of stored ridges at zoom 9', () => {
+		const ratios = (
+			[
+				['region', ranged],
+				['planet', planet]
+			] as const
+		).map(([name, w]) => {
+			const level = createWorldDetail(snapshotForDetail(w)).levelForZoom(9);
+			const { valleys, ridges, ratio } = measureValleyCalm(w, level);
+			console.log(
+				`${name}, level ${level}: valleys ${valleys.toFixed(0)} m, ridges ${ridges.toFixed(0)} m, ratio ${ratio.toFixed(2)}`
+			);
+			return ratio;
+		});
+		for (const ratio of ratios) expect(ratio).toBeLessThanOrEqual(0.5);
+	}, 120_000);
 });

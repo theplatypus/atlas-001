@@ -6,7 +6,7 @@ import { sharedRuns } from '../geometry/sharedRuns.js';
 import { createSurfaceNoise } from '../generation/surfaceNoise.js';
 import { createNoise2D } from '../generation/noise.js';
 import { hashString, rngFromString } from '../generation/rng.js';
-import { sampleBicubic, sampleBilinear, sampleBSpline } from './bicubic.js';
+import { sampleBicubic, sampleBilinear, sampleBSplines } from './bicubic.js';
 import { createValleys } from './valleys.js';
 import { latitudeSnowline } from '../generation/snowline.js';
 import type { Valleys, ValleySample } from './valleys.js';
@@ -57,6 +57,19 @@ const MOUNTAIN_FROM = 300;
 const MOUNTAIN_TO = 1500;
 const MOUNTAIN_SHARE = 0.55;
 const LOWLAND_REACH = 4;
+/**
+ * Stored valleys are calm: in mountains, a place whose stored ground lies
+ * below the mean of the stored ground within `VALLEY_REACH` cells by
+ * `VALLEY_DEPTH` of how far that ground rises above the lowland (at least
+ * `VALLEY_PROMINENCE` metres) keeps `VALLEY_CALM` of its fine relief; one
+ * level with its surroundings or above them keeps all of it. Ground counts
+ * as fully mountainous for this from a mountain share of `VALLEY_MOUNTAIN`.
+ */
+const VALLEY_REACH = 2;
+const VALLEY_DEPTH = 0.15;
+const VALLEY_PROMINENCE = 300;
+const VALLEY_CALM = 0.35;
+const VALLEY_MOUNTAIN = 0.3;
 /** Relief amplitude from which ground leans towards ridges, and over how much it fully does. */
 const RIDGE_FROM = 120;
 const RIDGE_OVER = 400;
@@ -227,6 +240,11 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	// fields on the stored grid sampled as smooth splines, so no crease along
 	// the stored cells shows in the shading.
 	const relief = heightField ? reliefFields(heightField) : undefined;
+	// Sampled together: amplitude, mountain share, the mean height around, its reach.
+	const reliefLayers = relief
+		? [relief.amplitude, relief.mountain, relief.around, relief.reach]
+		: [];
+	const reliefAt = new Float64Array(4);
 	const reliefNoise = createSurfaceNoise(rngFromString(`${seed}::height::relief`), extent);
 	// An octave's wavelength in metres, at the world's middle latitude.
 	const cellMetres =
@@ -299,9 +317,14 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			if (!heightField) return 0;
 			let value = sampleBicubic(heightField, x, y);
 			if (reliefLevel > 0 && relief) {
-				const amplitude = sampleBSpline(relief.amplitude, x, y);
-				const mountain = sampleBSpline(relief.mountain, x, y);
-				const fine = amplitude * fineNoise(x, y, reliefLevel, amplitude, mountain);
+				sampleBSplines(reliefLayers, x, y, reliefAt);
+				const amplitude = reliefAt[0]!;
+				const mountain = reliefAt[1]!;
+				let fine = amplitude * fineNoise(x, y, reliefLevel, amplitude, mountain);
+				if (mountain > 0) {
+					// Calm in the valleys the stored erosion cut.
+					fine *= valleyCalm(storedValley(value, reliefAt[2]!, reliefAt[3]!), mountain);
+				}
 				valleys.at(x, y, amplitude, valley);
 				if (valley.near < 1) {
 					// Valley floors are calm, and the valley cuts but never drowns the ground.
@@ -647,21 +670,31 @@ function smoothstep(from: number, to: number, value: number): number {
  * lowest stored height within `LOWLAND_REACH` cells, never below the sea - is
  * a mountain, and its amplitude moves to `MOUNTAIN_SHARE` of that height: a
  * range gets relief in proportion to how far it rises, never more than it.
+ *
+ * For stored valleys, `around` is the mean stored height within
+ * `VALLEY_REACH` cells, and `reach` how far that ground stands above the
+ * lowland (at least `VALLEY_PROMINENCE` metres): see `storedValley`.
  */
 export function reliefFields(field: DetailField): {
 	amplitude: DetailField;
 	mountain: DetailField;
+	around: DetailField;
+	reach: DetailField;
 } {
 	const { width, height, data } = field;
 	const amplitude = new Float32Array(width * height);
 	const mountain = new Float32Array(width * height);
+	const aroundData = new Float32Array(width * height);
+	const reachData = new Float32Array(width * height);
 	const at = (r: number, c: number) =>
 		data[Math.min(height - 1, Math.max(0, r)) * width + Math.min(width - 1, Math.max(0, c))]!;
+	const cells = (2 * VALLEY_REACH + 1) ** 2;
 	for (let r = 0; r < height; r++) {
 		for (let c = 0; c < width; c++) {
 			let lo = Infinity;
 			let hi = -Infinity;
 			let lowland = Infinity;
+			let sum = 0;
 			for (let dr = -LOWLAND_REACH; dr <= LOWLAND_REACH; dr++) {
 				for (let dc = -LOWLAND_REACH; dc <= LOWLAND_REACH; dc++) {
 					const v = at(r + dr, c + dc);
@@ -670,16 +703,43 @@ export function reliefFields(field: DetailField): {
 						if (v < lo) lo = v;
 						if (v > hi) hi = v;
 					}
+					if (Math.abs(dr) <= VALLEY_REACH && Math.abs(dc) <= VALLEY_REACH) sum += v;
 				}
 			}
+			const base = Math.max(0, lowland);
 			const plain = 0.25 * (hi - lo) + 20;
-			const prominence = Math.max(0, data[r * width + c]! - Math.max(0, lowland));
+			const prominence = Math.max(0, data[r * width + c]! - base);
 			const m = smoothstep(MOUNTAIN_FROM, MOUNTAIN_TO, prominence);
 			amplitude[r * width + c] = plain + m * (MOUNTAIN_SHARE * prominence - plain);
 			mountain[r * width + c] = m;
+			const mean = sum / cells;
+			aroundData[r * width + c] = mean;
+			reachData[r * width + c] = Math.max(mean - base, VALLEY_PROMINENCE);
 		}
 	}
-	return { amplitude: { ...field, data: amplitude }, mountain: { ...field, data: mountain } };
+	return {
+		amplitude: { ...field, data: amplitude },
+		mountain: { ...field, data: mountain },
+		around: { ...field, data: aroundData },
+		reach: { ...field, data: reachData }
+	};
+}
+
+/**
+ * How much of a stored valley a place is, 0 to 1: how far the stored ground
+ * there lies below the mean of the ground around it, against how far that
+ * ground stands above the lowland - fully a valley from `VALLEY_DEPTH` of it.
+ */
+export function storedValley(stored: number, around: number, reach: number): number {
+	return smoothstep(0, VALLEY_DEPTH, (around - stored) / reach);
+}
+
+/**
+ * The share of its fine relief a place keeps: all of it off stored valleys
+ * and on plains, `VALLEY_CALM` on the floor of a stored valley in mountains.
+ */
+export function valleyCalm(valley: number, mountain: number): number {
+	return 1 - smoothstep(0, VALLEY_MOUNTAIN, mountain) * valley * (1 - VALLEY_CALM);
 }
 
 function boundsOf(ring: Position[]): Bounds {

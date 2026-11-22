@@ -47,7 +47,10 @@ octave keeps more than half the weight of the one before, so mountain slopes
 steepen as one zooms in, as real ones do down to the hillslope; finer octaves
 fall off again. Mountain crests are sharp, detail piles up on high ground and
 thins in hollows, and each new octave fades in over two zoom levels instead of
-popping in. Rivers
+popping in. The valleys the stored erosion and glaciers cut stay calm: where
+the stored ground lies below the ground around it (within two cells, about
+50 km), mountain detail keeps only about a third of its relief, so the eroded
+network reads through the detail between rough ridges. Rivers
 carve their valleys: along every stored river line, past the stored scale, the
 ground is lowered into a valley that is wider and deeper the higher the
 river's stream order - V-shaped for streams, flat-floored for big rivers - with
@@ -548,7 +551,7 @@ would replace.
   elevation it depends on). Nothing is deposited: rivers do not build alluvial
   plains or deltas, so lowlands are simply left uncut rather than filled, and
   there are no hillslope processes beyond what the noise gives. Valleys are as
-  fine as the stored grid; finer gullies are the close-zoom detail's.
+  fine as the stored grid.
 - Glaciers follow a snowline from latitude alone (about 600 m at the poles,
   5200 m at the equator), not the climate, which comes after the elevation: a
   dry range is glaciated like a wet one. Ice is a mass balance routed down the
@@ -574,10 +577,12 @@ would replace.
   source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
-- Mountain relief is noise shaped to look eroded, not erosion: there is no
-  drainage finer than the stored rivers, so between them ridges and hollows
-  have no downhill order, hollows can be closed basins, and from afar a range
-  reads as a field of even bumps rather than branching valleys.
+- Mountain relief finer than the stored grid is noise shaped to look eroded,
+  not erosion: it is calmed in the stored valleys, but there are no gullies -
+  between the stored valleys ridges and hollows have no downhill order, and
+  hollows can be closed basins. Gullies steered by the slope were tried and
+  parked (branch `parked/erosion-gullies`): they cost about four times as much
+  per mountain sample, past the tile budget.
 - Without a climate, snow follows an Earth-like snowline by latitude.
 - Close-zoom detail covers the coast, relief and region borders. Rivers, lakes
   and sea ice keep their stored lines, so a river mouth can sit slightly off the
