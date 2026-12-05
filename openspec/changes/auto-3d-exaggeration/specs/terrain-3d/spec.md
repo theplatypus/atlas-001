@@ -39,7 +39,7 @@ Every map (relief, biomes, temperature, moisture, growing season, tectonic uplif
 
 ### Requirement: Exaggeration
 
-While 3D relief is on, heights SHALL be stretched by an exaggeration set by the zoom alone, with no control to set it: strongest when a whole world is in view, easing off as the map zooms in, and true to scale (1x) up close, never more than 5x nor less than 1x. It SHALL change continuously with the zoom, without steps, and SHALL apply at once, with no change to what the map draws on the ground and no tile rebuilt for it.
+While 3D relief is on, heights SHALL be stretched by an exaggeration set by the zoom alone, with no control to set it: strongest when a whole world is in view, easing off as the map zooms in, and true to scale (1x) up close, never more than 10x nor less than 1x. It SHALL stay as it is while the camera moves, so a zoom, pan, tilt or turn over raised ground runs as smoothly as over fixed ground. Once the camera comes to rest, it SHALL ease to the zoom's value within about half a second, without steps, with the camera's centre, zoom, pitch and bearing kept and no change to what the map draws on the ground or tile rebuilt for it.
 
 #### Scenario: Ranges stand out from afar
 
@@ -53,8 +53,13 @@ While 3D relief is on, heights SHALL be stretched by an exaggeration set by the 
 
 #### Scenario: Zooming eases the stretch smoothly
 
-- **WHEN** the map zooms in step by step from a whole region to zoom 12 with 3D relief on
+- **WHEN** the map zooms in step by step from a whole region to zoom 12 with 3D relief on, coming to rest at each step
 - **THEN** the exaggeration never rises, and changes by less than a fifth from one step of a quarter zoom level to the next
+
+#### Scenario: A tilted map zooms steadily
+
+- **WHEN** 3D relief is on, the map is tilted, and the wheel zooms it in over a range
+- **THEN** the exaggeration does not change while the camera moves and the zoom never goes back; once at rest, the exaggeration eases to the zoom's value with the camera's centre, zoom, pitch and bearing unchanged
 
 #### Scenario: Stretching the heights
 

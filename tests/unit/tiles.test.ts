@@ -18,7 +18,8 @@ import {
 	reliefColour,
 	reliefExaggeration,
 	sampleRamp,
-	shadeRelief
+	shadeRelief,
+	terrainExaggeration
 } from '../../src/lib/rendering/fieldImage.js';
 import { latticeLat, latticeLon } from '../../src/lib/rendering/tiles/tileGrid.js';
 
@@ -393,6 +394,20 @@ describe('relief tiles', () => {
 		expect(buildReliefPixels(highDetail, z, x, y, true)).toEqual(
 			buildReliefPixels(highDetail, z, x, y, false)
 		);
+	});
+
+	it('stretch 3D relief by the zoom: strongly from afar, true to scale up close, smoothly', () => {
+		// A region preset fills the view at about zoom 3 to 4.
+		expect(terrainExaggeration(4)).toBeGreaterThanOrEqual(3);
+		for (let zoom = 0; zoom <= 22; zoom += 0.25) {
+			const here = terrainExaggeration(zoom);
+			const next = terrainExaggeration(zoom + 0.25);
+			expect(here).toBeGreaterThanOrEqual(1);
+			expect(here).toBeLessThanOrEqual(10);
+			expect(next).toBeLessThanOrEqual(here);
+			expect(here / next).toBeLessThan(1.2);
+			if (zoom >= 12) expect(here).toBe(1);
+		}
 	});
 
 	it('shade a slope less up close, and keep slopes away from the light readable', () => {

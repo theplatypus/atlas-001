@@ -94,15 +94,19 @@ a map is read: the map (relief, biomes, a climate field, tectonic uplift or
 blank), then what the regions add over it (a tint - land and sea, plates or
 debug colours - and their borders), then what is drawn on top (coast, rivers,
 lakes, contours with their interval, style and "Contour heights", plate boundaries, sea ice), then which handles can be dragged,
-then the display (flat or globe, 3D relief with its exaggeration, and one
+then the display (flat or globe, 3D relief, and one
 Detail control for how finely every vector feature is drawn). A click on the
 map closes the menu. 3D relief raises the map by its detailed elevation, on the
 flat map or the globe, with every map and overlay draped over it: the sea lies
 flat at sea level and each lake flat at its water level. Turning it on tilts the
 camera and lets the map be tilted and turned (right-drag, touch, or the compass
 beside the zoom buttons); turning it off returns to straight above, north up,
-and the map stays that way. The exaggeration (1× to 5×) stretches the heights
-without rebuilding any tile. Like flat or globe, it is a display choice that
+and the map stays that way. Heights are stretched by the zoom alone, with
+nothing to set: 10× from afar (to about zoom 6), where true heights would look
+flat, halving every 1.8 zoom levels down to true scale at zoom 12, without
+rebuilding any tile. It holds still while the camera moves, so zooming a
+tilted map runs smoothly, and eases to the new zoom's value in under half a
+second once the camera stops, the view left where it is. Like flat or globe, it is a display choice that
 neither a new world nor a pipeline stage changes. Contours are
 plain or illuminated: illuminated (Tanaka) contours are light where their slope
 faces the light, dark where it turns away, and wider the more it does, which

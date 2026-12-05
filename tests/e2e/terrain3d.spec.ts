@@ -44,10 +44,22 @@ const demBuilds = (page: Page) =>
 			).length
 	);
 
-/** Waits for the camera to stop and every tile in view, terrain included, to load. */
+/**
+ * Waits for the camera to stop, 3D relief's exaggeration to settle on the
+ * zoom's - drawn and queried alike - and every tile in view, terrain
+ * included, to load.
+ */
 async function settle(page: Page): Promise<void> {
 	await page.waitForFunction(
-		() => !window.__atlas001Map.isMoving() && window.__atlas001Map.areTilesLoaded(),
+		() => {
+			const map = window.__atlas001Map;
+			if (map.isMoving() || !map.areTilesLoaded()) return false;
+			const live = (map as unknown as { terrain?: { exaggeration: number } }).terrain;
+			if (!live) return true;
+			const zoom = map.getZoom();
+			const wanted = Math.min(10, Math.max(1, 2 ** ((12 - zoom) / 1.8)));
+			return live.exaggeration === wanted && map.getTerrain()?.exaggeration === wanted;
+		},
 		undefined,
 		{ timeout: 30_000 }
 	);
@@ -149,16 +161,24 @@ test('3D relief is off by default: flat, fixed, and no elevation tiles', async (
 	expect(await demBuilds(page)).toBe(0);
 });
 
-test('3D relief raises the map, and the exaggeration stretches it', async ({ page }) => {
+/** 3D relief's exaggeration at a zoom, as the map applies it. */
+const exaggerationAt = (zoom: number) => Math.min(10, Math.max(1, 2 ** ((12 - zoom) / 1.8)));
+
+test('3D relief raises the map, stretched by the zoom alone', async ({ page }) => {
 	await generate(page);
 	const { summit, plain } = await summitAndPlain(page);
 	await setTerrain(page, true);
 	const state = await page.evaluate(() => {
 		const m = window.__atlas001Map;
-		return { pitch: m.getPitch(), terrain: m.getTerrain() };
+		return { pitch: m.getPitch(), zoom: m.getZoom(), terrain: m.getTerrain() };
 	});
 	expect(state.pitch).toBeGreaterThan(30);
-	expect(state.terrain).toEqual({ source: 'terrain-dem', exaggeration: 1.5 });
+	// The whole region in view: ranges stand out.
+	expect(state.terrain).toEqual({
+		source: 'terrain-dem',
+		exaggeration: exaggerationAt(state.zoom)
+	});
+	expect(state.terrain!.exaggeration).toBeGreaterThanOrEqual(3);
 	expect(await demBuilds(page)).toBeGreaterThan(0);
 
 	// The compass shows, and the ruler still sits just above the zoom buttons.
@@ -167,35 +187,110 @@ test('3D relief raises the map, and the exaggeration stretches it', async ({ pag
 	const zoomIn = (await page.locator('.maplibregl-ctrl-zoom-in').boundingBox())!;
 	expect(ruler.y).toBeLessThan(zoomIn.y);
 
-	// The display section offers the exaggeration while 3D relief is on.
+	// There is no exaggeration to set.
 	await openLayers(page);
-	await expect(page.getByTestId('terrain-exaggeration')).toBeVisible();
+	await expect(page.getByTestId('terrain-3d')).toBeChecked();
+	await expect(page.getByTestId('terrain-exaggeration')).toHaveCount(0);
 	await closeLayers(page);
 
-	const heights = () =>
-		page.evaluate(
+	// At two zooms over the summit, the exaggeration is the zoom's, and every
+	// height stands in proportion to it.
+	const at = async (zoom: number) => {
+		await page.evaluate(
+			([x, y, z]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
+			[summit.x, summit.y, zoom]
+		);
+		await settle(page);
+		return page.evaluate(
 			([s, p]) => {
 				const m = window.__atlas001Map;
-				return [
-					m.queryTerrainElevation([s!.x, s!.y]) ?? 0,
-					m.queryTerrainElevation([p!.x, p!.y]) ?? 0
-				];
+				return {
+					exaggeration: m.getTerrain()!.exaggeration!,
+					high: m.queryTerrainElevation([s!.x, s!.y]) ?? 0,
+					low: m.queryTerrainElevation([p!.x, p!.y]) ?? 0
+				};
 			},
 			[summit, plain]
 		);
-	const [high, low] = await heights();
-	expect(high).toBeGreaterThan(low! + 100);
+	};
+	const far = await at(6);
+	expect(far.exaggeration).toBeCloseTo(exaggerationAt(6), 9);
+	expect(far.high).toBeGreaterThan(far.low + 100);
+	// A step closer: the summit's raised height scales with the exaggeration,
+	// within what the finer level of detail changes.
+	const near = await at(8);
+	expect(near.exaggeration).toBeCloseTo(exaggerationAt(8), 9);
+	const ratio = near.high / far.high / (near.exaggeration / far.exaggeration);
+	expect(Math.abs(ratio - 1)).toBeLessThan(0.15);
+	// True to scale up close.
+	expect((await at(12)).exaggeration).toBe(1);
 
+	// The exaggeration alone changing builds no tile: back at zoom 8, then a
+	// quarter-level zoom whose tiles are those of zoom 8 already loaded.
+	await at(8);
 	const builds = await demBuilds(page);
-	await openLayers(page);
-	await page.getByTestId('terrain-exaggeration').fill('3');
-	await closeLayers(page);
+	await page.evaluate(() => window.__atlas001Map.jumpTo({ zoom: 8.25 }));
 	await settle(page);
-	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.exaggeration)).toBe(3);
-	const [higher] = await heights();
-	expect(Math.abs(higher! / high! - 2)).toBeLessThan(0.04);
-	// Stretching keeps the tiles.
+	expect(
+		await page.evaluate(() => window.__atlas001Map.getTerrain()!.exaggeration)
+	).toBeCloseTo(exaggerationAt(8.25), 9);
 	expect(await demBuilds(page)).toBe(builds);
+});
+
+test('a tilted map zooms steadily, and its relief eases to the zoom once at rest', async ({
+	page
+}) => {
+	await generate(page);
+	const { summit } = await summitAndPlain(page);
+	await setTerrain(page, true);
+	await page.evaluate(
+		([x, y]) =>
+			window.__atlas001Map.jumpTo({ center: [x!, y! - 0.4], zoom: 5, pitch: 65, bearing: -20 }),
+		[summit.x, summit.y]
+	);
+	await settle(page);
+	// Every frame: zoom, and the exaggeration drawn.
+	await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const frames: number[][] = [];
+		(window as unknown as { __frames: number[][] }).__frames = frames;
+		map.on('render', () => {
+			const live = (map as unknown as { terrain?: { exaggeration: number } }).terrain;
+			frames.push([map.getZoom(), live?.exaggeration ?? 0]);
+		});
+	});
+	const box = (await page.getByTestId('map').boundingBox())!;
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	for (let k = 0; k < 10; k++) {
+		await page.mouse.wheel(0, -120);
+		await page.waitForTimeout(60);
+	}
+	await settle(page);
+	const frames = await page.evaluate(
+		() => (window as unknown as { __frames: number[][] }).__frames
+	);
+	const camera = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		return { zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
+	});
+	// The wheel zoomed in, never back, with the relief as it was while it moved.
+	const moving = frames.filter(([zoom], k) => k > 0 && zoom !== frames[k - 1]![0]);
+	expect(moving.length).toBeGreaterThan(3);
+	expect(moving.every(([, exaggeration]) => exaggeration === 10)).toBe(true);
+	// (MapLibre itself nudges a zoom onto the terrain by a few ten-thousandths;
+	// ground changing under the camera threw it back by hundredths and more.)
+	for (let k = 1; k < frames.length; k++) {
+		expect(frames[k]![0]).toBeGreaterThanOrEqual(frames[k - 1]![0]! - 0.005);
+	}
+	// At rest, the relief eased down to the zoom's, the camera left as it was.
+	expect(camera.zoom).toBeGreaterThan(6.5);
+	expect(
+		await page.evaluate(() => window.__atlas001Map.getTerrain()!.exaggeration)
+	).toBeCloseTo(exaggerationAt(camera.zoom), 9);
+	const eased = frames.map(([, exaggeration]) => exaggeration!).filter((e) => e < 10);
+	expect(eased.length).toBeGreaterThan(1);
+	expect(camera.pitch).toBeCloseTo(65, 6);
+	expect(camera.bearing).toBeCloseTo(-20, 6);
 });
 
 test('turning 3D relief off returns to straight above, north up', async ({ page }) => {
@@ -303,14 +398,15 @@ test('a planet on the globe stands up in 3D relief', async ({ page }) => {
 	expect(errors).toEqual([]);
 });
 
-/** A tilted, strongly raised view of the world's highest mountain. */
+/**
+ * A tilted view of the world's highest mountain, about zoom 6, where the map
+ * raises ground the most (10 times): the hardest case for what is picked
+ * under the cursor.
+ */
 async function tiltedOverSummit(page: Page) {
 	await generate(page);
 	await showRegionsAndPoints(page);
 	await setTerrain(page, true);
-	await openLayers(page);
-	await page.getByTestId('terrain-exaggeration').fill('5');
-	await closeLayers(page);
 	const { summit } = await summitAndPlain(page);
 	await page.evaluate(
 		([x, y]) => {
@@ -418,6 +514,9 @@ test('a control point dragged on tilted ground lands where it is released', asyn
 	});
 	const end = { x: start.x + 50, y: start.y + 30 };
 	const target = await groundUnder(page, end);
+	// What two pixels cover on the raised, tilted ground where it is released.
+	const aside = await groundUnder(page, { x: end.x + 2, y: end.y });
+	const twoPixels = Math.hypot(aside[0] - target[0], aside[1] - target[1]);
 	await page.mouse.move(start.x, start.y);
 	await page.mouse.down();
 	await page.mouse.move(end.x, end.y, { steps: 8 });
@@ -433,7 +532,9 @@ test('a control point dragged on tilted ground lands where it is released', asyn
 		start.id
 	);
 	expect(landed).toBeTruthy();
-	expect(Math.hypot(landed![0]! - target[0], landed![1]! - target[1])).toBeLessThan(0.02);
+	expect(Math.hypot(landed![0]! - target[0], landed![1]! - target[1])).toBeLessThan(
+		Math.max(0.02, twoPixels)
+	);
 });
 
 test('the ruler measures across raised ground', async ({ page }) => {

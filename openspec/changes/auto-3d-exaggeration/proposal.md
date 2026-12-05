@@ -38,7 +38,7 @@ _None._
   - `src/lib/editor/components/MapLayers.svelte`: the slider is removed;
   - `src/lib/editor/stores/editorStore.svelte.ts`: `terrainExaggeration` is removed.
 - **Tests:**
-  - e2e `terrain3d.spec.ts`: the slider checks become zoom checks, and `tiltedOverSummit` no longer sets 5×;
+  - e2e `terrain3d.spec.ts`: the slider checks become zoom checks, and `tiltedOverSummit` no longer sets the slider;
   - a unit test for the curve.
 - **Docs:** README, the display paragraph.
 - **Not affected:** saved worlds, generation, tiles, the 2D map.

@@ -399,6 +399,16 @@ export function reliefExaggeration(zoom: number): number {
 }
 
 /**
+ * How many times 3D relief stretches heights at a map zoom: 10 times from
+ * afar (to about zoom 6), where true heights would look flat, halving every
+ * 1.8 zoom levels down to true scale at zoom 12 - smoothly, about 10% per
+ * quarter of a zoom level, so zooming never makes the ground jump.
+ */
+export function terrainExaggeration(zoom: number): number {
+	return Math.min(10, Math.max(1, 2 ** ((12 - zoom) / 1.8)));
+}
+
+/**
  * The relief map's shading multiplier for a slope, given in metres of rise per
  * metre east and north, at a zoom of its tiles.
  *

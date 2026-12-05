@@ -128,8 +128,6 @@ class EditorStore {
 	 * rotatable. Like the globe, a display choice: no view or stage changes it.
 	 */
 	terrain3d = $state(false);
-	/** How much heights are stretched in 3D relief, from 1 to 5. */
-	terrainExaggeration = $state(1.5);
 	/** Id of the size preset the next world will be built at. */
 	/** Id of the size the next world will be built at: a preset's, or 'custom'. */
 	worldPreset = $state<string>('region');

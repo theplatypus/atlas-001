@@ -39,7 +39,8 @@
 		TEMPERATURE_RAMP,
 		rampColorizer,
 		renderFieldImage,
-		renderShadeImage
+		renderShadeImage,
+		terrainExaggeration
 	} from '$rendering/fieldImage.js';
 	import { biomeByIndex } from '$world/biome/biomes.js';
 	import type { ControlPointId } from '$world/model/ids.js';
@@ -1626,10 +1627,103 @@
 	});
 
 	/**
-	 * 3D relief: the map raised by the DEM tiles, times the exaggeration -
-	 * changing which keeps the tiles - and tilting and rotating allowed only
-	 * while it is on. Turning it on tilts the camera to show the relief;
-	 * turning it off brings it back to straight above, north up.
+	 * The raised map's exaggeration follows the zoom, once the camera is at
+	 * rest. MapLibre holds the camera on the height of the ground it looks at
+	 * while it moves, so ground that rose or sank under a moving camera would
+	 * throw it up and down; and it takes no zoom expression for the
+	 * exaggeration. So nothing changes while the camera moves.
+	 *
+	 * Once the camera has been still for `EXAGGERATION_REST_MS` - a wheel's
+	 * clicks each end a move - the exaggeration eases to the zoom's over
+	 * `EXAGGERATION_EASE_MS`, drawn in place frame by frame with the camera
+	 * left alone, so only the relief rises or sinks. Then `setTerrain`, which
+	 * rebuilds the terrain but not its tiles, brings elevation queries and
+	 * picking up to date, and the camera is put back where it is - centre,
+	 * zoom, pitch, bearing - on the rescaled ground before anything is drawn.
+	 * A move during the ease stops it where it got to, and the next rest
+	 * carries on from there.
+	 */
+	const EXAGGERATION_REST_MS = 250;
+	const EXAGGERATION_EASE_MS = 400;
+	/** Marks the ease's own camera moves, which neither stop nor restart it. */
+	const OWN_MOVE = { exaggerationEase: true };
+	const isOwnMove = (event?: object) =>
+		!!event && (event as { exaggerationEase?: boolean }).exaggerationEase === true;
+	let restTimer: ReturnType<typeof setTimeout> | undefined;
+	let easing: number | undefined;
+	const stopExaggeration = (event?: object) => {
+		if (isOwnMove(event)) return;
+		if (restTimer !== undefined) clearTimeout(restTimer);
+		restTimer = undefined;
+		if (easing !== undefined) {
+			cancelAnimationFrame(easing);
+			easing = undefined;
+			map?.setCenterClampedToGround(true);
+		}
+	};
+	const settleExaggeration = () => {
+		const target = map;
+		const live = target?.terrain;
+		if (!target || !live) return;
+		const from = live.exaggeration;
+		const to = terrainExaggeration(target.getZoom());
+		// Queries and picking read what `setTerrain` was last given, which an
+		// interrupted ease leaves behind what is drawn.
+		const settled = target.getTerrain()?.exaggeration === from;
+		if (from === to && settled) return;
+		// The ground's own height at the centre, before exaggeration: the
+		// camera's centre rides on it as it rises or sinks.
+		const ground = target.getCenterElevation() / from;
+		const release = () => {
+			easing = undefined;
+			target.setCenterClampedToGround(true);
+		};
+		const finish = () => {
+			const camera = {
+				center: target.getCenter(),
+				zoom: target.getZoom(),
+				pitch: target.getPitch(),
+				bearing: target.getBearing()
+			};
+			release();
+			target.setTerrain({ source: TERRAIN_SOURCE, exaggeration: to });
+			target.jumpTo(camera, OWN_MOVE);
+		};
+		const start = performance.now();
+		// Unclamped, so MapLibre leaves the centre at the height given it
+		// instead of putting it back on the ground it last measured.
+		target.setCenterClampedToGround(false);
+		const step = (now: number) => {
+			if (!target.terrain || target.isMoving()) {
+				release();
+				return;
+			}
+			const t = Math.min(1, (now - start) / EXAGGERATION_EASE_MS);
+			if (t >= 1) {
+				finish();
+				return;
+			}
+			const exaggeration = from + (to - from) * t * t * (3 - 2 * t);
+			target.terrain.exaggeration = exaggeration;
+			target.setCenterElevation(ground * exaggeration, OWN_MOVE);
+			easing = requestAnimationFrame(step);
+		};
+		easing = requestAnimationFrame(step);
+	};
+	const restThenSettle = (event?: object) => {
+		if (isOwnMove(event)) return;
+		stopExaggeration();
+		restTimer = setTimeout(() => {
+			restTimer = undefined;
+			if (map && !map.isMoving()) settleExaggeration();
+		}, EXAGGERATION_REST_MS);
+	};
+
+	/**
+	 * 3D relief: the map raised by the DEM tiles, times the zoom's
+	 * exaggeration, and tilting and rotating allowed only while it is on.
+	 * Turning it on tilts the camera to show the relief; turning it off brings
+	 * it back to straight above, north up.
 	 */
 	let raisedApplied = false;
 	$effect(() => {
@@ -1637,10 +1731,20 @@
 		// Re-applied when the DEM source is rebuilt for a new extent.
 		void detailVersion;
 		const raised = editor.terrain3d;
-		const exaggeration = editor.terrainExaggeration;
 		const target = map;
 		untrack(() => {
-			target.setTerrain(raised ? { source: TERRAIN_SOURCE, exaggeration } : null);
+			target.off('movestart', stopExaggeration);
+			target.off('moveend', restThenSettle);
+			stopExaggeration();
+			target.setTerrain(
+				raised
+					? { source: TERRAIN_SOURCE, exaggeration: terrainExaggeration(target.getZoom()) }
+					: null
+			);
+			if (raised) {
+				target.on('movestart', stopExaggeration);
+				target.on('moveend', restThenSettle);
+			}
 			target.getContainer().classList.toggle('terrain-off', !raised);
 			if (raised === raisedApplied) return;
 			raisedApplied = raised;
