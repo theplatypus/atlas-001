@@ -120,6 +120,8 @@ class EditorStore {
 	showSeaIce = $state(DEFAULT_VIEW.showSeaIce);
 	/** Plate boundaries, coloured by what they do. */
 	showPlates = $state(DEFAULT_VIEW.showPlates);
+	/** Hotspots, their tracks and the sutures of the older plates. */
+	showIntraplate = $state(DEFAULT_VIEW.showIntraplate);
 	graphMode = $state<GraphMode>(DEFAULT_VIEW.graphMode);
 	/** Render on a sphere rather than a flat map. */
 	globeView = $state(false);
@@ -217,6 +219,7 @@ class EditorStore {
 			showCoastline: this.showCoastline,
 			showContours: this.showContours,
 			showPlates: this.showPlates,
+			showIntraplate: this.showIntraplate,
 			showSeaIce: this.showSeaIce,
 			showAdjacency: this.showAdjacency,
 			handles: this.handles,
@@ -242,6 +245,7 @@ class EditorStore {
 		this.showCoastline = view.showCoastline;
 		this.showContours = view.showContours;
 		this.showPlates = view.showPlates;
+		this.showIntraplate = view.showIntraplate;
 		this.showSeaIce = view.showSeaIce;
 		this.showAdjacency = view.showAdjacency;
 		this.handles = view.handles;

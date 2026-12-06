@@ -14,7 +14,9 @@ import {
 	FIELD_LAND_MASK,
 	FIELD_TECTONICS,
 	FIELD_FLOW_ACCUMULATION,
+	FIELD_HOTSPOT_RELIEF,
 	FIELD_LAKES,
+	FIELD_SUTURE_RELIEF,
 	GRAPH_LAKES,
 	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
@@ -32,6 +34,8 @@ import { hashString } from '../../src/lib/world/generation/rng.js';
 import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
 import { inlineHeightGenerator } from '../../src/lib/world/generation/height/generator.js';
 import type { World } from '../../src/lib/world/model/types.js';
+import { resampleBilinear } from '../../src/lib/world/generation/resample.js';
+import { signedCoastDistance } from '../../src/lib/world/generation/distanceField.js';
 
 async function buildWorld(
 	seed = 'terrain',
@@ -353,6 +357,8 @@ describe('land overrides', () => {
 function heightInputFor(world: World, erosion: number, glaciation = 0): HeightInput {
 	const landMask = world.fields.require(FIELD_LAND_MASK);
 	const tectonics = world.fields.get(FIELD_TECTONICS);
+	const hotspots = world.fields.get(FIELD_HOTSPOT_RELIEF);
+	const sutures = world.fields.get(FIELD_SUTURE_RELIEF);
 	const regions = world.graphs.require(GRAPH_REGIONS);
 	const ids = regions.nodes().slice().sort();
 	const sites = new Float64Array(ids.length * 2);
@@ -377,6 +383,14 @@ function heightInputFor(world: World, erosion: number, glaciation = 0): HeightIn
 					tectonics: tectonics.data as Float32Array,
 					tectonicsWidth: tectonics.width,
 					tectonicsHeight: tectonics.height
+				}
+			: {}),
+		...(hotspots && sutures
+			? {
+					hotspotRelief: hotspots.data as Float32Array,
+					sutureRelief: sutures.data as Float32Array,
+					intraplateWidth: hotspots.width,
+					intraplateHeight: hotspots.height
 				}
 			: {})
 	};
@@ -694,4 +708,151 @@ describe('glaciation as the spec measures it', () => {
 			expect(m.peakDrop).toBeLessThanOrEqual(0.1 * m.maxElevation);
 		}, 300_000);
 	}
+});
+
+/**
+ * The height input as the height stage builds it, intra-plate shapes
+ * included, with erosion and glaciation off unless asked for, so what
+ * hotspots and sutures add can be read off directly.
+ */
+function intraplateInput(
+	world: World,
+	params: Partial<HeightParams> = {},
+	withShapes = true
+): HeightInput {
+	const input = heightInputFor(world, params.erosion ?? 0, params.glaciation ?? 0);
+	expect(input.hotspotRelief).toBeDefined();
+	const result: HeightInput = { ...input, params: { ...input.params, ...params } };
+	if (!withShapes) {
+		delete result.hotspotRelief;
+		delete result.sutureRelief;
+		delete result.intraplateWidth;
+		delete result.intraplateHeight;
+	}
+	return result;
+}
+
+/** The intra-plate shapes and uplift on a height output's grid. */
+function shapesOn(world: World, output: HeightOutput) {
+	const on = (id: string) => {
+		const f = world.fields.require(id);
+		return resampleBilinear(f.data as Float32Array, f.width, f.height, output.width, output.height);
+	};
+	return {
+		hot: on(FIELD_HOTSPOT_RELIEF),
+		suture: on(FIELD_SUTURE_RELIEF),
+		uplift: on(FIELD_TECTONICS)
+	};
+}
+
+async function intraplateWorld(seed: string): Promise<World> {
+	const world = createWorld({ seed });
+	setStepParameter(world, 'intraplate', 'hotspotCount', 10);
+	await runStale(world);
+	return world;
+}
+
+describe('intra-plate relief', () => {
+	it('is today’s terrain at 0, when the parameters are absent, and at tectonic influence 0', async () => {
+		const world = await intraplateWorld('intraplate-off');
+		const plain = computeHeight(intraplateInput(world, {}, false)).data;
+		expect(
+			computeHeight(intraplateInput(world, { hotspotRelief: 0, ancientRelief: 0 })).data
+		).toEqual(plain);
+		const absent = intraplateInput(world);
+		delete absent.params.hotspotRelief;
+		delete absent.params.ancientRelief;
+		expect(computeHeight(absent).data).toEqual(plain);
+		expect(computeHeight(intraplateInput(world)).data).not.toEqual(plain);
+		expect(computeHeight(intraplateInput(world, { tectonicInfluence: 0 })).data).toEqual(
+			computeHeight(intraplateInput(world, { tectonicInfluence: 0 }, false)).data
+		);
+	});
+
+	it('only raises ground, keeps the coast, and keeps seamounts under the sea', async () => {
+		const world = await intraplateWorld('intraplate-bounds');
+		const off = computeHeight(intraplateInput(world, {}, false));
+		const on = computeHeight(intraplateInput(world));
+		const { hot } = shapesOn(world, on);
+		let seamounts = 0;
+		for (let i = 0; i < on.data.length; i++) {
+			expect(on.data[i]! > 0, `cell ${i}`).toBe(off.data[i]! > 0);
+			expect(on.data[i]!).toBeGreaterThanOrEqual(off.data[i]!);
+			if (off.data[i]! < 0) {
+				expect(on.data[i]!).toBeLessThan(0);
+				if (hot[i]! > 0.3 && off.data[i]! < -200) {
+					expect(on.data[i]!).toBeGreaterThan(off.data[i]!);
+					seamounts += 1;
+				}
+			}
+		}
+		expect(seamounts).toBeGreaterThan(0);
+		// With erosion and glaciation as they run, the coast is still where it was.
+		const wornOff = computeHeight(intraplateInput(world, { erosion: 1, glaciation: 1 }, false));
+		const wornOn = computeHeight(intraplateInput(world, { erosion: 1, glaciation: 1 }));
+		for (let i = 0; i < wornOn.data.length; i++) {
+			expect(wornOn.data[i]! > 0).toBe(wornOff.data[i]! > 0);
+		}
+	});
+
+	it('raises volcanoes on plains and old ranges across continents', async () => {
+		const world = await intraplateWorld('intraplate-raise');
+		const params = world.pipeline.stepParams.height as HeightParams;
+		const off = computeHeight(intraplateInput(world, {}, false));
+		const on = computeHeight(intraplateInput(world));
+		const { hot, suture, uplift } = shapesOn(world, on);
+		const mask = world.fields.require(FIELD_LAND_MASK);
+		const land = resampleNearest(
+			mask.data as Float32Array,
+			mask.width,
+			mask.height,
+			on.width,
+			on.height
+		);
+		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
+		const coast = signedCoastDistance(land, {
+			width: on.width,
+			height: on.height,
+			cellWidth: grid.cellWidth,
+			cellHeight: grid.cellHeight,
+			wrapX: grid.wrapX
+		});
+		const inland = params.coastFalloff;
+		// A volcano at each hotspot on a plain, inland and away from active belts.
+		let volcanoes = 0;
+		for (let i = 0; i < on.data.length; i++) {
+			if (hot[i]! < 0.97 || coast[i]! < inland || Math.abs(uplift[i]!) > 0.05) continue;
+			expect(on.data[i]! - off.data[i]!, `cell ${i}`).toBeGreaterThanOrEqual(
+				0.5 * params.hotspotRelief!
+			);
+			volcanoes += 1;
+		}
+		expect(volcanoes).toBeGreaterThan(0);
+		// Old ranges along sutures: raised by a median of at least a third of their height.
+		const raised: number[] = [];
+		for (let i = 0; i < on.data.length; i++) {
+			if (suture[i]! >= 0.9 && coast[i]! >= inland) raised.push(on.data[i]! - off.data[i]!);
+		}
+		raised.sort((a, b) => a - b);
+		expect(raised.length).toBeGreaterThan(5);
+		expect(raised[Math.floor(raised.length / 2)]!).toBeGreaterThanOrEqual(
+			params.ancientRelief! / 3
+		);
+	});
+
+	it('does not lift volcanoes or old ranges with the highest peaks', async () => {
+		const world = await intraplateWorld('intraplate-peaks');
+		const low = computeHeight(intraplateInput(world, { maxElevation: 7000 }));
+		const high = computeHeight(intraplateInput(world, { maxElevation: 10000 }));
+		const { hot, suture, uplift } = shapesOn(world, low);
+		const changes: number[] = [];
+		for (let i = 0; i < low.data.length; i++) {
+			if (low.data[i]! <= 0 || uplift[i]! > 0.01) continue;
+			if (hot[i]! < 0.5 && suture[i]! < 0.5) continue;
+			changes.push(Math.abs(high.data[i]! - low.data[i]!) / Math.max(low.data[i]!, 1));
+		}
+		changes.sort((a, b) => a - b);
+		expect(changes.length).toBeGreaterThan(5);
+		expect(changes[Math.floor(changes.length / 2)]!).toBeLessThan(0.05);
+	});
 });

@@ -255,10 +255,39 @@ export function plateVelocity(plate: PlateAttributes, lon: number, lat: number):
 }
 
 /**
+ * Where a point ends up when turned `angle` degrees about `pole`, right-handed
+ * (Rodrigues' rotation), as longitude in -180..180 and latitude.
+ *
+ * Turning a point about its plate's pole by `rotationRate * t` is where the
+ * plate carries it in `t` million years: at angle 0 it moves along
+ * `plateVelocity`, and it stays on the small circle about the pole.
+ */
+export function rotateAboutPole(pole: Position, angle: number, lon: number, lat: number): Position {
+	const toRad = Math.PI / 180;
+	const [plon, plat] = pole;
+	const kx = Math.cos(plat * toRad) * Math.cos(plon * toRad);
+	const ky = Math.cos(plat * toRad) * Math.sin(plon * toRad);
+	const kz = Math.sin(plat * toRad);
+	const px = Math.cos(lat * toRad) * Math.cos(lon * toRad);
+	const py = Math.cos(lat * toRad) * Math.sin(lon * toRad);
+	const pz = Math.sin(lat * toRad);
+	const c = Math.cos(angle * toRad);
+	const s = Math.sin(angle * toRad);
+	const dot = kx * px + ky * py + kz * pz;
+	const cx = ky * pz - kz * py;
+	const cy = kz * px - kx * pz;
+	const cz = kx * py - ky * px;
+	const rx = px * c + cx * s + kx * dot * (1 - c);
+	const ry = py * c + cy * s + ky * dot * (1 - c);
+	const rz = pz * c + cz * s + kz * dot * (1 - c);
+	return [Math.atan2(ry, rx) / toRad, Math.asin(Math.max(-1, Math.min(1, rz))) / toRad];
+}
+
+/**
  * One seed region per plate, spread out: candidates are taken in a shuffled
  * order and passed over while they sit too close to a seed already taken.
  */
-function pickSeeds(
+export function pickSeeds(
 	order: string[],
 	attributes: RegionAttributes[],
 	count: number,
@@ -296,15 +325,20 @@ function pickSeeds(
  * each step costs a little more or less at random, so outlines wander.
  * Crossing a coast costs extra by `coastAffinity`, which keeps continents on
  * one plate and puts boundaries at the shore.
+ *
+ * The cost of crossing each edge is jittered by a hash of the edge. `salt`
+ * is mixed into that hash, so another growth (the older plates, say) wanders
+ * along other paths; without it the hash, and today's plates, are unchanged.
  */
-function growPlates(
+export function growPlates(
 	regions: NonNullable<ReturnType<ReadonlyWorld['graphs']['get']>>,
 	order: string[],
 	indexOf: Map<string, number>,
 	continental: boolean[],
 	seeds: number[],
 	coastAffinity: number,
-	random: Rng
+	random: Rng,
+	salt = ''
 ): Int32Array {
 	const plateOf = new Int32Array(order.length).fill(-1);
 	const pace = seeds.map(() => random.range(0.6, 1.6));
@@ -318,7 +352,7 @@ function growPlates(
 		regions.forEachEdge(order[region]!, (edge, raw, a, b) => {
 			const next = indexOf.get(a === order[region] ? b : a)!;
 			if (plateOf[next] !== -1) return;
-			const jitter = 0.6 + 0.8 * (hashString(edge)[0]! / 0x100000000);
+			const jitter = 0.6 + 0.8 * (hashString(salt ? `${salt}|${edge}` : edge)[0]! / 0x100000000);
 			const coast = continental[next] !== continental[region] ? crossing : 1;
 			const length = (raw as RegionEdgeAttributes).length;
 			heap.push(cost + (length * jitter * coast) / pace[plate]!, next, plate);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	createWorld,
 	customExtent,
+	defaultHotspotCountFor,
 	DEFAULT_EXTENT,
 	footprintOf,
 	presetMatching,
@@ -67,5 +68,18 @@ describe('custom world footprints', () => {
 		const count = (w: typeof world) => w.pipeline.stepParams.controlPoints!.count as number;
 		expect(count(world) / count(region)).toBeGreaterThan(1.8);
 		expect(count(world) / count(region)).toBeLessThan(2.2);
+	});
+
+	it('gives a planet more hotspots than a continent, and a continent more than a region', () => {
+		const counts = WORLD_PRESETS.map((preset) => {
+			const world = createWorld({ seed: 's', extent: preset.extent });
+			const count = world.pipeline.stepParams.intraplate!.hotspotCount as number;
+			expect(count).toBe(defaultHotspotCountFor(preset.extent));
+			return count;
+		});
+		const [region, continent, planet] = counts as [number, number, number];
+		expect(region).toBeGreaterThanOrEqual(1);
+		expect(continent).toBeGreaterThan(region);
+		expect(planet).toBeGreaterThan(continent);
 	});
 });

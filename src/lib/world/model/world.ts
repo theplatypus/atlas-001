@@ -163,6 +163,16 @@ export function defaultPlateCountFor(extent: WorldExtent): number {
 	return Math.max(3, Math.min(20, Math.round(15 * Math.pow(Math.min(share, 1), 0.3))));
 }
 
+/**
+ * Hotspots for a world of this size: about 3 for a region, 6 for a continent
+ * and 18 for a planet. Fewer than in proportion to the area, as with plates,
+ * so a small world still has one or two.
+ */
+export function defaultHotspotCountFor(extent: WorldExtent): number {
+	const share = extentArea(extent) / extentArea(GLOBE_EXTENT);
+	return Math.max(1, Math.min(24, Math.round(18 * Math.pow(Math.min(share, 1), 0.6))));
+}
+
 /** Control point count that gives this world the same region density. */
 export function defaultControlPointsFor(extent: WorldExtent): number {
 	const points = Math.round(extentArea(extent) * CONTROL_POINTS_PER_SQUARE_DEGREE);
@@ -199,6 +209,11 @@ export function createWorld(options: CreateWorldOptions): World {
 	pipeline.stepParams.plates = {
 		...pipeline.stepParams.plates,
 		plateCount: defaultPlateCountFor(extent)
+	};
+	pipeline.stepParams.intraplate = {
+		...pipeline.stepParams.intraplate,
+		hotspotCount: defaultHotspotCountFor(extent),
+		olderPlateCount: defaultPlateCountFor(extent)
 	};
 
 	return {

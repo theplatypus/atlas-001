@@ -24,11 +24,22 @@ import {
 } from '../../src/lib/world/model/types.js';
 import type { World, WorldExtent } from '../../src/lib/world/model/types.js';
 import type { RegionAttributes } from '../../src/lib/world/generation/steps/regions.js';
-import { plateMotion, plateVelocity } from '../../src/lib/world/generation/steps/plates.js';
+import {
+	arc,
+	growPlates,
+	plateMotion,
+	plateVelocity,
+	rotateAboutPole
+} from '../../src/lib/world/generation/steps/plates.js';
+import { regionOrder } from '../../src/lib/world/generation/regionRaster.js';
+import { digestString, rngFromString } from '../../src/lib/world/generation/rng.js';
 import type { PlateAttributes } from '../../src/lib/world/generation/steps/plates.js';
 import { boundaryProfile } from '../../src/lib/world/generation/steps/tectonics.js';
 import type { PlateBoundaryAttributes } from '../../src/lib/world/generation/steps/tectonics.js';
 import type { MultiLineStringGeometry } from '../../src/lib/world/geometry/geometry.js';
+
+/** Which plate each region of the `plates` world is on, as the plates stage made it before growth took a salt. */
+const PLATES_DIGEST = '482c5fbd1e3994eccc9d0b649a88c035';
 
 async function generate(
 	seed: string,
@@ -236,6 +247,71 @@ describe('plate motion', () => {
 	it('stands still at its own pole', () => {
 		const [east, north] = plateVelocity(plate([40, 20], 1), 40, 20);
 		expect(Math.hypot(east, north)).toBeLessThan(1e-9);
+	});
+
+	it('carries a point along its velocity, on the small circle about its pole', () => {
+		for (const [pole, start] of [
+			[
+				[40, 20],
+				[10, -15]
+			],
+			[
+				[-120, -60],
+				[170, 30]
+			],
+			[
+				[0, 90],
+				[30, 0]
+			]
+		] as [[number, number], [number, number]][]) {
+			const moving = plate(pole, 0.5);
+			const [vx, vy] = plateVelocity(moving, start[0], start[1]);
+			// A tenth of a million years along: the step points the way the plate moves.
+			const [lon, lat] = rotateAboutPole(pole, moving.rotationRate * 0.1, start[0], start[1]);
+			let dLon = lon - start[0];
+			if (dLon > 180) dLon -= 360;
+			if (dLon < -180) dLon += 360;
+			const stepEast = dLon * Math.cos((start[1] * Math.PI) / 180);
+			const stepNorth = lat - start[1];
+			const heading = (Math.atan2(stepEast, stepNorth) * 180) / Math.PI;
+			const expected = (Math.atan2(vx, vy) * 180) / Math.PI;
+			expect(Math.abs(((heading - expected + 540) % 360) - 180)).toBeLessThan(0.5);
+			// Its speed: degrees of arc per Myr, at 111.2 km per degree, in cm/yr.
+			const speed = (arc(start[0], start[1], lon, lat) / 0.1) * 11.12;
+			expect(speed).toBeCloseTo(Math.hypot(vx, vy), 1);
+			const radius = arc(pole[0], pole[1], start[0], start[1]);
+			for (const angle of [5, 30, 90, 200]) {
+				const [x, y] = rotateAboutPole(pole, angle, start[0], start[1]);
+				expect(arc(pole[0], pole[1], x, y)).toBeCloseTo(radius, 6);
+			}
+		}
+	});
+});
+
+describe('growing plates', () => {
+	it('keeps today’s plates when no salt is given', async () => {
+		const world = await generate('plates');
+		const regions = world.graphs.get(GRAPH_REGIONS)!;
+		const assignment = regionOrder(regions)
+			.map((id) => `${id}:${(regions.getNodeAttributes(id) as unknown as RegionAttributes).plate}`)
+			.join(',');
+		// Pinned from the plates stage as it was before growth took a salt.
+		expect(digestString(assignment)).toBe(PLATES_DIGEST);
+	});
+
+	it('wanders along other paths with a salt', async () => {
+		const world = await generate('plates');
+		const regions = world.graphs.get(GRAPH_REGIONS)!;
+		const order = regionOrder(regions);
+		const indexOf = new Map(order.map((id, index) => [id, index]));
+		const continental = order.map(() => true);
+		const seeds = [0, Math.floor(order.length / 3), Math.floor((2 * order.length) / 3)];
+		const grow = (salt?: string) =>
+			Array.from(
+				growPlates(regions, order, indexOf, continental, seeds, 0, rngFromString('grow'), salt)
+			);
+		expect(grow()).toEqual(grow(''));
+		expect(grow('older')).not.toEqual(grow());
 	});
 });
 

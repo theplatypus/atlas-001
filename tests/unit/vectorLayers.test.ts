@@ -215,7 +215,14 @@ describe('river geometry', () => {
 		// from them than a brook; and flow routing that wanders keeps even
 		// unmeandered streams off the dead straight lines of plain D8.
 		const sinuosity = async (meander: number, big: boolean) => {
-			const world = await generate('meander', [['rivers', 'meander', meander]]);
+			// Intra-plate relief off: this measures the meanders, and the margin
+			// on this seed is thin enough that a volcano or a worn range moving a
+			// few reaches would swing it.
+			const world = await generate('meander', [
+				['rivers', 'meander', meander],
+				['height', 'hotspotRelief', 0],
+				['height', 'ancientRelief', 0]
+			]);
 			const graph = world.graphs.get(GRAPH_RIVERS)!;
 			let ratio = 0;
 			let reaches = 0;
@@ -244,5 +251,25 @@ describe('river geometry', () => {
 		expect(river).toBeGreaterThan(1.02);
 		expect(river).toBeGreaterThan(brook);
 		expect(await sinuosity(0, false)).toBeGreaterThan(1.02);
+	});
+});
+
+describe('intra-plate overlay', () => {
+	it('draws a point per hotspot, its track and the sutures', async () => {
+		const { intraplateToGeoJSON } = await import('../../src/lib/rendering/geojson.js');
+		const { GRAPH_HOTSPOTS } = await import('../../src/lib/world/model/types.js');
+		const world = await generate('overlay', [['intraplate', 'hotspotCount', 6]]);
+		const features = intraplateToGeoJSON(world).features;
+		const hotspots = world.graphs.require(GRAPH_HOTSPOTS);
+		const points = features.filter((f) => f.properties.part === 'hotspot');
+		expect(points.length).toBe(hotspots.order);
+		for (const point of points) expect(point.geometry.type).toBe('Point');
+		const tracks = features.filter((f) => f.properties.part === 'track');
+		expect(tracks.length).toBe(hotspots.filterNodes((_id, a) => a.trackGeometryId).length);
+		expect(tracks.length).toBeGreaterThan(0);
+		for (const track of tracks) expect(track.geometry.type).toBe('MultiLineString');
+		const sutures = features.filter((f) => f.properties.part === 'suture');
+		expect(sutures.length).toBe(1);
+		expect(sutures[0]!.geometry.type).toBe('MultiLineString');
 	});
 });

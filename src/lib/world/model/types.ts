@@ -165,6 +165,7 @@ export const GRAPH_RELIEF: GraphId = 'relief';
 export const GRAPH_BIOME_MAP: GraphId = 'biomeMap';
 export const GRAPH_PLATES: GraphId = 'plates';
 export const GRAPH_PLATE_BOUNDARIES: GraphId = 'plateBoundaries';
+export const GRAPH_HOTSPOTS: GraphId = 'hotspots';
 export const GRAPH_LAKES: GraphId = 'lakes';
 
 export const ARTIFACT_CONTROL_POINTS: ArtifactId = 'controlPoints';
@@ -172,6 +173,7 @@ export const ARTIFACT_REGIONS: ArtifactId = 'regions';
 export const ARTIFACT_LAND_MASK: ArtifactId = 'landMask';
 export const ARTIFACT_PLATES: ArtifactId = 'plates';
 export const ARTIFACT_TECTONICS: ArtifactId = 'tectonics';
+export const ARTIFACT_INTRAPLATE: ArtifactId = 'intraplate';
 export const ARTIFACT_HEIGHT: ArtifactId = 'height';
 export const ARTIFACT_FLOW_DIRECTION: ArtifactId = 'flowDirection';
 export const ARTIFACT_FLOW_ACCUMULATION: ArtifactId = 'flowAccumulation';
@@ -204,6 +206,17 @@ export const FIELD_REGION_CELLS = 'regionCells';
  * boundaries.
  */
 export const FIELD_TECTONICS = 'tectonics';
+/**
+ * Relief that hotspots raise, 0 to 1: highest at each hotspot, a broad swell
+ * around it, and older, lower volcanoes along the track its plate carried
+ * away. Zero away from hotspots and tracks.
+ */
+export const FIELD_HOTSPOT_RELIEF = 'hotspotRelief';
+/**
+ * Relief of old ranges along sutures, 0 to 1: highest on a suture between
+ * plates of an earlier cycle, on land only, fading out in active belts.
+ */
+export const FIELD_SUTURE_RELIEF = 'sutureRelief';
 export const FIELD_HEIGHT = 'height';
 export const FIELD_FLOW_DIRECTION = 'flowDirection';
 export const FIELD_FLOW_ACCUMULATION = 'flowAccumulation';

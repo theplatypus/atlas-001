@@ -47,9 +47,29 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 				const landMask = new Float32Array(input.landMask);
 				const sites = new Float64Array(input.sites);
 				const tectonics = input.tectonics ? new Float32Array(input.tectonics) : undefined;
+				const hotspotRelief = input.hotspotRelief
+					? new Float32Array(input.hotspotRelief)
+					: undefined;
+				const sutureRelief = input.sutureRelief ? new Float32Array(input.sutureRelief) : undefined;
 				worker.postMessage(
-					{ id, input: { ...input, landMask, sites, ...(tectonics ? { tectonics } : {}) } },
-					[landMask.buffer, sites.buffer, ...(tectonics ? [tectonics.buffer] : [])]
+					{
+						id,
+						input: {
+							...input,
+							landMask,
+							sites,
+							...(tectonics ? { tectonics } : {}),
+							...(hotspotRelief ? { hotspotRelief } : {}),
+							...(sutureRelief ? { sutureRelief } : {})
+						}
+					},
+					[
+						landMask.buffer,
+						sites.buffer,
+						...(tectonics ? [tectonics.buffer] : []),
+						...(hotspotRelief ? [hotspotRelief.buffer] : []),
+						...(sutureRelief ? [sutureRelief.buffer] : [])
+					]
 				);
 			});
 		},

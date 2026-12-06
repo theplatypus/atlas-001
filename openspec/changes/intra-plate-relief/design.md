@@ -76,11 +76,11 @@ A volcano formed `t` Myr ago at hotspot `H` has since been carried by its plate'
 
 Each hotspot gets its own random stream, `intraplate::hotspot::<id>`, which spaces its volcanoes:
 
-- **The swell.** A Gaussian of radius `2 * spacing` around `H`, peaking at 0.35.
+- **The swell.** A Gaussian of radius `1.2 * spacing` around `H`, peaking at 0.35. (Calibration: at `2 * spacing` the swells of a few hotspots nearly doubled the median land elevation; at 1.2 the swell still reaches about 400 km on a region.)
 - **The volcanoes.** The active one sits at `H` with amplitude 1. Older ones follow along the track at gaps of `[0.8, 1.6] * coneRadius`. A volcano of age `t` has amplitude `(1 - 0.75 * sqrt(t / trackAge)) * jitter[0.7, 1]`, a √age subsidence.
 - **The cone.** Each volcano is a Gaussian with `coneRadius = max(0.35 * spacing, 1.5 cells)`, so even at planet scale a cone covers a few cells and survives resampling.
 - **Combining.** Volcanoes and swells combine by maximum, not sum, so overlapping cones or two nearby hotspots never exceed 1.
-- **Cost.** Shapes are drawn by splatting each Gaussian within 3σ, which is cheap: a few hundred splats at most.
+- **Cost.** Shapes are drawn by splatting each Gaussian within 2.5 radii, which is cheap: a few hundred splats at most.
 
 ### Older plates and sutures
 
@@ -90,7 +90,7 @@ Each hotspot gets its own random stream, `intraplate::hotspot::<id>`, which spac
 - **Growth.** The older plates grow with `coastAffinity = 0` and seeds from `context.rng.forStep('intraplate::older')`.
 - **Suture cells.** These are cells with a 4-neighbour on another older plate, found exactly as `tectonics` finds boundary cells. Their distance comes from `chamferNearest`.
 - **Relief.** `exp(-(d / (0.85 * W))^2)` with `W = sutureWidth * spacing`, which keeps more than half the peak at `W / 2`. It is then:
-  - multiplied by a massif factor `smoothstep(0.35, 0.65, toUnit(fbm))` from a surface-noise channel at about `1 / (3 * spacing)`, which leaves real gaps along the line;
+  - multiplied by a massif factor `smoothstep(0.5, 0.75, toUnit(fbm))` from a surface-noise channel at about `1 / (3 * spacing)`, read at the suture cell the distance comes from, which leaves real gaps along the line (calibration: 0.35 to 0.65 put a fifth to a third of the land under old ranges; 0.5 to 0.75 gives about an eighth);
   - faded by `1 - smoothstep(0.08, 0.25, |uplift|)` read from `FIELD_TECTONICS`, so a suture dies out where an active belt takes over;
   - zeroed on sea cells of the mask.
 - **Lines for the map.** Sutures are the shared borders (`sharedRuns`, as in `tectonics`) between regions on different older plates. A run is kept where its midpoint lies on land and the fade there is above one half. They are stored as one MultiLineString, `intraplate/sutures`.
@@ -102,7 +102,9 @@ Both fields are resampled bilinearly to the height grid, like the uplift field. 
 - `hotspotRelief * share * hot * steep`;
 - `ancientRelief * share * suture * (0.75 + 0.25 * rolling) * steep`.
 
-Rounded crests come from the rolling fBm, not the ridged one. The suture term also raises `province` to at least `tectonicWeight * smoothstep(0, 0.6, 0.7 * suture)`, so terracing does not flatten old ranges into treads.
+Rounded crests come from the rolling fBm, not the ridged one.
+
+The province floor first planned for sutures (raising `province` so terracing would not flatten old ranges into treads) was dropped: raising the province also changes the upland and the terraces under it, and could lower ground, which breaks "only raises". Old ranges are laid on after terracing instead, so their slopes are smooth either way. One consequence: the terracing unit test, whose margin on HEAD was already thin, now runs with both heights at 0, since a worn range across a terrace tilts its treads. The river meander test likewise runs with both heights at 0, its margin on seed `meander` being too thin for relief that moves a few reaches. The zoom-detail plains test does too: its fixture holds exact elevations recorded on worlds made before intra-plate relief.
 
 At sea, `value += hotspotRelief * share * hot * offshore`, before the existing `Math.min(value, -5 * offshore)`, so a seamount never breaks the surface.
 
@@ -116,7 +118,7 @@ Everything is `>= 0`, so ground is only raised, the mask still decides land, and
 - track lines (`part: 'track'`);
 - suture lines (`part: 'suture'`).
 
-`MapView.svelte` draws them as a circle layer and two line layers: tracks in a warm colour, fading towards the old end if cheap; sutures in a muted brown, dashed. `STEP_VIEWS.intraplate` is `{ showIntraplate: true, showPlates: true, handles: 'plates', showContours: false, showRivers: false, showLakes: false }` over the default relief.
+`MapView.svelte` draws them as a circle layer and two line layers: tracks in a warm colour; sutures in a pale sand colour, dashed (a muted brown was lost against the relief shading). `STEP_VIEWS.intraplate` is `{ showIntraplate: true, showPlates: true, handles: 'plates', showContours: false, showRivers: false, showLakes: false }` over the default relief.
 
 ## Risks / Trade-offs
 

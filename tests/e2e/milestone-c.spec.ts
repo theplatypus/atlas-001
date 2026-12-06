@@ -37,7 +37,10 @@ async function openStage(page: Page, stage: string): Promise<void> {
 	if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
 }
 
-/** Clicks the middle of the longest river's headwater segment. */
+/**
+ * Clicks the longest river's headwater segment, at its vertex farthest from
+ * any control point, so the click lands on the river and not on a handle.
+ */
 async function clickLongestRiver(page: Page): Promise<void> {
 	await page.evaluate(() => {
 		const map = window.__atlas001Map;
@@ -64,8 +67,22 @@ async function clickLongestRiver(page: Page): Promise<void> {
 			if (!best || length > best.length) best = { length, first: outgoing.get(head)! };
 		}
 		const line = (best!.first.geometry as GeoJSON.LineString).coordinates;
-		const middle = line[Math.floor(line.length / 2)] as [number, number];
-		const point = map.project(middle);
+		const handles = map
+			.queryRenderedFeatures({ layers: ['control-points'] })
+			.map((f) => map.project((f.geometry as GeoJSON.Point).coordinates as [number, number]));
+		const clearance = (at: [number, number]) => {
+			const p = map.project(at);
+			return Math.min(Infinity, ...handles.map((h) => Math.hypot(h.x - p.x, h.y - p.y)));
+		};
+		// Not the very ends, which the river shares with the next reach.
+		const inner = line.length > 2 ? line.slice(1, -1) : line;
+		let target = inner[0] as [number, number];
+		for (const vertex of inner) {
+			if (clearance(vertex as [number, number]) > clearance(target)) {
+				target = vertex as [number, number];
+			}
+		}
+		const point = map.project(target);
 		const rect = map.getCanvas().getBoundingClientRect();
 		map.getCanvas().dispatchEvent(
 			new MouseEvent('click', {

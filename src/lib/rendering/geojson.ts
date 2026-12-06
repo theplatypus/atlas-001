@@ -4,6 +4,7 @@ import {
 	GRAPH_COASTLINE,
 	GRAPH_RELIEF,
 	GRAPH_CONTROL_POINTS,
+	GRAPH_HOTSPOTS,
 	GRAPH_LAKES,
 	GRAPH_PLATE_BOUNDARIES,
 	GRAPH_PLATES,
@@ -13,6 +14,8 @@ import {
 import type { CoastlineNodeAttributes } from '$world/generation/steps/coastline.js';
 import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BoundaryKind, PlateBoundaryAttributes } from '$world/generation/steps/tectonics.js';
+import { SUTURES_GEOMETRY_ID } from '$world/generation/steps/intraplate.js';
+import type { HotspotAttributes } from '$world/generation/steps/intraplate.js';
 import { RELIEF_LEVELS } from '$world/generation/steps/relief.js';
 import type { ReliefAttributes } from '$world/generation/steps/relief.js';
 import { ELEVATION_RAMP, sampleRamp } from './fieldImage.js';
@@ -377,6 +380,65 @@ export function platesToGeoJSON(
 			properties: { part: 'tip', plateId, edited: plate.motionEdited === true }
 		});
 	});
+	return { type: 'FeatureCollection', features };
+}
+
+/** Colours of the intra-plate overlay: hotspots and their tracks, and sutures. */
+export const INTRAPLATE_COLORS = {
+	hotspot: '#ff6b35',
+	track: '#ff9f5a',
+	suture: '#f3dfb4'
+} as const;
+
+/**
+ * Hotspots, their tracks and the sutures of the older plates: one point per
+ * hotspot, one feature per track, and one feature holding every suture.
+ */
+export function intraplateToGeoJSON(world: World): FeatureCollection {
+	const features: Feature[] = [];
+	world.graphs.get(GRAPH_HOTSPOTS)?.forEachNode((hotspotId, raw) => {
+		const hotspot = raw as unknown as HotspotAttributes;
+		const point = world.geometries.get(hotspot.geometryId);
+		if (point) {
+			features.push({
+				type: 'Feature',
+				id: `${hotspotId}/hotspot`,
+				geometry: point,
+				properties: {
+					part: 'hotspot',
+					hotspotId,
+					plate: hotspot.plate,
+					land: hotspot.land,
+					color: INTRAPLATE_COLORS.hotspot
+				}
+			});
+		}
+		const track = hotspot.trackGeometryId
+			? world.geometries.get(hotspot.trackGeometryId)
+			: undefined;
+		if (track) {
+			features.push({
+				type: 'Feature',
+				id: `${hotspotId}/track`,
+				geometry: track,
+				properties: {
+					part: 'track',
+					hotspotId,
+					trackLength: hotspot.trackLength,
+					color: INTRAPLATE_COLORS.track
+				}
+			});
+		}
+	});
+	const sutures = world.geometries.get(SUTURES_GEOMETRY_ID);
+	if (sutures) {
+		features.push({
+			type: 'Feature',
+			id: 'sutures',
+			geometry: sutures,
+			properties: { part: 'suture', color: INTRAPLATE_COLORS.suture }
+		});
+	}
 	return { type: 'FeatureCollection', features };
 }
 

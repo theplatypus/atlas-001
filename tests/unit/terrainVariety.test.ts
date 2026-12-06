@@ -161,8 +161,14 @@ describe('terrain variety', () => {
 	});
 
 	it('terracing flattens ground that would otherwise slope', async () => {
-		const withTerraces = analyse(await buildWorld({ terraceStrength: 0.9, terraceSteps: 6 }));
-		const without = analyse(await buildWorld({ terraceStrength: 0 }));
+		// Terracing shapes the noise uplands. Hotspot swells and old ranges are
+		// laid on after it and tilt its treads by design, so they are left out
+		// of what this measures.
+		const noIntraplate = { hotspotRelief: 0, ancientRelief: 0 };
+		const withTerraces = analyse(
+			await buildWorld({ terraceStrength: 0.9, terraceSteps: 6, ...noIntraplate })
+		);
+		const without = analyse(await buildWorld({ terraceStrength: 0, ...noIntraplate }));
 		expect(withTerraces.plainsShare).toBeGreaterThan(without.plainsShare);
 	});
 });

@@ -1186,6 +1186,7 @@ function measureValleyCalm(
 describe('calm stored valleys', () => {
 	let planet: World;
 	let ranged: World;
+	let plainRegion: World;
 	const plains = JSON.parse(
 		readFileSync(join(__dirname, 'fixtures', 'plainsDetail.json'), 'utf8')
 	) as Record<string, { points: [number, number][]; levels: number[][] }>;
@@ -1194,16 +1195,24 @@ describe('calm stored valleys', () => {
 		// A region with high ranges, and a planet.
 		ranged = createWorld({ seed: 'zoom-detail-range' });
 		await runStale(ranged);
+		// The plains fixture was recorded before intra-plate relief, which
+		// raises some of its plains: the stored elevation is kept as it was so
+		// the test still compares the detail alone.
+		plainRegion = createWorld({ seed: 'zoom-detail' });
 		planet = createWorld({
 			seed: 'erosion-noise-planet',
 			extent: WORLD_PRESETS.find((p) => p.id === 'planet')!.extent
 		});
-		await runStale(planet);
+		for (const w of [plainRegion, planet]) {
+			setStepParameter(w, 'height', 'hotspotRelief', 0);
+			setStepParameter(w, 'height', 'ancientRelief', 0);
+			await runStale(w);
+		}
 	}, 120_000);
 
 	it('leaves plains exactly as they were', () => {
 		for (const [name, w] of [
-			['region', world],
+			['region', plainRegion],
 			['planet', planet]
 		] as const) {
 			const d = createWorldDetail(snapshotForDetail(w));

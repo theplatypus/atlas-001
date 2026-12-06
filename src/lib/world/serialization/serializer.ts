@@ -104,10 +104,11 @@ export class JsonWorldSerializer implements WorldSerializer {
 			);
 		}
 		const pipeline = structuredClone(doc.pipeline);
-		// Erosion and glaciation came later: a world saved before them
-		// regenerates as it was made, rather than taking the new defaults.
+		// Erosion, glaciation and intra-plate relief came later: a world saved
+		// before them regenerates as it was made, rather than taking the new
+		// defaults.
 		const heightParams = pipeline?.stepParams?.height;
-		for (const key of ['erosion', 'glaciation']) {
+		for (const key of ['erosion', 'glaciation', 'hotspotRelief', 'ancientRelief']) {
 			if (heightParams && !(key in heightParams)) heightParams[key] = 0;
 		}
 		return {

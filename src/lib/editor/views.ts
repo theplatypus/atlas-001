@@ -26,6 +26,8 @@ export interface MapViewSettings {
 	showCoastline: boolean;
 	showContours: boolean;
 	showPlates: boolean;
+	/** Hotspots, their tracks and the sutures of the older plates. */
+	showIntraplate: boolean;
 	showSeaIce: boolean;
 	showAdjacency: boolean;
 	handles: 'regions' | 'rivers' | 'plates' | 'none';
@@ -44,6 +46,7 @@ export const DEFAULT_VIEW: MapViewSettings = {
 	showCoastline: true,
 	showContours: true,
 	showPlates: false,
+	showIntraplate: false,
 	showSeaIce: true,
 	showAdjacency: false,
 	handles: 'none',
@@ -76,6 +79,14 @@ export const STEP_VIEWS: Partial<Record<StepId, Partial<MapViewSettings>>> = {
 	},
 	tectonics: {
 		fieldLayer: 'tectonics',
+		showPlates: true,
+		handles: 'plates',
+		showContours: false,
+		showRivers: false,
+		showLakes: false
+	},
+	intraplate: {
+		showIntraplate: true,
 		showPlates: true,
 		handles: 'plates',
 		showContours: false,

@@ -3,11 +3,14 @@ import type { GraphPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
 	ARTIFACT_HEIGHT,
+	ARTIFACT_INTRAPLATE,
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_TECTONICS,
 	ARTIFACT_REGIONS,
 	FIELD_HEIGHT,
+	FIELD_HOTSPOT_RELIEF,
 	FIELD_LAND_MASK,
+	FIELD_SUTURE_RELIEF,
 	FIELD_TECTONICS,
 	GRAPH_REGIONS
 } from '../../model/types.js';
@@ -32,7 +35,13 @@ export const heightStep: GenerationStep<HeightParams> = {
 	id: STEP_ID,
 	label: 'Elevation',
 	description: 'Generates the height field and summarises elevation per region.',
-	inputs: [ARTIFACT_CONTROL_POINTS, ARTIFACT_REGIONS, ARTIFACT_LAND_MASK, ARTIFACT_TECTONICS],
+	inputs: [
+		ARTIFACT_CONTROL_POINTS,
+		ARTIFACT_REGIONS,
+		ARTIFACT_LAND_MASK,
+		ARTIFACT_TECTONICS,
+		ARTIFACT_INTRAPLATE
+	],
 	outputs: [ARTIFACT_HEIGHT],
 	contents: {
 		[ARTIFACT_HEIGHT]: { fields: [FIELD_HEIGHT] }
@@ -62,7 +71,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 		microRelief: 30,
 		microScale: 1,
 		erosion: 1,
-		glaciation: 1
+		glaciation: 1,
+		hotspotRelief: 3000,
+		ancientRelief: 1500
 	},
 
 	paramSpecs: [
@@ -217,6 +228,24 @@ export const heightStep: GenerationStep<HeightParams> = {
 			max: 3,
 			step: 0.1,
 			help: 'How much glaciers carve the ranges that rise above the snowline (from latitude: about 600 m at the poles, 5200 m at the equator). Ice flowing down the valleys widens them into broad troughs and digs basins that fill with lakes. 0 leaves the valleys as the rivers cut them.'
+		},
+		{
+			key: 'hotspotRelief',
+			label: 'Hotspot relief (m)',
+			kind: 'number',
+			min: 0,
+			max: 6000,
+			step: 100,
+			help: 'Height of the volcano a hotspot raises on land, on a broad swell, with older and lower ones along its track; at sea, seamounts that never break the surface. Scaled by tectonic influence; 0 for none.'
+		},
+		{
+			key: 'ancientRelief',
+			label: 'Ancient ranges (m)',
+			kind: 'number',
+			min: 0,
+			max: 4000,
+			step: 50,
+			help: 'Height of the worn-down old ranges along sutures, where the plates of an earlier cycle collided. Scaled by tectonic influence; 0 for none.'
 		}
 	],
 
@@ -242,6 +271,20 @@ export const heightStep: GenerationStep<HeightParams> = {
 		});
 
 		const tectonics = world.fields.get(FIELD_TECTONICS);
+		const hotspotRelief = world.fields.get(FIELD_HOTSPOT_RELIEF);
+		const sutureRelief = world.fields.get(FIELD_SUTURE_RELIEF);
+		const intraplate =
+			hotspotRelief &&
+			sutureRelief &&
+			hotspotRelief.width === sutureRelief.width &&
+			hotspotRelief.height === sutureRelief.height
+				? {
+						hotspotRelief: hotspotRelief.data,
+						sutureRelief: sutureRelief.data,
+						intraplateWidth: hotspotRelief.width,
+						intraplateHeight: hotspotRelief.height
+					}
+				: {};
 		const generator = getHeightGenerator();
 		const output = await generator.generate({
 			seed: context.seedNamespace,
@@ -260,7 +303,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 						tectonicsWidth: tectonics.width,
 						tectonicsHeight: tectonics.height
 					}
-				: {})
+				: {}),
+			...intraplate
 		});
 
 		const graphChanges: GraphPatch[] = regionIds.map((regionId, index) => ({

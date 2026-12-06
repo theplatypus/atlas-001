@@ -69,6 +69,18 @@ export interface HeightParams extends Record<string, unknown> {
 	 * before it existed still load; absent is none.
 	 */
 	glaciation?: number;
+	/**
+	 * Height of a hotspot's volcano above the ground around it, in metres: a
+	 * broad swell, then older and lower volcanoes along its track, and
+	 * seamounts at sea. Optional so worlds saved before it existed still load;
+	 * absent is none.
+	 */
+	hotspotRelief?: number;
+	/**
+	 * Height of the worn-down old ranges along sutures, in metres. Optional
+	 * so worlds saved before it existed still load; absent is none.
+	 */
+	ancientRelief?: number;
 }
 
 export interface HeightInput {
@@ -93,6 +105,15 @@ export interface HeightInput {
 	tectonics?: Float32Array;
 	tectonicsWidth?: number;
 	tectonicsHeight?: number;
+	/**
+	 * Hotspot and suture relief, 0 to 1, on their own grid (both on the same
+	 * one): where volcanoes, seamounts and old ranges stand. Absent before the
+	 * intra-plate stage has run, in which case there are none.
+	 */
+	hotspotRelief?: Float32Array;
+	sutureRelief?: Float32Array;
+	intraplateWidth?: number;
+	intraplateHeight?: number;
 	/**
 	 * Seeds the jitter erosion routes water with: the flow stage's own, so
 	 * valleys are cut where the rivers will later be traced.

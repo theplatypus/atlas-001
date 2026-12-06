@@ -93,7 +93,7 @@ What the map shows is chosen from a layers menu on the map itself, in the order
 a map is read: the map (relief, biomes, a climate field, tectonic uplift or
 blank), then what the regions add over it (a tint - land and sea, plates or
 debug colours - and their borders), then what is drawn on top (coast, rivers,
-lakes, contours with their interval, style and "Contour heights", plate boundaries, sea ice), then which handles can be dragged,
+lakes, contours with their interval, style and "Contour heights", plate boundaries, hotspots and sutures, sea ice), then which handles can be dragged,
 then the display (flat or globe, 3D relief, and one
 Detail control for how finely every vector feature is drawn). A click on the
 map closes the menu. 3D relief raises the map by its detailed elevation, on the
@@ -296,8 +296,8 @@ These are enforced by review, by the type system and by tests:
 ## Pipeline
 
 ```
-controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► height ──┬─► flow ────┬─► water ──► rivers
-                                                                             └─► climate ─┴─► biomes
+controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► intraplate ──► height ──┬─► flow ────┬─► water ──► rivers
+                                                                                            └─► climate ─┴─► biomes
 ```
 
 `landMask` classifies each region as land or sea and draws the mask from those
@@ -316,7 +316,16 @@ ranges over subduction trenches, island arcs, rift valleys, mid-ocean ridges.
 The result is an uplift field and the boundaries, as a graph and as lines by
 kind. The two are separate stages so a plate's motion can be edited like
 anything else - an edit replayed onto the plates - and only the consequences
-recomputed. `height` turns the mask into an elevation field, with micro-relief -
+recomputed. `intraplate` adds the relief that forms away from today's
+boundaries. Hotspots sit still beneath the moving plates: each raises a volcano
+with a broad swell, and leaves behind it, along the path its plate's rotation
+traces back over "Track age" (80 Myr by default), a chain of older volcanoes,
+lower the older they are - seamount chains at sea, as the coast never moves.
+Plates of an earlier cycle, grown again from the regions with a salt of their
+own, leave worn ranges where they once collided, crossing today's continents,
+broken into massifs and fading where an active belt takes over. Both are fields
+from 0 to 1, with the hotspots, their tracks and the sutures as lines for the
+"Hotspots and sutures" overlay. `height` turns the mask into an elevation field, with micro-relief -
 low rises a few cells across and a few tens of metres high, strongest on plains -
 laid over everything, so a coastal plain is rolling ground whose water gathers
 into valleys rather than an even ramp drained by parallel streams. Its heights are of
@@ -325,7 +334,10 @@ relief" (1600 m by default), whatever the peaks do. Mountains come from the
 plates alone, where the uplift field says, highest at the core of the hardest
 collisions, where they reach "max elevation" - so raising the highest peaks
 makes the ranges taller without lifting the plains. "Tectonic influence" sets
-how much the plates decide; at 0 there are no mountains, only uplands. Last,
+how much the plates decide; at 0 there are no mountains, only uplands. The
+intra-plate fields are laid on with heights of their own, "Hotspot relief"
+(3000 m) and "Ancient ranges" (1500 m), also scaled by tectonic influence: they
+only raise the ground, and seamounts stay below sea level. Last,
 the water that drains the land wears it down ("Erosion", 1 by default): water
 is routed over the ground as `flow` routes it, and each cell is lowered by the
 stream-power law, faster the more ground drains through it and the steeper it
@@ -341,8 +353,8 @@ it grinds the floor, whatever its slope - so it digs below the lip where the
 glacier ended, and leaves basins the water stage fills into lakes, the great
 lakes in and at the foot of glaciated ranges. At close zoom the valleys along
 the stored rivers whose floor nears the snowline become troughs: wider, with
-broad flat floors and steep walls. Worlds saved before erosion or glaciation
-existed load with them at 0 and regenerate as they were made. It also computes
+broad flat floors and steep walls. Worlds saved before erosion, glaciation or
+intra-plate relief existed load with them at 0 and regenerate as they were made. It also computes
 per-region elevation statistics, from the worn ground;
 `flow` fills depressions and routes water over the bare ground. Steepest
 descent alone sends every cell of an even slope the same way, so plains drained

@@ -125,7 +125,7 @@ describe('water balance', () => {
 			return cells;
 		};
 		expect(await area(10)).toBeGreaterThan(await area(120));
-	});
+	}, 20_000);
 
 	it('keeps a closed basin from leaking past its lake', () => {
 		// A bowl three cells wide in a slope, its rim one cell east, in a

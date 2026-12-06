@@ -31,6 +31,10 @@ import type { HeightInput, HeightOutput } from './types.js';
  * The coastal ramp only takes elevation to zero at the shore; its reach varies
  * with the province so the interior is not a dome centred on the landmass.
  *
+ * Away from the boundaries, the plates still carry two kinds of mountain:
+ * volcanoes along hotspot tracks (seamounts at sea) and worn-down old ranges
+ * along the sutures of an earlier cycle, each with a height of its own.
+ *
  * Over all of it lies micro-relief: low rises a few cells across, strongest on
  * plains. Calm provinces deliberately lose their fine octaves, which left
  * coastal plains as perfectly even ramps - and water on an even ramp runs off
@@ -134,6 +138,35 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	// Ranges reach their full height from half tectonic influence up; below
 	// that, the plates matter less and their ranges are lower.
 	const rangeShare = smoothstep(0, 0.5, tectonicWeight);
+	// Hotspots and old ranges, from the intra-plate stage's shapes. Scaled as
+	// the ranges are, and independent of the highest peaks: raising those
+	// makes collisions taller, not volcanoes or worn old ranges.
+	const hotspotHeight = Math.max(0, params.hotspotRelief ?? 0);
+	const ancientHeight = Math.max(0, params.ancientRelief ?? 0);
+	const intraplateGrid =
+		input.hotspotRelief && input.sutureRelief && input.intraplateWidth && input.intraplateHeight
+			? { width: input.intraplateWidth, height: input.intraplateHeight }
+			: undefined;
+	const hotspotField =
+		intraplateGrid && hotspotHeight > 0 && rangeShare > 0
+			? resampleBilinear(
+					input.hotspotRelief!,
+					intraplateGrid.width,
+					intraplateGrid.height,
+					gridWidth,
+					gridHeight
+				)
+			: undefined;
+	const sutureField =
+		intraplateGrid && ancientHeight > 0 && rangeShare > 0
+			? resampleBilinear(
+					input.sutureRelief!,
+					intraplateGrid.width,
+					intraplateGrid.height,
+					gridWidth,
+					gridHeight
+				)
+			: undefined;
 	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
 	const warpStrength = Math.max(0, params.warpStrength);
 
@@ -214,6 +247,19 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					const shore = smoothstep(0, cellSize * 1.5, distance);
 					value += microRelief * (1 - 0.7 * province) * shore * rise;
 				}
+				if (hotspotField || sutureField) {
+					// Volcanoes on their swells, and old ranges with crests long
+					// since rounded - the rolling noise, not the ridged one. Laid on
+					// after the terracing, so plateaus do not flatten them, and only
+					// ever raising the ground, so the coast stays where it is.
+					const rise = smoothstep(0, falloff * 0.5, distance);
+					const hot = hotspotField ? hotspotField[i]! : 0;
+					const suture = sutureField ? sutureField[i]! : 0;
+					value +=
+						rangeShare *
+						rise *
+						(hotspotHeight * hot + ancientHeight * suture * (0.75 + 0.25 * rolling));
+				}
 				if (tectonicWeight > 0) {
 					// Ranges rise quickly from the shore: a coastal range like the
 					// Andes stands within a belt's width of the sea.
@@ -249,6 +295,9 @@ export function computeHeight(input: HeightInput): HeightOutput {
 						const deep = smoothstep(0, Math.max(params.shelfWidth, 1e-6) * 0.5, -distance);
 						value += params.trenchDepth * tectonicWeight * tectonic * deep;
 					}
+					// Seamounts along hotspot tracks: they shallow the sea, but the
+					// cap below keeps every one of them under it.
+					if (hotspotField) value += hotspotHeight * rangeShare * hotspotField[i]! * offshore;
 					value = Math.min(value, -5 * offshore);
 				}
 			}

@@ -173,3 +173,50 @@ test('region colourings show over the vector relief', async ({ page }) => {
 		await expect.poll(opacity).toBeGreaterThan(0.3);
 	}
 });
+
+test('the intra-plate stage shows hotspots and sutures, which the layers menu turns off and on', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await page.getByTestId('apply-seed').click();
+	for (const stage of ['intraplate', 'height']) {
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
+			timeout: 40_000
+		});
+	}
+	const parts = () =>
+		page.evaluate(() => [
+			...new Set(
+				window.__atlas001Map.querySourceFeatures('intraplate').map((f) => f.properties?.part)
+			)
+		]);
+
+	// Off in a new world: the overlay competes with the map.
+	await openLayers(page);
+	await expect(page.getByTestId('show-intraplate')).not.toBeChecked();
+	await closeLayers(page);
+
+	// Opening the stage shows it, with hotspots, their tracks and the sutures.
+	await page.getByTestId('stage-intraplate').click();
+	await openLayers(page);
+	await expect(page.getByTestId('show-intraplate')).toBeChecked();
+	await expect(page.getByTestId('show-plates')).toBeChecked();
+	await closeLayers(page);
+	await expect.poll(async () => (await parts()).sort(), { timeout: 20_000 }).toContain('hotspot');
+	expect(await parts()).toContain('suture');
+
+	await openLayers(page);
+	await page.getByTestId('show-intraplate').uncheck();
+	await closeLayers(page);
+	await expect.poll(async () => (await parts()).length).toBe(0);
+	await openLayers(page);
+	await page.getByTestId('show-intraplate').check();
+	await closeLayers(page);
+	await expect.poll(async () => (await parts()).length).toBeGreaterThan(0);
+
+	// A new world opens in the default view, overlay off.
+	await page.getByTestId('apply-seed').click();
+	await openLayers(page);
+	await expect(page.getByTestId('show-intraplate')).not.toBeChecked();
+});

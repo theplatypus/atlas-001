@@ -17,6 +17,7 @@
 		lakesToGeoJSON,
 		coastlineToGeoJSON,
 		platesToGeoJSON,
+		intraplateToGeoJSON,
 		motionFromArrowTip,
 		controlPointsToGeoJSON,
 		emptyCollection,
@@ -259,6 +260,10 @@
 		return editor.showPlates || editor.handles === 'plates'
 			? platesToGeoJSON(editor.world)
 			: emptyCollection();
+	});
+	const intraplate = $derived.by(() => {
+		trackWorld();
+		return editor.showIntraplate ? intraplateToGeoJSON(editor.world) : emptyCollection();
 	});
 	const biomeMap = $derived.by(() => {
 		trackWorld();
@@ -690,6 +695,47 @@
 						['literal', [2, 1.5]],
 						['literal', [1, 0]]
 					]
+				}
+			});
+			// Hotspots, the tracks their plates carried away, and the sutures
+			// where old ranges stand: sutures dashed and muted under the
+			// tracks, the hotspots on top.
+			map.addSource('intraplate', { type: 'geojson', data: intraplate });
+			map.addLayer({
+				id: 'intraplate-suture',
+				type: 'line',
+				source: 'intraplate',
+				filter: ['==', ['get', 'part'], 'suture'],
+				layout: { 'line-join': 'round', 'line-cap': 'round' },
+				paint: {
+					'line-color': ['get', 'color'],
+					'line-opacity': 0.85,
+					'line-width': ['interpolate', ['linear'], ['zoom'], 1, 1.2, 6, 3],
+					'line-dasharray': ['literal', [2, 1.5]]
+				}
+			});
+			map.addLayer({
+				id: 'intraplate-track',
+				type: 'line',
+				source: 'intraplate',
+				filter: ['==', ['get', 'part'], 'track'],
+				layout: { 'line-join': 'round', 'line-cap': 'round' },
+				paint: {
+					'line-color': ['get', 'color'],
+					'line-opacity': 0.9,
+					'line-width': ['interpolate', ['linear'], ['zoom'], 1, 1.5, 6, 3.5]
+				}
+			});
+			map.addLayer({
+				id: 'intraplate-hotspot',
+				type: 'circle',
+				source: 'intraplate',
+				filter: ['==', ['get', 'part'], 'hotspot'],
+				paint: {
+					'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, 3.5, 6, 7],
+					'circle-color': ['get', 'color'],
+					'circle-stroke-color': '#1d2433',
+					'circle-stroke-width': 1.5
 				}
 			});
 			map.addSource('rivers', { type: 'geojson', data: rivers, promoteId: 'edgeId' });
@@ -1171,6 +1217,10 @@
 	$effect(() => {
 		if (!ready) return;
 		setData('rivers', rivers);
+	});
+	$effect(() => {
+		if (!ready) return;
+		setData('intraplate', intraplate);
 	});
 	$effect(() => {
 		if (!ready) return;

@@ -460,7 +460,7 @@ function relativeMotion(
 }
 
 /** The border two regions share, as drawn (see `sharedRuns`). */
-function sharedBorder(
+export function sharedBorder(
 	world: ReadonlyWorld,
 	a: RegionAttributes,
 	b: RegionAttributes,

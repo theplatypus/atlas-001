@@ -197,6 +197,14 @@
 						Plate boundaries
 					</label>
 					<label class="check">
+						<input
+							type="checkbox"
+							bind:checked={editor.showIntraplate}
+							data-testid="show-intraplate"
+						/>
+						Hotspots and sutures
+					</label>
+					<label class="check">
 						<input type="checkbox" bind:checked={editor.showAdjacency} />
 						Adjacency links
 					</label>
