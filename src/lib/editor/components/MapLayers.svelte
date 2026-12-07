@@ -39,6 +39,11 @@
 			label: 'Plates',
 			title: 'Motion arrows: drag a tip to change how a plate moves'
 		},
+		{
+			value: 'hotspots',
+			label: 'Hotspots',
+			title: 'Hotspots: drag to move, shift-click to add, click to inspect'
+		},
 		{ value: 'none', label: 'None', title: 'No handles: the map is only for looking and selecting' }
 	];
 	let root: HTMLDivElement;

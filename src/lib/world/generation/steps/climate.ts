@@ -19,7 +19,7 @@ import type { RegionAttributes } from './regions.js';
 import { getClimateGenerator } from '../climate/generator.js';
 import type { ClimateParams } from '../climate/types.js';
 import { gridGeometry } from '../gridGeometry.js';
-import { resampleNearest } from '../resample.js';
+import { landMaskWithIslands } from '../land.js';
 
 const STEP_ID = 'climate';
 
@@ -273,13 +273,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		}
 
 		const extent = world.metadata.extent;
-		const mask = resampleNearest(
-			landMask.data,
-			landMask.width,
-			landMask.height,
-			height.width,
-			height.height
-		);
+		const mask = landMaskWithIslands(world, height.width, height.height);
 
 		const regionIds = regions.nodes().slice().sort();
 		const sites = new Float64Array(regionIds.length * 2);

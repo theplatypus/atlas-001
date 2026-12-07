@@ -111,8 +111,20 @@ export class JsonWorldSerializer implements WorldSerializer {
 		for (const key of ['erosion', 'glaciation', 'hotspotRelief', 'ancientRelief']) {
 			if (heightParams && !(key in heightParams)) heightParams[key] = 0;
 		}
+		// So did volcanic islands: off, so seamounts stay under the sea.
+		if (heightParams && !('hotspotIslands' in heightParams)) heightParams.hotspotIslands = false;
+		// Hotspots were placed by the intra-plate stage, which held their count.
+		// They have a stage of their own now; the count moves to it.
+		const intraplateParams = pipeline?.stepParams?.intraplate;
+		if (pipeline?.stepParams && intraplateParams && 'hotspotCount' in intraplateParams) {
+			pipeline.stepParams.hotspots ??= { count: intraplateParams.hotspotCount };
+			delete intraplateParams.hotspotCount;
+		}
+		const metadata = structuredClone(doc.metadata);
+		// Hotspots added by hand came later too: their ids start from 0.
+		if (metadata?.counters) metadata.counters.manualHotspot ??= 0;
 		return {
-			metadata: structuredClone(doc.metadata),
+			metadata,
 			graphs: GraphStore.import(doc.graphs ?? {}),
 			geometries: GeometryStore.import(doc.geometries ?? {}),
 			fields,

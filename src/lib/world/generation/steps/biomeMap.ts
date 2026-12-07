@@ -7,7 +7,6 @@ import {
 	ARTIFACT_LAND_MASK,
 	FIELD_BIOME,
 	FIELD_LAND_MASK,
-	FIELD_LAND_POTENTIAL,
 	GRAPH_BIOME_MAP
 } from '../../model/types.js';
 import { BIOMES, BIOME_INDEX } from '../../biome/biomes.js';
@@ -17,7 +16,7 @@ import { gridGeometry } from '../gridGeometry.js';
 import { resampleNearest } from '../resample.js';
 import { traceAreas } from '../vector/contour.js';
 import { gaussianBlur } from '../vector/smooth.js';
-import { signedLandField } from './coastline.js';
+import { signedLandWithIslands } from '../land.js';
 
 const STEP_ID = 'biomeMap';
 export const BIOME_MAP_GEOMETRY_PREFIX = 'biomeMap/';
@@ -120,7 +119,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		const { width, height } = biomes;
 		const cells = width * height;
 		const wrapX = gridGeometry(extent, width, height).wrapX;
-		const coastOnMask = signedLandField(landMask, world.fields.get(FIELD_LAND_POTENTIAL));
+		const coastOnMask = signedLandWithIslands(world);
 		const coast =
 			landMask.width === width && landMask.height === height
 				? coastOnMask

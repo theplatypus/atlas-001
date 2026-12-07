@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { STEPS } from '../../src/lib/world/pipeline/registry.js';
 import type { ParamSpec } from '../../src/lib/world/pipeline/step.js';
 import type { ClimateParams } from '../../src/lib/world/generation/climate/types.js';
+import { createWorld } from '../../src/lib/world/model/world.js';
 
 /**
  * The pipeline panel builds its controls from `paramSpecs` alone, so drift
@@ -43,6 +44,19 @@ describe('parameter specs', () => {
 			});
 		});
 	}
+});
+
+describe('volcanic islands', () => {
+	it('is a switch on the elevation stage, on in a new world', () => {
+		const height = STEPS.find((step) => step.id === 'height')!;
+		const spec = height.paramSpecs.find((entry) => entry.key === 'hotspotIslands');
+		expect(spec?.kind).toBe('boolean');
+		expect(spec?.label).toBe('Volcanic islands');
+		expect(spec?.help).toBeTruthy();
+		expect(createWorld({ seed: 'islands-on' }).pipeline.stepParams.height!.hotspotIslands).toBe(
+			true
+		);
+	});
 });
 
 /**

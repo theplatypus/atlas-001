@@ -80,9 +80,12 @@ makes another.
 
 Editing - the layers menu's Handles row picks what can be dragged, one kind at
 a time so handles never sit on top of each other: region control points to
-reshape regions, river nodes to bend the rivers that meet them, or the tips of
+reshape regions, river nodes to bend the rivers that meet them, the tips of
 plate motion arrows (or type a speed and heading in a plate's inspector) to
-change how plates move. All are replayable edits that survive regeneration.
+change how plates move, or hotspots - drag one to move it, shift-click to add
+one, and remove one from its inspector, which also says whether it rises into
+an island or stays a seamount. All are replayable edits that survive
+regeneration; a hotspot edit redoes its track and relief, never the plates.
 Click something selected to let it go, or press Escape. Right-click drops a pin
 with everything the world knows about that place; drag the pin and the details
 follow it, and close them (or press Escape) to remove it. The ruler beside the zoom buttons
@@ -296,8 +299,8 @@ These are enforced by review, by the type system and by tests:
 ## Pipeline
 
 ```
-controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► intraplate ──► height ──┬─► flow ────┬─► water ──► rivers
-                                                                                            └─► climate ─┴─► biomes
+controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► hotspots ──► intraplate ──► height ──┬─► flow ────┬─► water ──► rivers
+                                                                                                         └─► climate ─┴─► biomes
 ```
 
 `landMask` classifies each region as land or sea and draws the mask from those
@@ -316,11 +319,14 @@ ranges over subduction trenches, island arcs, rift valleys, mid-ocean ridges.
 The result is an uplift field and the boundaries, as a graph and as lines by
 kind. The two are separate stages so a plate's motion can be edited like
 anything else - an edit replayed onto the plates - and only the consequences
-recomputed. `intraplate` adds the relief that forms away from today's
+recomputed. `hotspots` places the hotspots ("Hotspots", sized to the world),
+spread over it from the seed alone; they are a stage of their own so hand
+edits - moving, adding, removing - replay onto them before the next stage
+reads them. `intraplate` adds the relief that forms away from today's
 boundaries. Hotspots sit still beneath the moving plates: each raises a volcano
 with a broad swell, and leaves behind it, along the path its plate's rotation
 traces back over "Track age" (80 Myr by default), a chain of older volcanoes,
-lower the older they are - seamount chains at sea, as the coast never moves.
+lower the older they are - seamount chains at sea.
 Plates of an earlier cycle, grown again from the regions with a salt of their
 own, leave worn ranges where they once collided, crossing today's continents,
 broken into massifs and fading where an active belt takes over. Both are fields
@@ -337,7 +343,16 @@ makes the ranges taller without lifting the plains. "Tectonic influence" sets
 how much the plates decide; at 0 there are no mountains, only uplands. The
 intra-plate fields are laid on with heights of their own, "Hotspot relief"
 (3000 m) and "Ancient ranges" (1500 m), also scaled by tectonic influence: they
-only raise the ground, and seamounts stay below sea level. Last,
+only raise the ground and never move the coast of the land mask. At sea, with
+"Volcanic islands" on (the default), a volcano set on the sea floor breaks the
+surface where its cone is taller than the water is deep: over shallow basins
+and at the young end of a chain the volcanoes become islands, the older and
+deeper ones stay seamounts, and islands under two cells stay shoals just below
+the surface. Off, every seamount stays under the sea. The islands are an
+output of their own, and every stage after `height` treats them as land: the
+coast draws their shores, water drains them to their own shores, and climate,
+biomes and close-zoom detail cover them; the regions and the land mask stay as
+they were, the islands lying in sea regions. Last,
 the water that drains the land wears it down ("Erosion", 1 by default): water
 is routed over the ground as `flow` routes it, and each cell is lowered by the
 stream-power law, faster the more ground drains through it and the steeper it
@@ -353,8 +368,10 @@ it grinds the floor, whatever its slope - so it digs below the lip where the
 glacier ended, and leaves basins the water stage fills into lakes, the great
 lakes in and at the foot of glaciated ranges. At close zoom the valleys along
 the stored rivers whose floor nears the snowline become troughs: wider, with
-broad flat floors and steep walls. Worlds saved before erosion, glaciation or
-intra-plate relief existed load with them at 0 and regenerate as they were made. It also computes
+broad flat floors and steep walls. Worlds saved before erosion, glaciation,
+intra-plate relief or volcanic islands existed load with them at 0 (or off) and
+regenerate as they were made, a hotspot count saved with the intra-plate stage
+moving to the hotspots stage. It also computes
 per-region elevation statistics, from the worn ground;
 `flow` fills depressions and routes water over the bare ground. Steepest
 descent alone sends every cell of an even slope the same way, so plains drained
@@ -431,7 +448,8 @@ output hashes, entity counts.
   it. A point dropped outside the world is clamped just inside the extent, never
   exactly onto the border - a generator sitting on the border would produce a
   cell whose own generator lies on its boundary.
-- Shift-click the map to add a control point.
+- Shift-click the map to add a control point - or, with hotspot handles shown,
+  a hotspot.
 - "Remove point" in the inspector deletes one.
 - Export/Import round-trips the whole world, including the edit log.
 

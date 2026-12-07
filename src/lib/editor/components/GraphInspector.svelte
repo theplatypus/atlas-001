@@ -2,10 +2,15 @@
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import {
 		GRAPH_CONTROL_POINTS,
+		GRAPH_HOTSPOT_TRACKS,
+		GRAPH_HOTSPOTS,
 		GRAPH_PLATES,
 		GRAPH_REGIONS,
 		GRAPH_RIVERS
 	} from '$world/model/types.js';
+	import type { HotspotAttributes } from '$world/generation/steps/hotspots.js';
+	import type { HotspotTrackAttributes } from '$world/generation/steps/intraplate.js';
+	import { islandAt } from '$world/generation/land.js';
 	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
 	import type { PlateAttributes } from '$world/generation/steps/plates.js';
 	import type { RegionId } from '$world/model/ids.js';
@@ -116,6 +121,30 @@
 		if (!plate) return;
 		editor.setPlateMotion(plate.id, Number(speedDraft), Number(headingDraft));
 	}
+
+	/**
+	 * The selected hotspot: where it is from the hotspots, and what the
+	 * intra-plate stage made of it - its plate, its track - once that has run.
+	 */
+	const hotspot = $derived.by(() => {
+		trackWorld();
+		if (editor.selection?.kind !== 'hotspot') return null;
+		const id = editor.selection.id;
+		const graph = editor.world.graphs.get(GRAPH_HOTSPOTS);
+		if (!graph?.hasNode(id)) return null;
+		const attributes = graph.getNodeAttributes(id) as unknown as HotspotAttributes;
+		const tracks = editor.world.graphs.get(GRAPH_HOTSPOT_TRACKS);
+		const track = tracks?.hasNode(id)
+			? (tracks.getNodeAttributes(id) as unknown as HotspotTrackAttributes)
+			: undefined;
+		const [x, y] = attributes.position;
+		return {
+			id,
+			attributes,
+			track,
+			island: track && !track.land ? islandAt(editor.world, x, y) : false
+		};
+	});
 
 	const point = $derived.by(() => {
 		trackWorld();
@@ -268,10 +297,14 @@
 			<dd data-testid="edit-count">{summary.edits}</dd>
 		</dl>
 
-		{#if !region && !point}
+		{#if !region && !point && !hotspot}
 			<p class="hint">
-				Click a region or a control point on the map. Shift-click adds a point; drag a point to move
-				it.
+				{#if editor.handles === 'hotspots'}
+					Click a hotspot on the map. Shift-click adds one; drag one to move it.
+				{:else}
+					Click a region or a control point on the map. Shift-click adds a point; drag a point to
+					move it.
+				{/if}
 			</p>
 		{/if}
 
@@ -325,6 +358,44 @@
 				<p class="hint">
 					Or drag the tip of the plate's arrow on the map, with plate boundaries shown.
 				</p>
+			</article>
+		{/if}
+
+		{#if hotspot}
+			<article data-testid="hotspot-inspector">
+				<h3>Hotspot <span class="mono" data-testid="hotspot-id">{hotspot.id}</span></h3>
+				<dl>
+					<dt>position</dt>
+					<dd data-testid="hotspot-position">
+						{hotspot.attributes.position[0].toFixed(2)}°, {hotspot.attributes.position[1].toFixed(
+							2
+						)}°
+						{#if hotspot.attributes.manual}(added by hand){:else if hotspot.attributes.moved}(moved
+							by hand){/if}
+					</dd>
+					{#if hotspot.track}
+						<dt>plate</dt>
+						<dd data-testid="hotspot-plate">{hotspot.track.plate}</dd>
+						<dt>under</dt>
+						<dd data-testid="hotspot-surface">
+							{#if hotspot.track.land}land{:else if hotspot.island}sea, rising into an island{:else}sea,
+								a seamount{/if}
+						</dd>
+						<dt>track</dt>
+						<dd data-testid="hotspot-track">{Math.round(hotspot.track.trackLength)} km</dd>
+						<dt>volcanoes</dt>
+						<dd data-testid="hotspot-volcanoes">{hotspot.track.volcanoes}</dd>
+					{:else}
+						<dt>track</dt>
+						<dd>not traced yet: regenerate the intra-plate relief</dd>
+					{/if}
+				</dl>
+				<div class="actions">
+					<button data-testid="remove-hotspot" onclick={() => editor.removeHotspot(hotspot.id)}
+						>Remove hotspot</button
+					>
+				</div>
+				<p class="hint">Drag it on the map, with hotspot handles shown, to move it.</p>
 			</article>
 		{/if}
 

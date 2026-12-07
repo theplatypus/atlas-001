@@ -14,8 +14,8 @@ import {
 import { getFlowGenerator } from '../flow/generator.js';
 import type { FlowParams } from '../flow/types.js';
 import { gridGeometry } from '../gridGeometry.js';
-import { resampleNearest } from '../resample.js';
 import { hashString } from '../rng.js';
+import { landMaskWithIslands } from '../land.js';
 
 const STEP_ID = 'flow';
 
@@ -84,13 +84,8 @@ export const flowStep: GenerationStep<FlowParams> = {
 
 		// The mask is generated at its own resolution; flow must be routed on the
 		// terrain grid, so resample once here rather than inside the kernel.
-		const mask = resampleNearest(
-			landMask.data,
-			landMask.width,
-			landMask.height,
-			height.width,
-			height.height
-		);
+		// Volcanic islands are land too, and drain to their own shores.
+		const mask = landMaskWithIslands(world, height.width, height.height);
 
 		const generator = getFlowGenerator();
 		const output = await generator.generate({

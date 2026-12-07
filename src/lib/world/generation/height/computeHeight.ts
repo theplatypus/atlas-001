@@ -167,10 +167,15 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					gridHeight
 				)
 			: undefined;
+	// Whether a seamount tall enough breaks the surface. Absent is off, as in
+	// worlds saved before the switch existed.
+	const islandsOn = params.hotspotIslands === true;
 	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
 	const warpStrength = Math.max(0, params.warpStrength);
 
 	const data = new Float32Array(gridWidth * gridHeight);
+	// Sea cells a volcano raised above the sea, kept once they form islands.
+	const islands = new Uint8Array(gridWidth * gridHeight);
 
 	// Each cell belongs to the region whose site is nearest, which is the
 	// definition of a Voronoi cell, found in this pass: walking row-major makes
@@ -295,14 +300,23 @@ export function computeHeight(input: HeightInput): HeightOutput {
 						const deep = smoothstep(0, Math.max(params.shelfWidth, 1e-6) * 0.5, -distance);
 						value += params.trenchDepth * tectonicWeight * tectonic * deep;
 					}
-					// Seamounts along hotspot tracks: they shallow the sea, but the
-					// cap below keeps every one of them under it.
-					if (hotspotField) value += hotspotHeight * rangeShare * hotspotField[i]! * offshore;
-					value = Math.min(value, -5 * offshore);
+					if (islandsOn) {
+						// The sea floor first, held under the sea as ever; then the
+						// volcano set on it, which breaks the surface where its cone
+						// is taller than the water is deep.
+						value = Math.min(value, -5 * offshore);
+						if (hotspotField) value += hotspotHeight * rangeShare * hotspotField[i]! * offshore;
+					} else {
+						// Seamounts along hotspot tracks: they shallow the sea, but
+						// the cap below keeps every one of them under it.
+						if (hotspotField) value += hotspotHeight * rangeShare * hotspotField[i]! * offshore;
+						value = Math.min(value, -5 * offshore);
+					}
 				}
 			}
 			if (value > params.maxElevation) value = params.maxElevation;
 			data[i] = value;
+			if (islandsOn && distance < 0 && value > 0) islands[i] = 1;
 
 			if (delaunay) {
 				hint = delaunay.find(x, y, hint);
@@ -311,11 +325,19 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		}
 	}
 
-	erodeHeight(data, mask, gridWidth, gridHeight, extent, {
+	// Islands too small to read stay shoals just below the surface. The rest
+	// are worn like land: erosion and glaciation keep land above the sea.
+	const islandCells = keepIslands(data, islands, gridWidth, gridHeight, grid.wrapX);
+	let land = mask;
+	if (islandCells > 0) {
+		land = new Float32Array(mask);
+		for (let i = 0; i < islands.length; i++) if (islands[i]) land[i] = 1;
+	}
+	erodeHeight(data, land, gridWidth, gridHeight, extent, {
 		strength: params.erosion ?? 0,
 		seed: input.routingSeed ?? 0
 	});
-	glaciateHeight(data, mask, gridWidth, gridHeight, extent, {
+	glaciateHeight(data, land, gridWidth, gridHeight, extent, {
 		strength: params.glaciation ?? 0,
 		seed: input.routingSeed ?? 0
 	});
@@ -361,6 +383,68 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		computeMs: Date.now() - started,
 		regionMin,
 		regionMean,
-		regionMax
+		regionMax,
+		islands
 	};
+}
+
+/** Fewest cells an island may have; smaller ones are shoals. */
+const MIN_ISLAND_CELLS = 2;
+/** Depth a shoal is set back to, in metres. */
+const SHOAL_DEPTH = -1;
+
+/**
+ * Keeps the island candidates in `islands` that form 4-connected islands of
+ * at least `MIN_ISLAND_CELLS` cells, and sets the others back below the sea
+ * as shoals, in `data` and in `islands`. Returns how many island cells are
+ * left.
+ */
+function keepIslands(
+	data: Float32Array,
+	islands: Uint8Array,
+	width: number,
+	height: number,
+	wrapX: boolean
+): number {
+	const stack: number[] = [];
+	const component: number[] = [];
+	const seen = new Uint8Array(islands.length);
+	let kept = 0;
+	for (let start = 0; start < islands.length; start++) {
+		if (!islands[start] || seen[start]) continue;
+		component.length = 0;
+		stack.push(start);
+		seen[start] = 1;
+		while (stack.length > 0) {
+			const i = stack.pop()!;
+			component.push(i);
+			const row = (i / width) | 0;
+			const col = i - row * width;
+			const visit = (c: number, r: number) => {
+				if (r < 0 || r >= height) return;
+				if (c < 0 || c >= width) {
+					if (!wrapX) return;
+					c = (c + width) % width;
+				}
+				const j = r * width + c;
+				if (islands[j] && !seen[j]) {
+					seen[j] = 1;
+					stack.push(j);
+				}
+			};
+			visit(col - 1, row);
+			visit(col + 1, row);
+			visit(col, row - 1);
+			visit(col, row + 1);
+		}
+		if (component.length >= MIN_ISLAND_CELLS) {
+			kept += component.length;
+		} else {
+			for (const i of component) {
+				islands[i] = 0;
+				data[i] = SHOAL_DEPTH;
+			}
+		}
+	}
+	return kept;
 }

@@ -9,6 +9,7 @@ import {
 	ARTIFACT_REGIONS,
 	FIELD_HEIGHT,
 	FIELD_HOTSPOT_RELIEF,
+	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
 	FIELD_SUTURE_RELIEF,
 	FIELD_TECTONICS,
@@ -44,7 +45,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 	],
 	outputs: [ARTIFACT_HEIGHT],
 	contents: {
-		[ARTIFACT_HEIGHT]: { fields: [FIELD_HEIGHT] }
+		[ARTIFACT_HEIGHT]: { fields: [FIELD_HEIGHT, FIELD_ISLANDS] }
 	},
 
 	defaultParams: {
@@ -73,6 +74,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		erosion: 1,
 		glaciation: 1,
 		hotspotRelief: 3000,
+		hotspotIslands: true,
 		ancientRelief: 1500
 	},
 
@@ -236,7 +238,13 @@ export const heightStep: GenerationStep<HeightParams> = {
 			min: 0,
 			max: 6000,
 			step: 100,
-			help: 'Height of the volcano a hotspot raises on land, on a broad swell, with older and lower ones along its track; at sea, seamounts that never break the surface. Scaled by tectonic influence; 0 for none.'
+			help: 'Height of the volcano a hotspot raises on land, on a broad swell, with older and lower ones along its track; at sea, seamounts. Scaled by tectonic influence; 0 for none.'
+		},
+		{
+			key: 'hotspotIslands',
+			label: 'Volcanic islands',
+			kind: 'boolean',
+			help: 'Lets a hotspot volcano at sea rise above the sea where its cone, set on the sea floor, is taller than the water is deep: over shallow basins and at the young end of a chain. Older or deeper ones stay seamounts. Off, seamounts never break the surface.'
 		},
 		{
 			key: 'ancientRelief',
@@ -254,7 +262,10 @@ export const heightStep: GenerationStep<HeightParams> = {
 		const regions = world.graphs.get(GRAPH_REGIONS);
 		if (!landMask || !regions || regions.order === 0) {
 			return {
-				fieldChanges: [{ kind: 'removeField', fieldId: FIELD_HEIGHT }],
+				fieldChanges: [
+					{ kind: 'removeField', fieldId: FIELD_HEIGHT },
+					{ kind: 'removeField', fieldId: FIELD_ISLANDS }
+				],
 				counts: { cells: 0 }
 			};
 		}
@@ -307,6 +318,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 			...intraplate
 		});
 
+		let islandCells = 0;
+		for (let i = 0; i < output.islands.length; i++) islandCells += output.islands[i]!;
+
 		const graphChanges: GraphPatch[] = regionIds.map((regionId, index) => ({
 			kind: 'setNodeAttributes' as const,
 			graphId: GRAPH_REGIONS,
@@ -329,11 +343,20 @@ export const heightStep: GenerationStep<HeightParams> = {
 					height: output.height,
 					extent: world.metadata.extent,
 					data: output.data
+				},
+				{
+					kind: 'setField',
+					fieldId: FIELD_ISLANDS,
+					width: output.width,
+					height: output.height,
+					extent: world.metadata.extent,
+					data: Float32Array.from(output.islands)
 				}
 			],
 			graphChanges,
 			counts: {
 				cells: output.width * output.height,
+				islandCells: islandCells,
 				minElevation: Math.round(output.min),
 				maxElevation: Math.round(output.max)
 			},

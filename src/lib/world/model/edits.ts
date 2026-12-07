@@ -78,6 +78,31 @@ export interface SetPlateMotion extends WorldEditBase {
 	heading: number;
 }
 
+/**
+ * Moves a hotspot. Replayed onto the hotspots whenever they are regenerated;
+ * if the hotspot is no longer there - a lower count, say - it does nothing.
+ */
+export interface MoveHotspot extends WorldEditBase {
+	kind: 'moveHotspot';
+	hotspotId: string;
+	x: number;
+	y: number;
+}
+
+/** Adds a hotspot by hand, with an `hs_m####` id. */
+export interface AddHotspot extends WorldEditBase {
+	kind: 'addHotspot';
+	hotspotId: string;
+	x: number;
+	y: number;
+}
+
+/** Removes a hotspot, generated or added by hand. */
+export interface RemoveHotspot extends WorldEditBase {
+	kind: 'removeHotspot';
+	hotspotId: string;
+}
+
 export interface SetStepParameter extends WorldEditBase {
 	kind: 'setStepParameter';
 	stepId: StepId;
@@ -93,6 +118,9 @@ export type WorldEdit =
 	| OverrideRegionLandState
 	| MoveRiverNode
 	| SetPlateMotion
+	| MoveHotspot
+	| AddHotspot
+	| RemoveHotspot
 	| SetStepParameter;
 
 export type WorldEditKind = WorldEdit['kind'];

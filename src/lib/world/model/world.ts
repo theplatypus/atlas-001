@@ -210,9 +210,12 @@ export function createWorld(options: CreateWorldOptions): World {
 		...pipeline.stepParams.plates,
 		plateCount: defaultPlateCountFor(extent)
 	};
+	pipeline.stepParams.hotspots = {
+		...pipeline.stepParams.hotspots,
+		count: defaultHotspotCountFor(extent)
+	};
 	pipeline.stepParams.intraplate = {
 		...pipeline.stepParams.intraplate,
-		hotspotCount: defaultHotspotCountFor(extent),
 		olderPlateCount: defaultPlateCountFor(extent)
 	};
 

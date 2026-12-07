@@ -32,6 +32,7 @@ import { rngFromString } from '../../src/lib/world/generation/rng.js';
 import type { Bounds, WorldDetail } from '../../src/lib/world/detail/index.js';
 import { traceLines } from '../../src/lib/world/generation/vector/contour.js';
 import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
+import { landMaskWithIslands } from '../../src/lib/world/generation/land.js';
 
 let world: World;
 let detail: WorldDetail;
@@ -335,10 +336,11 @@ describe('detail model foundations', () => {
 });
 
 describe('detailed land and sea', () => {
-	it('agrees with the stored mask at every cell centre at level 0', () => {
+	it('agrees with the stored mask, islands included, at every cell centre at level 0', () => {
 		const mask = world.fields.get(FIELD_LAND_MASK)!;
+		const land = landMaskWithIslands(world, mask.width, mask.height);
 		for (const { i, x, y } of centres(mask)) {
-			expect(detail.isLand(x, y, 0), `${x},${y}`).toBe(mask.data[i]! >= 0.5);
+			expect(detail.isLand(x, y, 0), `${x},${y}`).toBe(land[i]! >= 0.5);
 		}
 	});
 
@@ -372,6 +374,136 @@ describe('detailed land and sea', () => {
 				const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
 				expect(detail.isLand(x, y, level)).toBe(detail.potential(x, y, level) > 0);
 			}
+		}
+	});
+});
+
+describe('volcanic islands in detail', () => {
+	let islandWorld: World;
+	let islandDetail: WorldDetail;
+	/** Islands on the mask's grid that stand apart from the continents, as their cells. */
+	let islands: number[][];
+	let land: Float32Array;
+	let width: number;
+	let height: number;
+
+	beforeAll(async () => {
+		islandWorld = createWorld({ seed: 'islands-downstream' });
+		setStepParameter(islandWorld, 'hotspots', 'count', 14);
+		await runStale(islandWorld);
+		islandDetail = createWorldDetail(snapshotForDetail(islandWorld));
+		const mask = islandWorld.fields.get(FIELD_LAND_MASK)!;
+		({ width, height } = mask);
+		land = landMaskWithIslands(islandWorld, width, height);
+		// Island cells, grouped by flood fill, kept where no mask land is near.
+		const isIsland = (i: number) => land[i]! >= 0.5 && mask.data[i]! < 0.5;
+		const seen = new Uint8Array(land.length);
+		islands = [];
+		for (let start = 0; start < land.length; start++) {
+			if (!isIsland(start) || seen[start]) continue;
+			const cells: number[] = [];
+			const stack = [start];
+			seen[start] = 1;
+			while (stack.length > 0) {
+				const i = stack.pop()!;
+				cells.push(i);
+				const r = Math.floor(i / width);
+				const c = i % width;
+				for (const [dr, dc] of [
+					[-1, 0],
+					[1, 0],
+					[0, -1],
+					[0, 1]
+				]) {
+					const j = (r + dr!) * width + (c + dc!);
+					if (r + dr! < 0 || r + dr! >= height || c + dc! < 0 || c + dc! >= width) continue;
+					if (isIsland(j) && !seen[j]) {
+						seen[j] = 1;
+						stack.push(j);
+					}
+				}
+			}
+			const nearMask = cells.some((i) => {
+				const r = Math.floor(i / width);
+				const c = i % width;
+				for (let dr = -3; dr <= 3; dr++) {
+					for (let dc = -3; dc <= 3; dc++) {
+						const rr = r + dr;
+						const cc = c + dc;
+						if (rr < 0 || rr >= height || cc < 0 || cc >= width) return true;
+						if (mask.data[rr * width + cc]! >= 0.5) return true;
+					}
+				}
+				return false;
+			});
+			if (!nearMask) islands.push(cells);
+		}
+	}, 120_000);
+
+	const centreOf = (i: number): Position => {
+		const { extent } = islandWorld.metadata;
+		return [
+			extent.minX + (((i % width) + 0.5) / width) * (extent.maxX - extent.minX),
+			extent.minY + ((Math.floor(i / width) + 0.5) / height) * (extent.maxY - extent.minY)
+		];
+	};
+
+	it('makes each island land at level 0 at its stored cells', () => {
+		expect(islands.length).toBeGreaterThan(0);
+		for (const cells of islands) {
+			for (const i of cells) expect(islandDetail.isLand(...centreOf(i), 0), `cell ${i}`).toBe(true);
+		}
+	});
+
+	it('keeps each island land surrounded by sea at level 8, at least 1 m high wherever it is land', () => {
+		const { extent } = islandWorld.metadata;
+		const cell = (extent.maxX - extent.minX) / width;
+		for (const cells of islands) {
+			// Its cell farthest from the sea is land at level 8.
+			const inner = cells.reduce(
+				(best, i) => {
+					const r = Math.floor(i / width);
+					const c = i % width;
+					const sea = [
+						[r - 1, c],
+						[r + 1, c],
+						[r, c - 1],
+						[r, c + 1]
+					].filter(([rr, cc]) => land[rr! * width + cc!]! < 0.5).length;
+					return sea < best.sea ? { i, sea } : best;
+				},
+				{ i: cells[0]!, sea: 5 }
+			).i;
+			expect(islandDetail.isLand(...centreOf(inner), 8), `island cell ${inner}`).toBe(true);
+			// Two cells out from every one of its cells, the sea.
+			const [minX, maxX, minY, maxY] = cells.reduce(
+				([a, b, c, d], i) => {
+					const [x, y] = centreOf(i);
+					return [Math.min(a, x), Math.max(b, x), Math.min(c, y), Math.max(d, y)];
+				},
+				[Infinity, -Infinity, Infinity, -Infinity]
+			);
+			const margin = 2.5 * cell;
+			for (let a = 0; a < 64; a++) {
+				const t = a / 64;
+				const ring: Position[] = [
+					[minX - margin + t * (maxX - minX + 2 * margin), minY - margin],
+					[minX - margin + t * (maxX - minX + 2 * margin), maxY + margin],
+					[minX - margin, minY - margin + t * (maxY - minY + 2 * margin)],
+					[maxX + margin, minY - margin + t * (maxY - minY + 2 * margin)]
+				];
+				for (const [x, y] of ring) expect(islandDetail.isLand(x, y, 8), `${x},${y}`).toBe(false);
+			}
+			// At least 1 m wherever the island is land, sampled over its box.
+			let landSamples = 0;
+			for (let k = 0; k < 400; k++) {
+				const x = minX - cell + ((k * 0.6180339) % 1) * (maxX - minX + 2 * cell);
+				const y = minY - cell + ((k * 0.4142135) % 1) * (maxY - minY + 2 * cell);
+				if (!islandDetail.isLand(x, y, 8)) continue;
+				landSamples += 1;
+				expect(islandDetail.elevation(x, y, 8), `${x},${y}`).toBeGreaterThanOrEqual(1);
+			}
+			expect(landSamples).toBeGreaterThan(0);
 		}
 	});
 });

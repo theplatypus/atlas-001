@@ -5,6 +5,7 @@ import {
 	GRAPH_RELIEF,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_HOTSPOTS,
+	GRAPH_HOTSPOT_TRACKS,
 	GRAPH_LAKES,
 	GRAPH_PLATE_BOUNDARIES,
 	GRAPH_PLATES,
@@ -15,7 +16,8 @@ import type { CoastlineNodeAttributes } from '$world/generation/steps/coastline.
 import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BoundaryKind, PlateBoundaryAttributes } from '$world/generation/steps/tectonics.js';
 import { SUTURES_GEOMETRY_ID } from '$world/generation/steps/intraplate.js';
-import type { HotspotAttributes } from '$world/generation/steps/intraplate.js';
+import type { HotspotTrackAttributes } from '$world/generation/steps/intraplate.js';
+import type { HotspotAttributes } from '$world/generation/steps/hotspots.js';
 import { RELIEF_LEVELS } from '$world/generation/steps/relief.js';
 import type { ReliefAttributes } from '$world/generation/steps/relief.js';
 import { ELEVATION_RAMP, sampleRamp } from './fieldImage.js';
@@ -396,26 +398,28 @@ export const INTRAPLATE_COLORS = {
  */
 export function intraplateToGeoJSON(world: World): FeatureCollection {
 	const features: Feature[] = [];
+	// Points from the hotspots themselves, so a hotspot just dragged or added
+	// shows where it is before its track is traced again.
+	const tracks = world.graphs.get(GRAPH_HOTSPOT_TRACKS);
 	world.graphs.get(GRAPH_HOTSPOTS)?.forEachNode((hotspotId, raw) => {
 		const hotspot = raw as unknown as HotspotAttributes;
-		const point = world.geometries.get(hotspot.geometryId);
-		if (point) {
-			features.push({
-				type: 'Feature',
-				id: `${hotspotId}/hotspot`,
-				geometry: point,
-				properties: {
-					part: 'hotspot',
-					hotspotId,
-					plate: hotspot.plate,
-					land: hotspot.land,
-					color: INTRAPLATE_COLORS.hotspot
-				}
-			});
-		}
-		const track = hotspot.trackGeometryId
-			? world.geometries.get(hotspot.trackGeometryId)
+		const found = tracks?.hasNode(hotspotId)
+			? (tracks.getNodeAttributes(hotspotId) as unknown as HotspotTrackAttributes)
 			: undefined;
+		features.push({
+			type: 'Feature',
+			id: `${hotspotId}/hotspot`,
+			geometry: { type: 'Point', coordinates: hotspot.position },
+			properties: {
+				part: 'hotspot',
+				hotspotId,
+				manual: hotspot.manual === true,
+				plate: found?.plate ?? null,
+				land: found?.land ?? null,
+				color: INTRAPLATE_COLORS.hotspot
+			}
+		});
+		const track = found?.trackGeometryId ? world.geometries.get(found.trackGeometryId) : undefined;
 		if (track) {
 			features.push({
 				type: 'Feature',
@@ -424,7 +428,7 @@ export function intraplateToGeoJSON(world: World): FeatureCollection {
 				properties: {
 					part: 'track',
 					hotspotId,
-					trackLength: hotspot.trackLength,
+					trackLength: found!.trackLength,
 					color: INTRAPLATE_COLORS.track
 				}
 			});

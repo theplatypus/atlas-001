@@ -13,6 +13,7 @@ import {
 	FIELD_FLOW_DIRECTION,
 	FIELD_HEIGHT,
 	FIELD_LAKES,
+	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
 	FIELD_LAND_POTENTIAL,
 	GRAPH_LAKES,
@@ -29,6 +30,8 @@ import type { SurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
 import { smoothstep } from '../noise.js';
 import { computeStrahlerOrders, validateRiverDag } from '../../graph/riverDag.js';
+import { landMaskWithIslands, signedLandWithIslands } from '../land.js';
+import { ScalarField } from '../../fields/scalarField.js';
 
 const STEP_ID = 'rivers';
 
@@ -244,10 +247,17 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const isLand = new Uint8Array(cells);
 		const isRiver = new Uint8Array(cells);
 		const downstream = new Int32Array(cells).fill(-1);
+		// Land, volcanic islands included, on the mask's own grid; sampled at
+		// each cell's position.
+		const land = new ScalarField({
+			width: landMask.width,
+			height: landMask.height,
+			extent: landMask.extent,
+			data: landMaskWithIslands(world, landMask.width, landMask.height)
+		});
 		for (let i = 0; i < cells; i++) {
-			// The mask lives on its own grid; sample it at this cell's position.
 			const [x, y] = positionOf(i);
-			if (landMask.sample(x, y) < 0.5) continue;
+			if (land.sample(x, y) < 0.5) continue;
 			isLand[i] = 1;
 			if (water[i]! >= threshold && lakeAt(i) < 0) isRiver[i] = 1;
 		}
@@ -419,12 +429,22 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const toPositions = (path: number[]): Position[] =>
 			unwrapPath(path.map(positionOf), grid.wrapX, spanX);
 		// The coast as it is drawn: traced where the land potential crosses
-		// zero, which the blocky mask only approximates.
+		// zero, which the blocky mask only approximates, and around the
+		// volcanic islands.
 		const potential = world.fields.get(FIELD_LAND_POTENTIAL);
+		const islandCoast = world.fields.get(FIELD_ISLANDS)?.data.some((value) => value >= 0.5)
+			? new ScalarField({
+					width: landMask.width,
+					height: landMask.height,
+					extent: landMask.extent,
+					data: signedLandWithIslands(world)
+				})
+			: undefined;
 		const sampleLand = (p: Position): number => {
 			let x = p[0];
 			if (grid.wrapX) x = ((((x - extent.minX) % spanX) + spanX) % spanX) + extent.minX;
 			if (x < extent.minX || x > extent.maxX || p[1] < extent.minY || p[1] > extent.maxY) return 0;
+			if (islandCoast) return islandCoast.sample(x, p[1]) > 0 ? 1 : 0;
 			return potential ? (potential.sample(x, p[1]) > 0 ? 1 : 0) : landMask.sample(x, p[1]);
 		};
 

@@ -2,6 +2,7 @@ import Graph from 'graphology';
 import type { GenerationStep } from '../../pipeline/step.js';
 import type { FieldPatch, GeometryPatch, GraphPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
+	ARTIFACT_HOTSPOTS,
 	ARTIFACT_INTRAPLATE,
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_PLATES,
@@ -13,6 +14,7 @@ import {
 	FIELD_SUTURE_RELIEF,
 	FIELD_TECTONICS,
 	GRAPH_HOTSPOTS,
+	GRAPH_HOTSPOT_TRACKS,
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	extentHeight,
@@ -22,6 +24,7 @@ import {
 import type { WorldExtent } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
 import type { RegionAttributes } from './regions.js';
+import type { HotspotAttributes } from './hotspots.js';
 import { regionOrder } from '../regionRaster.js';
 import { chamferNearest } from '../distanceField.js';
 import { gridGeometry } from '../gridGeometry.js';
@@ -38,8 +41,6 @@ export const INTRAPLATE_GEOMETRY_PREFIX = 'intraplate/';
 export const SUTURES_GEOMETRY_ID = `${INTRAPLATE_GEOMETRY_PREFIX}sutures`;
 
 export interface IntraplateParams extends Record<string, unknown> {
-	/** How many hotspots lie beneath the plates. */
-	hotspotCount: number;
 	/** How far back a hotspot's track goes, in millions of years. */
 	trackAge: number;
 	/** How many plates the earlier cycle had; their boundaries are the sutures. */
@@ -48,10 +49,11 @@ export interface IntraplateParams extends Record<string, unknown> {
 	sutureWidth: number;
 }
 
-/** A hotspot: one node of the hotspots graph. */
-export interface HotspotAttributes {
-	/** Where it is, fixed beneath the plates. */
-	position: Position;
+/**
+ * What the intra-plate stage found for a hotspot: one node of the hotspot
+ * tracks graph, keyed by the hotspot's id.
+ */
+export interface HotspotTrackAttributes {
 	/** The plate it lies under. */
 	plate: string;
 	/** Whether it lies under land. */
@@ -114,33 +116,29 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 	id: STEP_ID,
 	label: 'Intra-plate relief',
 	description: 'Places hotspots and their tracks, and the sutures of an earlier cycle of plates.',
-	inputs: [ARTIFACT_REGIONS, ARTIFACT_LAND_MASK, ARTIFACT_PLATES, ARTIFACT_TECTONICS],
+	inputs: [
+		ARTIFACT_REGIONS,
+		ARTIFACT_LAND_MASK,
+		ARTIFACT_PLATES,
+		ARTIFACT_TECTONICS,
+		ARTIFACT_HOTSPOTS
+	],
 	outputs: [ARTIFACT_INTRAPLATE],
 	contents: {
 		[ARTIFACT_INTRAPLATE]: {
 			fields: [FIELD_HOTSPOT_RELIEF, FIELD_SUTURE_RELIEF],
-			graphs: [GRAPH_HOTSPOTS],
+			graphs: [GRAPH_HOTSPOT_TRACKS],
 			geometryPrefixes: [INTRAPLATE_GEOMETRY_PREFIX]
 		}
 	},
 
 	defaultParams: {
-		hotspotCount: 3,
 		trackAge: 80,
 		olderPlateCount: 6,
 		sutureWidth: 1.5
 	},
 
 	paramSpecs: [
-		{
-			key: 'hotspotCount',
-			label: 'Hotspots',
-			kind: 'number',
-			min: 0,
-			max: 40,
-			step: 1,
-			help: 'Hotspots beneath the plates. Each raises a volcano and leaves a track of older ones as its plate moves on.'
-		},
 		{
 			key: 'trackAge',
 			label: 'Track age (Myr)',
@@ -188,7 +186,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 			plateGraph.order === 0
 		) {
 			return {
-				graphChanges: [{ kind: 'removeGraph', graphId: GRAPH_HOTSPOTS }],
+				graphChanges: [{ kind: 'removeGraph', graphId: GRAPH_HOTSPOT_TRACKS }],
 				geometryChanges: [removeAll],
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_HOTSPOT_RELIEF },
@@ -231,15 +229,16 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 		const geometryChanges: GeometryPatch[] = [removeAll];
 
 		// --- hotspots and their tracks ---
-		const hotspotPositions = placeHotspots(
-			extent,
-			Math.max(0, Math.round(params.hotspotCount)),
-			context.rng.forStep(`${STEP_ID}::hotspots`),
-			(lon, lat) => {
-				const cell = lattice.cellAt(lon, lat);
-				return cell >= 0 && plateAt[cell]! >= 0;
-			}
-		);
+		// Placed, and edited by hand, upstream; in id order, so generated ones
+		// come first and the result never depends on the graph's insertion order.
+		const hotspotSource = world.graphs.get(GRAPH_HOTSPOTS);
+		const hotspotList: [string, Position][] = (hotspotSource?.nodes() ?? [])
+			.slice()
+			.sort()
+			.map((id) => [
+				id,
+				(hotspotSource!.getNodeAttributes(id) as unknown as HotspotAttributes).position
+			]);
 		const coneRadius = Math.max(
 			CONE_RADIUS * spacing,
 			CONE_MIN_CELLS * Math.max(grid.cellHeight, extentWidth(extent) / width)
@@ -248,9 +247,9 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 		const hotspotGraph = new Graph();
 		let volcanoCount = 0;
 		let trackKm = 0;
-		hotspotPositions.forEach((position, index) => {
-			const id = `hs_g${String(index + 1).padStart(4, '0')}`;
+		for (const [id, position] of hotspotList) {
 			const cell = lattice.cellAt(position[0], position[1]);
+			if (cell < 0 || plateAt[cell]! < 0) continue;
 			const p = plateAt[cell]!;
 			const plate = plates[p]!;
 			const track = traceTrack(position, plate, params.trackAge, 0.25 * spacing, (lon, lat) => {
@@ -280,8 +279,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 				geometryId,
 				geometry: { type: 'Point', coordinates: position }
 			});
-			const node: HotspotAttributes = {
-				position: [round(position[0], 4), round(position[1], 4)],
+			const node: HotspotTrackAttributes = {
 				plate: plateIds[p]!,
 				land: land[cell]! >= 0.5,
 				geometryId,
@@ -300,7 +298,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 				});
 			}
 			hotspotGraph.addNode(id, node);
-		});
+		}
 
 		// --- sutures of the older plates ---
 		const sutureRelief = new Float32Array(cells);
@@ -411,7 +409,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 		}
 
 		const graphChanges: GraphPatch[] = [
-			{ kind: 'replaceGraph', graphId: GRAPH_HOTSPOTS, graph: hotspotGraph.export() }
+			{ kind: 'replaceGraph', graphId: GRAPH_HOTSPOT_TRACKS, graph: hotspotGraph.export() }
 		];
 		const fieldChanges: FieldPatch[] = [
 			{
@@ -466,57 +464,6 @@ export interface Track {
 	points: Position[];
 	/** Age of each point, in millions of years: 0 at the hotspot. */
 	ages: number[];
-}
-
-/**
- * Hotspots spread over the world, from the seed alone: drawn uniformly on the
- * sphere within the extent and kept apart. A draw too close to a hotspot
- * already taken is passed over; after enough tries the best-spread draw is
- * taken anyway, so the count is always met.
- */
-export function placeHotspots(
-	extent: WorldExtent,
-	count: number,
-	random: Rng,
-	usable: (lon: number, lat: number) => boolean
-): Position[] {
-	const toRad = Math.PI / 180;
-	const sinMin = Math.sin(extent.minY * toRad);
-	const sinMax = Math.sin(extent.maxY * toRad);
-	const area = extentWidth(extent) * (sinMax - sinMin) * (180 / Math.PI);
-	const apart = count > 0 ? 0.5 * Math.sqrt(area / count) : 0;
-	const taken: Position[] = [];
-	const draw = (): Position => [
-		extent.minX + random.next() * extentWidth(extent),
-		Math.asin(sinMin + random.next() * (sinMax - sinMin)) / toRad
-	];
-	for (let n = 0; n < count; n++) {
-		let best: Position | undefined;
-		let bestGap = -1;
-		for (let attempt = 0; attempt < 40; attempt++) {
-			const candidate = draw();
-			if (!usable(candidate[0], candidate[1])) continue;
-			let gap = Infinity;
-			for (const [x, y] of taken) gap = Math.min(gap, arc(candidate[0], candidate[1], x, y));
-			if (gap >= apart) {
-				best = candidate;
-				break;
-			}
-			if (gap > bestGap) {
-				best = candidate;
-				bestGap = gap;
-			}
-		}
-		if (!best) {
-			// Nowhere usable came up: take the first usable draw, however long it takes.
-			for (let attempt = 0; attempt < 10000 && !best; attempt++) {
-				const candidate = draw();
-				if (usable(candidate[0], candidate[1])) best = candidate;
-			}
-		}
-		if (best) taken.push(best);
-	}
-	return taken;
 }
 
 /**
@@ -612,7 +559,7 @@ function midpoint(line: Position[]): Position {
 }
 
 /** A field's cells and the places they stand for. */
-class Lattice {
+export class Lattice {
 	private readonly wrapX: boolean;
 	private readonly spanX: number;
 	private readonly spanY: number;

@@ -17,9 +17,9 @@ import {
 } from '../../model/types.js';
 import { BIOMES, classifyBiome, classifyBiomeIndex } from '../../biome/biomes.js';
 import type { BiomeId } from '../../biome/biomes.js';
-import { resampleNearest } from '../resample.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { rasterizeRegions, regionOrder } from '../regionRaster.js';
+import { landMaskWithIslands } from '../land.js';
 
 const STEP_ID = 'biomes';
 
@@ -113,7 +113,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 
 		const width = temperature.width;
 		const height = temperature.height;
-		const mask = resampleNearest(landMask.data, landMask.width, landMask.height, width, height);
+		const mask = landMaskWithIslands(world, width, height);
 		const data = new Float32Array(width * height);
 		for (let i = 0; i < data.length; i++) {
 			// The bias shifts the whole seasonal cycle, not just the mean, so a

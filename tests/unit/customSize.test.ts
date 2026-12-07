@@ -73,7 +73,7 @@ describe('custom world footprints', () => {
 	it('gives a planet more hotspots than a continent, and a continent more than a region', () => {
 		const counts = WORLD_PRESETS.map((preset) => {
 			const world = createWorld({ seed: 's', extent: preset.extent });
-			const count = world.pipeline.stepParams.intraplate!.hotspotCount as number;
+			const count = world.pipeline.stepParams.hotspots!.count as number;
 			expect(count).toBe(defaultHotspotCountFor(preset.extent));
 			return count;
 		});

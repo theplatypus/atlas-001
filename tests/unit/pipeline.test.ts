@@ -37,6 +37,7 @@ describe('pipeline state and invalidation', () => {
 			'landMask',
 			'plates',
 			'tectonics',
+			'hotspots',
 			'intraplate',
 			'height',
 			'coastline',

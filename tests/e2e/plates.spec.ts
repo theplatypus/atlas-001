@@ -220,3 +220,99 @@ test('the intra-plate stage shows hotspots and sutures, which the layers menu tu
 	await openLayers(page);
 	await expect(page.getByTestId('show-intraplate')).not.toBeChecked();
 });
+
+test('hotspots can be dragged, added by shift-click and removed from the inspector', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.waitForFunction(() => Boolean(window.__atlas001Map));
+	await page.getByTestId('apply-seed').click();
+	for (const stage of ['intraplate', 'height']) {
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
+			timeout: 40_000
+		});
+	}
+	await openLayers(page);
+	await page.getByTestId('handles-hotspots').click();
+	await closeLayers(page);
+
+	/** The hotspot handles, by id, with where each is on the screen. */
+	const handles = () =>
+		page.evaluate(() => {
+			const map = window.__atlas001Map;
+			const rect = map.getCanvas().getBoundingClientRect();
+			const byId: Record<string, { lng: number; lat: number; x: number; y: number }> = {};
+			for (const f of map.querySourceFeatures('hotspot-handles')) {
+				const [lng, lat] = (f.geometry as GeoJSON.Point).coordinates as [number, number];
+				const p = map.project([lng, lat]);
+				byId[f.properties!.hotspotId as string] = {
+					lng,
+					lat,
+					x: rect.left + p.x,
+					y: rect.top + p.y
+				};
+			}
+			return {
+				byId,
+				rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+			};
+		});
+	await expect.poll(async () => Object.keys((await handles()).byId).length).toBeGreaterThan(0);
+	// Only hotspots are handles: no control points or plate arrows.
+	expect(
+		await page.evaluate(() =>
+			['control-points', 'plate-tip'].map((id) =>
+				window.__atlas001Map.getLayoutProperty(id, 'visibility')
+			)
+		)
+	).toEqual(['none', 'none']);
+
+	// Drag one: its point moves, and stays where it was dropped.
+	const { byId, rect } = await handles();
+	const inside = (p: { x: number; y: number }) =>
+		p.x > rect.left + 80 &&
+		p.y > rect.top + 80 &&
+		p.x < rect.left + rect.width - 80 &&
+		p.y < rect.top + rect.height - 80;
+	const [id, start] = Object.entries(byId).find(([, p]) => inside(p))!;
+	await page.mouse.move(start.x, start.y);
+	await page.mouse.down();
+	await page.mouse.move(start.x + 40, start.y + 30, { steps: 5 });
+	await page.mouse.up();
+	await expect
+		.poll(async () => {
+			const moved = (await handles()).byId[id];
+			return moved ? Math.hypot(moved.lng - start.lng, moved.lat - start.lat) : 0;
+		})
+		.toBeGreaterThan(0.5);
+	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid', {
+		timeout: 40_000
+	});
+
+	// Shift-click on open map, away from every handle, adds one.
+	const count = Object.keys((await handles()).byId).length;
+	const current = Object.values((await handles()).byId);
+	let spot = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+	for (let k = 0; current.some((p) => Math.hypot(p.x - spot.x, p.y - spot.y) < 30); k++) {
+		spot = {
+			x: rect.left + 100 + ((k * 97) % (rect.width - 200)),
+			y: rect.top + 100 + ((k * 61) % (rect.height - 200))
+		};
+	}
+	await page.keyboard.down('Shift');
+	await page.mouse.click(spot.x, spot.y);
+	await page.keyboard.up('Shift');
+	await expect.poll(async () => Object.keys((await handles()).byId).length).toBe(count + 1);
+	expect((await handles()).byId['hs_m0000']).toBeDefined();
+	await expect(page.getByTestId('hotspot-id')).toHaveText('hs_m0000');
+
+	// Select the dragged one and remove it from the inspector.
+	const dragged = (await handles()).byId[id]!;
+	await page.mouse.click(dragged.x, dragged.y);
+	await expect(page.getByTestId('hotspot-inspector')).toBeVisible();
+	await expect(page.getByTestId('hotspot-id')).toHaveText(id);
+	await page.getByTestId('remove-hotspot').click();
+	await expect.poll(async () => Object.keys((await handles()).byId).length).toBe(count);
+	expect((await handles()).byId[id]).toBeUndefined();
+	await expect(page.getByTestId('hotspot-inspector')).toHaveCount(0);
+});

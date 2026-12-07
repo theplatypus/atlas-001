@@ -2,6 +2,7 @@ import type { World } from './types.js';
 import {
 	FIELD_LAND_MASK,
 	GRAPH_CONTROL_POINTS,
+	GRAPH_HOTSPOTS,
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS,
@@ -110,6 +111,26 @@ export function applyEditToWorld(world: World, edit: WorldEdit): boolean {
 				...plateMotion(plate, edit.speed, edit.heading),
 				motionEdited: true
 			});
+			return true;
+		}
+		case 'addHotspot': {
+			const graph = world.graphs.get(GRAPH_HOTSPOTS);
+			if (!graph) return false;
+			const position = clampInsideExtent(world.metadata.extent, edit.x, edit.y);
+			graph.mergeNode(edit.hotspotId, { position, manual: true });
+			return true;
+		}
+		case 'moveHotspot': {
+			const graph = world.graphs.get(GRAPH_HOTSPOTS);
+			if (!graph?.hasNode(edit.hotspotId)) return false;
+			const position = clampInsideExtent(world.metadata.extent, edit.x, edit.y);
+			graph.mergeNodeAttributes(edit.hotspotId, { position, moved: true });
+			return true;
+		}
+		case 'removeHotspot': {
+			const graph = world.graphs.get(GRAPH_HOTSPOTS);
+			if (!graph?.hasNode(edit.hotspotId)) return false;
+			graph.dropNode(edit.hotspotId);
 			return true;
 		}
 		case 'setStepParameter': {

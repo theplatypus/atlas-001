@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
 import { describe, expect, it } from 'vitest';
 import {
 	createWorld,
@@ -14,6 +16,7 @@ import {
 	runStep
 } from '../../src/lib/world/pipeline/pipeline.js';
 import {
+	ARTIFACT_HOTSPOTS,
 	ARTIFACT_INTRAPLATE,
 	ARTIFACT_PLATES,
 	extentHeight,
@@ -24,6 +27,7 @@ import {
 	FIELD_SUTURE_RELIEF,
 	FIELD_TECTONICS,
 	GRAPH_HOTSPOTS,
+	GRAPH_HOTSPOT_TRACKS,
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	spansGlobe
@@ -51,7 +55,11 @@ import {
 	traceTrack,
 	trackLength
 } from '../../src/lib/world/generation/steps/intraplate.js';
-import type { HotspotAttributes } from '../../src/lib/world/generation/steps/intraplate.js';
+import type { HotspotTrackAttributes } from '../../src/lib/world/generation/steps/intraplate.js';
+import type { HotspotAttributes } from '../../src/lib/world/generation/steps/hotspots.js';
+
+/** A hotspot as placed, with what the intra-plate stage found for it. */
+type Hotspot = HotspotAttributes & HotspotTrackAttributes;
 
 /** Runs the pipeline only as far as the intra-plate stage: the rest is not needed here. */
 async function generate(
@@ -79,15 +87,22 @@ function movePlate(world: World, plateId: string, speed: number, heading: number
 	invalidateDownstream(world, ARTIFACT_PLATES);
 }
 
-function hotspots(world: World): [string, HotspotAttributes][] {
+function hotspots(world: World): [string, Hotspot][] {
 	const graph = world.graphs.get(GRAPH_HOTSPOTS)!;
+	const tracks = world.graphs.get(GRAPH_HOTSPOT_TRACKS)!;
 	return graph
 		.nodes()
 		.sort()
-		.map((id) => [id, graph.getNodeAttributes(id) as unknown as HotspotAttributes]);
+		.map((id) => [
+			id,
+			{
+				...(graph.getNodeAttributes(id) as unknown as HotspotAttributes),
+				...(tracks.getNodeAttributes(id) as unknown as HotspotTrackAttributes)
+			}
+		]);
 }
 
-function trackOf(world: World, hotspot: HotspotAttributes): Position[] {
+function trackOf(world: World, hotspot: Hotspot): Position[] {
 	if (!hotspot.trackGeometryId) return [hotspot.position];
 	const geometry = world.geometries.get(hotspot.trackGeometryId) as MultiLineStringGeometry;
 	return geometry.coordinates.flat();
@@ -145,7 +160,7 @@ function angleBetween(a: number, b: number): number {
 describe('hotspots', () => {
 	it('follows the hotspot count, each inside the world and under one plate', async () => {
 		const world = await generate('hotspots', undefined, (w) =>
-			setStepParameter(w, 'intraplate', 'hotspotCount', 5)
+			setStepParameter(w, 'hotspots', 'count', 5)
 		);
 		expect(artifactState(world, ARTIFACT_INTRAPLATE)).toBe('valid');
 		const list = hotspots(world);
@@ -169,6 +184,7 @@ describe('hotspots', () => {
 		const before = hotspots(world).map(([id, h]) => [id, h.position]);
 		const plateId = hotspots(world)[0]![1].plate;
 		movePlate(world, plateId, 9, 123);
+		expect(artifactState(world, ARTIFACT_HOTSPOTS)).toBe('valid');
 		expect(artifactState(world, ARTIFACT_INTRAPLATE)).toBe('dirty');
 		await runUpToIntraplate(world);
 		expect(hotspots(world).map(([id, h]) => [id, h.position])).toEqual(before);
@@ -176,7 +192,7 @@ describe('hotspots', () => {
 
 	it('leaves no hotspot, no track and no relief at a count of 0', async () => {
 		const world = await generate('hotspots', undefined, (w) =>
-			setStepParameter(w, 'intraplate', 'hotspotCount', 0)
+			setStepParameter(w, 'hotspots', 'count', 0)
 		);
 		expect(hotspots(world).length).toBe(0);
 		expect(world.fields.get(FIELD_HOTSPOT_RELIEF)!.data.every((v) => v === 0)).toBe(true);
@@ -294,7 +310,7 @@ describe('hotspot tracks', () => {
 describe('hotspot relief', () => {
 	it('is highest at the hotspot, within 0 to 1, and nothing beyond the swell', async () => {
 		const world = await generate('relief', undefined, (w) =>
-			setStepParameter(w, 'intraplate', 'hotspotCount', 4)
+			setStepParameter(w, 'hotspots', 'count', 4)
 		);
 		const field = world.fields.get(FIELD_HOTSPOT_RELIEF)!;
 		const { cellAt, centre, spacing } = lattice(world);
@@ -462,13 +478,52 @@ describe('intra-plate outputs', () => {
 
 	it('runs after tectonics and before height, and follows plate edits', async () => {
 		const order = orderedSteps().map((s) => s.id);
-		expect(order.indexOf('intraplate')).toBe(order.indexOf('tectonics') + 1);
+		expect(order.indexOf('hotspots')).toBe(order.indexOf('tectonics') + 1);
+		expect(order.indexOf('intraplate')).toBe(order.indexOf('hotspots') + 1);
 		expect(order.indexOf('height')).toBe(order.indexOf('intraplate') + 1);
 		const world = createWorld({ seed: 'order' });
 		await runStale(world);
 		const plateId = world.graphs.get(GRAPH_PLATES)!.nodes()[0]!;
 		movePlate(world, plateId, 7, 45);
+		expect(artifactState(world, ARTIFACT_HOTSPOTS)).toBe('valid');
 		expect(artifactState(world, ARTIFACT_INTRAPLATE)).toBe('dirty');
 		expect(artifactState(world, 'height')).toBe('dirty');
+	});
+});
+
+describe('hotspots stage', () => {
+	it('places the hotspots the intra-plate stage placed before it existed', async () => {
+		// Saved by the build before the hotspots stage, which stored positions
+		// rounded to 4 decimals.
+		const doc = JSON.parse(
+			readFileSync('tests/unit/fixtures/world-before-hotspots.json', 'utf8')
+		) as {
+			graphs: Record<string, { nodes: { key: string; attributes: { position: Position } }[] }>;
+		};
+		const saved = doc.graphs.hotspots!.nodes;
+		expect(saved.length).toBeGreaterThan(0);
+		const world = await generate('saved-before', undefined, (w) => {
+			const p = w.pipeline.stepParams;
+			p.controlPoints = { ...p.controlPoints, count: 40 };
+			p.landMask = { ...p.landMask, resolution: 32 };
+			p.height = { ...p.height, resolution: 32 };
+		});
+		const now = hotspots(world);
+		expect(now.map(([id]) => id)).toEqual(saved.map((n) => n.key).sort());
+		for (const [id, hotspot] of now) {
+			const old = saved.find((n) => n.key === id)!.attributes.position;
+			expect(hotspot.position[0], id).toBeCloseTo(old[0], 4);
+			expect(hotspot.position[1], id).toBeCloseTo(old[1], 4);
+			expect(hotspot.manual, id).toBe(false);
+		}
+		// And the relief built from them is the relief the build before made.
+		const reloaded = worldSerializer.parse(
+			readFileSync('tests/unit/fixtures/world-before-hotspots.json', 'utf8')
+		);
+		for (const id of [FIELD_HOTSPOT_RELIEF, FIELD_SUTURE_RELIEF]) {
+			expect(Array.from(world.fields.require(id).data), id).toEqual(
+				Array.from(reloaded.fields.require(id).data)
+			);
+		}
 	});
 });

@@ -10,9 +10,14 @@ import { worldSerializer } from '../../src/lib/world/serialization/serializer.js
 import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS } from '../../src/lib/world/model/types.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_HOTSPOTS,
 	ARTIFACT_INTRAPLATE,
-	FIELD_HEIGHT
+	FIELD_HEIGHT,
+	FIELD_ISLANDS,
+	GRAPH_HOTSPOTS
 } from '../../src/lib/world/model/types.js';
+import { nextManualHotspotId } from '../../src/lib/world/model/ids.js';
+import type { HotspotAttributes } from '../../src/lib/world/generation/steps/hotspots.js';
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
 
 describe('world serialization', () => {
@@ -141,6 +146,70 @@ describe('world serialization', () => {
 		// And so does regenerating it all from the first stage.
 		await runStepAndDownstream(world, orderedSteps()[0]!.id);
 		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(saved);
+	}, 60_000);
+
+	it('regenerates a world saved before editable hotspots with its hotspots and elevation unchanged', async () => {
+		// Saved by the editor as it was just before editable hotspots (commit
+		// dd3445d): hotspots placed by the intra-plate stage, its count there.
+		const text = readFileSync('tests/unit/fixtures/world-before-hotspots.json', 'utf8');
+		const doc = JSON.parse(text);
+		expect(doc.pipeline.stepParams.intraplate.hotspotCount).toBe(3);
+		expect(doc.pipeline.stepParams.hotspots).toBeUndefined();
+		const world = worldSerializer.deserialize(doc);
+		// The count moved to the new stage; islands are off; hand ids start at 0.
+		expect(world.pipeline.stepParams.hotspots).toEqual({ count: 3 });
+		expect(world.pipeline.stepParams.intraplate).not.toHaveProperty('hotspotCount');
+		expect(world.pipeline.stepParams.height!.hotspotIslands).toBe(false);
+		expect(world.metadata.counters.manualHotspot).toBe(0);
+		expect(world.pipeline.artifacts[ARTIFACT_HOTSPOTS]).toBeUndefined();
+		const savedHeight = Array.from(world.fields.require(FIELD_HEIGHT).data);
+		const savedHotspots = world.graphs.require(GRAPH_HOTSPOTS);
+		const positions = new Map(
+			savedHotspots.mapNodes((id, a) => [id, (a as unknown as HotspotAttributes).position] as const)
+		);
+
+		const ran = (await runStale(world)).map((r) => r.stepId);
+		expect(ran).toContain('hotspots');
+		expect(ran).toContain('height');
+		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(savedHeight);
+		expect(world.fields.require(FIELD_ISLANDS).data.every((v) => v === 0)).toBe(true);
+		const hotspots = world.graphs.require(GRAPH_HOTSPOTS);
+		expect(hotspots.nodes().sort()).toEqual([...positions.keys()].sort());
+		// The saved graph kept positions to 4 decimals.
+		hotspots.forEachNode((id, a) => {
+			const [x, y] = (a as unknown as HotspotAttributes).position;
+			expect(x).toBeCloseTo(positions.get(id)![0], 4);
+			expect(y).toBeCloseTo(positions.get(id)![1], 4);
+		});
+		expect(nextManualHotspotId(world.metadata.counters)).toBe('hs_m0000');
+
+		// And so does regenerating it all from the first stage.
+		await runStepAndDownstream(world, orderedSteps()[0]!.id);
+		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(savedHeight);
+	}, 60_000);
+
+	it('round-trips the hotspots, the islands switch and the hand-added hotspot counter', async () => {
+		const world = createWorld({ seed: 'hotspots-saved' });
+		await runStale(world);
+		nextManualHotspotId(world.metadata.counters);
+		recordEdit(world, {
+			kind: 'addHotspot',
+			target: ARTIFACT_HOTSPOTS,
+			hotspotId: 'hs_m0000',
+			x: 1,
+			y: 30
+		});
+		const restored = worldSerializer.parse(worldSerializer.stringify(world));
+		expect(restored.pipeline.stepParams.height!.hotspotIslands).toBe(true);
+		expect(restored.pipeline.stepParams.hotspots).toEqual(world.pipeline.stepParams.hotspots);
+		expect(restored.metadata.counters.manualHotspot).toBe(1);
+		expect(restored.graphs.require(GRAPH_HOTSPOTS).export()).toEqual(
+			world.graphs.require(GRAPH_HOTSPOTS).export()
+		);
+		expect(Array.from(restored.fields.require(FIELD_ISLANDS).data)).toEqual(
+			Array.from(world.fields.require(FIELD_ISLANDS).data)
+		);
+		expect(restored.edits).toEqual(world.edits);
 	}, 60_000);
 
 	it('saves nothing more for an eroded world', async () => {

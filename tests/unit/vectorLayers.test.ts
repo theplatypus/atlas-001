@@ -257,19 +257,55 @@ describe('river geometry', () => {
 describe('intra-plate overlay', () => {
 	it('draws a point per hotspot, its track and the sutures', async () => {
 		const { intraplateToGeoJSON } = await import('../../src/lib/rendering/geojson.js');
-		const { GRAPH_HOTSPOTS } = await import('../../src/lib/world/model/types.js');
-		const world = await generate('overlay', [['intraplate', 'hotspotCount', 6]]);
+		const { GRAPH_HOTSPOTS, GRAPH_HOTSPOT_TRACKS } =
+			await import('../../src/lib/world/model/types.js');
+		const world = await generate('overlay', [['hotspots', 'count', 6]]);
 		const features = intraplateToGeoJSON(world).features;
 		const hotspots = world.graphs.require(GRAPH_HOTSPOTS);
 		const points = features.filter((f) => f.properties.part === 'hotspot');
 		expect(points.length).toBe(hotspots.order);
 		for (const point of points) expect(point.geometry.type).toBe('Point');
 		const tracks = features.filter((f) => f.properties.part === 'track');
-		expect(tracks.length).toBe(hotspots.filterNodes((_id, a) => a.trackGeometryId).length);
+		expect(tracks.length).toBe(
+			world.graphs.require(GRAPH_HOTSPOT_TRACKS).filterNodes((_id, a) => a.trackGeometryId).length
+		);
 		expect(tracks.length).toBeGreaterThan(0);
 		for (const track of tracks) expect(track.geometry.type).toBe('MultiLineString');
 		const sutures = features.filter((f) => f.properties.part === 'suture');
 		expect(sutures.length).toBe(1);
 		expect(sutures[0]!.geometry.type).toBe('MultiLineString');
+	});
+
+	it('draws a hotspot added by hand, with its track once regenerated', async () => {
+		const { intraplateToGeoJSON } = await import('../../src/lib/rendering/geojson.js');
+		const { ARTIFACT_HOTSPOTS, GRAPH_HOTSPOTS, GRAPH_HOTSPOT_TRACKS } =
+			await import('../../src/lib/world/model/types.js');
+		const { recordEdit } = await import('../../src/lib/world/model/world.js');
+		const { invalidateDownstream } = await import('../../src/lib/world/pipeline/pipeline.js');
+		const world = await generate('overlay-added', [['hotspots', 'count', 2]]);
+		recordEdit(world, {
+			kind: 'addHotspot',
+			target: ARTIFACT_HOTSPOTS,
+			hotspotId: 'hs_m0000',
+			x: 5,
+			y: 30
+		});
+		invalidateDownstream(world, ARTIFACT_HOTSPOTS);
+		// Before regenerating, the added hotspot is drawn where it is, without a track.
+		const before = intraplateToGeoJSON(world).features;
+		const added = before.find(
+			(f) => f.properties.part === 'hotspot' && f.properties.hotspotId === 'hs_m0000'
+		);
+		expect(added?.geometry).toEqual({ type: 'Point', coordinates: [5, 30] });
+		expect(added?.properties.manual).toBe(true);
+		await runStale(world);
+		const features = intraplateToGeoJSON(world).features;
+		const points = features.filter((f) => f.properties.part === 'hotspot');
+		expect(points.length).toBe(world.graphs.require(GRAPH_HOTSPOTS).order);
+		expect(points.length).toBe(3);
+		const track = world.graphs.require(GRAPH_HOTSPOT_TRACKS).getNodeAttributes('hs_m0000');
+		expect(points.find((f) => f.properties.hotspotId === 'hs_m0000')?.properties.plate).toBe(
+			track.plate
+		);
 	});
 });

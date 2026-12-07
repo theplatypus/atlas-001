@@ -30,7 +30,7 @@ export interface MapViewSettings {
 	showIntraplate: boolean;
 	showSeaIce: boolean;
 	showAdjacency: boolean;
-	handles: 'regions' | 'rivers' | 'plates' | 'none';
+	handles: 'regions' | 'rivers' | 'plates' | 'hotspots' | 'none';
 	/** Which graph the inspector shows. */
 	graphMode: 'regions' | 'rivers';
 }
@@ -62,6 +62,16 @@ const REGIONS_AT_WORK: Partial<MapViewSettings> = {
 	showLakes: false
 };
 
+/** Shown while working on the hotspots: them as handles, over the plates that carry their tracks. */
+const HOTSPOTS_AT_WORK: Partial<MapViewSettings> = {
+	showIntraplate: true,
+	showPlates: true,
+	handles: 'hotspots',
+	showContours: false,
+	showRivers: false,
+	showLakes: false
+};
+
 /**
  * What each pipeline stage is about, as changes from the default view: its
  * own output shown, the handles that edit it offered, and whatever would
@@ -85,14 +95,8 @@ export const STEP_VIEWS: Partial<Record<StepId, Partial<MapViewSettings>>> = {
 		showRivers: false,
 		showLakes: false
 	},
-	intraplate: {
-		showIntraplate: true,
-		showPlates: true,
-		handles: 'plates',
-		showContours: false,
-		showRivers: false,
-		showLakes: false
-	},
+	hotspots: { ...HOTSPOTS_AT_WORK },
+	intraplate: { ...HOTSPOTS_AT_WORK },
 	height: { showRivers: false, showLakes: false },
 	coastline: { showContours: false, showRivers: false, showLakes: false },
 	relief: { showContours: false, showRivers: false, showLakes: false },

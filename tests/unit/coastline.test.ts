@@ -25,6 +25,7 @@ import type {
 	PolygonGeometry
 } from '../../src/lib/world/geometry/geometry.js';
 import { ringSignedArea } from '../../src/lib/world/geometry/geometry.js';
+import { landMaskWithIslands } from '../../src/lib/world/generation/land.js';
 import type { CoastlineNodeAttributes } from '../../src/lib/world/generation/steps/coastline.js';
 import { DEFAULT_CONTOURS, traceContours } from '../../src/lib/rendering/contours.js';
 import type { ContourOptions } from '../../src/lib/rendering/contours.js';
@@ -56,9 +57,10 @@ function landPolygons(world: World): PolygonGeometry[] {
  * million cells, and the polygons are thousands of vertices.
  */
 function agreement(world: World): number {
-	// The coast is traced on the mask's own grid, so that is where it is checked.
+	// The coast is traced on the mask's own grid, so that is where it is
+	// checked, against the land: the mask and the volcanic islands.
 	const height = world.fields.get(FIELD_LAND_MASK)!;
-	const mask = height.data;
+	const mask = landMaskWithIslands(world, height.width, height.height);
 	const { extent } = world.metadata;
 	const edges = landPolygons(world).flatMap((polygon) =>
 		polygon.coordinates.flatMap((ring) => ring.slice(1).map((b, i) => [ring[i]!, b] as const))
@@ -131,8 +133,8 @@ describe('coastline stage', () => {
 		['a region', undefined],
 		['a planet', GLOBE_EXTENT]
 	] as const) {
-		it(`agrees with the land mask cell for cell on ${label}, unsimplified`, async () => {
-			// The coast is traced from a field whose sign is the mask's, so
+		it(`agrees with the land, islands included, cell for cell on ${label}, unsimplified`, async () => {
+			// The coast is traced from a field whose sign is the land's, so
 			// without simplification no cell can end up on the wrong side.
 			const world = await generate('coast', extent, 0);
 			expect(agreement(world)).toBe(1);

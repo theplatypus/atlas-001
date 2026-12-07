@@ -13,6 +13,7 @@ import type { RiverEdgeAttributes } from '../generation/steps/rivers.js';
 import type { LakeAttributes } from '../generation/steps/water.js';
 import { landMaskStep } from '../generation/steps/landMask.js';
 import { climateStep } from '../generation/steps/climate.js';
+import { landPotentialWithIslands } from '../generation/land.js';
 
 /** A stored field as plain data: cell-centre samples over an extent. */
 export interface DetailField {
@@ -75,6 +76,16 @@ const fieldOf = (world: ReadonlyWorld, id: string): DetailField | undefined => {
 	};
 };
 
+/**
+ * The land potential, raised over the volcanic islands so close-zoom detail
+ * sees them as land, as every stage after the height does.
+ */
+function potentialWithIslands(world: ReadonlyWorld): DetailField | undefined {
+	const stored = fieldOf(world, FIELD_LAND_POTENTIAL);
+	const data = landPotentialWithIslands(world);
+	return stored && data ? { ...stored, data } : stored;
+}
+
 /** The world's detail inputs, as plain data. */
 export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 	const params = { ...landMaskStep.defaultParams, ...(world.pipeline.stepParams.landMask ?? {}) };
@@ -129,7 +140,7 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 		extent: world.metadata.extent,
 		coastRoughness: Number(params.coastRoughness) || 0,
 		height: fieldOf(world, FIELD_HEIGHT),
-		potential: fieldOf(world, FIELD_LAND_POTENTIAL),
+		potential: potentialWithIslands(world),
 		regions,
 		neighbours,
 		rivers,

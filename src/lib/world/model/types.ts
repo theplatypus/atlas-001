@@ -166,6 +166,8 @@ export const GRAPH_BIOME_MAP: GraphId = 'biomeMap';
 export const GRAPH_PLATES: GraphId = 'plates';
 export const GRAPH_PLATE_BOUNDARIES: GraphId = 'plateBoundaries';
 export const GRAPH_HOTSPOTS: GraphId = 'hotspots';
+/** Per-hotspot results of the intra-plate stage, keyed by hotspot id: plate, track, volcanoes. */
+export const GRAPH_HOTSPOT_TRACKS: GraphId = 'hotspotTracks';
 export const GRAPH_LAKES: GraphId = 'lakes';
 
 export const ARTIFACT_CONTROL_POINTS: ArtifactId = 'controlPoints';
@@ -173,6 +175,7 @@ export const ARTIFACT_REGIONS: ArtifactId = 'regions';
 export const ARTIFACT_LAND_MASK: ArtifactId = 'landMask';
 export const ARTIFACT_PLATES: ArtifactId = 'plates';
 export const ARTIFACT_TECTONICS: ArtifactId = 'tectonics';
+export const ARTIFACT_HOTSPOTS: ArtifactId = 'hotspots';
 export const ARTIFACT_INTRAPLATE: ArtifactId = 'intraplate';
 export const ARTIFACT_HEIGHT: ArtifactId = 'height';
 export const ARTIFACT_FLOW_DIRECTION: ArtifactId = 'flowDirection';
@@ -218,6 +221,12 @@ export const FIELD_HOTSPOT_RELIEF = 'hotspotRelief';
  */
 export const FIELD_SUTURE_RELIEF = 'sutureRelief';
 export const FIELD_HEIGHT = 'height';
+/**
+ * Volcanic islands, at the height resolution: 1 where a hotspot volcano rose
+ * above the sea outside the land mask, 0 elsewhere. Every stage after the
+ * height treats these cells as land.
+ */
+export const FIELD_ISLANDS = 'islands';
 export const FIELD_FLOW_DIRECTION = 'flowDirection';
 export const FIELD_FLOW_ACCUMULATION = 'flowAccumulation';
 export const FIELD_FILLED_HEIGHT = 'filledHeight';

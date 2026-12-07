@@ -176,7 +176,10 @@
 	 * What is being dragged: a control point or a river node. Its layer's source
 	 * is frozen on preview data while the drag lasts.
 	 */
-	let dragging = $state<{ kind: 'point' | 'riverNode' | 'plateTip'; id: string } | null>(null);
+	let dragging = $state<{
+		kind: 'point' | 'riverNode' | 'plateTip' | 'hotspot';
+		id: string;
+	} | null>(null);
 	/** Where the drag started, so a click that never moved records no edit. */
 	let dragOrigin: { x: number; y: number } | null = null;
 
@@ -265,6 +268,16 @@
 		trackWorld();
 		return editor.showIntraplate ? intraplateToGeoJSON(editor.world) : emptyCollection();
 	});
+	/** The hotspots as handles, drawn in hotspot mode whether or not the overlay is on. */
+	const hotspotHandles = $derived.by(() => {
+		trackWorld();
+		if (editor.handles !== 'hotspots') return emptyCollection();
+		const all = intraplateToGeoJSON(editor.world);
+		return { ...all, features: all.features.filter((f) => f.properties?.part === 'hotspot') };
+	});
+	const selectedHotspot = $derived(
+		editor.selection?.kind === 'hotspot' ? editor.selection.id : null
+	);
 	const biomeMap = $derived.by(() => {
 		trackWorld();
 		return vectorLayer === 'biomes' ? biomeMapToGeoJSON(editor.world) : emptyCollection();
@@ -430,7 +443,10 @@
 			zoom: 3,
 			// Seen from straight above, north up, until 3D relief is turned on.
 			maxPitch: 0,
-			attributionControl: false
+			attributionControl: false,
+			// Shift-click adds a control point or a hotspot. MapLibre's box zoom
+			// takes every shift-press for itself and swallows the click after it.
+			boxZoom: false
 		});
 		setTilting(map, false);
 		// The compass and pitch only show in 3D relief (see the terrain effect).
@@ -474,6 +490,18 @@
 				}
 				return;
 			}
+			if (dragging.kind === 'hotspot') {
+				// The hotspot follows the cursor; its track is traced again on release.
+				const source = map.getSource('hotspot-handles') as maplibregl.GeoJSONSource | undefined;
+				const data = structuredClone(hotspotHandles);
+				const feature = data.features.find((f) => f.properties?.hotspotId === dragging!.id);
+				if (source && feature && feature.geometry.type === 'Point') {
+					const { lng, lat } = pointerLngLat(event);
+					feature.geometry.coordinates = [lng, lat];
+					source.setData(data as never);
+				}
+				return;
+			}
 			const sourceId = dragging.kind === 'point' ? 'control-points' : 'river-nodes';
 			const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
 			if (!source) return;
@@ -511,6 +539,8 @@
 			} else if (kind === 'plateTip') {
 				const motion = plateMotionAt(id, lng, lat);
 				if (motion) editor.setPlateMotion(id, motion.speed, motion.heading);
+			} else if (kind === 'hotspot') {
+				editor.moveHotspot(id, lng, lat);
 			} else {
 				editor.moveRiverNode(id, lng, lat);
 			}
@@ -933,8 +963,11 @@
 				if (!map || ruler.active) return;
 				// Sky above a tilted map's horizon is not a place.
 				if (!onMapSurface(map, event.point)) return;
+				// Shift-click adds what the handles shown edit: a hotspot in
+				// hotspot mode, a control point otherwise.
 				if (event.originalEvent.shiftKey) {
-					editor.addControlPoint(event.lngLat.lng, event.lngLat.lat);
+					if (editor.handles === 'hotspots') editor.addHotspot(event.lngLat.lng, event.lngLat.lat);
+					else editor.addControlPoint(event.lngLat.lng, event.lngLat.lat);
 					return;
 				}
 				// Thin features first, then rivers, then the region underneath. A
@@ -947,6 +980,7 @@
 				// pixel, as it does for dragging.
 				const pointsFirst = editor.handles !== 'rivers';
 				const hit =
+					map.queryRenderedFeatures(box, { layers: ['hotspot-handles'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['plate-tip', 'plate-arrow'] })[0] ??
 					(pointsFirst
 						? map.queryRenderedFeatures(box, { layers: ['control-points'] })[0]
@@ -974,7 +1008,11 @@
 					return;
 				}
 				// Clicking what is already selected lets it go.
-				if (hit.layer.id === 'plate-tip' || hit.layer.id === 'plate-arrow') {
+				if (hit.layer.id === 'hotspot-handles') {
+					const id = hit.properties?.hotspotId as string;
+					if (editor.isSelected('hotspot', id)) editor.clearSelection();
+					else editor.selectHotspot(id);
+				} else if (hit.layer.id === 'plate-tip' || hit.layer.id === 'plate-arrow') {
 					const id = hit.properties?.plateId as string;
 					if (editor.isSelected('plate', id)) editor.clearSelection();
 					else editor.selectPlate(id);
@@ -1005,7 +1043,7 @@
 			// control-point layer frozen on its preview data for the rest of the
 			// session.
 			const startDrag = (
-				kind: 'point' | 'riverNode' | 'plateTip',
+				kind: 'point' | 'riverNode' | 'plateTip' | 'hotspot',
 				id: string,
 				event: MouseEvent
 			): void => {
@@ -1071,6 +1109,51 @@
 				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = 'grab';
 			});
 			map.on('mouseleave', 'plate-tip', () => {
+				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = '';
+			});
+
+			// Hotspots as handles, over the plate arrows: drawn only in hotspot
+			// mode, where they are dragged, clicked, and added by shift-click.
+			map.addSource('hotspot-handles', {
+				type: 'geojson',
+				data: hotspotHandles,
+				promoteId: 'hotspotId'
+			});
+			map.addLayer({
+				id: 'hotspot-handles',
+				type: 'circle',
+				source: 'hotspot-handles',
+				layout: { visibility: 'none' },
+				paint: {
+					'circle-radius': 6,
+					'circle-color': ['case', ['get', 'manual'], '#ffd166', '#ff7a45'],
+					'circle-stroke-color': '#1d2433',
+					'circle-stroke-width': 1.5
+				}
+			});
+			map.addLayer({
+				id: 'hotspot-selected',
+				type: 'circle',
+				source: 'hotspot-handles',
+				filter: ['==', ['get', 'hotspotId'], ''],
+				layout: { visibility: 'none' },
+				paint: {
+					'circle-radius': 10,
+					'circle-color': 'rgba(0,0,0,0)',
+					'circle-stroke-color': '#5ac8fa',
+					'circle-stroke-width': 2
+				}
+			});
+			map.on('mousedown', 'hotspot-handles', (event) => {
+				if (!map || event.originalEvent.shiftKey) return;
+				event.preventDefault();
+				const hotspotId = event.features?.[0]?.properties?.hotspotId as string | undefined;
+				if (hotspotId) startDrag('hotspot', hotspotId, event.originalEvent);
+			});
+			map.on('mouseenter', 'hotspot-handles', () => {
+				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = 'grab';
+			});
+			map.on('mouseleave', 'hotspot-handles', () => {
 				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = '';
 			});
 
@@ -1221,6 +1304,18 @@
 	$effect(() => {
 		if (!ready) return;
 		setData('intraplate', intraplate);
+	});
+	$effect(() => {
+		if (!ready) return;
+		if (dragging?.kind !== 'hotspot') setData('hotspot-handles', hotspotHandles);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		map.setFilter('hotspot-selected', [
+			'==',
+			['get', 'hotspotId'],
+			selectedHotspot ?? ''
+		] as maplibregl.FilterSpecification);
 	});
 	$effect(() => {
 		if (!ready) return;
@@ -1835,6 +1930,9 @@
 		const arrows = editor.handles === 'plates' ? 'visible' : 'none';
 		map.setLayoutProperty('plate-arrow', 'visibility', arrows);
 		map.setLayoutProperty('plate-tip', 'visibility', arrows);
+		const hotspots = editor.handles === 'hotspots' ? 'visible' : 'none';
+		map.setLayoutProperty('hotspot-handles', 'visibility', hotspots);
+		map.setLayoutProperty('hotspot-selected', 'visibility', hotspots);
 		map.setLayoutProperty('plate-boundary', 'visibility', editor.showPlates ? 'visible' : 'none');
 	});
 </script>

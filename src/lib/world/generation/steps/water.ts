@@ -22,11 +22,12 @@ import {
 import type { WorldExtent } from '../../model/types.js';
 import { quantize } from '../../geometry/simplify.js';
 import { gridGeometry } from '../gridGeometry.js';
-import { resampleBilinear, resampleNearest } from '../resample.js';
+import { resampleBilinear } from '../resample.js';
 import { traceAreas } from '../vector/contour.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { computeWater } from '../water/computeWater.js';
 import type { LakeKind, WaterParams } from '../water/computeWater.js';
+import { landMaskWithIslands } from '../land.js';
 
 const STEP_ID = 'water';
 export const LAKE_GEOMETRY_PREFIX = 'lakes/';
@@ -150,7 +151,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			direction: direction.data as Float32Array,
 			elevation: elevation.data as Float32Array,
 			filled: filled.data as Float32Array,
-			landMask: resampleNearest(landMask.data, landMask.width, landMask.height, width, height),
+			landMask: landMaskWithIslands(world, width, height),
 			precipitation: onGrid(moisture),
 			temperature: onGrid(temperature),
 			params

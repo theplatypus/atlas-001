@@ -13,6 +13,9 @@
  * A generated point keeps its id when the same step re-runs with the same seed
  * and parameters, which is what makes a `moveControlPoint` edit replayable.
  * Manual ids can never collide with generated ones.
+ *
+ * Hotspots follow the same scheme: `hs_g####` generated, `hs_m####` added by
+ * hand.
  */
 
 export type ControlPointId = `cp_${string}`;
@@ -27,11 +30,13 @@ export type EditId = `ed_${string}`;
 /** Monotonic counters, serialized with the world so ids are never reused. */
 export interface IdCounters {
 	manualControlPoint: number;
+	/** Hand-added hotspots; absent from worlds saved before they could be added. */
+	manualHotspot: number;
 	edit: number;
 }
 
 export function createIdCounters(): IdCounters {
-	return { manualControlPoint: 0, edit: 0 };
+	return { manualControlPoint: 0, manualHotspot: 0, edit: 0 };
 }
 
 function pad(n: number): string {
@@ -51,6 +56,12 @@ export function nextManualControlPointId(counters: IdCounters): ControlPointId {
 
 export function isManualControlPoint(id: ControlPointId): boolean {
 	return id.startsWith('cp_m');
+}
+
+export function nextManualHotspotId(counters: IdCounters): string {
+	const n = counters.manualHotspot ?? 0;
+	counters.manualHotspot = n + 1;
+	return `hs_m${pad(n)}`;
 }
 
 export function nextEditId(counters: IdCounters): EditId {

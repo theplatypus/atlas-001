@@ -11,11 +11,13 @@ import {
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
 	FIELD_HEIGHT,
+	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
 	FIELD_TECTONICS,
 	FIELD_FLOW_ACCUMULATION,
 	FIELD_HOTSPOT_RELIEF,
 	FIELD_LAKES,
+	GRAPH_HOTSPOTS,
 	FIELD_SUTURE_RELIEF,
 	GRAPH_LAKES,
 	GRAPH_REGIONS
@@ -36,6 +38,8 @@ import { inlineHeightGenerator } from '../../src/lib/world/generation/height/gen
 import type { World } from '../../src/lib/world/model/types.js';
 import { resampleBilinear } from '../../src/lib/world/generation/resample.js';
 import { signedCoastDistance } from '../../src/lib/world/generation/distanceField.js';
+import { arc } from '../../src/lib/world/generation/steps/plates.js';
+import type { HotspotAttributes } from '../../src/lib/world/generation/steps/hotspots.js';
 
 async function buildWorld(
 	seed = 'terrain',
@@ -120,10 +124,11 @@ describe('elevation', () => {
 		for (const value of height.data) expect(Number.isFinite(value)).toBe(true);
 	});
 
-	it('puts land above sea level and ocean below it', async () => {
+	it('puts land above sea level and ocean below it, but for volcanic islands', async () => {
 		const world = await buildWorld();
 		const mask = world.fields.require(FIELD_LAND_MASK);
 		const height = world.fields.require(FIELD_HEIGHT);
+		const islands = world.fields.require(FIELD_ISLANDS);
 		let landChecked = 0;
 		let oceanChecked = 0;
 		for (let row = 0; row < height.height; row++) {
@@ -136,7 +141,7 @@ describe('elevation', () => {
 				if (isLand) {
 					expect(value).toBeGreaterThanOrEqual(0);
 					landChecked += 1;
-				} else {
+				} else if (!islands.get(row, col)) {
 					expect(value).toBeLessThanOrEqual(0);
 					oceanChecked += 1;
 				}
@@ -747,7 +752,7 @@ function shapesOn(world: World, output: HeightOutput) {
 
 async function intraplateWorld(seed: string): Promise<World> {
 	const world = createWorld({ seed });
-	setStepParameter(world, 'intraplate', 'hotspotCount', 10);
+	setStepParameter(world, 'hotspots', 'count', 10);
 	await runStale(world);
 	return world;
 }
@@ -769,10 +774,10 @@ describe('intra-plate relief', () => {
 		);
 	});
 
-	it('only raises ground, keeps the coast, and keeps seamounts under the sea', async () => {
+	it('with volcanic islands off, only raises ground, keeps the coast, and keeps seamounts under the sea', async () => {
 		const world = await intraplateWorld('intraplate-bounds');
-		const off = computeHeight(intraplateInput(world, {}, false));
-		const on = computeHeight(intraplateInput(world));
+		const off = computeHeight(intraplateInput(world, { hotspotIslands: false }, false));
+		const on = computeHeight(intraplateInput(world, { hotspotIslands: false }));
 		const { hot } = shapesOn(world, on);
 		let seamounts = 0;
 		for (let i = 0; i < on.data.length; i++) {
@@ -788,8 +793,9 @@ describe('intra-plate relief', () => {
 		}
 		expect(seamounts).toBeGreaterThan(0);
 		// With erosion and glaciation as they run, the coast is still where it was.
-		const wornOff = computeHeight(intraplateInput(world, { erosion: 1, glaciation: 1 }, false));
-		const wornOn = computeHeight(intraplateInput(world, { erosion: 1, glaciation: 1 }));
+		const worn = { erosion: 1, glaciation: 1, hotspotIslands: false };
+		const wornOff = computeHeight(intraplateInput(world, worn, false));
+		const wornOn = computeHeight(intraplateInput(world, worn));
 		for (let i = 0; i < wornOn.data.length; i++) {
 			expect(wornOn.data[i]! > 0).toBe(wornOff.data[i]! > 0);
 		}
@@ -854,5 +860,179 @@ describe('intra-plate relief', () => {
 		changes.sort((a, b) => a - b);
 		expect(changes.length).toBeGreaterThan(5);
 		expect(changes[Math.floor(changes.length / 2)]!).toBeLessThan(0.05);
+	});
+});
+
+/** 4-connected components of the cells set in `cells`, wrapping east-west when the world does. */
+function components(cells: Uint8Array, width: number, height: number, wrapX: boolean): number[][] {
+	const seen = new Uint8Array(cells.length);
+	const found: number[][] = [];
+	for (let start = 0; start < cells.length; start++) {
+		if (!cells[start] || seen[start]) continue;
+		const component: number[] = [];
+		const stack = [start];
+		seen[start] = 1;
+		while (stack.length > 0) {
+			const i = stack.pop()!;
+			component.push(i);
+			const row = Math.floor(i / width);
+			const col = i - row * width;
+			for (const [dc, dr] of [
+				[-1, 0],
+				[1, 0],
+				[0, -1],
+				[0, 1]
+			] as const) {
+				let c = col + dc;
+				const r = row + dr;
+				if (r < 0 || r >= height) continue;
+				if (c < 0 || c >= width) {
+					if (!wrapX) continue;
+					c = (c + width) % width;
+				}
+				const j = r * width + c;
+				if (cells[j] && !seen[j]) {
+					seen[j] = 1;
+					stack.push(j);
+				}
+			}
+		}
+		found.push(component);
+	}
+	return found;
+}
+
+/** The land mask on a height output's grid. */
+function maskOn(world: World, output: HeightOutput): Float32Array {
+	const mask = world.fields.require(FIELD_LAND_MASK);
+	return resampleNearest(
+		mask.data as Float32Array,
+		mask.width,
+		mask.height,
+		output.width,
+		output.height
+	);
+}
+
+describe('volcanic islands', () => {
+	it('off, or absent, is the elevation it was, with no island', async () => {
+		const world = await intraplateWorld('islands-off');
+		const off = computeHeight(intraplateInput(world, { hotspotIslands: false }));
+		const absent = intraplateInput(world);
+		delete absent.params.hotspotIslands;
+		const unset = computeHeight(absent);
+		expect(unset.data).toEqual(off.data);
+		expect(off.islands.every((v) => v === 0)).toBe(true);
+		expect(unset.islands.every((v) => v === 0)).toBe(true);
+		// On, it changes nothing where no hotspot stands.
+		expect(computeHeight(intraplateInput(world, { hotspotRelief: 0 })).data).toEqual(
+			computeHeight(intraplateInput(world, { hotspotRelief: 0, hotspotIslands: false })).data
+		);
+		expect(computeHeight(intraplateInput(world)).islands.some((v) => v === 1)).toBe(true);
+	});
+
+	it('raises a hotspot over a shallow sea into an island, and leaves one over a deep sea a seamount', async () => {
+		const world = await intraplateWorld('islands-depth');
+		const shallow = computeHeight(intraplateInput(world, { maxDepth: 1000 }));
+		const deep = computeHeight(intraplateInput(world, { maxDepth: 11000 }));
+		const { hot } = shapesOn(world, shallow);
+		let islandCells = 0;
+		for (let i = 0; i < shallow.data.length; i++) {
+			if (!shallow.islands[i]) continue;
+			islandCells += 1;
+			expect(hot[i]!, `cell ${i}`).toBeGreaterThan(0);
+			expect(shallow.data[i]!).toBeGreaterThan(0);
+			// The same volcano, on a sea floor far deeper, stays under the sea.
+			expect(deep.islands[i]).toBe(0);
+			expect(deep.data[i]!, `cell ${i}`).toBeLessThan(0);
+		}
+		expect(islandCells).toBeGreaterThan(0);
+	});
+
+	it('makes the island nearest a hotspot the highest along its chain', async () => {
+		const world = await intraplateWorld('islands-chain');
+		const on = computeHeight(intraplateInput(world, { maxDepth: 1500 }));
+		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
+		const { extent } = world.metadata;
+		const lonOf = (i: number) =>
+			extent.minX + (((i % on.width) + 0.5) / on.width) * (extent.maxX - extent.minX);
+		const latOf = (i: number) =>
+			extent.minY + ((Math.floor(i / on.width) + 0.5) / on.height) * (extent.maxY - extent.minY);
+		const graph = world.graphs.require(GRAPH_HOTSPOTS);
+		const hotspots = graph
+			.nodes()
+			.map((id) => (graph.getNodeAttributes(id) as unknown as HotspotAttributes).position);
+		// Each island belongs to the chain of the hotspot nearest it.
+		const chains = new Map<number, { gap: number; peak: number }[]>();
+		for (const island of components(on.islands, on.width, on.height, grid.wrapX)) {
+			let gap = Infinity;
+			let owner = -1;
+			let peak = -Infinity;
+			for (const i of island) {
+				peak = Math.max(peak, on.data[i]!);
+				hotspots.forEach(([x, y], k) => {
+					const d = arc(lonOf(i), latOf(i), x, y);
+					if (d < gap) {
+						gap = d;
+						owner = k;
+					}
+				});
+			}
+			chains.set(owner, [...(chains.get(owner) ?? []), { gap, peak }]);
+		}
+		let chained = 0;
+		for (const islands of chains.values()) {
+			if (islands.length < 2) continue;
+			chained += 1;
+			islands.sort((a, b) => a.gap - b.gap);
+			const highest = Math.max(...islands.map((island) => island.peak));
+			expect(islands[0]!.peak).toBe(highest);
+		}
+		expect(chained).toBeGreaterThan(0);
+	});
+
+	it('gains land only within a hotspot’s relief, in islands of two cells or more', async () => {
+		const world = await intraplateWorld('islands-gain');
+		const off = computeHeight(intraplateInput(world, { hotspotIslands: false }));
+		const on = computeHeight(intraplateInput(world));
+		const { hot } = shapesOn(world, on);
+		const mask = maskOn(world, on);
+		let gained = 0;
+		for (let i = 0; i < on.data.length; i++) {
+			// The islands are exactly the land outside the mask.
+			expect(on.islands[i], `cell ${i}`).toBe(on.data[i]! > 0 && mask[i]! < 0.5 ? 1 : 0);
+			if (on.data[i]! > 0 && off.data[i]! <= 0) {
+				gained += 1;
+				expect(hot[i]!, `cell ${i}`).toBeGreaterThan(0);
+			}
+		}
+		expect(gained).toBeGreaterThan(0);
+		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
+		const islands = components(on.islands, on.width, on.height, grid.wrapX);
+		expect(islands.length).toBeGreaterThan(0);
+		for (const island of islands) expect(island.length).toBeGreaterThanOrEqual(2);
+	});
+
+	it('keeps every island above the sea through erosion and glaciation, and the mask’s land as land', async () => {
+		const world = await intraplateWorld('islands-worn');
+		const worn = computeHeight(intraplateInput(world, { erosion: 1, glaciation: 1 }));
+		const wornOff = computeHeight(
+			intraplateInput(world, { erosion: 1, glaciation: 1, hotspotIslands: false })
+		);
+		const raw = computeHeight(intraplateInput(world));
+		expect(worn.islands).toEqual(raw.islands);
+		const mask = maskOn(world, worn);
+		let islandCells = 0;
+		for (let i = 0; i < worn.data.length; i++) {
+			if (worn.islands[i]) {
+				islandCells += 1;
+				expect(worn.data[i]!, `cell ${i}`).toBeGreaterThan(0);
+			}
+			if (mask[i]! >= 0.5) {
+				expect(worn.data[i]!, `cell ${i}`).toBeGreaterThan(0);
+				expect(wornOff.data[i]!, `cell ${i}`).toBeGreaterThan(0);
+			}
+		}
+		expect(islandCells).toBeGreaterThan(0);
 	});
 });

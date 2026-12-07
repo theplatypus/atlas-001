@@ -5,7 +5,6 @@ import {
 	ARTIFACT_COASTLINE,
 	ARTIFACT_LAND_MASK,
 	FIELD_LAND_MASK,
-	FIELD_LAND_POTENTIAL,
 	GRAPH_COASTLINE,
 	arcDistance
 } from '../../model/types.js';
@@ -15,6 +14,7 @@ import { quantize } from '../../geometry/simplify.js';
 import type { ScalarField } from '../../fields/scalarField.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { traceAreas } from '../vector/contour.js';
+import { signedLandWithIslands } from '../land.js';
 
 const STEP_ID = 'coastline';
 export const COASTLINE_GEOMETRY_PREFIX = 'coastline/';
@@ -118,7 +118,7 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 
 		const extent = world.metadata.extent;
 		const { width, height: rows } = landMask;
-		const signed = signedLandField(landMask, world.fields.get(FIELD_LAND_POTENTIAL));
+		const signed = signedLandWithIslands(world);
 
 		const cellSize = Math.max(
 			(extent.maxX - extent.minX) / width,

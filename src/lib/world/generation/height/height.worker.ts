@@ -20,7 +20,8 @@ scope.onmessage = (event: MessageEvent<HeightRequest>) => {
 			output.data.buffer,
 			output.regionMin.buffer,
 			output.regionMean.buffer,
-			output.regionMax.buffer
+			output.regionMax.buffer,
+			output.islands.buffer
 		]);
 	} catch (error) {
 		scope.postMessage({

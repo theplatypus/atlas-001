@@ -77,6 +77,13 @@ export interface HeightParams extends Record<string, unknown> {
 	 */
 	hotspotRelief?: number;
 	/**
+	 * Whether a hotspot volcano at sea may rise above the sea, into an island,
+	 * where its cone is taller than the water is deep. Optional so worlds saved
+	 * before it existed still load; absent is off, where seamounts are held
+	 * just below the surface.
+	 */
+	hotspotIslands?: boolean;
+	/**
 	 * Height of the worn-down old ranges along sutures, in metres. Optional
 	 * so worlds saved before it existed still load; absent is none.
 	 */
@@ -134,6 +141,11 @@ export interface HeightOutput {
 	regionMin: Float32Array;
 	regionMean: Float32Array;
 	regionMax: Float32Array;
+	/**
+	 * Volcanic islands: 1 where a hotspot volcano rose above the sea, outside
+	 * the land mask, 0 elsewhere. All zero with volcanic islands off.
+	 */
+	islands: Uint8Array;
 }
 
 export interface HeightGenerator {

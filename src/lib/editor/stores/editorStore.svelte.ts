@@ -8,11 +8,12 @@ import { GEOMETRY_DETAIL, matchingDetail } from '../geometryDetail.js';
 import type { GeometryDetail } from '../geometryDetail.js';
 import { describePlace } from '../describe.js';
 import type { PlaceDetails } from '../describe.js';
-import { nextManualControlPointId } from '$world/model/ids.js';
+import { nextManualControlPointId, nextManualHotspotId } from '$world/model/ids.js';
 import type { ArtifactState, World, WorldExtent } from '$world/model/types.js';
 import { spansGlobe } from '$world/model/types.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_HOTSPOTS,
 	ARTIFACT_PLATES,
 	ARTIFACT_HEIGHT,
 	ARTIFACT_LAND_MASK,
@@ -58,6 +59,7 @@ export type Selection =
 	| { kind: 'riverEdge'; id: string }
 	| { kind: 'riverNode'; id: string }
 	| { kind: 'plate'; id: string }
+	| { kind: 'hotspot'; id: string }
 	| null;
 
 /** Which graph the inspector is currently reading. */
@@ -417,6 +419,40 @@ class EditorStore {
 		if (this.liveUpdate) void this.runAll();
 	}
 
+	/**
+	 * Moves a hotspot. The hotspots stay valid - the edit is applied to them in
+	 * place - but its track, its volcanoes and everything built on them are
+	 * recomputed; the plates are not.
+	 */
+	moveHotspot(hotspotId: string, x: number, y: number): void {
+		recordEdit(this.#world, { kind: 'moveHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
+		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
+		this.selection = { kind: 'hotspot', id: hotspotId };
+		this.bump(`Moved ${hotspotId}.`);
+		if (this.liveUpdate) void this.runAll();
+	}
+
+	/** Adds a hotspot by hand, with an `hs_m####` id, and selects it. */
+	addHotspot(x: number, y: number): string {
+		const hotspotId = nextManualHotspotId(this.#world.metadata.counters);
+		recordEdit(this.#world, { kind: 'addHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
+		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
+		this.selection = { kind: 'hotspot', id: hotspotId };
+		this.bump(`Added ${hotspotId}.`);
+		if (this.liveUpdate) void this.runAll();
+		return hotspotId;
+	}
+
+	removeHotspot(hotspotId: string): void {
+		recordEdit(this.#world, { kind: 'removeHotspot', target: ARTIFACT_HOTSPOTS, hotspotId });
+		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
+		if (this.selection?.kind === 'hotspot' && this.selection.id === hotspotId) {
+			this.selection = null;
+		}
+		this.bump(`Removed ${hotspotId}.`);
+		if (this.liveUpdate) void this.runAll();
+	}
+
 	/** Everything the world knows about one place, for the details popup. */
 	describeAt(
 		lon: number,
@@ -521,6 +557,12 @@ class EditorStore {
 		const regions = this.#world.graphs.get(GRAPH_REGIONS);
 		if (!regionId || !regions?.hasNode(regionId)) return null;
 		return (regions.getNodeAttribute(regionId, 'plate') as string | undefined) ?? null;
+	}
+
+	selectHotspot(id: string): void {
+		this.selection = { kind: 'hotspot', id };
+		this.graphMode = 'regions';
+		this.version += 1;
 	}
 
 	selectControlPoint(id: ControlPointId): void {
