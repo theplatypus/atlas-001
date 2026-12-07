@@ -79,7 +79,7 @@ Opening a stage in the pipeline SHALL switch the map to what that stage is about
 - land and sea;
 - plates with boundaries and motion arrows;
 - the uplift field;
-- hotspots, their tracks and sutures over the relief, with plate boundaries and motion arrows;
+- for the hotspots stage and the intra-plate stage, hotspots, their tracks and sutures over the relief, with plate boundaries, motion arrows and hotspot handles;
 - the relief without water;
 - temperature;
 - moisture with rivers and lakes;
@@ -95,8 +95,8 @@ Moving between stages SHALL keep the view from before the first was opened, and 
 
 #### Scenario: Opening the intra-plate stage
 
-- **WHEN** the intra-plate stage is opened
-- **THEN** the map shows the relief with hotspots, their tracks and sutures, plate boundaries and motion arrows, without rivers, lakes or contours
+- **WHEN** the hotspots stage or the intra-plate stage is opened
+- **THEN** the map shows the relief with hotspots, their tracks and sutures, plate boundaries and motion arrows, with hotspot handles, without rivers, lakes or contours
 
 ### Requirement: Flat map or globe
 

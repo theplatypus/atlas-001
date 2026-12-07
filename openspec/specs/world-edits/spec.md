@@ -38,6 +38,11 @@ Recording an edit SHALL apply it to its target in place and mark only downstream
 - **WHEN** a plate's speed and heading are set
 - **THEN** the plates stay valid, the plate is marked as edited, and tectonics, height and everything after them become dirty
 
+#### Scenario: Editing a hotspot
+
+- **WHEN** a hotspot is moved, added or removed
+- **THEN** the hotspots stay valid with the edit applied, the intra-plate relief, the height and everything after them become dirty, and the plates and tectonics stay valid
+
 ### Requirement: Edits stay inside the world
 
 A position given by an edit outside the world SHALL be clamped just inside the extent, never exactly onto its border. A plate speed SHALL be clamped to at most 20 cm/yr and a heading wrapped to 0-360 degrees.
@@ -55,3 +60,23 @@ Overriding a region's land state SHALL stamp that region's own polygon into the 
 
 - **WHEN** a region on the frame of a bounded world, made sea by closed edges, is set to land by hand
 - **THEN** it becomes land and the mask holds land on the frame
+
+### Requirement: Hotspot edits
+
+The edit log SHALL hold three hotspot edits, each targeting the hotspots:
+
+- move a hotspot to a position;
+- add a hotspot at a position, with a new hand-added identifier;
+- remove a hotspot.
+
+Each SHALL be replayed after the hotspots stage. A move or removal naming a hotspot that is not there SHALL change nothing. Positions SHALL be clamped inside the world like every other edit position.
+
+#### Scenario: Hotspot edits replay after regeneration
+
+- **WHEN** a hotspot is moved, one added and one removed, and the hotspots stage then regenerates
+- **THEN** the hotspots are as edited and each edit is in the log once
+
+#### Scenario: A hotspot dropped outside the world
+
+- **WHEN** a hotspot is released beyond the map edge
+- **THEN** it is placed just inside the extent and the intra-plate relief regenerates without error
