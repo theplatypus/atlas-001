@@ -7,6 +7,9 @@ import {
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_TECTONICS,
 	ARTIFACT_REGIONS,
+	ARTIFACT_SKELETON,
+	GRAPH_SKELETON_RIDGES,
+	GRAPH_SKELETON_VALLEYS,
 	FIELD_HEIGHT,
 	FIELD_HOTSPOT_RELIEF,
 	FIELD_ISLANDS,
@@ -17,8 +20,10 @@ import {
 } from '../../model/types.js';
 import type { RegionAttributes } from './regions.js';
 import { getHeightGenerator } from '../height/generator.js';
-import { hashString } from '../rng.js';
 import type { HeightParams } from '../height/types.js';
+import { DEFAULT_SKELETON_PARAMS } from '../../skeleton/types.js';
+import { skeletonCurves } from '../../skeleton/curves.js';
+import type { SkeletonParams } from '../../skeleton/types.js';
 
 const STEP_ID = 'height';
 
@@ -41,7 +46,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 		ARTIFACT_REGIONS,
 		ARTIFACT_LAND_MASK,
 		ARTIFACT_TECTONICS,
-		ARTIFACT_INTRAPLATE
+		ARTIFACT_INTRAPLATE,
+		ARTIFACT_SKELETON
 	],
 	outputs: [ARTIFACT_HEIGHT],
 	contents: {
@@ -71,8 +77,6 @@ export const heightStep: GenerationStep<HeightParams> = {
 		trenchDepth: 3500,
 		microRelief: 30,
 		microScale: 1,
-		erosion: 1,
-		glaciation: 1,
 		hotspotRelief: 3000,
 		hotspotIslands: true,
 		ancientRelief: 1500
@@ -214,24 +218,6 @@ export const heightStep: GenerationStep<HeightParams> = {
 			help: 'How wide those rises are, in world units (degrees).'
 		},
 		{
-			key: 'erosion',
-			label: 'Erosion',
-			kind: 'number',
-			min: 0,
-			max: 3,
-			step: 0.1,
-			help: 'How much the water that drains the land wears it down. Valleys cut back into ranges where much water gathers on steep ground, and rivers come to lie at their floors; summits and plains barely change. 0 leaves the terrain as built.'
-		},
-		{
-			key: 'glaciation',
-			label: 'Glaciation',
-			kind: 'number',
-			min: 0,
-			max: 3,
-			step: 0.1,
-			help: 'How much glaciers carve the ranges that rise above the snowline (from latitude: about 600 m at the poles, 5200 m at the equator). Ice flowing down the valleys widens them into broad troughs and digs basins that fill with lakes. 0 leaves the valleys as the rivers cut them.'
-		},
-		{
 			key: 'hotspotRelief',
 			label: 'Hotspot relief (m)',
 			kind: 'number',
@@ -296,6 +282,20 @@ export const heightStep: GenerationStep<HeightParams> = {
 						intraplateHeight: hotspotRelief.height
 					}
 				: {};
+		const skeletonParams = {
+			...DEFAULT_SKELETON_PARAMS,
+			...(world.pipeline.stepParams.skeleton ?? {})
+		} as SkeletonParams;
+		const valleys = world.graphs.get(GRAPH_SKELETON_VALLEYS);
+		const ridges = world.graphs.get(GRAPH_SKELETON_RIDGES);
+		const skeleton =
+			valleys && ridges
+				? {
+						curves: skeletonCurves(valleys, ridges),
+						seed: world.metadata.seed,
+						variation: skeletonParams.variation
+					}
+				: undefined;
 		const generator = getHeightGenerator();
 		const output = await generator.generate({
 			seed: context.seedNamespace,
@@ -305,9 +305,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			landMaskHeight: landMask.height,
 			params,
 			sites,
-			// The flow stage's jitter (see its step), so erosion cuts the valleys
-			// the rivers will follow.
-			routingSeed: hashString(`${world.metadata.seed}::flow::wander`)[0],
+			...(skeleton ? { skeleton } : {}),
 			...(tectonics
 				? {
 						tectonics: tectonics.data,

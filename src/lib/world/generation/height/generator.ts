@@ -1,6 +1,7 @@
 import { computeHeight } from './computeHeight.js';
 import type { HeightGenerator, HeightInput, HeightOutput } from './types.js';
 import type { HeightResponse } from './height.worker.js';
+import { curveTransfers } from '../../skeleton/curves.js';
 
 /** Runs the computation on the calling thread. Used in tests and as a fallback. */
 export const inlineHeightGenerator: HeightGenerator = {
@@ -68,7 +69,9 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 						sites.buffer,
 						...(tectonics ? [tectonics.buffer] : []),
 						...(hotspotRelief ? [hotspotRelief.buffer] : []),
-						...(sutureRelief ? [sutureRelief.buffer] : [])
+						...(sutureRelief ? [sutureRelief.buffer] : []),
+						// Made for this run alone: sent without a copy.
+						...(input.skeleton ? curveTransfers(input.skeleton.curves) : [])
 					]
 				);
 			});

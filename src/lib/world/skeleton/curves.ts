@@ -1,0 +1,196 @@
+import type Graph from 'graphology';
+import { hashString } from '../generation/rng.js';
+
+/**
+ * The stored skeleton as plain arrays, to send to a worker: each valley's
+ * anchors from its mouth up to its head, each ridge's anchors in order.
+ */
+export interface SkeletonCurves {
+	/** The finest distance between the points the skeleton was made on, km. */
+	spacingKm: number;
+	valleys: CurveSet & {
+		area: Float32Array;
+		glacial: Float32Array;
+		/** Strahler order of each valley. */
+		order: Int32Array;
+	};
+	ridges: CurveSet;
+}
+
+export interface CurveSet {
+	/** Curve `c` holds anchors `offsets[c]` to `offsets[c + 1] - 1`. */
+	offsets: Int32Array;
+	x: Float64Array;
+	y: Float64Array;
+	z: Float32Array;
+	/** A seed word per curve, from its id: a curve keeps its look when others change. */
+	salt: Int32Array;
+}
+
+interface ValleyNode {
+	x: number;
+	y: number;
+	z: number;
+	area?: number;
+	glacial?: number;
+	order?: number;
+}
+
+/** The curves of the stored skeleton graphs, in the order of their ids. */
+export function skeletonCurves(valleys: Graph, ridges: Graph): SkeletonCurves {
+	const spacingKm = Number(valleys.getAttribute('spacingKm')) || 4.5;
+	return { spacingKm, valleys: valleyCurves(valleys), ridges: ridgeCurves(ridges) };
+}
+
+function valleyCurves(graph: Graph): SkeletonCurves['valleys'] {
+	// The anchors each valley leaves downstream from.
+	const members = new Map<string, string[]>();
+	graph.forEachEdge((_edge, attributes, source) => {
+		const id = String(attributes.valleyId);
+		let list = members.get(id);
+		if (!list) members.set(id, (list = []));
+		list.push(source);
+	});
+	const chains: { id: string; nodes: string[] }[] = [];
+	for (const id of [...members.keys()].sort()) {
+		const nodes = members.get(id)!;
+		const inValley = new Set(nodes);
+		const visited = new Set<string>();
+		for (const node of nodes) {
+			let upstream = false;
+			graph.forEachInEdge(node, (_edge, attributes) => {
+				if (attributes.valleyId === id) upstream = true;
+			});
+			if (upstream) continue;
+			// A head: walk down to the mouth.
+			const chain = [node];
+			let current = node;
+			while (inValley.has(current) && !visited.has(current)) {
+				visited.add(current);
+				let next: string | undefined;
+				graph.forEachOutEdge(current, (_edge, attributes, _source, target) => {
+					if (attributes.valleyId === id) next = target;
+				});
+				if (next === undefined) break;
+				chain.push(next);
+				current = next;
+			}
+			if (chain.length >= 2) chains.push({ id, nodes: chain.reverse() });
+		}
+	}
+	let total = 0;
+	for (const chain of chains) total += chain.nodes.length;
+	const set = emptySet(chains.length, total);
+	const area = new Float32Array(total);
+	const glacial = new Float32Array(total);
+	const order = new Int32Array(chains.length);
+	let k = 0;
+	chains.forEach((chain, c) => {
+		set.offsets[c] = k;
+		set.salt[c] = hashString(chain.id)[0] | 0;
+		const stem = graph.getNodeAttributes(chain.nodes[1]!) as ValleyNode;
+		order[c] = Math.max(1, stem.order ?? 1);
+		for (const node of chain.nodes) {
+			const a = graph.getNodeAttributes(node) as ValleyNode;
+			set.x[k] = a.x;
+			set.y[k] = a.y;
+			set.z[k] = a.z;
+			area[k] = a.area ?? 0;
+			glacial[k] = a.glacial ?? 0;
+			k++;
+		}
+	});
+	set.offsets[chains.length] = k;
+	return { ...set, area, glacial, order };
+}
+
+function ridgeCurves(graph: Graph): CurveSet {
+	const members = new Map<string, [string, string][]>();
+	graph.forEachEdge((_edge, attributes, source, target) => {
+		const id = String(attributes.ridgeId);
+		let list = members.get(id);
+		if (!list) members.set(id, (list = []));
+		list.push([source, target]);
+	});
+	const chains: { id: string; nodes: string[] }[] = [];
+	for (const id of [...members.keys()].sort()) {
+		// A ridge is a path; one whose links were shared may come in pieces.
+		const adjacent = new Map<string, string[]>();
+		for (const [a, b] of members.get(id)!) {
+			if (!adjacent.has(a)) adjacent.set(a, []);
+			if (!adjacent.has(b)) adjacent.set(b, []);
+			adjacent.get(a)!.push(b);
+			adjacent.get(b)!.push(a);
+		}
+		const used = new Set<string>();
+		const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+		const walk = (start: string) => {
+			for (const first of adjacent.get(start)!) {
+				if (used.has(key(start, first))) continue;
+				const nodes = [start];
+				let current = first;
+				used.add(key(start, first));
+				nodes.push(current);
+				for (;;) {
+					const next = adjacent.get(current)!.find((n) => !used.has(key(current, n)));
+					if (next === undefined || adjacent.get(current)!.length !== 2) break;
+					used.add(key(current, next));
+					nodes.push(next);
+					current = next;
+				}
+				chains.push({ id: `${id}#${chains.length}`, nodes });
+			}
+		};
+		const ends = [...adjacent.keys()].filter((n) => adjacent.get(n)!.length !== 2).sort();
+		for (const end of ends) walk(end);
+		// Loops have no end: start anywhere.
+		for (const node of [...adjacent.keys()].sort()) walk(node);
+	}
+	let total = 0;
+	for (const chain of chains) total += chain.nodes.length;
+	const set = emptySet(chains.length, total);
+	let k = 0;
+	chains.forEach((chain, c) => {
+		set.offsets[c] = k;
+		set.salt[c] = hashString(chain.id.slice(0, chain.id.indexOf('#')))[0] ^ c;
+		for (const node of chain.nodes) {
+			const a = graph.getNodeAttributes(node) as ValleyNode;
+			set.x[k] = a.x;
+			set.y[k] = a.y;
+			set.z[k] = a.z;
+			k++;
+		}
+	});
+	set.offsets[chains.length] = k;
+	return set;
+}
+
+function emptySet(curves: number, anchors: number): CurveSet {
+	return {
+		offsets: new Int32Array(curves + 1),
+		x: new Float64Array(anchors),
+		y: new Float64Array(anchors),
+		z: new Float32Array(anchors),
+		salt: new Int32Array(curves)
+	};
+}
+
+/** The buffers of a set of curves, to transfer to a worker. */
+export function curveTransfers(curves: SkeletonCurves): ArrayBuffer[] {
+	const { valleys, ridges } = curves;
+	return [
+		valleys.offsets,
+		valleys.x,
+		valleys.y,
+		valleys.z,
+		valleys.salt,
+		valleys.area,
+		valleys.glacial,
+		valleys.order,
+		ridges.offsets,
+		ridges.x,
+		ridges.y,
+		ridges.z,
+		ridges.salt
+	].map((array) => array.buffer as ArrayBuffer);
+}

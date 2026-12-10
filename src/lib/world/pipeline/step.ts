@@ -86,6 +86,11 @@ export interface GenerationStep<P extends Record<string, unknown> = Record<strin
 	 * nothing else, so anything written but not listed changes unseen.
 	 */
 	contents: Record<ArtifactId, ArtifactContents>;
+	/**
+	 * Other steps whose parameters this one reads, as the relief skeleton
+	 * reads the height stage's: changing them regenerates this step too.
+	 */
+	paramInputs?: StepId[];
 
 	defaultParams: P;
 	/** One control per parameter: every key of P, and nothing else. */

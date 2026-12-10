@@ -1,0 +1,238 @@
+import Graph from 'graphology';
+import type { GenerationStep } from '../../pipeline/step.js';
+import type { WorldPatch } from '../../pipeline/patch.js';
+import {
+	ARTIFACT_INTRAPLATE,
+	ARTIFACT_LAND_MASK,
+	ARTIFACT_SKELETON,
+	ARTIFACT_TECTONICS,
+	FIELD_HOTSPOT_RELIEF,
+	FIELD_LAND_MASK,
+	FIELD_SUTURE_RELIEF,
+	FIELD_TECTONICS,
+	GRAPH_SKELETON_RIDGES,
+	GRAPH_SKELETON_VALLEYS
+} from '../../model/types.js';
+import type { ReadonlyWorld } from '../../model/types.js';
+import { getSkeletonGenerator } from '../../skeleton/generator.js';
+import { ridgeAnchorIds, ridgeId, valleyAnchorIds, valleyId } from '../../skeleton/ids.js';
+import { DEFAULT_SKELETON_PARAMS } from '../../skeleton/types.js';
+import type { SkeletonInput, SkeletonOutput, SkeletonParams } from '../../skeleton/types.js';
+import type { HeightParams } from '../height/types.js';
+import { heightStep } from './height.js';
+
+const STEP_ID = 'skeleton';
+
+/** A valley anchor, as stored in `skeletonValleys`. */
+export interface ValleyAnchorAttributes {
+	x: number;
+	y: number;
+	/** Bed elevation, metres. */
+	z: number;
+	/** Area drained, km². */
+	area: number;
+	/** How much ice ran here, 0 to 1. */
+	glacial: number;
+	/** Strahler order of the valley leaving this anchor downstream; 0 at an outlet. */
+	order: number;
+	/** Where water leaves the skeleton: such an anchor cannot be moved. */
+	outlet?: true;
+}
+
+/** A ridge anchor, as stored in `skeletonRidges`. */
+export interface RidgeAnchorAttributes {
+	x: number;
+	y: number;
+	/** Crest elevation, metres. */
+	z: number;
+}
+
+/**
+ * The relief skeleton: the ridges and the connected valley tree mountains are
+ * built from, at every scale.
+ *
+ * It reads the height stage's parameters as well as its own, since the
+ * mountains it shapes are the ones the height stage would raise; changing
+ * them regenerates the skeleton too. The kernel runs behind the
+ * `SkeletonGenerator` boundary, in a worker in the browser.
+ */
+export const skeletonStep: GenerationStep<SkeletonParams> = {
+	id: STEP_ID,
+	label: 'Relief skeleton',
+	description: 'Shapes the ranges into ridges and a tree of valleys, from the plates’ uplift.',
+	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_TECTONICS, ARTIFACT_INTRAPLATE],
+	outputs: [ARTIFACT_SKELETON],
+	contents: {
+		[ARTIFACT_SKELETON]: { graphs: [GRAPH_SKELETON_VALLEYS, GRAPH_SKELETON_RIDGES] }
+	},
+	paramInputs: [heightStep.id],
+
+	defaultParams: { ...DEFAULT_SKELETON_PARAMS },
+
+	paramSpecs: [
+		{
+			key: 'erosion',
+			label: 'Erosion',
+			kind: 'number',
+			min: 0,
+			max: 3,
+			step: 0.1,
+			help: 'How deeply running water cuts the valleys below the crests. 0 leaves the ranges as uplift raised them, without valleys.'
+		},
+		{
+			key: 'glaciation',
+			label: 'Glaciation',
+			kind: 'number',
+			min: 0,
+			max: 3,
+			step: 0.1,
+			help: 'How much glaciers carve the valleys that rise above the snowline (from latitude: about 600 m at the poles, 5200 m at the equator): broad troughs, with basins where the ice ended. 0 leaves the valleys as the rivers cut them.'
+		},
+		{
+			key: 'strikeAlignment',
+			label: 'Strike alignment',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'How strongly a range’s direction steers its valleys: long valleys along the range, tributaries across it, as in folded mountains. 0 lets water ignore it.'
+		},
+		{
+			key: 'variation',
+			label: 'Variation',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'How far valleys and ridges bend between their anchors. 0 draws them as smooth curves through the anchors.'
+		},
+		{
+			key: 'pointBudget',
+			label: 'Point budget',
+			kind: 'number',
+			min: 10_000,
+			max: 400_000,
+			step: 10_000,
+			help: 'Most points the skeleton is worked out on. More gives finer valleys on large worlds, and takes longer.'
+		}
+	],
+
+	async run(world, params, context): Promise<WorldPatch> {
+		const input = skeletonInput(world, params, context.seedNamespace);
+		if (!input) {
+			return {
+				graphChanges: [
+					{ kind: 'removeGraph', graphId: GRAPH_SKELETON_VALLEYS },
+					{ kind: 'removeGraph', graphId: GRAPH_SKELETON_RIDGES }
+				],
+				counts: { valleyAnchors: 0, ridgeAnchors: 0 }
+			};
+		}
+		const generator = getSkeletonGenerator();
+		const output = await generator.generate(input);
+		const { valleys, ridges } = skeletonGraphs(output);
+		return {
+			graphChanges: [
+				{ kind: 'replaceGraph', graphId: GRAPH_SKELETON_VALLEYS, graph: valleys.export() },
+				{ kind: 'replaceGraph', graphId: GRAPH_SKELETON_RIDGES, graph: ridges.export() }
+			],
+			counts: {
+				valleyAnchors: output.valleys.count,
+				ridgeAnchors: output.ridges.count,
+				points: output.pointCount
+			},
+			notes: [
+				`${output.valleys.count} valley and ${output.ridges.count} ridge anchors from ${output.pointCount} points ${output.spacingKm.toFixed(1)} km apart, computed on the ${generator.label} in ${output.computeMs} ms`
+			]
+		};
+	}
+};
+
+/** The kernel's input, from the world; undefined when there is no land mask. */
+export function skeletonInput(
+	world: ReadonlyWorld,
+	params: SkeletonParams,
+	seedNamespace: string
+): SkeletonInput | undefined {
+	const landMask = world.fields.get(FIELD_LAND_MASK);
+	if (!landMask) return undefined;
+	const tectonics = world.fields.get(FIELD_TECTONICS);
+	const hotspot = world.fields.get(FIELD_HOTSPOT_RELIEF);
+	const suture = world.fields.get(FIELD_SUTURE_RELIEF);
+	const heightParams = {
+		...heightStep.defaultParams,
+		...(world.pipeline.stepParams[heightStep.id] ?? {})
+	} as HeightParams;
+	return {
+		seed: world.metadata.seed,
+		// The height stage's namespace: the terrain must be the height stage's own.
+		heightSeed: seedNamespace.replace(/::skeleton$/, `::${heightStep.id}`),
+		extent: world.metadata.extent,
+		landMask: landMask.data,
+		landMaskWidth: landMask.width,
+		landMaskHeight: landMask.height,
+		heightParams,
+		params: { ...DEFAULT_SKELETON_PARAMS, ...params },
+		...(tectonics
+			? {
+					tectonics: tectonics.data,
+					tectonicsWidth: tectonics.width,
+					tectonicsHeight: tectonics.height
+				}
+			: {}),
+		...(hotspot && suture && hotspot.width === suture.width && hotspot.height === suture.height
+			? {
+					hotspotRelief: hotspot.data,
+					sutureRelief: suture.data,
+					intraplateWidth: hotspot.width,
+					intraplateHeight: hotspot.height
+				}
+			: {})
+	};
+}
+
+/** The stored graphs of a skeleton. */
+export function skeletonGraphs(output: SkeletonOutput): { valleys: Graph; ridges: Graph } {
+	const v = output.valleys;
+	const valleys = new Graph({ type: 'directed' });
+	valleys.setAttribute('spacingKm', output.spacingKm);
+	valleys.setAttribute('storeArea', output.storeArea);
+	const ids = valleyAnchorIds(v);
+	for (let a = 0; a < v.count; a++) {
+		const node: ValleyAnchorAttributes = {
+			x: v.x[a]!,
+			y: v.y[a]!,
+			z: v.z[a]!,
+			area: v.area[a]!,
+			glacial: v.glacial[a]!,
+			order: v.order[a]!,
+			...(v.outlet[a] ? { outlet: true as const } : {})
+		};
+		valleys.addNode(ids[a]!, node);
+	}
+	for (let a = 0; a < v.count; a++) {
+		const d = v.down[a]!;
+		if (d < 0) continue;
+		valleys.addDirectedEdgeWithKey(`${ids[a]}>${ids[d]}`, ids[a]!, ids[d]!, {
+			valleyId: valleyId(ids[v.stem[a]!]!)
+		});
+	}
+
+	const r = output.ridges;
+	const ridges = new Graph({ type: 'undirected' });
+	const rids = ridgeAnchorIds(r);
+	for (let a = 0; a < r.count; a++) {
+		const node: RidgeAnchorAttributes = { x: r.x[a]!, y: r.y[a]!, z: r.z[a]! };
+		ridges.addNode(rids[a]!, node);
+	}
+	for (let l = 0; l < r.linkRidge.length; l++) {
+		const p = rids[r.links[2 * l]!]!;
+		const q = rids[r.links[2 * l + 1]!]!;
+		if (ridges.hasEdge(p, q)) continue;
+		const [first, second] = p < q ? [p, q] : [q, p];
+		ridges.addUndirectedEdgeWithKey(`${first}~${second}`, first, second, {
+			ridgeId: ridgeId(rids[r.linkRidge[l]!]!)
+		});
+	}
+	return { valleys, ridges };
+}

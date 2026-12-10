@@ -44,18 +44,27 @@ export function computeFlow(input: FlowInput): FlowOutput {
 	};
 	const cells = grid.width * grid.height;
 	const { params } = input;
+	// Water runs down the burned valleys; the elevation stays as it is.
+	let surface = input.height;
+	if (input.burn) {
+		surface = new Float32Array(input.height);
+		for (let i = 0; i < cells; i++) {
+			if (input.burn[i]! < surface[i]!) surface[i] = input.burn[i]!;
+		}
+	}
 	const { filled, order, reached } = priorityFlood(
 		grid,
-		input.height,
+		surface,
 		params.fillEpsilon,
 		params.drainAtBorder
 	);
+	const direction = steepestDescent(grid, filled, params.wander ?? 0, input.seed ?? 0);
+	if (input.route) followRoute(grid, direction, input.route, order, reached);
+	const accumulation = accumulate(grid, direction, order, reached, filled);
 	let filledCells = 0;
 	for (let i = 0; i < cells; i++) {
-		if (filled[i]! > input.height[i]! + 1e-6) filledCells += 1;
+		if (filled[i]! > surface[i]! + 1e-6) filledCells += 1;
 	}
-	const direction = steepestDescent(grid, filled, params.wander ?? 0, input.seed ?? 0);
-	const accumulation = accumulate(grid, direction, order, reached, filled);
 	let maxAccumulation = 0;
 	for (let i = 0; i < cells; i++) {
 		if (grid.landMask[i]! >= 0.5 && accumulation[i]! > maxAccumulation) {
@@ -146,6 +155,39 @@ export function steepestDescent(
 		}
 	}
 	return out;
+}
+
+/**
+ * Sends water down the given route (per cell, the neighbour to drain to, or
+ * -1) wherever that neighbour left the flood earlier. Accumulation replays
+ * the flood backwards, so a receiver popped first keeps it a topological
+ * order, and every chain of such receivers ends at an outlet: water still
+ * always drains, and no loop can form.
+ */
+export function followRoute(
+	grid: RoutingGrid,
+	direction: Float32Array,
+	route: Int32Array,
+	order: Int32Array,
+	reached: number
+): void {
+	const { width, wrapX, landMask } = grid;
+	const rank = new Int32Array(width * grid.height).fill(-1);
+	for (let k = 0; k < reached; k++) rank[order[k]!] = k;
+	for (let i = 0; i < route.length; i++) {
+		const j = route[i]!;
+		if (j < 0 || landMask[i]! < 0.5 || rank[i]! < 0 || rank[j]! < 0) continue;
+		if (rank[j]! >= rank[i]!) continue;
+		const row = (i / width) | 0;
+		const col = i - row * width;
+		for (let d = 1; d <= 8; d++) {
+			const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
+			if (nc >= 0 && (row + DIRECTION_ROW[d]!) * width + nc === j) {
+				direction[i] = d;
+				break;
+			}
+		}
+	}
 }
 
 /**

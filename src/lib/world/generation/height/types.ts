@@ -1,4 +1,5 @@
 import type { WorldExtent } from '../../model/types.js';
+import type { SkeletonCurves } from '../../skeleton/curves.js';
 
 /**
  * The height generation boundary.
@@ -126,6 +127,17 @@ export interface HeightInput {
 	 * valleys are cut where the rivers will later be traced.
 	 */
 	routingSeed?: number;
+	/**
+	 * The relief skeleton, which shapes the mountains inside its domain: its
+	 * curves, with the seed and variation the elevation function uses.
+	 */
+	skeleton?: HeightSkeleton;
+}
+
+export interface HeightSkeleton {
+	curves: SkeletonCurves;
+	seed: string;
+	variation: number;
 }
 
 export interface HeightOutput {

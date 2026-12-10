@@ -11,8 +11,12 @@ import {
 	FIELD_FLOW_DIRECTION,
 	FIELD_HEIGHT,
 	FIELD_LAND_MASK,
-	GRAPH_RIVERS
+	GRAPH_RIVERS,
+	GRAPH_SKELETON_RIDGES,
+	GRAPH_SKELETON_VALLEYS
 } from '../../src/lib/world/model/types.js';
+import { burnValleys } from '../../src/lib/world/skeleton/burn.js';
+import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { computeFlow } from '../../src/lib/world/generation/flow/computeFlow.js';
 import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
@@ -106,12 +110,23 @@ describe('flow routing', () => {
 		expect(output.direction[pit]).not.toBe(0);
 	});
 
-	it('never lowers the terrain', async () => {
+	it('lowers the terrain only along the skeleton’s valleys, and never below their beds', async () => {
 		const world = await buildWorld();
 		const original = world.fields.require(FIELD_HEIGHT);
 		const filled = world.fields.require(FIELD_FILLED_HEIGHT);
+		const burned = burnValleys(
+			skeletonCurves(
+				world.graphs.require(GRAPH_SKELETON_VALLEYS),
+				world.graphs.require(GRAPH_SKELETON_RIDGES)
+			),
+			original.extent,
+			original.width,
+			original.height
+		).bed;
 		for (let i = 0; i < original.data.length; i++) {
-			expect(filled.data[i]!).toBeGreaterThanOrEqual(original.data[i]! - 1e-3);
+			expect(filled.data[i]!).toBeGreaterThanOrEqual(
+				Math.min(original.data[i]!, burned[i]!) - 1e-3
+			);
 		}
 	});
 

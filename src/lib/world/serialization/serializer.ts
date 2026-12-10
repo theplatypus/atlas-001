@@ -7,6 +7,11 @@ import { GraphStore } from '../graph/graphStore.js';
 import { GeometryStore } from '../geometry/geometryStore.js';
 import { FieldStore, ScalarField } from '../fields/fieldStore.js';
 import type { WorldExtent } from '../model/types.js';
+import { ARTIFACT_SKELETON } from '../model/types.js';
+import { invalidateDownstream } from '../pipeline/pipeline.js';
+
+const SKELETON_STEP = 'skeleton';
+const SKELETON_ARTIFACT = ARTIFACT_SKELETON;
 
 export const FORMAT_VERSION = 1;
 
@@ -108,7 +113,13 @@ export class JsonWorldSerializer implements WorldSerializer {
 		// before them regenerates as it was made, rather than taking the new
 		// defaults.
 		const heightParams = pipeline?.stepParams?.height;
+		// Erosion and glaciation have been the skeleton's since it came: only
+		// a world saved before it can have gone without them.
+		const beforeSkeleton = !pipeline?.stepParams?.[SKELETON_STEP];
 		for (const key of ['erosion', 'glaciation', 'hotspotRelief', 'ancientRelief']) {
+			if (key === 'erosion' || key === 'glaciation') {
+				if (!beforeSkeleton) continue;
+			}
 			if (heightParams && !(key in heightParams)) heightParams[key] = 0;
 		}
 		// So did volcanic islands: off, so seamounts stay under the sea.
@@ -120,10 +131,27 @@ export class JsonWorldSerializer implements WorldSerializer {
 			pipeline.stepParams.hotspots ??= { count: intraplateParams.hotspotCount };
 			delete intraplateParams.hotspotCount;
 		}
+		// Erosion and glaciation belong to the relief skeleton now, which cuts
+		// the valleys and carves the troughs: they move to it.
+		if (pipeline?.stepParams && heightParams) {
+			const moved: Record<string, unknown> = {};
+			for (const key of ['erosion', 'glaciation']) {
+				if (key in heightParams) {
+					moved[key] = heightParams[key];
+					delete heightParams[key];
+				}
+			}
+			if (Object.keys(moved).length > 0) {
+				pipeline.stepParams[SKELETON_STEP] = {
+					...(pipeline.stepParams[SKELETON_STEP] ?? {}),
+					...moved
+				};
+			}
+		}
 		const metadata = structuredClone(doc.metadata);
 		// Hotspots added by hand came later too: their ids start from 0.
 		if (metadata?.counters) metadata.counters.manualHotspot ??= 0;
-		return {
+		const world: World = {
 			metadata,
 			graphs: GraphStore.import(doc.graphs ?? {}),
 			geometries: GeometryStore.import(doc.geometries ?? {}),
@@ -131,6 +159,17 @@ export class JsonWorldSerializer implements WorldSerializer {
 			pipeline,
 			edits: structuredClone(doc.edits ?? [])
 		};
+		// A world saved before the skeleton existed has none: it is made on
+		// the next run, and everything built on it is made again after it.
+		if (pipeline && !pipeline.artifacts[SKELETON_ARTIFACT]) {
+			pipeline.artifacts[SKELETON_ARTIFACT] = {
+				id: SKELETON_ARTIFACT,
+				state: 'missing',
+				producedBy: SKELETON_STEP
+			};
+			invalidateDownstream(world, SKELETON_ARTIFACT);
+		}
+		return world;
 	}
 
 	stringify(world: World): string {
