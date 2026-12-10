@@ -2,7 +2,7 @@ import { GraphStore } from '../graph/graphStore.js';
 import { GeometryStore } from '../geometry/geometryStore.js';
 import { FieldStore } from '../fields/fieldStore.js';
 import { createPipelineState } from '../pipeline/pipeline.js';
-import { invalidateArtifact } from '../pipeline/pipeline.js';
+import { invalidateArtifact, stepsReadingParamsOf } from '../pipeline/pipeline.js';
 import { createIdCounters, nextEditId } from './ids.js';
 import type { StepId } from './ids.js';
 import type { World, WorldExtent } from './types.js';
@@ -251,9 +251,13 @@ export function recordEdit(world: World, edit: WorldEditDraft): WorldEdit {
 
 export function setStepParameter(world: World, stepId: StepId, key: string, value: unknown): void {
 	recordEdit(world, { kind: 'setStepParameter', target: PARAMS_ARTIFACT, stepId, key, value });
-	// A parameter change invalidates the step that owns it and everything below.
+	// A parameter change invalidates the step that owns it, the steps that
+	// read its parameters, and everything below.
+	const readers = new Set([stepId, ...stepsReadingParamsOf(stepId)]);
 	for (const artifact of Object.values(world.pipeline.artifacts)) {
-		if (artifact.producedBy === stepId) invalidateArtifact(world, artifact.id);
+		if (artifact.producedBy !== null && readers.has(artifact.producedBy)) {
+			invalidateArtifact(world, artifact.id);
+		}
 	}
 }
 

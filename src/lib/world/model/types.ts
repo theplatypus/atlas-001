@@ -169,6 +169,10 @@ export const GRAPH_HOTSPOTS: GraphId = 'hotspots';
 /** Per-hotspot results of the intra-plate stage, keyed by hotspot id: plate, track, volcanoes. */
 export const GRAPH_HOTSPOT_TRACKS: GraphId = 'hotspotTracks';
 export const GRAPH_LAKES: GraphId = 'lakes';
+/** The relief skeleton's valley tree: anchors, each edge leading downstream. */
+export const GRAPH_SKELETON_VALLEYS: GraphId = 'skeletonValleys';
+/** The relief skeleton's ridges: crest anchors and the links between them. */
+export const GRAPH_SKELETON_RIDGES: GraphId = 'skeletonRidges';
 
 export const ARTIFACT_CONTROL_POINTS: ArtifactId = 'controlPoints';
 export const ARTIFACT_REGIONS: ArtifactId = 'regions';
@@ -177,6 +181,7 @@ export const ARTIFACT_PLATES: ArtifactId = 'plates';
 export const ARTIFACT_TECTONICS: ArtifactId = 'tectonics';
 export const ARTIFACT_HOTSPOTS: ArtifactId = 'hotspots';
 export const ARTIFACT_INTRAPLATE: ArtifactId = 'intraplate';
+export const ARTIFACT_SKELETON: ArtifactId = 'skeleton';
 export const ARTIFACT_HEIGHT: ArtifactId = 'height';
 export const ARTIFACT_FLOW_DIRECTION: ArtifactId = 'flowDirection';
 export const ARTIFACT_FLOW_ACCUMULATION: ArtifactId = 'flowAccumulation';

@@ -480,7 +480,8 @@ describe('intra-plate outputs', () => {
 		const order = orderedSteps().map((s) => s.id);
 		expect(order.indexOf('hotspots')).toBe(order.indexOf('tectonics') + 1);
 		expect(order.indexOf('intraplate')).toBe(order.indexOf('hotspots') + 1);
-		expect(order.indexOf('height')).toBe(order.indexOf('intraplate') + 1);
+		expect(order.indexOf('skeleton')).toBe(order.indexOf('intraplate') + 1);
+		expect(order.indexOf('height')).toBe(order.indexOf('skeleton') + 1);
 		const world = createWorld({ seed: 'order' });
 		await runStale(world);
 		const plateId = world.graphs.get(GRAPH_PLATES)!.nodes()[0]!;

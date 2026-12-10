@@ -31,6 +31,11 @@ export function createPipelineState(steps: AnyGenerationStep[] = STEPS): Pipelin
 	return { artifacts, stepParams, provenance: {} };
 }
 
+/** The steps that read another step's parameters, besides it. */
+export function stepsReadingParamsOf(stepId: StepId, steps: AnyGenerationStep[] = STEPS): StepId[] {
+	return steps.filter((step) => step.paramInputs?.includes(stepId)).map((step) => step.id);
+}
+
 export function artifactState(world: World, id: ArtifactId): ArtifactState {
 	return world.pipeline.artifacts[id]?.state ?? 'missing';
 }
