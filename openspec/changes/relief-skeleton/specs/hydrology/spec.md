@@ -4,7 +4,7 @@
 
 ### Requirement: Flow routing
 
-The flow stage SHALL fill depressions (priority flood with a small gradient so filled basins still drain), give each land cell a single downhill neighbour (D8, steepest descent per unit distance) and accumulate upstream cell counts. Before routing, it SHALL burn the relief skeleton's valleys into the surface it routes over: every stored cell a valley's curve crosses SHALL be lowered to the valley's bed there, if that is lower, so that water in mountains runs down the skeleton's valleys rather than across them. Burning SHALL change only the routing, never the stored elevation. The world border SHALL optionally act as an outlet.
+The flow stage SHALL fill depressions (priority flood with a small gradient so filled basins still drain), give each land cell a single downhill neighbour (D8, steepest descent per unit distance) and accumulate upstream cell counts. Before routing, it SHALL burn the relief skeleton's valleys into the surface it routes over: every stored cell a valley's curve crosses SHALL be lowered to the valley's bed there, if that is lower, and further so that each such cell lies below the one before it down the largest valley crossing it. Where that next cell drains to the sea first, water SHALL go to it rather than to the steepest neighbour, so that water in mountains runs down the skeleton's valley tree rather than over divides too fine for the stored grid to hold, and still always drains. Burning SHALL change only the routing, never the stored elevation. The world border SHALL optionally act as an outlet.
 
 #### Scenario: Water always drains
 

@@ -1,9 +1,14 @@
+import { burnValleys } from '../../skeleton/burn.js';
+import { skeletonCurves } from '../../skeleton/curves.js';
 import type { GenerationStep } from '../../pipeline/step.js';
 import type { WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_FLOW_ACCUMULATION,
 	ARTIFACT_FLOW_DIRECTION,
 	ARTIFACT_HEIGHT,
+	ARTIFACT_SKELETON,
+	GRAPH_SKELETON_RIDGES,
+	GRAPH_SKELETON_VALLEYS,
 	ARTIFACT_LAND_MASK,
 	FIELD_FILLED_HEIGHT,
 	FIELD_FLOW_ACCUMULATION,
@@ -31,7 +36,7 @@ export const flowStep: GenerationStep<FlowParams> = {
 	id: STEP_ID,
 	label: 'Flow routing',
 	description: 'Fills depressions, then computes D8 flow direction and accumulation.',
-	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT],
+	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT, ARTIFACT_SKELETON],
 	outputs: [ARTIFACT_FLOW_DIRECTION, ARTIFACT_FLOW_ACCUMULATION],
 	contents: {
 		// The filled surface is what the directions descend, so it goes with them.
@@ -87,6 +92,18 @@ export const flowStep: GenerationStep<FlowParams> = {
 		// Volcanic islands are land too, and drain to their own shores.
 		const mask = landMaskWithIslands(world, height.width, height.height);
 
+		// Water in the mountains runs down the skeleton's valleys.
+		const valleys = world.graphs.get(GRAPH_SKELETON_VALLEYS);
+		const ridges = world.graphs.get(GRAPH_SKELETON_RIDGES);
+		const burned =
+			valleys && ridges && valleys.order > 0
+				? burnValleys(
+						skeletonCurves(valleys, ridges),
+						world.metadata.extent,
+						height.width,
+						height.height
+					)
+				: undefined;
 		const generator = getFlowGenerator();
 		const output = await generator.generate({
 			extent: world.metadata.extent,
@@ -96,7 +113,8 @@ export const flowStep: GenerationStep<FlowParams> = {
 			landMask: mask,
 			params,
 			geometry: gridGeometry(world.metadata.extent, height.width, height.height),
-			seed: hashString(`${context.seedNamespace}::wander`)[0]
+			seed: hashString(`${context.seedNamespace}::wander`)[0],
+			...(burned ? { burn: burned.bed, route: burned.route } : {})
 		});
 
 		const extent = world.metadata.extent;

@@ -41,6 +41,18 @@ export interface FlowInput {
 	geometry: FlowGeometry;
 	/** Seeds the jitter, so the same world always routes the same way. */
 	seed?: number;
+	/**
+	 * Valley beds burned into the surface water is routed over, per cell
+	 * (+Infinity where no valley crosses): the routing takes the lower of the
+	 * two. The elevation itself is not changed.
+	 */
+	burn?: Float32Array;
+	/**
+	 * Per cell, the neighbouring cell water should go to down the valley tree
+	 * (-1 where none). Followed wherever that cell drains first, so water
+	 * still always drains.
+	 */
+	route?: Int32Array;
 }
 
 export interface FlowOutput {
@@ -48,7 +60,10 @@ export interface FlowOutput {
 	direction: Float32Array;
 	/** Upstream cell count, including the cell itself. */
 	accumulation: Float32Array;
-	/** Depression-filled elevation; lakes are where this exceeds the input. */
+	/**
+	 * Depression-filled surface water was routed over; lakes are where this
+	 * exceeds the input. Below the input only along burned valleys.
+	 */
 	filled: Float32Array;
 	width: number;
 	height: number;

@@ -38,9 +38,12 @@ export function createWorkerFlowGenerator(): FlowGenerator {
 				// Copied before transfer so the world keeps its own fields.
 				const height = new Float32Array(input.height);
 				const landMask = new Float32Array(input.landMask);
+				// The burned valleys and their route are made for this run alone: sent without a copy.
 				worker.postMessage({ id, input: { ...input, height, landMask } }, [
 					height.buffer,
-					landMask.buffer
+					landMask.buffer,
+					...(input.burn ? [input.burn.buffer as ArrayBuffer] : []),
+					...(input.route ? [input.route.buffer as ArrayBuffer] : [])
 				]);
 			});
 		},
