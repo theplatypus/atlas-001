@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mountain range experiment</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f2e9;color:#242c26;font:16px/1.5 system-ui,sans-serif}main{max-width:1080px;margin:auto;padding:clamp(16px,4vw,48px)}h1{font:normal clamp(32px,5vw,54px)/1.1 Georgia,serif;margin:0 0 24px}.layout{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:26px}canvas{width:100%;display:block;touch-action:none;aspect-ratio:1;background:#dddace}aside{display:flex;flex-direction:column;gap:16px}label,button{font-weight:600}input[type=number],button{font:inherit;border:1px solid #939b90;border-radius:4px;padding:8px 12px;background:#fffdf6;color:inherit;width:100%}button{cursor:pointer}button:hover{background:#e2e8dd}input[type=number]{margin-top:5px}p{margin:0}small{color:#48544a}.key{display:inline-block;width:25px;height:3px;vertical-align:middle;margin-right:8px}.v{background:#0077ab}.r{background:#af5021}@media(max-width:680px){.layout{grid-template-columns:1fr}aside{gap:10px}}
+</style>
+<main><h1>Mountain range experiment</h1><div class="layout"><canvas id="map" width="720" height="720" aria-label="Shaded relief with draggable valley and ridge anchors"></canvas>
+<aside><label>Random seed<input type="number" id="seed" value="4317" min="0" max="4294967295" step="1"></label>
+<button id="reroll">Try another seed</button><label>Major side valleys <output id="total">5</output><br><input type="range" min="0" max="5" value="5" id="branches"></label><label>Landform variation <output id="variationLabel">75%</output><br><input type="range" min="0" max="100" step="5" value="75" id="variation"></label><label><input id="guides" type="checkbox"> Show control points</label>
+<p><i class="key v"></i>Valleys and confluences<br><i class="key r"></i>Mountain ridges</p>
+<small>Drag a point to reshape a curve. Larger blue points are confluences. Moving one carries its attached valley with it. Release to regenerate. Hide the controls to inspect the relief.</small><button id="reset">Reset curves</button><small id="status" role="status"></small></aside></div></main>
+<script>
+"use strict";
+const N=360, count=N*N;
+const defaults=[
+ [[0,.55],[.22,.63],[.47,.60],[.74,.47],[1,.30]],
+ [[.22,.64],[.18,.49],[.26,.33],[.22,.13]],
+ [[.47,.56],[.46,.69],[.36,.79],[.32,.93]],
+ [[.74,.47],[.65,.38],[.67,.24],[.61,.07]],
+ [[.18,.49],[.10,.42],[.05,.29]],
+ [[.46,.69],[.62,.76],[.74,.86],[.92,.91]],
+ [[.02,.36],[.24,.24],[.51,.35],[.75,.21],[.98,.09]],
+ [[.02,.86],[.27,.91],[.53,.81],[.77,.76],[.99,.63]]
+];
+// Each valley runs uphill from a node on an earlier valley.
+const joins=[null,[0,1],[0,2],[0,3],[1,1],[2,1]];
+const ridgeStart=joins.length, samplesPerSpan=64;
+function connect(controls){
+ for(let k=1;k<joins.length;k++){
+  const [parent,node]=joins[k];
+  controls[k][0]=controls[parent][node];
+ }
+ return controls;
+}
+let curves=connect(structuredClone(defaults));
+function active(k,branches){return k<=branches || k>=ridgeStart;}
+function spline(points){
+ const out=[];
+ for(let i=0;i<points.length-1;i++){
+  const a=points[Math.max(0,i-1)], b=points[i], c=points[i+1], d=points[Math.min(i+2,points.length-1)];
+  for(let k=0;k<samplesPerSpan;k++){
+   const t=k/samplesPerSpan;
+   out.push(b.map((v,j)=>v+.5*t*((c[j]-a[j])+t*((2*a[j]-5*v+4*c[j]-d[j])+t*(-a[j]+3*v-3*c[j]+d[j])))));
+  }
+ }
+ return [...out,points.at(-1)];
+}
+function noise(x,y,seed){
+ function hash(i,j){
+  let h=seed^Math.imul(i,374761393)^Math.imul(j,668265263);
+  h=Math.imul(h^(h>>>13),1274126177); return ((h^(h>>>16))>>>0)/2147483648-1;
+ }
+ const i=Math.floor(x),j=Math.floor(y);
+ let u=x-i,v=y-j; u=u*u*(3-2*u);v=v*v*(3-2*v);
+ const a=hash(i,j)*(1-u)+hash(i+1,j)*u,b=hash(i,j+1)*(1-u)+hash(i+1,j+1)*u;
+ return a*(1-v)+b*v;
+}
+function landformLine(points,index,seed,strength){
+ const line=spline(points);
+ if(!strength)return line;
+ const salt=seed^Math.imul(index+1,17431);
+ let distance=0;
+ return line.map(([x,y],j)=>{
+  if(j)distance+=Math.hypot(x-line[j-1][0],y-line[j-1][1]);
+  const step=j%samplesPerSpan;
+  if(step===0)return [x,y];
+  const span=Math.floor(j/samplesPerSpan);
+  const a=points[span],b=points[span+1];
+  const scale=Math.min(.23,Math.hypot(b[0]-a[0],b[1]-a[1]));
+  const dx=line[j+1][0]-line[j-1][0],dy=line[j+1][1]-line[j-1][1];
+  const tangent=Math.hypot(dx,dy);
+  if(tangent<1e-8)return [x,y];
+  // Pin positions and tangents at each anchor; use physical distance for wavelength.
+  const taper=Math.sin(Math.PI*step/samplesPerSpan)**2;
+  const bends=.13*noise(distance*13,1.3,salt)+.040*noise(distance*33,3.8,salt)+.012*noise(distance*69,6.1,salt);
+  const offset=strength*taper*scale*bends/tangent;
+  return [x-dy*offset,y+dx*offset];
+ });
+}
+function generate(seed,controls,branches=5,strength=.75){
+ const lines=controls.map((points,k)=>landformLine(points,k,seed,strength));
+ // Assign a longitudinal profile from outlet to headwaters. Every branch
+ // inherits its parent's elevation exactly at the shared control point.
+ const valleyBins=Array.from({length:256},()=>[]);
+ const profiles=[];
+ for(let k=0;k<=branches;k++){
+  const join=joins[k];
+  let z=join?profiles[join[0]][join[1]*samplesPerSpan]:.018;
+  const trunk=k===0;
+  const basin=.5+.5*noise(k*5.7,2.1,seed+906);
+  const grade=trunk?.028:.085+.095*basin;
+  const width=trunk?.022:(k<=3?.012:.006)*(.5+basin);
+  const shoulder=trunk?.19:(k<=3?.13:.075)*(.8+.4*basin);
+  let station=0;
+  const stations=lines[k].map(([x,y],j)=>{
+   if(j)station+=Math.hypot(x-lines[k][j-1][0],y-lines[k][j-1][1]);
+   return station;
+  });
+  profiles[k]=[];
+  lines[k].forEach(([x,y],j)=>{
+   const along=stations[j],head=along/(station||1);
+   if(j)z+=grade*(stations[j]-stations[j-1])*(trunk?1:.4+2*head*head);
+   profiles[k].push(z);
+   const channelWidth=width*(trunk?1-.40*head:1-.93*head)*
+    (1+strength*.7*noise(x*8,y*8,seed+57));
+   const wallWidth=shoulder*(1+strength*.32*noise(x*7,y*7,seed+83));
+   const before=lines[k][Math.max(0,j-1)],after=lines[k][Math.min(j+1,lines[k].length-1)];
+   const tx=after[0]-before[0],ty=after[1]-before[1];
+   const p={x,y,z,width:channelWidth,shoulder:wallWidth,k,along,tx,ty,head,basin};
+   const r=channelWidth*1.22+wallWidth*1.25;
+   for(let by=Math.max(0,Math.floor((y-r)*16));by<=Math.min(15,Math.floor((y+r)*16));by++){
+    for(let bx=Math.max(0,Math.floor((x-r)*16));bx<=Math.min(15,Math.floor((x+r)*16));bx++)valleyBins[16*by+bx].push(p);
+   }
+  });
+ }
+ const ridges=lines.slice(ridgeStart).flat();
+ const h=new Float64Array(count),uplift=new Float64Array(count),fixed=new Uint8Array(count);
+ for(let i=0;i<count;i++){
+  const x=(i%N)/(N-1),y=Math.floor(i/N)/(N-1);
+  let nearest=.27*.27;
+  for(const p of ridges){const dx=x-p[0],dy=y-p[1];nearest=Math.min(nearest,dx*dx+dy*dy);}
+  const crest=1+strength*.48*noise(x*8,y*8,seed+179);
+  const breadth=1+strength*.42*noise(x*5,y*5,seed+311);
+  const relief=.095+.19*crest*Math.exp(-nearest/(.012*breadth));
+  const texture=.034*noise(x*7,y*7,seed)+.015*noise(x*19,y*19,seed)+.005*noise(x*56,y*56,seed);
+  const high=.018+.035*x+relief+texture;
+  const bin=16*Math.min(15,Math.floor(16*y))+Math.min(15,Math.floor(16*x));
+  const roughness=1+.22*noise(x*15,y*15,seed);
+  h[i]=high;
+  let blend=1;
+  // Project once per valley. Its two flanks can then carry different side gullies.
+  const closest=new Array(branches+1),squared=new Float64Array(branches+1).fill(Infinity);
+  for(const p of valleyBins[bin]){
+   const dx=x-p.x,dy=y-p.y,d2=dx*dx+dy*dy;
+   if(d2<squared[p.k]){squared[p.k]=d2;closest[p.k]=p;}
+  }
+  for(const p of closest){
+   if(!p)continue;
+   const d=Math.sqrt(squared[p.k]),side=p.tx*(y-p.y)-p.ty*(x-p.x)>0?1:-1;
+   const w=p.width*roughness,wall=p.shoulder*(1+side*.21*noise(x*5,y*5,seed+101));
+   const t=Math.max(0,(d-w)/wall);
+   if(t>=1)continue;
+   // Offset and warp gully locations uphill to form sweeping, unequal interfluves.
+   const salt=seed+157*p.k+431*side;
+   const phase=p.along*18+side*d*6+1.4*noise(x*7,y*7,salt);
+   const wave=Math.abs(Math.sin(Math.PI*phase));
+   const tributary=Math.abs(Math.sin(Math.PI*(phase*1.83+.8*noise(x*12,y*12,salt+81))));
+   const spur=.48+.40*wave**.75+.12*tributary;
+   const exponent=p.k===0?.70:.63+.65*p.basin+.18*p.head;
+   const flank=(1-(1-t)**2)**exponent;
+   const f=flank*(1-(1-spur)*(1-t)**.7);
+   const floorEdge=Math.min(1,d/w);
+   const innerOffset=.38*w*noise(p.along*26,2,seed+51*p.k);
+   const channel=(side*d-innerOffset)/(.0015+.11*w);
+   const bed=p.z+.0024*floorEdge+.0027*noise(x*42,y*42,seed+763)*floorEdge
+    -.0026*Math.exp(-channel*channel)*(1-floorEdge);
+
+   h[i]=Math.min(h[i],bed+f*(high-bed));
+   blend=Math.min(blend,f);
+  }
+  uplift[i]=blend*((.001+.0035*Math.exp(-nearest/.008)))*(.83+.17*noise(x*6,y*6,seed+416));
+  fixed[i]=blend===0 || i<N || i>=count-N || i%N===0 || i%N===N-1;
+ }
+ const order=new Int32Array(count),parent=new Int32Array(count),length=new Float64Array(count),area=new Float64Array(count);
+ // Jitter routing-node positions to soften the compass bias of an eight-neighbor grid.
+ const distances=new Float32Array(count*8), jitterX=new Float32Array(count), jitterY=new Float32Array(count);
+ let state=seed>>>0;
+ function jitter(){state=(Math.imul(state,1664525)+1013904223)>>>0;return .58*(state/4294967296-.5);}
+ for(let i=0;i<count;i++){jitterX[i]=jitter();jitterY[i]=jitter();}
+ const offsets=[-N-1,-N,-N+1,-1,1,N-1,N,N+1];
+ for(let i=N+1;i<count-N-1;i++)for(let k=0;k<8;k++){
+  const j=i+offsets[k];
+  distances[i*8+k]=Math.hypot(j%N-i%N+jitterX[j]-jitterX[i],Math.floor(j/N)-Math.floor(i/N)+jitterY[j]-jitterY[i]);
+ }
+ // Priority flood assigns an outlet across every pit and flat. Heap ties break by cell index.
+ const heap=new Int32Array(count),seen=new Uint8Array(count),level=new Float64Array(count);
+ let size=0;
+ function less(a,b){return level[a]<level[b] || (level[a]===level[b] && a<b);}
+ function push(a){let k=size++;while(k){const p=(k-1)>>1;if(!less(a,heap[p]))break;heap[k]=heap[p];k=p;}heap[k]=a;}
+ function pop(){const a=heap[0],last=heap[--size];let k=0;
+  while(2*k+1<size){let c=2*k+1;if(c+1<size && less(heap[c+1],heap[c]))c++;if(!less(heap[c],last))break;heap[k]=heap[c];k=c;}heap[k]=last;return a;}
+ for(let pass=0;pass<9;pass++){
+  seen.fill(0);area.fill(1);parent.fill(-1);level.set(h);
+  for(let i=0;i<count;i++)if(i<N || i>=count-N || i%N===0 || i%N===N-1){seen[i]=1;push(i);}
+  let n=0;
+  while(size){
+   const i=pop();order[n++]=i;
+   for(const delta of offsets){
+    const j=i+delta;if(j<0||j>=count||Math.abs(j%N-i%N)>1||seen[j])continue;
+    seen[j]=1;level[j]=Math.max(h[j],level[i]);parent[j]=i;push(j);
+   }
+  }
+  for(const i of order){
+   if(parent[i]<0)continue;
+   let best=0;
+   for(let k=0;k<8;k++){
+    const j=i+offsets[k],step=distances[i*8+k];
+    const slope=(level[i]-level[j])/step;
+    if(slope>best){best=slope;parent[i]=j;}
+   }
+   length[i]=distances[i*8+offsets.indexOf(parent[i]-i)];
+  }
+  for(let k=count-1;k>=0;k--){const i=order[k];if(parent[i]>=0)area[parent[i]]+=area[i];}
+  // Implicit stream-power step for slope exponent 1, evaluated downstream first.
+  for(const i of order)if(!fixed[i]){
+   const rate=.26*Math.sqrt(area[i])/length[i];
+   h[i]=(Math.max(h[i],h[parent[i]])+uplift[i]+rate*h[parent[i]])/(1+rate);
+  }
+ }
+ return h;
+}
+const map=document.querySelector('#map'),ctx=map.getContext('2d'),base=document.createElement('canvas');
+base.width=base.height=N;
+function shade(h){
+ // Average sub-cell roughness before lighting the relief.
+ const smooth=h.slice();
+ for(let y=1;y<N-1;y++)for(let x=1;x<N-1;x++){
+  const i=y*N+x;smooth[i]=(4*h[i]+2*(h[i-1]+h[i+1]+h[i-N]+h[i+N])+h[i-N-1]+h[i-N+1]+h[i+N-1]+h[i+N+1])/16;
+ }
+ h=smooth;
+ const b=base.getContext('2d'),img=b.createImageData(N,N);
+ for(let i=0;i<count;i++){
+  const x=i%N,y=Math.floor(i/N);
+  const dx=(h[i+(x<N-1)]-h[i-(x>0)])*N*.5,dy=(h[i+(y<N-1)*N]-h[i-(y>0)*N])*N*.5;
+  const light=(.29*dx+.63*dy+.72)/Math.hypot(dx,dy,1);
+  const value=Math.min(252,Math.max(28,143+135*light));
+  img.data.set([value,value,value,255],4*i);
+ }b.putImageData(img,0,0);
+}
+function draw(){
+ const w=map.width;ctx.drawImage(base,0,0,w,w);
+ if(!guides.checked)return;
+ curves.forEach((pts,k)=>{
+  if(!active(k,Number(branches.value)))return;
+  ctx.strokeStyle=k>=ridgeStart?'#af5021':'#0077ab';ctx.lineWidth=k===0?3:2;ctx.beginPath();
+  landformLine(pts,k,Number(seed.value),Number(variation.value)/100).forEach(([x,y],i)=>i?ctx.lineTo(x*w,y*w):ctx.moveTo(x*w,y*w));ctx.stroke();
+  for(const [j,[x,y]] of pts.entries()){
+   if(joins[k] && j===0)continue;
+   const junction=joins.slice(1,1+Number(branches.value)).some(([parent,node])=>parent===k && node===j);
+   ctx.beginPath();ctx.arc(x*w,y*w,junction?9:5,0,2*Math.PI);ctx.fillStyle='#fffdf6';ctx.fill();ctx.stroke();}
+ });
+}
+const seed=document.querySelector('#seed'),guides=document.querySelector('#guides'),message=document.querySelector('#status');
+const branches=document.querySelector('#branches'),total=document.querySelector('#total');
+const variation=document.querySelector('#variation'),variationLabel=document.querySelector('#variationLabel');
+variation.oninput=()=>{variationLabel.value=variation.value+'%';rebuild();};
+branches.oninput=()=>{total.value=branches.value;rebuild();};
+let pending;
+function rebuild(){
+ if(!seed.reportValidity()||seed.value==='')return;
+ clearTimeout(pending);message.textContent='Eroding terrain…';
+ pending=setTimeout(()=>{shade(generate(Number(seed.value),curves,Number(branches.value),Number(variation.value)/100));draw();message.textContent='360 × 360 elevation samples';},30);
+}
+function position(e){const r=map.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top].map(v=>Math.max(0,Math.min(1,v/r.width)));}
+let drag=null;
+map.onpointerdown=e=>{
+ if(!guides.checked)return;const [x,y]=position(e);let best=16/map.clientWidth;
+ curves.forEach((pts,k)=>pts.forEach(([px,py],j)=>{if(!active(k,Number(branches.value)) || (joins[k] && j===0))return;const d=Math.hypot(px-x,py-y);if(d<best){best=d;drag=[k,j];}}));
+ if(drag)map.setPointerCapture(e.pointerId);
+};
+map.onpointermove=e=>{if(!drag)return;const [k,j]=drag,p=position(e);
+ if(k===0){const pts=curves[0];p[0]=j===0?0:j===pts.length-1?1:Math.max(pts[j-1][0]+.015,Math.min(pts[j+1][0]-.015,p[0]));}
+ curves[k][j]=p;connect(curves);draw();};
+map.onpointerup=map.onpointercancel=()=>{if(drag){drag=null;rebuild();}};
+document.querySelector('#reroll').onclick=()=>{seed.value=crypto.getRandomValues(new Uint32Array(1))[0];rebuild();};
+document.querySelector('#reset').onclick=()=>{curves=connect(structuredClone(defaults));rebuild();};
+guides.onchange=draw;seed.onchange=rebuild;rebuild();
+</script></html>
