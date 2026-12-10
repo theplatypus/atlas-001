@@ -42,37 +42,17 @@ export function chamferDistance(
 
 	for (let i = 0; i < dist.length; i++) dist[i] = isSeed(i) ? 0 : INF;
 
-	// Column of a horizontal neighbour, or -1 when there is none.
-	const shift = (col: number, by: number): number => {
-		const next = col + by;
-		if (next >= 0 && next < width) return next;
-		if (!wrapX) return -1;
-		return (next + width) % width;
-	};
-
-	const relax = (row: number, col: number, forward: boolean): void => {
-		const i = row * width + col;
-		let best = dist[i]!;
-		if (best === 0) return;
-		const dx = widthAt(row);
-		const side = forward ? -1 : 1;
-		const near = shift(col, side);
-		if (near >= 0) best = Math.min(best, dist[row * width + near]! + dx);
-
-		const otherRow = forward ? row - 1 : row + 1;
-		if (otherRow >= 0 && otherRow < height) {
-			// The diagonal step spans two rows, so it uses the mean of their widths.
-			const dxDiag = (dx + widthAt(otherRow)) / 2;
-			const dd = Math.hypot(dxDiag, dy);
-			const base = otherRow * width;
-			best = Math.min(best, dist[base + col]! + dy);
-			const left = shift(col, -1);
-			const right = shift(col, 1);
-			if (left >= 0) best = Math.min(best, dist[base + left]! + dd);
-			if (right >= 0) best = Math.min(best, dist[base + right]! + dd);
-		}
-		dist[i] = best;
-	};
+	// Per row: the horizontal step, and the diagonal steps to the row above
+	// and below, which span two rows and so use the mean of their widths.
+	const across = new Float64Array(height);
+	const diagonalUp = new Float64Array(height);
+	const diagonalDown = new Float64Array(height);
+	for (let row = 0; row < height; row++) across[row] = widthAt(row);
+	for (let row = 0; row < height; row++) {
+		if (row > 0) diagonalUp[row] = Math.hypot((across[row]! + across[row - 1]!) / 2, dy);
+		if (row < height - 1) diagonalDown[row] = Math.hypot((across[row]! + across[row + 1]!) / 2, dy);
+	}
+	const last = width - 1;
 
 	// Two passes are exact on an open grid, where information only ever flows
 	// one way. A wrapped grid lets a distance travel round the world, so the
@@ -81,11 +61,49 @@ export function chamferDistance(
 	for (let round = 0; round < rounds; round++) {
 		// Forward pass: up-left neighbourhood.
 		for (let row = 0; row < height; row++) {
-			for (let col = 0; col < width; col++) relax(row, col, true);
+			const offset = row * width;
+			const dx = across[row]!;
+			const dd = diagonalUp[row]!;
+			const base = offset - width;
+			const hasOther = row > 0;
+			for (let col = 0; col < width; col++) {
+				const i = offset + col;
+				let best = dist[i]!;
+				if (best === 0) continue;
+				const near = col > 0 ? col - 1 : wrapX ? last : -1;
+				if (near >= 0) best = Math.min(best, dist[offset + near]! + dx);
+				if (hasOther) {
+					best = Math.min(best, dist[base + col]! + dy);
+					const left = col > 0 ? col - 1 : wrapX ? last : -1;
+					const right = col < last ? col + 1 : wrapX ? 0 : -1;
+					if (left >= 0) best = Math.min(best, dist[base + left]! + dd);
+					if (right >= 0) best = Math.min(best, dist[base + right]! + dd);
+				}
+				dist[i] = best;
+			}
 		}
 		// Backward pass: down-right neighbourhood.
 		for (let row = height - 1; row >= 0; row--) {
-			for (let col = width - 1; col >= 0; col--) relax(row, col, false);
+			const offset = row * width;
+			const dx = across[row]!;
+			const dd = diagonalDown[row]!;
+			const base = offset + width;
+			const hasOther = row < height - 1;
+			for (let col = last; col >= 0; col--) {
+				const i = offset + col;
+				let best = dist[i]!;
+				if (best === 0) continue;
+				const near = col < last ? col + 1 : wrapX ? 0 : -1;
+				if (near >= 0) best = Math.min(best, dist[offset + near]! + dx);
+				if (hasOther) {
+					best = Math.min(best, dist[base + col]! + dy);
+					const left = col > 0 ? col - 1 : wrapX ? last : -1;
+					const right = col < last ? col + 1 : wrapX ? 0 : -1;
+					if (left >= 0) best = Math.min(best, dist[base + left]! + dd);
+					if (right >= 0) best = Math.min(best, dist[base + right]! + dd);
+				}
+				dist[i] = best;
+			}
 		}
 	}
 
