@@ -11,21 +11,21 @@ See proposal.md for the motivation. What the code does today, and the constraint
 - **Edits.** Edits are semantic, target an artifact, and are replayed after the stage producing it; stages never read the log (hotspots are the latest example). Every field, graph and geometry is saved.
 - **Measured time** (Node, M3 Pro, seed `bench-1`, full pipeline):
 
-  | Preset | Total |
-  |---|---:|
-  | Region | 0.54 s |
+  | Preset    |  Total |
+  | --------- | -----: |
+  | Region    | 0.54 s |
   | Continent | 1.46 s |
-  | Planet | 10.1 s |
+  | Planet    | 10.1 s |
 
   The planet's height step costs 4.1–4.8 s: base noise 1.7 s, erosion 1.5 s, glaciation 1.6 s. Its flow costs 0.45–0.84 s and its rivers 0.5–0.6 s. The other stages total about 4.6 s, led by:
 
-  | Stage | Planet time |
-  |---|---:|
-  | Land mask | 0.95 s |
-  | Tectonics | 0.86 s |
-  | Climate | 0.61 s |
-  | Biome map | 0.56 s |
-  | Relief tracing | 0.45 s |
+  | Stage          | Planet time |
+  | -------------- | ----------: |
+  | Land mask      |      0.95 s |
+  | Tectonics      |      0.86 s |
+  | Climate        |      0.61 s |
+  | Biome map      |      0.56 s |
+  | Relief tracing |      0.45 s |
 
 - **The lab** works on a 360² unit square, about 50 km across if its trunk floor (0.044 of the map) is an alpine floor of about 2 km. It is therefore two stored cells wide, and the lab's whole structure lies below the stored resolution.
 
@@ -66,6 +66,7 @@ This is a single kernel, `skeleton/generate.ts`, run in the height worker.
   - crest z = `T` at the ridge anchor.
 
   This keeps the "max elevation at the hardest collision, ceiling, within 10%" rules without a separate calibration pass, and erosion 0 means beds at T, which carves nothing.
+
 - _Alternative: grow trees procedurally inside each catchment without a solver._ It is cheaper, but divides and valley spacing do not emerge from uplift, and the arrangement is the thing the lab warns about.
 
 ### 3. Extraction and storage
@@ -77,6 +78,7 @@ This is a single kernel, `skeleton/generate.ts`, run in the height worker.
   - `skeletonRidges`, undirected. Nodes carry `{x, y, z}`, and edges carry `ridgeId`.
 
   A confluence is one node with several in-edges. Per-valley character (the lab's `basin`) is hashed from the seed and valley id, not stored.
+
 - **Ids.**
   - `sk_v<level>_<i>_<j>` for valley anchors;
   - `sk_r<pointA>_<pointB>` for ridge anchors, the two ids sorted;
@@ -95,6 +97,7 @@ This is a single kernel, `skeleton/generate.ts`, run in the height worker.
   - two arc lengths.
 
   Curves are sampled into polylines at 1/8 of the local floor width or 500 m, whichever is larger. Segment projection replaces the lab's nearest-sample rule.
+
 - **Cross-section.** As lab §7, with widths from hydraulic geometry: floor half-width `w = w0 · (A / A0)^0.5 · taper(u)`, and wall width `W = W0 · (A / A0)^0.3`. The constants are calibrated so a trunk draining about 2,000 km² has about a 1 km floor half-width and a 9 km wall, the lab's trunk in km. Tributary taper, flank exponent from `basin`, asymmetric wall noise, spur phase and the inner channel follow the lab formulas, with lengths in km.
 - **High ground.** `high = T(x) · (a + (1 − a) · exp(−r² / (b · breadth)))`, where:
   - `r` is the distance to the nearest ridge;

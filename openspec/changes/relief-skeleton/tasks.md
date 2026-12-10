@@ -2,14 +2,14 @@
 
 ## 1. Baseline and benchmark
 
-- [ ] 1.1 Add `scripts/bench.ts` and an `npm run bench` script. It uses `vite-node` to run `createWorld` and `runStale` three times per preset with seeds `bench-1`, `bench-2` and `bench-3`, and prints a median table per stage plus the totals. Verify that it runs and prints the current numbers: about 0.5 s for a region, 1.5 s for a continent and 10 s for a planet.
-- [ ] 1.2 Add `tests/unit/budget.test.ts` on the same harness. It asserts the `generation-pipeline` budgets times `BENCH_FACTOR` (default 1): region 1 s, continent 2 s, planet 5 s, and the planet's skeleton, height, flow and rivers together 2 s. Mark it `it.fails` until group 10 lands, so it shows as an expected failure. Verify that it runs and reports the expected failure on the planet.
-- [ ] 1.3 Record "before" screenshots: a region relief at the default zoom, a 50 km mountain crop at zoom 10 in hillshade, and a planet. Save them under `docs/relief-skeleton/before/`. Verify that the files exist.
+- [x] 1.1 Add `scripts/bench.ts` and an `npm run bench` script. It uses `vite-node` to run `createWorld` and `runStale` three times per preset with seeds `bench-1`, `bench-2` and `bench-3`, and prints a median table per stage plus the totals. Verify that it runs and prints the current numbers: about 0.5 s for a region, 1.5 s for a continent and 10 s for a planet.
+- [x] 1.2 Add `tests/unit/budget.test.ts` on the same harness. It asserts the `generation-pipeline` budgets times `BENCH_FACTOR` (default 1): region 1 s, continent 2 s, planet 5 s, and the planet's skeleton, height, flow and rivers together 2 s. Mark it `it.fails` until group 10 lands, so it shows as an expected failure. Verify that it runs and reports the expected failure on the planet.
+- [x] 1.3 Record "before" screenshots: a region relief at the default zoom, a 50 km mountain crop at zoom 10 in hillshade, and a planet. Save them under `docs/relief-skeleton/before/`. Verify that the files exist.
 
 ## 2. Mountain-lab reference port (phase 0)
 
-- [ ] 2.1 Copy `mountain-lab.html`, `example-relief.png` and the lab specification into `docs/mountain-lab/`. Verify that the files exist and the HTML opens.
-- [ ] 2.2 Port the lab literally to `src/lib/world/skeleton/lab/`, keeping the lab's arithmetic exactly:
+- [x] 2.1 Copy `mountain-lab.html`, `example-relief.png` and the lab specification into `docs/mountain-lab/`. Verify that the files exist and the HTML opens.
+- [x] 2.2 Port the lab literally to `src/lib/world/skeleton/lab/`, keeping the lab's arithmetic exactly:
   - noise and hash;
   - Catmull–Rom with 64 samples per span and tapered displacement;
   - profiles;
@@ -19,32 +19,33 @@
   - receivers, area and the nine downstream-first passes.
 
   Verify with `tests/unit/mountainLab.test.ts` that the SHA-256 digest is `9a96394209aead614d68b985a30fd3d0faec4cdfd59804d33800191b962a9aeb` and the four sample values match. Also check that every anchor sits at sample `64a` and every tributary mouth equals its parent anchor.
-- [ ] 2.3 Add the dev route `src/routes/lab/+page.svelte`, using the §9 shader at 720² and the §10 controls: seed, side valleys, variation, guides and dragging with reconnection. Verify in the browser preview that the default render matches `docs/mountain-lab/example-relief.png` and that dragging a confluence moves the tributary mouths.
+
+- [x] 2.3 Add the dev route `src/routes/lab/+page.svelte`, using the §9 shader at 720² and the §10 controls: seed, side valleys, variation, guides and dragging with reconnection. Verify in the browser preview that the default render matches `docs/mountain-lab/example-relief.png` and that dragging a confluence moves the tributary mouths.
 
 ## 3. Skeleton generation kernel
 
-- [ ] 3.1 Implement the adaptive point set in `skeleton/points.ts`. It uses a hierarchical jittered lattice in degrees scaled by cos(latitude), with lattice ids `(level, i, j)`. Density comes from the mountain weight (uplift core, suture and hotspot terms as in `computeHeight`), and spacing from the point budget. Verify with unit tests that:
+- [x] 3.1 Implement the adaptive point set in `skeleton/points.ts`. It uses a hierarchical jittered lattice in degrees scaled by cos(latitude), with lattice ids `(level, i, j)`. Density comes from the mountain weight (uplift core, suture and hotspot terms as in `computeHeight`), and spacing from the point budget. Verify with unit tests that:
   - the same inputs give the same ids and positions;
   - a region gets a spacing of about 5 km in belts and a planet stays at or under 120 k points;
   - an id's position is unchanged when density changes elsewhere.
-- [ ] 3.2 Build the Delaunay graph with typed-array adjacency, and mark outlets: the domain margin, the coast, and world edges that drain. Compute `T(x)` (the no-erosion mountain target), the base elevation, and the belt strike from the smoothed uplift gradient. Verify with unit tests that every node has neighbours, outlets lie on the margin, coast or edge, and the strike is perpendicular to the uplift gradient on a synthetic straight belt.
-- [ ] 3.3 Implement the stream-power solver on the graph: 24 implicit iterations, a graph priority flood every 4, uplift proportional to T, and erodibility scaled by `1 + a·cos²` of the angle to strike. Verify with unit tests on a synthetic belt that:
+- [x] 3.2 Build the Delaunay graph with typed-array adjacency, and mark outlets: the domain margin, the coast, and world edges that drain. Compute `T(x)` (the no-erosion mountain target), the base elevation, and the belt strike from the smoothed uplift gradient. Verify with unit tests that every node has neighbours, outlets lie on the margin, coast or edge, and the strike is perpendicular to the uplift gradient on a synthetic straight belt.
+- [x] 3.3 Implement the stream-power solver on the graph: 24 implicit iterations, a graph priority flood every 4, uplift proportional to T, and erodibility scaled by `1 + a·cos²` of the angle to strike. Verify with unit tests on a synthetic belt that:
   - every node drains to an outlet;
   - the result is identical across two runs;
   - at a = 0 the trunk directions show no preference;
   - at the default, the highest two orders run more along the strike, as in the "Valleys follow the grain of the range" scenarios.
-- [ ] 3.4 Map relief to absolute elevations: valley bed `z = T − erosion·D·(1 − r)·(T − base)`, ridge crest `z = T`. Verify the "Mountain heights from uplift" scenarios: the highest point within 10% of max elevation and at most it, deeper valleys with more erosion, and no carving at erosion 0.
-- [ ] 3.5 Extract the valley tree (area ≥ `A_store`, stems by biggest inflow, Strahler order, Douglas–Peucker at 0.3 × spacing keeping mouths, confluences and heads) and the ridges (Voronoi edges between catchments, chained, short ones dropped). Ids follow design §3. Verify the "A connected valley tree" and "Ridges along the divides" scenarios, and the "Skeleton density within budget" caps on a planet.
-- [ ] 3.6 Move glaciation onto the tree: snowline by latitude, ice flux down the stems, bed lowering capped and guarded at 200 m and sea level, and a per-anchor `glacial` weight. Verify the "Glacial valleys" scenarios: troughs, basins only with glaciation on, and no change below the snowline.
+- [x] 3.4 Map relief to absolute elevations: valley bed `z = T − erosion·D·(1 − r)·(T − base)`, ridge crest `z = T`. Verify the "Mountain heights from uplift" scenarios: the highest point within 10% of max elevation and at most it, deeper valleys with more erosion, and no carving at erosion 0.
+- [x] 3.5 Extract the valley tree (area ≥ `A_store`, stems by biggest inflow, Strahler order, Douglas–Peucker at 0.3 × spacing keeping mouths, confluences and heads) and the ridges (Voronoi edges between catchments, chained, short ones dropped). Ids follow design §3. Verify the "A connected valley tree" and "Ridges along the divides" scenarios, and the "Skeleton density within budget" caps on a planet.
+- [x] 3.6 Move glaciation onto the tree: snowline by latitude, ice flux down the stems, bed lowering capped and guarded at 200 m and sea level, and a per-anchor `glacial` weight. Verify the "Glacial valleys" scenarios: troughs, basins only with glaciation on, and no change below the snowline.
 
 ## 4. The skeleton stage
 
-- [ ] 4.1 Create `steps/skeleton.ts`, producing `ARTIFACT_SKELETON` with graphs `skeletonValleys` and `skeletonRidges`. It reads the land mask, tectonics and intra-plate relief, and runs the kernel behind a generator boundary in a worker with an inline fallback. Its parameters are "Erosion", "Glaciation" (moved from height), "Strike alignment" (0.5), "Variation" (0.75) and "Point budget". Register it before `height`, and make `height`, `flow` and `rivers` read it. Verify with unit tests that the pipeline order matches `generation-pipeline` and that an inline run equals a worker run, compared through the generator interface.
-- [ ] 4.2 Migrate documents in `serializer.ts`: move `erosion` and `glaciation` from height to skeleton parameters on load. Verify with a unit test that a saved fixture with `erosion: 0.4` loads with the skeleton's erosion at 0.4 and none on height, and then regenerates without error.
+- [x] 4.1 Create `steps/skeleton.ts`, producing `ARTIFACT_SKELETON` with graphs `skeletonValleys` and `skeletonRidges`. It reads the land mask, tectonics and intra-plate relief, and runs the kernel behind a generator boundary in a worker with an inline fallback. Its parameters are "Erosion", "Glaciation" (moved from height), "Strike alignment" (0.5), "Variation" (0.75) and "Point budget". Register it before `height`, and make `height`, `flow` and `rivers` read it. Verify with unit tests that the pipeline order matches `generation-pipeline` and that an inline run equals a worker run, compared through the generator interface.
+- [x] 4.2 Migrate documents in `serializer.ts`: move `erosion` and `glaciation` from height to skeleton parameters on load. Verify with a unit test that a saved fixture with `erosion: 0.4` loads with the skeleton's erosion at 0.4 and none on height, and then regenerates without error.
 
 ## 5. Elevation from the skeleton
 
-- [ ] 5.1 Implement `skeleton/evaluate.ts`:
+- [x] 5.1 Implement `skeleton/evaluate.ts`:
   - per-world preparation: displaced Catmull–Rom curves with two arc lengths, polylines sampled at max(w/8, 500 m), and a bucket index scaled by cos(latitude);
   - `E(x, y)` with the lab cross-section in km and area-driven widths;
   - high ground from ridges and T;
@@ -54,7 +55,8 @@
   - a `within(bounds)` fast path.
 
   Verify the "Mountain elevation from the skeleton" scenarios: order independence, beds on profile, asymmetric walls, and variation 0 following the spline exactly.
-- [ ] 5.2 Wire it into `computeHeight`:
+
+- [x] 5.2 Wire it into `computeHeight`:
   - inside the domain, the 2 × 2-sample mean of E;
   - outside, today's terrain;
   - remove the `erodeHeight` and `glaciateHeight` calls;
@@ -62,12 +64,22 @@
   - pass the prepared skeleton to the height worker as typed arrays.
 
   Verify the `terrain` delta scenarios: land stays land, rivers run in valleys, plains stay plains, no seam at the foot of a range, and the highest peaks survive erosion. Check that no plains scenario from the current terrain tests regresses.
+
+  Done. The skeleton fades in with the mountain relief (100–600 m of target above base), so plains stay within 30 m. "Rivers run in valleys" and "The highest peaks survive erosion" are checked on the elevation function, as the revised `terrain` delta says: a 26 km cell mean cannot hold a valley a few kilometres wide.
+
 - [ ] 5.3 Calibrate against the lab: render a 50 km crop of a region at zoom 10 next to `docs/mountain-lab/example-relief.png`. Tune `A_store`, the width constants, D, the high-ground share `a` and the strike factor until the valley hierarchy (a broad trunk, narrowing tributaries) and the spacing compare. Record the chosen constants and a side-by-side image in `docs/relief-skeleton/calibration.md`. Verify that the document and image exist and that all tests still pass.
 - [ ] 5.4 Retire the old kernels: delete `height/erosion.ts` and `height/glaciation.ts` once nothing imports them, and move the routing helpers the skeleton still needs. Remove or rewrite their tests as the `terrain` delta says. Verify with `npm run check`, `npm run lint` and `npm test`.
 
 ## 6. Rivers through the valleys
 
-- [ ] 6.1 Burn valleys in `flow`: rasterise each valley polyline onto the height grid with a supercover line, set the routing surface to min(height, bed interpolated along the valley), keep it non-increasing downstream, and leave the stored height untouched. Verify the `hydrology` scenarios: water always drains, water follows the valleys at 90% or more, and the stored height is unchanged.
+- [x] 6.1 Burn valleys in `flow`: rasterise each valley polyline onto the height grid with a supercover line, set the routing surface to min(height, bed interpolated along the valley), keep it non-increasing downstream, and leave the stored height untouched. Verify the `hydrology` scenarios: water always drains, water follows the valleys at 90% or more, and the stored height is unchanged.
+
+  Done, with two departures from the plan:
+  - valleys are followed at four steps per cell rather than with a supercover line;
+  - burning alone sent only 73–79% of the water down its own valley or its parent, since a mountain cell holds several valleys. Each cell now also records the next cell down the largest valley crossing it. The burned surface falls along that route, and water follows it wherever the next cell left the priority flood first: 96% on two seeds.
+
+  The filled height is the routing surface, below the ground only along burned valleys.
+
 - [ ] 6.2 Substitute valley geometry in `rivers`: a reach with 80% or more of its cells burned by one valley takes that valley's inner-channel line between its end nodes' projections, with its nodes snapped and no meander. Verify the `rivers` scenarios: mountain rivers keep to the floor, the exit is continuous, and plains rivers still meander. Check that DAG validation passes on the three presets.
 
 ## 7. Close zoom
@@ -86,6 +98,7 @@
   - add the identifier rules to `ids.ts`.
 
   Verify the `world-edits` scenarios: replay after regeneration, the terrain follows a moved valley, a removed valley leaves high ground, edits on a changed skeleton, and the invalidation of skeleton edits.
+
 - [ ] 8.2 Add the "Relief skeleton" handle kind in `views.ts`, `editorStore`, `MapLayers.svelte` and `MapView.svelte`: ridges in orange and valleys in blue, larger confluence handles, at most 2,000 handles filtered by order and zoom, live curve rebuild while dragging, and an edit on release. Add the skeleton stage view. Verify with an e2e test that dragging a confluence logs one edit and regenerates, and with the `map-view` scenario for opening the stage.
 - [ ] 8.3 Add valley and ridge inspection with "Remove valley" in `GraphInspector.svelte`. Verify the `graph-inspector` scenarios with an e2e test.
 

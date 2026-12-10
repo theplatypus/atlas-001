@@ -13,12 +13,14 @@ Mountains still look synthetic. A stored cell is about 26 km wide at every world
   - it stores the result as a **valley tree** (anchors, bed elevations, drainage areas) and **ridge curves** (anchors, crest elevations).
 
   "Erosion" and "Glaciation" move to this stage. Glaciers become part of the valley profiles and cross-sections: overdeepened beds and U-shaped troughs.
+
 - **Mountain elevation is computed from the skeleton**, using the lab's model generalised to world units:
   - Catmull–Rom curves bent by seeded noise between fixed anchors;
   - a high surface interpolated from the ridge crests;
   - each valley carving that same high surface with its floor, two independently shaped walls with spurs, and a wandering inner channel.
 
   The stored height is this function, filtered to the stored grid, and close zoom samples the same function more finely, so valleys agree at every scale. Plains keep today's noise relief.
+
 - **Close zoom in mountains** moves from the stored field to the skeleton's elevation as the level rises. It adds finer tributaries grown from the stored tree with the seed. At deep levels a finishing erosion pass runs with the valley floors held fixed, computed in deterministic overlapping blocks and never saved.
 - **Rivers follow the valleys.** The flow stage burns the skeleton's valleys into its routing, so mountain water drains down them. Mountain river reaches take the valley's inner-channel line instead of a smoothed cell path with added meanders.
 - **Ridges and valleys can be edited**:
@@ -26,6 +28,7 @@ Mountains still look synthetic. A stored cell is about 26 km wide at every world
   - remove a valley together with everything upstream of it.
 
   Edits are replayed after the skeleton stage, like hotspot edits. A "Relief skeleton" handle kind and an inspector entry come with them.
+
 - **The lab is ported exactly** as a reference: a TypeScript implementation that reproduces the experiment's heightmap bit for bit against its SHA-256 hash, plus a dev page that renders it. Every later step is calibrated against it.
 - **A generation-time budget**, checked by a benchmark script over the three presets:
   - region full pipeline at most 1 s;
@@ -33,12 +36,14 @@ Mountains still look synthetic. A stored cell is about 26 km wide at every world
   - planet at most 5 s.
 
   The planet takes 10.1 s today, about 4.3 s of it in stages this change does not otherwise touch (land mask, tectonics, climate, biome map, relief tracing). Meeting the planet budget therefore includes a profiling and optimisation pass over those stages.
+
 - **BREAKING:**
   - every world gets new mountain relief and new mountain rivers when regenerated;
   - the height stage loses its erosion and glaciation passes;
   - saved erosion and glaciation values move to the skeleton stage on load.
 
   River node and lake identifiers in mountains change.
+
 - **Not in this change**, deliberately:
   - drawing new ridges or valleys by hand (move and remove only);
   - editing a valley's profile or width directly;
