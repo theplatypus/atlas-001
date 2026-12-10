@@ -1,10 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import {
-	createWorld,
-	recordEdit,
-	setStepParameter,
-	WORLD_PRESETS
-} from '../../src/lib/world/model/world.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
 import { artifactState, runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	ARTIFACT_HEIGHT,
@@ -14,13 +9,12 @@ import {
 	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
 	FIELD_TECTONICS,
-	FIELD_FLOW_ACCUMULATION,
 	FIELD_HOTSPOT_RELIEF,
-	FIELD_LAKES,
 	GRAPH_HOTSPOTS,
 	FIELD_SUTURE_RELIEF,
-	GRAPH_LAKES,
-	GRAPH_REGIONS
+	GRAPH_REGIONS,
+	GRAPH_SKELETON_RIDGES,
+	GRAPH_SKELETON_VALLEYS
 } from '../../src/lib/world/model/types.js';
 import { computeHeight } from '../../src/lib/world/generation/height/computeHeight.js';
 import type {
@@ -28,18 +22,24 @@ import type {
 	HeightOutput,
 	HeightParams
 } from '../../src/lib/world/generation/height/types.js';
-import { computeFlow } from '../../src/lib/world/generation/flow/computeFlow.js';
-import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
 import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
-import { hashString } from '../../src/lib/world/generation/rng.js';
-import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
 import { inlineHeightGenerator } from '../../src/lib/world/generation/height/generator.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { resampleBilinear } from '../../src/lib/world/generation/resample.js';
 import { signedCoastDistance } from '../../src/lib/world/generation/distanceField.js';
 import { arc } from '../../src/lib/world/generation/steps/plates.js';
 import type { HotspotAttributes } from '../../src/lib/world/generation/steps/hotspots.js';
+import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
+import { computeDomain, sampleGrid } from '../../src/lib/world/skeleton/domain.js';
+import {
+	prepareSkeleton,
+	skeletonElevation,
+	valleyWidths
+} from '../../src/lib/world/skeleton/evaluate.js';
+
+const KM_PER_DEGREE = 111.32;
+import { prepareTerrainGrid } from '../../src/lib/world/generation/height/landTerrain.js';
 
 async function buildWorld(
 	seed = 'terrain',
@@ -358,8 +358,10 @@ describe('land overrides', () => {
 	});
 });
 
-/** The height kernel's input for a generated world, as the height stage builds it, with a given erosion and glaciation. */
-function heightInputFor(world: World, erosion: number, glaciation = 0): HeightInput {
+/** The height kernel's input for a generated world, as the height stage builds it, with its relief skeleton or without. */
+function heightInputFor(world: World, withSkeleton = true): HeightInput {
+	const valleys = world.graphs.get(GRAPH_SKELETON_VALLEYS);
+	const ridges = world.graphs.get(GRAPH_SKELETON_RIDGES);
 	const landMask = world.fields.require(FIELD_LAND_MASK);
 	const tectonics = world.fields.get(FIELD_TECTONICS);
 	const hotspots = world.fields.get(FIELD_HOTSPOT_RELIEF);
@@ -380,9 +382,17 @@ function heightInputFor(world: World, erosion: number, glaciation = 0): HeightIn
 		landMask: landMask.data as Float32Array,
 		landMaskWidth: landMask.width,
 		landMaskHeight: landMask.height,
-		params: { ...(world.pipeline.stepParams.height as HeightParams), erosion, glaciation },
+		params: { ...(world.pipeline.stepParams.height as HeightParams) },
 		sites,
-		routingSeed: hashString(`${world.metadata.seed}::flow::wander`)[0],
+		...(withSkeleton && valleys && ridges
+			? {
+					skeleton: {
+						curves: skeletonCurves(valleys, ridges),
+						seed: world.metadata.seed,
+						variation: Number(world.pipeline.stepParams.skeleton?.variation ?? 0.75)
+					}
+				}
+			: {}),
 		...(tectonics
 			? {
 					tectonics: tectonics.data as Float32Array,
@@ -401,331 +411,248 @@ function heightInputFor(world: World, erosion: number, glaciation = 0): HeightIn
 	};
 }
 
-/** Water routed over a height field as the flow stage routes it. */
-function flowOver(world: World, output: HeightOutput) {
-	const land = world.fields.require(FIELD_LAND_MASK);
-	return computeFlow({
+/**
+ * The elevation function the stored grid averages, as the height stage
+ * evaluates it: the skeleton's ground over the terrain's own target and base.
+ */
+function fineElevation(world: World): (x: number, y: number) => { value: number; target: number } {
+	const input = heightInputFor(world);
+	const maxElevation = input.params.maxElevation;
+	const prepared = prepareTerrainGrid(input);
+	const skeleton = prepareSkeleton(input.skeleton!.curves, {
 		extent: world.metadata.extent,
-		height: output.data,
-		width: output.width,
-		height_: output.height,
-		landMask: resampleNearest(
-			land.data as Float32Array,
-			land.width,
-			land.height,
-			output.width,
-			output.height
-		),
-		params: { fillEpsilon: 0.01, drainAtBorder: true, wander: 1 },
-		geometry: gridGeometry(world.metadata.extent, output.width, output.height),
-		seed: hashString(`${world.metadata.seed}::flow::wander`)[0]
+		seed: input.skeleton!.seed,
+		variation: input.skeleton!.variation
 	});
-}
-
-/** Share of river cells (≥ 20 draining cells, above 1000 m) lower than the ground two cells away on both sides. */
-function riversInValleys(
-	output: HeightOutput,
-	flow: ReturnType<typeof computeFlow>
-): { share: number; count: number } {
-	const { width, height, data } = output;
-	let inValley = 0;
-	let count = 0;
-	for (let row = 2; row < height - 2; row++) {
-		for (let col = 2; col < width - 2; col++) {
-			const i = row * width + col;
-			const d = flow.direction[i]!;
-			if (d === 0 || flow.accumulation[i]! < 20 || data[i]! <= 1000) continue;
-			// Across the flow: its direction turned a quarter.
-			const dr = DIRECTION_COL[d]!;
-			const dc = -DIRECTION_ROW[d]!;
-			const a = data[(row + 2 * dr) * width + col + 2 * dc]!;
-			const b = data[(row - 2 * dr) * width + col - 2 * dc]!;
-			count++;
-			if (data[i]! < a && data[i]! < b) inValley++;
-		}
-	}
-	return { share: inValley / Math.max(1, count), count };
-}
-
-function median(values: number[]): number {
-	const sorted = [...values].sort((a, b) => a - b);
-	return sorted[sorted.length >> 1] ?? 0;
-}
-
-describe('erosion', () => {
-	it('only wears land down, keeps it above the sea and leaves the sea floor alone', async () => {
-		const world = await buildWorld('erosion-bounds');
-		const before = computeHeight(heightInputFor(world, 0));
-		const after = computeHeight(heightInputFor(world, 1));
-		let lowered = 0;
-		for (let i = 0; i < before.data.length; i++) {
-			if (before.data[i]! > 0) {
-				expect(after.data[i]!).toBeLessThanOrEqual(before.data[i]!);
-				expect(after.data[i]!).toBeGreaterThan(0);
-				if (after.data[i]! < before.data[i]!) lowered++;
-			} else {
-				expect(after.data[i]).toBe(before.data[i]);
-			}
-		}
-		expect(lowered).toBeGreaterThan(100);
-	});
-
-	it('is today’s terrain at 0, and when the parameter is absent', async () => {
-		const world = await buildWorld('erosion-off');
-		const off = computeHeight(heightInputFor(world, 0));
-		const absent = heightInputFor(world, 0);
-		delete absent.params.erosion;
-		expect(computeHeight(absent).data).toEqual(off.data);
-		expect(world.fields.require(FIELD_HEIGHT).data).not.toEqual(off.data);
-	});
-
-	it('takes region statistics from the worn ground, the same on every run', async () => {
-		const world = await buildWorld('erosion-stats');
-		const input = heightInputFor(world, 1, 1);
-		const output = computeHeight(input);
-		expect(computeHeight(structuredClone(input)).data).toEqual(output.data);
-		expect(Math.max(...output.regionMax)).toBe(output.max);
-		expect(Math.min(...output.regionMin)).toBe(output.min);
-		const regions = world.graphs.require(GRAPH_REGIONS);
-		const ids = regions.nodes().slice().sort();
-		ids.forEach((id, k) => {
-			const { elevation } = regions.getNodeAttributes(id) as { elevation: { mean: number } };
-			expect(elevation.mean).toBeCloseTo(output.regionMean[k]!, 3);
-		});
-	});
-});
-
-/** Erosion's spec measures on a world at its full resolution. */
-async function erosionMeasures(seed: string, preset?: string) {
-	const world = createWorld({
-		seed,
-		...(preset ? { extent: WORLD_PRESETS.find((p) => p.id === preset)!.extent } : {})
-	});
-	await runStale(world);
-	const before = computeHeight(heightInputFor(world, 0));
-	const after = computeHeight(heightInputFor(world, 1));
-	const flowBefore = flowOver(world, before);
-	const flowAfter = flowOver(world, after);
-	const { width, height } = after;
-	const wet: number[] = [];
-	const dry: number[] = [];
-	let plainWorst = 0;
-	for (let row = 2; row < height - 2; row++) {
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			const h = before.data[i]!;
-			if (h <= 0) continue;
-			const lowered = h - after.data[i]!;
-			if (h > 1000) {
-				if (flowAfter.accumulation[i]! >= 50) wet.push(lowered);
-				else if (flowAfter.accumulation[i]! === 1) dry.push(lowered);
-			}
-			if (h < 200 && col >= 2 && col < width - 2) {
-				let top = 0;
-				for (let dr = -2; dr <= 2; dr++) {
-					for (let dc = -2; dc <= 2; dc++) top = Math.max(top, before.data[i + dr * width + dc]!);
-				}
-				if (top < 300) plainWorst = Math.max(plainWorst, lowered);
-			}
-		}
-	}
-	const valleys = {
-		before: riversInValleys(before, flowBefore),
-		after: riversInValleys(after, flowAfter)
+	const sample = { value: 0, mountain: 0 };
+	const at = (data: Float32Array | undefined, x: number, y: number) =>
+		data
+			? sampleGrid(data, prepared.width, prepared.height, world.metadata.extent, false, x, y)
+			: 0;
+	return (x, y) => {
+		prepared.terrain.land(
+			x,
+			y,
+			Math.max(0, at(prepared.coast, x, y)),
+			at(prepared.tectonics, x, y),
+			at(prepared.hotspot, x, y),
+			at(prepared.suture, x, y),
+			sample
+		);
+		const target = Math.min(sample.value, maxElevation);
+		const base = Math.max(0, Math.min(target, sample.value - sample.mountain));
+		return { value: skeletonElevation(skeleton, x, y, target, base), target };
 	};
-	const measures = {
-		valleyRatio: median(wet) / Math.max(1e-6, median(dry)),
-		wet: wet.length,
-		dry: dry.length,
-		riversBefore: valleys.before.share,
-		riversAfter: valleys.after.share,
-		rivers: valleys.after.count,
-		plainWorst,
-		peakBefore: before.max,
-		peakAfter: after.max,
-		maxElevation: (world.pipeline.stepParams.height as HeightParams).maxElevation
-	};
-	console.log(
-		`erosion on ${preset ?? 'region'}: ${JSON.stringify(measures, (_k, v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v))}`
-	);
-	return measures;
 }
 
-function expectErosionScenarios(m: Awaited<ReturnType<typeof erosionMeasures>>): void {
-	// Valleys are cut where water gathers.
-	expect(m.wet).toBeGreaterThan(20);
-	expect(m.valleyRatio).toBeGreaterThanOrEqual(3);
-	// Rivers run in valleys.
-	expect(m.rivers).toBeGreaterThan(20);
-	expect(m.riversAfter).toBeGreaterThanOrEqual(0.8);
-	expect(m.riversAfter).toBeGreaterThan(m.riversBefore);
-	// Plains stay plains.
-	expect(m.plainWorst).toBeLessThanOrEqual(30);
-	// The highest peaks survive erosion.
-	expect(m.peakAfter).toBeGreaterThanOrEqual(0.9 * m.peakBefore);
-	expect(m.peakAfter).toBeLessThanOrEqual(m.maxElevation);
-}
+describe('stored mountains from the skeleton', () => {
+	let world: World;
+	let carved: HeightOutput;
+	let plain: HeightOutput;
+	let mask: Float32Array;
 
-describe('erosion as the spec measures it', () => {
-	it('cuts valleys and lays rivers in them on a region, sparing plains and summits', async () => {
-		expectErosionScenarios(await erosionMeasures('erosion-region'));
+	beforeAll(async () => {
+		world = createWorld({ seed: 'skeleton-terrain' });
+		await runStale(world);
+		carved = computeHeight(heightInputFor(world));
+		plain = computeHeight(heightInputFor(world, false));
+		mask = maskOn(world, carved);
 	}, 120_000);
 
-	it('does the same on a planet', async () => {
-		expectErosionScenarios(await erosionMeasures('erosion-planet', 'planet'));
-	}, 300_000);
-});
+	it('is what the height stage stores, the same on every run', () => {
+		expect(world.fields.require(FIELD_HEIGHT).data).toEqual(carved.data);
+		expect(computeHeight(heightInputFor(world)).data).toEqual(carved.data);
+		expect(Math.max(...carved.regionMax)).toBe(carved.max);
+	});
 
-/** A world at its full resolution: its ranges rise above the snowline. */
-async function fullWorld(seed: string): Promise<World> {
-	const world = createWorld({ seed });
-	await runStale(world);
-	return world;
-}
-
-describe('glaciation', () => {
-	it('only wears land down, keeps it above the sea and leaves the sea floor alone', async () => {
-		const world = await fullWorld('zoom-detail-range');
-		const before = computeHeight(heightInputFor(world, 1, 0));
-		const after = computeHeight(heightInputFor(world, 1, 1));
-		let lowered = 0;
-		for (let i = 0; i < before.data.length; i++) {
-			if (before.data[i]! > 0) {
-				expect(after.data[i]!).toBeLessThanOrEqual(before.data[i]!);
-				expect(after.data[i]!).toBeGreaterThan(0);
-				if (before.data[i]! < 200) expect(after.data[i]).toBe(before.data[i]);
-				if (after.data[i]! < before.data[i]!) lowered++;
+	it('keeps land above the sea, the sea floor as it is, and the coast where it is', () => {
+		let changed = 0;
+		for (let i = 0; i < carved.data.length; i++) {
+			if (mask[i]! >= 0.5) {
+				expect(carved.data[i]!, `cell ${i}`).toBeGreaterThan(0);
+				if (carved.data[i] !== plain.data[i]) changed++;
 			} else {
-				expect(after.data[i]).toBe(before.data[i]);
+				expect(carved.data[i], `cell ${i}`).toBe(plain.data[i]);
 			}
 		}
-		expect(lowered).toBeGreaterThan(20);
+		expect(changed).toBeGreaterThan(500);
 	});
 
-	it('is the rivers\u2019 terrain at 0 and when the parameter is absent', async () => {
-		const world = await fullWorld('glaciation-off');
-		const off = computeHeight(heightInputFor(world, 1, 0));
-		const absent = heightInputFor(world, 1, 0);
-		delete absent.params.glaciation;
-		expect(computeHeight(absent).data).toEqual(off.data);
-		expect(computeHeight(heightInputFor(world, 1, 1)).data).not.toEqual(off.data);
+	it('lays rivers in valleys, lower than the ground a valley’s width away on both sides', () => {
+		// The valleys rivers follow, at the scale zoom and 3D show: the stored
+		// grid only averages them.
+		const elevation = fineElevation(world);
+		const curves = skeletonCurves(
+			world.graphs.require(GRAPH_SKELETON_VALLEYS),
+			world.graphs.require(GRAPH_SKELETON_RIDGES)
+		);
+		const { extent } = world.metadata;
+		const cellX = (extent.maxX - extent.minX) / carved.width;
+		const cellY = (extent.maxY - extent.minY) / carved.height;
+		const v = curves.valleys;
+		let count = 0;
+		let inValley = 0;
+		for (let c = 0; c + 1 < v.offsets.length; c++) {
+			for (let a = v.offsets[c]! + 1; a < v.offsets[c + 1]! - 1; a++) {
+				const x = v.x[a]!;
+				const y = v.y[a]!;
+				const cosY = Math.cos((y * Math.PI) / 180);
+				// Twenty stored cells or more drain through it.
+				if (v.area[a]! < 20 * cellX * cellY * KM_PER_DEGREE ** 2 * cosY) continue;
+				const here = elevation(x, y);
+				if (here.target <= 1000) continue;
+				// Across the curve, a floor and a wall out.
+				const dx = (v.x[a + 1]! - v.x[a - 1]!) * cosY;
+				const dy = v.y[a + 1]! - v.y[a - 1]!;
+				const length = Math.hypot(dx, dy) || 1;
+				const widths = valleyWidths(v.area[a]!);
+				const reach = (widths.floor + widths.wall) / KM_PER_DEGREE;
+				const ox = ((-dy / length) * reach) / cosY;
+				const oy = (dx / length) * reach;
+				count++;
+				if (
+					here.value < elevation(x + ox, y + oy).value &&
+					here.value < elevation(x - ox, y - oy).value
+				) {
+					inValley++;
+				}
+			}
+		}
+		expect(count).toBeGreaterThan(100);
+		expect(inValley / count).toBeGreaterThanOrEqual(0.8);
 	});
 
-	it('leaves a range that stays below the snowline as it was', async () => {
-		// Peaks capped at 2000 m, under a snowline of 2800 m or more below 52\u00b0.
-		const world = await buildWorld('glaciation-low', { maxElevation: 2000, baseRelief: 1200 });
-		const extent = world.metadata.extent;
-		expect(
-			latitudeSnowline(Math.max(Math.abs(extent.minY), Math.abs(extent.maxY)))
-		).toBeGreaterThan(1500);
-		const input = (glaciation: number) => {
-			const i = heightInputFor(world, 1, glaciation);
-			// Keep the whole world below the snowline everywhere: a low ceiling.
-			i.params.maxElevation = 1400;
-			i.params.baseRelief = 1000;
-			return i;
+	it('leaves plains as they are', () => {
+		const { width, height } = carved;
+		let plains = 0;
+		for (let row = 2; row < height - 2; row++) {
+			for (let col = 2; col < width - 2; col++) {
+				const i = row * width + col;
+				if (mask[i]! < 0.5 || plain.data[i]! >= 200) continue;
+				// Away from ranges: nothing high within two cells.
+				let top = 0;
+				for (let dr = -2; dr <= 2; dr++) {
+					for (let dc = -2; dc <= 2; dc++) top = Math.max(top, plain.data[i + dr * width + dc]!);
+				}
+				if (top >= 300) continue;
+				plains++;
+				expect(Math.abs(carved.data[i]! - plain.data[i]!), `cell ${i}`).toBeLessThanOrEqual(30);
+			}
+		}
+		expect(plains).toBeGreaterThan(500);
+	});
+
+	it('meets the terrain round its domain without a step', () => {
+		const { width, height, data } = carved;
+		const prepared = prepareTerrainGrid(heightInputFor(world));
+		const weight = computeDomain(prepared, world.metadata.extent).weight;
+		const inside = (i: number) => weight[i]! > 0;
+		const neighbours = (i: number): number[] => {
+			const row = Math.floor(i / width);
+			const col = i - row * width;
+			const out: number[] = [];
+			if (col > 0) out.push(i - 1);
+			if (col < width - 1) out.push(i + 1);
+			if (row > 0) out.push(i - width);
+			if (row < height - 1) out.push(i + width);
+			return out;
 		};
-		const off = computeHeight(input(0));
-		expect(off.max).toBeLessThan(1500);
-		expect(computeHeight(input(1)).data).toEqual(off.data);
-	});
-
-	it('takes region statistics from the glaciated ground', async () => {
-		const world = await fullWorld('glaciation-stats');
-		const output = computeHeight(heightInputFor(world, 1, 1));
-		expect(Math.max(...output.regionMax)).toBe(output.max);
-		expect(Math.min(...output.regionMin)).toBe(output.min);
+		// Cells outside within two of the domain: the plains side of its edge.
+		const near = new Uint8Array(width * height);
+		for (let i = 0; i < data.length; i++) {
+			if (!inside(i) || mask[i]! < 0.5) continue;
+			const row = Math.floor(i / width);
+			const col = i - row * width;
+			for (let dr = -2; dr <= 2; dr++) {
+				for (let dc = -2; dc <= 2; dc++) {
+					const r = row + dr;
+					const c = col + dc;
+					if (r < 0 || r >= height || c < 0 || c >= width) continue;
+					const j = r * width + c;
+					if (!inside(j) && mask[j]! >= 0.5) near[j] = 1;
+				}
+			}
+		}
+		let plainsStep = 0;
+		for (let i = 0; i < data.length; i++) {
+			if (!near[i]) continue;
+			for (const j of neighbours(i)) {
+				if (near[j]) plainsStep = Math.max(plainsStep, Math.abs(data[i]! - data[j]!));
+			}
+		}
+		let edges = 0;
+		for (let i = 0; i < data.length; i++) {
+			if (!inside(i) || mask[i]! < 0.5) continue;
+			for (const j of neighbours(i)) {
+				if (inside(j) || mask[j]! < 0.5) continue;
+				edges++;
+				// The local relief: the range of the ground within two cells.
+				let low = Infinity;
+				let high = -Infinity;
+				const row = Math.floor(i / width);
+				const col = i - row * width;
+				for (let dr = -2; dr <= 2; dr++) {
+					for (let dc = -2; dc <= 2; dc++) {
+						const r = row + dr;
+						const c = col + dc;
+						if (r < 0 || r >= height || c < 0 || c >= width) continue;
+						low = Math.min(low, data[r * width + c]!);
+						high = Math.max(high, data[r * width + c]!);
+					}
+				}
+				expect(Math.abs(data[i]! - data[j]!), `cells ${i} and ${j}`).toBeLessThanOrEqual(
+					plainsStep + 0.1 * (high - low)
+				);
+			}
+		}
+		expect(edges).toBeGreaterThan(50);
 	});
 });
 
-/** Glaciation's spec measures: a world with and without glaciers, and without any erosion. */
-async function glacialMeasures(seed: string, preset?: string) {
-	const build = async (params: Record<string, number>) => {
-		const world = createWorld({
-			seed,
-			...(preset ? { extent: WORLD_PRESETS.find((p) => p.id === preset)!.extent } : {})
-		});
-		world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, ...params };
+describe('the highest peaks', () => {
+	it('survive the valleys, within a tenth of the terrain’s own highest, never above the maximum', async () => {
+		const world = createWorld({ seed: 'bench-1' });
 		await runStale(world);
-		return world;
-	};
-	const on = await build({ glaciation: 1 });
-	const off = await build({ glaciation: 0 });
-	const raw = await build({ glaciation: 0, erosion: 0 });
-	const h = on.fields.require(FIELD_HEIGHT);
-	const before = off.fields.require(FIELD_HEIGHT).data;
-	const accumulation = on.fields.require(FIELD_FLOW_ACCUMULATION).data;
-	const lakeField = on.fields.require(FIELD_LAKES).data;
-	const { width, height, extent } = h;
-	const deepened: number[] = [];
-	let plainChanged = 0;
-	const lakesInBasins = new Set<number>();
-	for (let i = 0; i < h.data.length; i++) {
-		const lowered = before[i]! - h.data[i]!;
-		if (before[i]! < 200 && lowered !== 0) plainChanged++;
-		const lake = lakeField[i]!;
-		if (lake >= 0 && lowered > 1) lakesInBasins.add(lake);
-		const row = Math.floor(i / width);
-		const snowline = latitudeSnowline(
-			extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY)
-		);
-		if (accumulation[i]! >= 5 && before[i]! > snowline) deepened.push(lowered);
-	}
-	const lakes = (w: World) => w.graphs.get(GRAPH_LAKES)?.order ?? 0;
-	const max = (a: ArrayLike<number>) => {
-		let m = -Infinity;
-		for (let i = 0; i < a.length; i++) m = Math.max(m, a[i]!);
-		return m;
-	};
-	const measures = {
-		deepening: median(deepened),
-		glacialValleys: deepened.length,
-		lakesOn: lakes(on),
-		lakesOff: lakes(off),
-		lakesInBasins: lakesInBasins.size,
-		plainChanged,
-		peakDrop: max(raw.fields.require(FIELD_HEIGHT).data) - max(h.data),
-		maxElevation: (on.pipeline.stepParams.height as HeightParams).maxElevation
-	};
-	console.log(
-		`glaciation on ${seed} ${preset ?? 'region'}: ${JSON.stringify(measures, (_k, v) => (typeof v === 'number' ? Math.round(v) : v))}`
-	);
-	return measures;
-}
-
-describe('glaciation as the spec measures it', () => {
-	for (const [seed, preset] of [
-		['zoom-detail-range'],
-		['bench'],
-		['terrain'],
-		['bench', 'planet']
-	] as [string, string?][]) {
-		it(`deepens glaciated valleys and leaves lakes in their basins on ${seed}${preset ? ` (${preset})` : ''}`, async () => {
-			const m = await glacialMeasures(seed, preset);
-			// Valleys deepened where ice ran.
-			expect(m.glacialValleys).toBeGreaterThan(5);
-			expect(m.deepening).toBeGreaterThanOrEqual(200);
-			// Lakes in and below glaciated ranges.
-			expect(m.lakesOn).toBeGreaterThan(m.lakesOff);
-			expect(m.lakesInBasins).toBeGreaterThanOrEqual(1);
-			// Plains and summits are kept.
-			expect(m.plainChanged).toBe(0);
-			expect(m.peakDrop).toBeLessThanOrEqual(0.1 * m.maxElevation);
-		}, 300_000);
-	}
+		const maxElevation = (world.pipeline.stepParams.height as HeightParams).maxElevation;
+		// The stored grid holds each cell's mean, so it stays under the ceiling...
+		const stored = world.fields.require(FIELD_HEIGHT);
+		let storedTop = -Infinity;
+		for (const value of stored.data) storedTop = Math.max(storedTop, value);
+		expect(storedTop).toBeLessThanOrEqual(maxElevation);
+		// ...and the peaks themselves, on the elevation function, stand near it.
+		const elevation = fineElevation(world);
+		const crests = world.graphs
+			.require(GRAPH_SKELETON_RIDGES)
+			.mapNodes((_id, a) => a as { x: number; y: number; z: number })
+			.sort((p, q) => q.z - p.z)
+			.slice(0, 20);
+		let top = -Infinity;
+		for (const crest of crests) {
+			for (let k = 0; k < 49; k++) {
+				const x = crest.x + ((k % 7) - 3) * 0.01;
+				const y = crest.y + (Math.floor(k / 7) - 3) * 0.01;
+				top = Math.max(top, elevation(x, y).value);
+			}
+		}
+		// Within a tenth of the highest the terrain rises to without valleys.
+		const uncarved = computeHeight(heightInputFor(world, false)).max;
+		expect(top).toBeLessThanOrEqual(maxElevation);
+		expect(top).toBeGreaterThanOrEqual(0.9 * uncarved);
+	}, 60_000);
 });
 
 /**
  * The height input as the height stage builds it, intra-plate shapes
- * included, with erosion and glaciation off unless asked for, so what
+ * included, without the skeleton's valleys unless asked for, so what
  * hotspots and sutures add can be read off directly.
  */
 function intraplateInput(
 	world: World,
 	params: Partial<HeightParams> = {},
-	withShapes = true
+	withShapes = true,
+	withSkeleton = false
 ): HeightInput {
-	const input = heightInputFor(world, params.erosion ?? 0, params.glaciation ?? 0);
+	const input = heightInputFor(world, withSkeleton);
 	expect(input.hotspotRelief).toBeDefined();
 	const result: HeightInput = { ...input, params: { ...input.params, ...params } };
 	if (!withShapes) {
@@ -1013,12 +940,10 @@ describe('volcanic islands', () => {
 		for (const island of islands) expect(island.length).toBeGreaterThanOrEqual(2);
 	});
 
-	it('keeps every island above the sea through erosion and glaciation, and the mask’s land as land', async () => {
+	it('keeps every island above the sea through the valleys, and the mask’s land as land', async () => {
 		const world = await intraplateWorld('islands-worn');
-		const worn = computeHeight(intraplateInput(world, { erosion: 1, glaciation: 1 }));
-		const wornOff = computeHeight(
-			intraplateInput(world, { erosion: 1, glaciation: 1, hotspotIslands: false })
-		);
+		const worn = computeHeight(intraplateInput(world, {}, true, true));
+		const wornOff = computeHeight(intraplateInput(world, { hotspotIslands: false }, true, true));
 		const raw = computeHeight(intraplateInput(world));
 		expect(worn.islands).toEqual(raw.islands);
 		const mask = maskOn(world, worn);

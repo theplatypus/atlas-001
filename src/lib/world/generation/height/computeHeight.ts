@@ -1,10 +1,11 @@
 import { Delaunay } from 'd3-delaunay';
 import { smoothstep, toUnit } from '../noise.js';
-import { erodeHeight } from './erosion.js';
-import { glaciateHeight } from './glaciation.js';
 import type { HeightInput, HeightOutput } from './types.js';
 import { prepareTerrainGrid } from './landTerrain.js';
-import type { LandSample } from './landTerrain.js';
+import type { LandSample, TerrainGrid } from './landTerrain.js';
+import { computeDomain } from '../../skeleton/domain.js';
+import { prepareSkeleton, skeletonElevation } from '../../skeleton/evaluate.js';
+import type { PreparedSkeleton } from '../../skeleton/evaluate.js';
 
 /**
  * Phase 5 terrain, as a pure function.
@@ -38,12 +39,14 @@ import type { LandSample } from './landTerrain.js';
  * in parallel lines that never meet. Rises a few tens of metres high are
  * nothing in the mountains but steer water on a plain into shallow valleys,
  * where streams gather into networks as they do on real lowlands.
- * The land terrain itself comes from `landTerrain.ts`, which the relief
- * skeleton builds on too.
- * Last, the water that drains the land wears it down (`erodeHeight`):
- * valleys cut back into ranges where much water gathers. Then glaciers carve
- * the ranges above the snowline (`glaciateHeight`) into broad troughs with
- * basins, and the region statistics are taken from the worn ground.
+ * The slowly varying land - everything but the micro-relief - is worked out
+ * on a grid of half the resolution and read between its points; the
+ * micro-relief is added cell by cell.
+ *
+ * Inside the relief skeleton's domain, the mountains are the skeleton's:
+ * each cell is the mean of 2 x 2 samples of its elevation function, blended
+ * into the terrain round it by the domain's weight. Valleys, ridges and the
+ * glaciers' troughs come from it; nothing wears the grid afterwards.
  *
  * This module is imported by both the inline generator and the worker, so it
  * must stay free of DOM and world-model dependencies.
@@ -52,17 +55,20 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	const started = Date.now();
 	const { extent, params } = input;
 	const prepared = prepareTerrainGrid(input);
-	const { width: gridWidth, height: gridHeight, grid, mask, coast, terrain } = prepared;
+	const { width: gridWidth, height: gridHeight, grid, coast, terrain } = prepared;
 	const worldWidth = extent.maxX - extent.minX;
 	const worldHeight = extent.maxY - extent.minY;
 	const tectonics = prepared.tectonics;
 	const hotspotField = prepared.hotspot;
-	const sutureField = prepared.suture;
 	const { tectonicWeight, rangeShare, hotspotHeight, islandsOn, fbmParams } = terrain;
 	const octaves = terrain.octaves;
 	const basinNoise = terrain.basinNoise;
 	const warped: [number, number] = [0, 0];
-	const sample: LandSample = { value: 0, mountain: 0 };
+	const half = halfResolutionLand(prepared, extent);
+	const skeleton = skeletonFor(input);
+	const weight = skeleton ? computeDomain(prepared, extent).weight : undefined;
+	const quarterX = worldWidth / gridWidth / 4;
+	const quarterY = worldHeight / gridHeight / 4;
 
 	const data = new Float32Array(gridWidth * gridHeight);
 	// Sea cells a volcano raised above the sea, kept once they form islands.
@@ -70,8 +76,7 @@ export function computeHeight(input: HeightInput): HeightOutput {
 
 	// Each cell belongs to the region whose site is nearest, which is the
 	// definition of a Voronoi cell, found in this pass: walking row-major makes
-	// the previous result a good search hint. The statistics are taken after
-	// erosion, from the worn ground.
+	// the previous result a good search hint.
 	const siteCount = input.sites.length / 2;
 	const siteOf = new Int32Array(gridWidth * gridHeight).fill(-1);
 	const delaunay = siteCount > 0 ? new Delaunay(input.sites) : undefined;
@@ -86,15 +91,21 @@ export function computeHeight(input: HeightInput): HeightOutput {
 			const tectonic = tectonics ? tectonics[i]! : 0;
 			let value: number;
 			if (distance >= 0) {
-				value = terrain.land(
-					x,
-					y,
-					distance,
-					tectonic,
-					hotspotField ? hotspotField[i]! : 0,
-					sutureField ? sutureField[i]! : 0,
-					sample
-				).value;
+				value = half.value(col, row) + terrain.micro(x, y, distance, half.province(col, row));
+				if (skeleton && weight && weight[i]! > 0) {
+					const target = Math.min(value, params.maxElevation);
+					const base = Math.max(0, Math.min(target, value - half.mountain(col, row)));
+					// Where the mountains add little, the ground is the plains' own.
+					const share = weight[i]! * smoothstep(MOUNTAIN_FROM, MOUNTAIN_FULL, target - base);
+					let sum = 0;
+					for (let k = 0; k < 4; k++) {
+						const sx = x + (k & 1 ? quarterX : -quarterX);
+						const sy = y + (k & 2 ? quarterY : -quarterY);
+						sum += skeletonElevation(skeleton, sx, sy, target, base);
+					}
+					// The mountains are the skeleton's; the land never sinks below the sea.
+					value = Math.max(Math.min(1, target), target + share * (sum / 4 - target));
+				}
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
 				const [wx, wy] = terrain.warp(x, y, warped);
@@ -134,22 +145,8 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		}
 	}
 
-	// Islands too small to read stay shoals just below the surface. The rest
-	// are worn like land: erosion and glaciation keep land above the sea.
-	const islandCells = keepIslands(data, islands, gridWidth, gridHeight, grid.wrapX);
-	let land = mask;
-	if (islandCells > 0) {
-		land = new Float32Array(mask);
-		for (let i = 0; i < islands.length; i++) if (islands[i]) land[i] = 1;
-	}
-	erodeHeight(data, land, gridWidth, gridHeight, extent, {
-		strength: params.erosion ?? 0,
-		seed: input.routingSeed ?? 0
-	});
-	glaciateHeight(data, land, gridWidth, gridHeight, extent, {
-		strength: params.glaciation ?? 0,
-		seed: input.routingSeed ?? 0
-	});
+	// Islands too small to read stay shoals just below the surface.
+	keepIslands(data, islands, gridWidth, gridHeight, grid.wrapX);
 
 	let min = Infinity;
 	let max = -Infinity;
@@ -194,6 +191,125 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		regionMean,
 		regionMax,
 		islands
+	};
+}
+
+/** Mountain relief, m, from which the skeleton starts to shape the ground, and by which it does entirely. */
+const MOUNTAIN_FROM = 100;
+const MOUNTAIN_FULL = 600;
+
+/** The skeleton, prepared for its elevation function; none if there is no valley. */
+function skeletonFor(input: HeightInput): PreparedSkeleton | undefined {
+	const skeleton = input.skeleton;
+	if (!skeleton || skeleton.curves.valleys.offsets.length < 2) return undefined;
+	return prepareSkeleton(skeleton.curves, {
+		extent: input.extent,
+		seed: skeleton.seed,
+		variation: skeleton.variation
+	});
+}
+
+interface HalfResolutionLand {
+	value(col: number, row: number): number;
+	mountain(col: number, row: number): number;
+	province(col: number, row: number): number;
+}
+
+/**
+ * The land less its micro-relief, on a grid of half the resolution: a point
+ * at the middle of each 2 x 2 block of cells near land, from the block's mean
+ * coast distance, uplift and intra-plate relief. Read back bilinearly.
+ */
+function halfResolutionLand(
+	prepared: TerrainGrid,
+	extent: HeightInput['extent']
+): HalfResolutionLand {
+	const { width, height, mask, coast, terrain, grid } = prepared;
+	const wrap = grid.wrapX;
+	const halfWidth = Math.ceil(width / 2);
+	const halfHeight = Math.ceil(height / 2);
+	const value = new Float32Array(halfWidth * halfHeight);
+	const mountain = new Float32Array(halfWidth * halfHeight);
+	const province = new Float32Array(halfWidth * halfHeight);
+	const worldWidth = extent.maxX - extent.minX;
+	const worldHeight = extent.maxY - extent.minY;
+	const sample: LandSample = { value: 0, mountain: 0 };
+	const cell = (c: number, r: number): number => {
+		if (r < 0 || r >= height) return -1;
+		if (c < 0 || c >= width) {
+			if (!wrap) return -1;
+			c = (c + width) % width;
+		}
+		return r * width + c;
+	};
+	for (let hr = 0; hr < halfHeight; hr++) {
+		for (let hc = 0; hc < halfWidth; hc++) {
+			// Only blocks within a cell of land are read.
+			let near = false;
+			for (let r = 2 * hr - 1; r <= 2 * hr + 2 && !near; r++) {
+				for (let c = 2 * hc - 1; c <= 2 * hc + 2; c++) {
+					const i = cell(c, r);
+					if (i >= 0 && mask[i]! >= 0.5) {
+						near = true;
+						break;
+					}
+				}
+			}
+			if (!near) continue;
+			let distance = 0;
+			let tectonic = 0;
+			let hot = 0;
+			let suture = 0;
+			let n = 0;
+			for (let r = 2 * hr; r <= 2 * hr + 1; r++) {
+				for (let c = 2 * hc; c <= 2 * hc + 1; c++) {
+					if (r >= height || c >= width) continue;
+					const i = r * width + c;
+					distance += coast[i]!;
+					tectonic += prepared.tectonics ? prepared.tectonics[i]! : 0;
+					hot += prepared.hotspot ? prepared.hotspot[i]! : 0;
+					suture += prepared.suture ? prepared.suture[i]! : 0;
+					n++;
+				}
+			}
+			const x = extent.minX + (Math.min(2 * hc + 1, width - 0.5) / width) * worldWidth;
+			const y = extent.minY + (Math.min(2 * hr + 1, height - 0.5) / height) * worldHeight;
+			terrain.landCore(x, y, Math.max(0, distance / n), tectonic / n, hot / n, suture / n, sample);
+			const k = hr * halfWidth + hc;
+			value[k] = sample.value;
+			mountain[k] = sample.mountain;
+			province[k] = sample.province ?? 0;
+		}
+	}
+	// A cell's centre in half-grid units: cell 2k lies a quarter before point k.
+	const read = (data: Float32Array, col: number, row: number): number => {
+		const u = (col - 0.5) / 2;
+		const v = Math.max(0, Math.min(halfHeight - 1, (row - 0.5) / 2));
+		const r0 = Math.floor(v);
+		const r1 = Math.min(halfHeight - 1, r0 + 1);
+		const fv = v - r0;
+		let c0: number;
+		let c1: number;
+		let fu: number;
+		if (wrap) {
+			c0 = Math.floor(u);
+			fu = u - c0;
+			c1 = (c0 + 1) % halfWidth;
+			c0 = (c0 + halfWidth) % halfWidth;
+		} else {
+			const clamped = Math.max(0, Math.min(halfWidth - 1, u));
+			c0 = Math.floor(clamped);
+			c1 = Math.min(halfWidth - 1, c0 + 1);
+			fu = clamped - c0;
+		}
+		const top = data[r0 * halfWidth + c0]! * (1 - fu) + data[r0 * halfWidth + c1]! * fu;
+		const bottom = data[r1 * halfWidth + c0]! * (1 - fu) + data[r1 * halfWidth + c1]! * fu;
+		return top * (1 - fv) + bottom * fv;
+	};
+	return {
+		value: (col, row) => read(value, col, row),
+		mountain: (col, row) => read(mountain, col, row),
+		province: (col, row) => read(province, col, row)
 	};
 }
 

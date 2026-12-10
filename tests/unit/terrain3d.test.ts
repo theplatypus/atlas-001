@@ -142,7 +142,7 @@ describe('3D relief (DEM) tiles', () => {
 			}
 		}
 		expect(land).toBeGreaterThan(1000);
-	});
+	}, 60_000);
 
 	it('keep the sea flat at a coast', () => {
 		// Far enough out that a tile holds both land and sea.

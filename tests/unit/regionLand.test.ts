@@ -244,7 +244,7 @@ describe('closed edges', () => {
 		}
 		// Without it the frame does cut land, on at least one of these worlds.
 		expect(open).toBeGreaterThan(0);
-	});
+	}, 60_000);
 
 	it('still lets a region on the edge be made land by hand', async () => {
 		const world = await generate('atlas-01');

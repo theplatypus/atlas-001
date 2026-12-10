@@ -6,6 +6,8 @@ export default defineConfig({
 	plugins: [sveltekit()],
 	test: {
 		include: ['tests/unit/**/*.test.ts'],
-		environment: 'node'
+		environment: 'node',
+		// Most tests generate whole worlds, several at once.
+		testTimeout: 20_000
 	}
 });

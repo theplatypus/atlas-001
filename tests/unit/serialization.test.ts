@@ -93,19 +93,20 @@ describe('world serialization', () => {
 
 	it('keeps erosion and glaciation for new worlds, and none for worlds saved before them', () => {
 		const world = createWorld({ seed: 'erosion-params' });
-		expect(world.pipeline.stepParams.height!.erosion).toBe(1);
-		expect(
-			worldSerializer.parse(worldSerializer.stringify(world)).pipeline.stepParams.height!.erosion
-		).toBe(1);
+		expect(world.pipeline.stepParams.skeleton!.erosion).toBe(1);
+		const reloaded = worldSerializer.parse(worldSerializer.stringify(world)).pipeline.stepParams;
+		expect(reloaded.skeleton!.erosion).toBe(1);
+		expect(reloaded.skeleton!.glaciation).toBe(1);
+		// A world saved before erosion, and before the skeleton that holds it.
 		const doc = worldSerializer.serialize(world) as {
 			pipeline: { stepParams: Record<string, Record<string, unknown>> };
 		};
-		delete doc.pipeline.stepParams.height!.erosion;
-		delete doc.pipeline.stepParams.height!.glaciation;
-		const loaded = worldSerializer.deserialize(doc).pipeline.stepParams.height!;
-		expect(loaded.erosion).toBe(0);
-		expect(loaded.glaciation).toBe(0);
-		expect(world.pipeline.stepParams.height!.glaciation).toBe(1);
+		delete doc.pipeline.stepParams.skeleton;
+		const loaded = worldSerializer.deserialize(doc).pipeline.stepParams;
+		expect(loaded.skeleton!.erosion).toBe(0);
+		expect(loaded.skeleton!.glaciation).toBe(0);
+		expect(loaded.height).not.toHaveProperty('erosion');
+		expect(world.pipeline.stepParams.skeleton!.glaciation).toBe(1);
 	});
 
 	it('gives new worlds intra-plate relief, and none to worlds saved before it', () => {
@@ -137,15 +138,19 @@ describe('world serialization', () => {
 		expect(world.pipeline.artifacts[ARTIFACT_INTRAPLATE]).toBeUndefined();
 		const saved = Array.from(world.fields.require(FIELD_HEIGHT).data);
 
-		// Loading runs the new stage, which dirties the height below it.
+		// Loading runs the new stages, which dirty the height below them. The
+		// relief skeleton has since remade the mountains, so only the sea
+		// floor is as it was saved.
 		const ran = (await runStale(world)).map((r) => r.stepId);
 		expect(ran).toContain('intraplate');
+		expect(ran).toContain('skeleton');
 		expect(ran).toContain('height');
-		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(saved);
+		const loaded = Array.from(world.fields.require(FIELD_HEIGHT).data);
+		expectSeaFloorKept(loaded, saved);
 
-		// And so does regenerating it all from the first stage.
+		// Regenerating it all from the first stage gives the same world.
 		await runStepAndDownstream(world, orderedSteps()[0]!.id);
-		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(saved);
+		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(loaded);
 	}, 60_000);
 
 	it('regenerates a world saved before editable hotspots with its hotspots and elevation unchanged', async () => {
@@ -171,7 +176,9 @@ describe('world serialization', () => {
 		const ran = (await runStale(world)).map((r) => r.stepId);
 		expect(ran).toContain('hotspots');
 		expect(ran).toContain('height');
-		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(savedHeight);
+		// The relief skeleton has since remade the mountains: the sea floor stays.
+		const loaded = Array.from(world.fields.require(FIELD_HEIGHT).data);
+		expectSeaFloorKept(loaded, savedHeight);
 		expect(world.fields.require(FIELD_ISLANDS).data.every((v) => v === 0)).toBe(true);
 		const hotspots = world.graphs.require(GRAPH_HOTSPOTS);
 		expect(hotspots.nodes().sort()).toEqual([...positions.keys()].sort());
@@ -183,9 +190,9 @@ describe('world serialization', () => {
 		});
 		expect(nextManualHotspotId(world.metadata.counters)).toBe('hs_m0000');
 
-		// And so does regenerating it all from the first stage.
+		// Regenerating it all from the first stage gives the same world.
 		await runStepAndDownstream(world, orderedSteps()[0]!.id);
-		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(savedHeight);
+		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(loaded);
 	}, 60_000);
 
 	it('round-trips the hotspots, the islands switch and the hand-added hotspot counter', async () => {
@@ -215,7 +222,7 @@ describe('world serialization', () => {
 	it('saves nothing more for an eroded world', async () => {
 		const fieldsOf = async (erosion: number) => {
 			const world = createWorld({ seed: 'erosion-saved' });
-			world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, erosion };
+			world.pipeline.stepParams.skeleton = { ...world.pipeline.stepParams.skeleton, erosion };
 			await runStale(world);
 			const doc = worldSerializer.serialize(world) as {
 				fields: Record<string, { width: number; height: number; data: string }>;
@@ -235,3 +242,14 @@ describe('world serialization', () => {
 		);
 	});
 });
+
+/** Every cell saved below sea level is loaded exactly as it was saved. */
+function expectSeaFloorKept(loaded: number[], saved: number[]): void {
+	let sea = 0;
+	for (let i = 0; i < saved.length; i++) {
+		if (saved[i]! >= 0) continue;
+		sea++;
+		expect(loaded[i], `cell ${i}`).toBe(saved[i]);
+	}
+	expect(sea).toBeGreaterThan(0);
+}

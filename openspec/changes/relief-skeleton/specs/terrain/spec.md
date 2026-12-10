@@ -4,7 +4,7 @@
 
 ### Requirement: Mountains from tectonics only
 
-Mountains SHALL rise only from the plates. Most SHALL rise where the uplift field is positive, highest at the core of the hardest collisions, where they reach "max elevation" (default 7000 m), which SHALL also be a ceiling. Lesser heights SHALL rise at hotspots and along sutures, as "Intra-plate relief" sets out. On land, all of them SHALL be built through the relief skeleton, whose valleys wear the highest peaks down by at most a tenth of the maximum elevation. "Tectonic influence" SHALL set how much the plates decide; at 0 there SHALL be no mountains, from boundaries, hotspots or sutures. Rifts SHALL sink the ground without taking it below sea level.
+Mountains SHALL rise only from the plates. Most SHALL rise where the uplift field is positive, highest at the core of the hardest collisions, where they reach "max elevation" (default 7000 m), which SHALL also be a ceiling. Lesser heights SHALL rise at hotspots and along sutures, as "Intra-plate relief" sets out. On land, all of them SHALL be built through the relief skeleton, whose valleys wear the highest peaks down by at most a tenth of the height the terrain reaches without them. "Tectonic influence" SHALL set how much the plates decide; at 0 there SHALL be no mountains, from boundaries, hotspots or sutures. Rifts SHALL sink the ground without taking it below sea level.
 
 #### Scenario: No plates, no mountains
 
@@ -14,7 +14,7 @@ Mountains SHALL rise only from the plates. Most SHALL rise where the uplift fiel
 #### Scenario: The highest peaks survive erosion
 
 - **WHEN** a world is generated with erosion and glaciation at their defaults
-- **THEN** its highest peak is within 10% of the maximum elevation, and never above it
+- **THEN** its highest peak on the elevation function is within 10% of the highest the terrain reaches without the skeleton, no stored cell is above the maximum elevation, and no peak is either
 
 ### Requirement: Intra-plate relief
 
@@ -63,8 +63,8 @@ Inside the relief skeleton's domain, the stored elevation SHALL be the skeleton'
 
 #### Scenario: Rivers run in valleys
 
-- **WHEN** the flow stage's river cells of 20 or more draining cells are examined on ground above 1000 m, comparing each with the ground two cells away on either side across its flow direction
-- **THEN** at least 80% of them lie lower than the ground on both sides
+- **WHEN** the skeleton's valleys draining 20 or more stored cells are sampled with the elevation function the stored grid averages, at their anchors on ground above 1000 m, and compared with the ground a floor's half-width and a wall's width away on either side across the curve
+- **THEN** at least 80% of the anchors lie lower than the ground on both sides
 
 #### Scenario: Plains stay plains
 

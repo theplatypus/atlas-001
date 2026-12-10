@@ -690,7 +690,7 @@ describe('detailed elevation', () => {
 		let change = 0;
 		let octave = 0;
 		let count = 0;
-		for (let k = 0; k < 20000 && count < 300; k++) {
+		for (let k = 0; k < 200000 && count < 300; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
 			const m = sampleBSpline(mountain, x, y);
@@ -1217,8 +1217,12 @@ describe('glacial troughs', () => {
 	});
 
 	it('carves troughs in a glaciated world, and only river valleys far below the snowline', async () => {
-		// A world whose ranges rise above the snowline.
-		const ranged = createWorld({ seed: 'zoom-detail-range' });
+		// A world whose ranges rise above the snowline, far enough north that
+		// rivers, which keep to the valley floors, still reach towards it.
+		const ranged = createWorld({
+			seed: 'zoom-detail-range',
+			extent: { minX: -30, minY: 35, maxX: 30, maxY: 75 }
+		});
 		await runStale(ranged);
 		const snap = snapshotForDetail(ranged);
 		const glaciated = createWorldDetail({ ...snap, glaciation: 1 });
@@ -1327,9 +1331,9 @@ describe('calm stored valleys', () => {
 		// A region with high ranges, and a planet.
 		ranged = createWorld({ seed: 'zoom-detail-range' });
 		await runStale(ranged);
-		// The plains fixture was recorded before intra-plate relief, which
-		// raises some of its plains: the stored elevation is kept as it was so
-		// the test still compares the detail alone.
+		// The plains fixture (scripts/record-plains-detail.ts) was recorded
+		// without intra-plate heights, which raise some of its plains: they are
+		// turned off so the test still compares the detail alone.
 		plainRegion = createWorld({ seed: 'zoom-detail' });
 		planet = createWorld({
 			seed: 'erosion-noise-planet',

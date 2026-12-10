@@ -147,6 +147,6 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 		lakes,
 		summer: fieldOf(world, FIELD_TEMPERATURE_SUMMER),
 		lapseRate: Number(climate.lapseRate) || 0,
-		glaciation: Number(world.pipeline.stepParams.height?.glaciation) || 0
+		glaciation: Number(world.pipeline.stepParams.skeleton?.glaciation) || 0
 	};
 }
