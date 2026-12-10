@@ -1,13 +1,10 @@
 import { Delaunay } from 'd3-delaunay';
-import { clamp, mix, smoothstep, terrace, toUnit } from '../noise.js';
-import { createSurfaceNoise } from '../surfaceNoise.js';
-import { signedCoastDistance } from '../distanceField.js';
-import { fieldDimensions, gridGeometry, usableOctaves } from '../gridGeometry.js';
-import { resampleBilinear, resampleNearest } from '../resample.js';
-import { rngFromString } from '../rng.js';
+import { smoothstep, toUnit } from '../noise.js';
 import { erodeHeight } from './erosion.js';
 import { glaciateHeight } from './glaciation.js';
 import type { HeightInput, HeightOutput } from './types.js';
+import { prepareTerrainGrid } from './landTerrain.js';
+import type { LandSample } from './landTerrain.js';
 
 /**
  * Phase 5 terrain, as a pure function.
@@ -41,6 +38,8 @@ import type { HeightInput, HeightOutput } from './types.js';
  * in parallel lines that never meet. Rises a few tens of metres high are
  * nothing in the mountains but steer water on a plain into shallow valleys,
  * where streams gather into networks as they do on real lowlands.
+ * The land terrain itself comes from `landTerrain.ts`, which the relief
+ * skeleton builds on too.
  * Last, the water that drains the land wears it down (`erodeHeight`):
  * valleys cut back into ranges where much water gathers. Then glaciers carve
  * the ranges above the snowline (`glaciateHeight`) into broad troughs with
@@ -49,129 +48,21 @@ import type { HeightInput, HeightOutput } from './types.js';
  * This module is imported by both the inline generator and the worker, so it
  * must stay free of DOM and world-model dependencies.
  */
-/** Uplift at which a belt reaches the highest peaks: about what the hardest collisions make. */
-const FULL_UPLIFT = 0.6;
-
 export function computeHeight(input: HeightInput): HeightOutput {
 	const started = Date.now();
 	const { extent, params } = input;
-	const dims = fieldDimensions(extent, params.resolution);
-	const gridWidth = dims.width;
-	const gridHeight = dims.height;
+	const prepared = prepareTerrainGrid(input);
+	const { width: gridWidth, height: gridHeight, grid, mask, coast, terrain } = prepared;
 	const worldWidth = extent.maxX - extent.minX;
 	const worldHeight = extent.maxY - extent.minY;
-
-	// The land mask is resampled to the terrain resolution before the distance
-	// transform so the coastline is measured at the resolution we render at.
-	const mask = resampleNearest(
-		input.landMask,
-		input.landMaskWidth,
-		input.landMaskHeight,
-		gridWidth,
-		gridHeight
-	);
-	const grid = gridGeometry(extent, gridWidth, gridHeight);
-	const coast = signedCoastDistance(mask, {
-		width: gridWidth,
-		height: gridHeight,
-		cellWidth: grid.cellWidth,
-		cellHeight: grid.cellHeight,
-		wrapX: grid.wrapX
-	});
-
-	// Separate noise channels instead of offsetting the sample position. On a
-	// sphere an offset is a rotation, not an independent field, so decorrelation
-	// has to come from the seed.
-	const channel = (name: string) =>
-		createSurfaceNoise(rngFromString(`${input.seed}::height::${name}`), extent);
-	const reliefNoise = channel('relief');
-	const crestNoise = channel('crests');
-	const provinceNoise = channel('province');
-	const basinNoise = channel('basin');
-	const microNoise = channel('micro');
-	const warpX = channel('warpX');
-	const warpY = channel('warpY');
-	const frequency = 1 / Math.max(params.noiseScale, 1e-6);
-	// Octaves finer than two cells cannot be represented by this grid: they add
-	// aliasing rather than detail, and cost a noise evaluation per cell to do it.
-	const cellSize = Math.max(worldWidth / gridWidth, worldHeight / gridHeight);
-	const octaves = usableOctaves(params.octaves, params.noiseScale, params.lacunarity, cellSize);
-	const fbmParams = {
-		octaves,
-		frequency,
-		persistence: params.persistence,
-		lacunarity: params.lacunarity
-	};
-	// Provinces are deliberately coarse and low-octave: this field decides what
-	// kind of terrain a place is, not what it looks like in detail.
-	const provinceParams = {
-		octaves: Math.min(3, octaves),
-		frequency: 1 / Math.max(params.reliefScale, 1e-6),
-		persistence: 0.5,
-		lacunarity: 2
-	};
-	// Tectonic uplift, read bilinearly: it is on the land mask's grid, which
-	// need not be this one.
-	const tectonicWeight = input.tectonics ? clamp(params.tectonicInfluence ?? 0, 0, 1) : 0;
-	const tectonics =
-		input.tectonics && input.tectonicsWidth && input.tectonicsHeight
-			? resampleBilinear(
-					input.tectonics,
-					input.tectonicsWidth,
-					input.tectonicsHeight,
-					gridWidth,
-					gridHeight
-				)
-			: undefined;
-	const microRelief = Math.max(0, params.microRelief ?? 0);
-	const microScale = Math.max(params.microScale ?? 1, 1e-6);
-	const microParams = {
-		octaves: Math.max(1, usableOctaves(2, microScale, 2, cellSize)),
-		frequency: 1 / microScale,
-		persistence: 0.5,
-		lacunarity: 2
-	};
-	const baseRelief = Math.max(0, Math.min(params.baseRelief ?? 1600, params.maxElevation));
-	// What mountains add on top of the base: enough for the strongest belt to
-	// reach the highest peaks.
-	const mountainRange = Math.max(0, params.maxElevation - baseRelief);
-	// Ranges reach their full height from half tectonic influence up; below
-	// that, the plates matter less and their ranges are lower.
-	const rangeShare = smoothstep(0, 0.5, tectonicWeight);
-	// Hotspots and old ranges, from the intra-plate stage's shapes. Scaled as
-	// the ranges are, and independent of the highest peaks: raising those
-	// makes collisions taller, not volcanoes or worn old ranges.
-	const hotspotHeight = Math.max(0, params.hotspotRelief ?? 0);
-	const ancientHeight = Math.max(0, params.ancientRelief ?? 0);
-	const intraplateGrid =
-		input.hotspotRelief && input.sutureRelief && input.intraplateWidth && input.intraplateHeight
-			? { width: input.intraplateWidth, height: input.intraplateHeight }
-			: undefined;
-	const hotspotField =
-		intraplateGrid && hotspotHeight > 0 && rangeShare > 0
-			? resampleBilinear(
-					input.hotspotRelief!,
-					intraplateGrid.width,
-					intraplateGrid.height,
-					gridWidth,
-					gridHeight
-				)
-			: undefined;
-	const sutureField =
-		intraplateGrid && ancientHeight > 0 && rangeShare > 0
-			? resampleBilinear(
-					input.sutureRelief!,
-					intraplateGrid.width,
-					intraplateGrid.height,
-					gridWidth,
-					gridHeight
-				)
-			: undefined;
-	// Whether a seamount tall enough breaks the surface. Absent is off, as in
-	// worlds saved before the switch existed.
-	const islandsOn = params.hotspotIslands === true;
-	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
-	const warpStrength = Math.max(0, params.warpStrength);
+	const tectonics = prepared.tectonics;
+	const hotspotField = prepared.hotspot;
+	const sutureField = prepared.suture;
+	const { tectonicWeight, rangeShare, hotspotHeight, islandsOn, fbmParams } = terrain;
+	const octaves = terrain.octaves;
+	const basinNoise = terrain.basinNoise;
+	const warped: [number, number] = [0, 0];
+	const sample: LandSample = { value: 0, mountain: 0 };
 
 	const data = new Float32Array(gridWidth * gridHeight);
 	// Sea cells a volcano raised above the sea, kept once they form islands.
@@ -192,103 +83,21 @@ export function computeHeight(input: HeightInput): HeightOutput {
 			const i = row * gridWidth + col;
 			const x = extent.minX + ((col + 0.5) / gridWidth) * worldWidth;
 			const distance = coast[i]!;
-			// Warping the sample position, not the output, keeps the field
-			// continuous while breaking up the isotropic look of raw fBm.
-			const wx = warpStrength ? x + warpStrength * warpX.raw(x, y, warpFrequency) : x;
-			const wy = warpStrength ? y + warpStrength * warpY.raw(x, y, warpFrequency) : y;
-
 			const tectonic = tectonics ? tectonics[i]! : 0;
-			const raised = Math.max(tectonic, 0);
 			let value: number;
 			if (distance >= 0) {
-				// Raw fBm clusters around its midpoint, so a straight mask would make
-				// every province mildly average and none of them genuinely calm.
-				// Stretching the middle of the range apart gives distinct provinces.
-				//
-				// With plates, the noise decides less and the boundaries more: a
-				// belt of uplift is rough ground whatever the noise says, and away
-				// from belts the noise provinces are damped towards plains.
-				const noiseProvince = smoothstep(
-					0.32,
-					0.68,
-					toUnit(provinceNoise.fbm(wx, wy, provinceParams))
-				);
-				const province = Math.max(
-					noiseProvince * (1 - 0.4 * tectonicWeight),
-					tectonicWeight * smoothstep(0, 0.6, raised)
-				);
-				// A calm province keeps little of the relief amplitude.
-				const roughness = mix(1 - params.reliefVariation, 1, province);
-				// Mountainous coasts rise quickly, plains coasts run inland flat.
-				const falloff = Math.max(params.coastFalloff * mix(1.6, 0.4, province), 1e-6);
-				const inland = smoothstep(0, falloff, distance);
-
-				// Persistence, not just amplitude, follows the province.
-				//
-				// With persistence 0.5 and lacunarity 2 every octave contributes
-				// the same amount of *slope* (amplitude halves as frequency
-				// doubles), so scaling the summed relief down cannot flatten
-				// anything: the fine octaves put the slope straight back. Damping
-				// persistence in calm provinces removes the fine detail itself,
-				// which is what leaves genuinely flat ground behind.
-				const localParams = { ...fbmParams, persistence: params.persistence * roughness };
-				const rolling = toUnit(reliefNoise.fbm(wx, wy, localParams));
-				const crests = crestNoise.ridged(wx, wy, localParams);
-				// Ridges only form where the province is rough.
-				const relief = mix(rolling, crests, params.ridgeWeight * province) * roughness;
-
-				let normalized = clamp(0.15 + 0.85 * relief, 0, 1);
-				normalized = Math.pow(normalized, Math.max(params.redistribution, 1e-6));
-				normalized = terrace(
-					normalized,
-					params.terraceSteps,
-					params.terraceStrength * (1 - province)
-				);
-				value = baseRelief * inland * normalized;
-				if (microRelief > 0) {
-					// Rises only, never hollows below the ramp, so the land stays
-					// above the sea; nothing at the shore itself, where the coast is.
-					const rise = toUnit(microNoise.fbm(x, y, microParams));
-					const shore = smoothstep(0, cellSize * 1.5, distance);
-					value += microRelief * (1 - 0.7 * province) * shore * rise;
-				}
-				if (hotspotField || sutureField) {
-					// Volcanoes on their swells, and old ranges with crests long
-					// since rounded - the rolling noise, not the ridged one. Laid on
-					// after the terracing, so plateaus do not flatten them, and only
-					// ever raising the ground, so the coast stays where it is.
-					const rise = smoothstep(0, falloff * 0.5, distance);
-					const hot = hotspotField ? hotspotField[i]! : 0;
-					const suture = sutureField ? sutureField[i]! : 0;
-					value +=
-						rangeShare *
-						rise *
-						(hotspotHeight * hot + ancientHeight * suture * (0.75 + 0.25 * rolling));
-				}
-				if (tectonicWeight > 0) {
-					// Ranges rise quickly from the shore: a coastal range like the
-					// Andes stands within a belt's width of the sea.
-					const steep = smoothstep(0, falloff * 0.5, distance);
-					if (tectonic > 0) {
-						// Crests and passes along the belt come from the same
-						// ridged noise as the rest of the relief. The uplift is
-						// sharpened, so ranges stand at the core of a belt and
-						// fall away to foothills rather than swelling its width.
-						const crest = 0.55 + 0.45 * crests;
-						const core = Math.pow(clamp(tectonic / FULL_UPLIFT, 0, 1), 1.5);
-						value += mountainRange * rangeShare * core * crest * steep;
-					} else {
-						// A rift sinks the ground, but never below the sea: the
-						// mask says this is land.
-						value = Math.max(
-							value * (1 + tectonicWeight * tectonic),
-							value + baseRelief * 0.6 * tectonicWeight * tectonic * steep,
-							inland * 5
-						);
-					}
-				}
+				value = terrain.land(
+					x,
+					y,
+					distance,
+					tectonic,
+					hotspotField ? hotspotField[i]! : 0,
+					sutureField ? sutureField[i]! : 0,
+					sample
+				).value;
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
+				const [wx, wy] = terrain.warp(x, y, warped);
 				const basin = toUnit(basinNoise.fbm(wx, wy, fbmParams));
 				value = -params.maxDepth * offshore * (0.35 + 0.65 * basin);
 				if (tectonicWeight > 0) {
