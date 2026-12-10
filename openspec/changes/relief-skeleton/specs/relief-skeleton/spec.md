@@ -107,12 +107,12 @@ The skeleton's elevations SHALL come from uplift raising the ground and running 
 
 ### Requirement: Glacial valleys
 
-Where a valley's bed lies near or above the snowline (about 600 m at the poles, rising with the cosine of latitude to 5,200 m at the equator), ice SHALL gather along it and flow down to where it melts. Where ice ran, the valley SHALL become a trough: a wider, flatter floor and walls that rise late and steeply. Its bed SHALL be lowered the more ice runs through it, so it MAY fall below the bed downstream, leaving a basin. "Glaciation" (default 1) SHALL set how much ice carves; at 0 no valley SHALL be changed by ice. Ice SHALL leave beds below 200 m as they are, and SHALL never lower a bed below sea level.
+Where the ground a valley drains, halfway between its bed and the high ground above it, lies near or above the snowline (about 600 m at the poles, rising with the cosine of latitude to 5,200 m at the equator), ice SHALL gather along it and flow down to where it melts. Where ice ran, the valley SHALL become a trough: a wider, flatter floor and walls that rise late and steeply. Its bed SHALL be lowered the more ice runs through it, so it MAY fall below the bed downstream, leaving a basin. "Glaciation" (default 1) SHALL set how much ice carves; at 0 no valley SHALL be changed by ice. Ice SHALL leave beds below 200 m as they are, and SHALL never lower a bed below sea level.
 
 #### Scenario: Troughs above the snowline
 
-- **WHEN** a valley of order 2 or more whose bed lies above the snowline is compared with glaciation on and at 0
-- **THEN** with glaciation on, its floor is at least half as wide again, and its bed is lower
+- **WHEN** the valleys of order 2 or more of a range rising above the snowline are compared with glaciation on and at 0
+- **THEN** with glaciation on, ice runs through every one whose bed lies above the snowline, and where enough ice ran to make a floor at least half as wide again, the bed above 200 m is lower
 
 #### Scenario: Basins where glaciers ended
 
