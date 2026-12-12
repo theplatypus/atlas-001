@@ -639,7 +639,7 @@ describe('detailed elevation', () => {
 		const { extent } = world.metadata;
 		let calm = 0;
 		let steep = 0;
-		for (let k = 0; k < 6000; k++) {
+		for (let k = 0; k < 12000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
 			if (plain.potential(x, y, 0) < 0.3) continue;

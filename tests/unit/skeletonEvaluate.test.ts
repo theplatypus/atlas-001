@@ -206,8 +206,11 @@ describe('mountain elevation from the skeleton', () => {
 		const trunk = valleyWidths(2000);
 		expect(trunk.floor).toBeCloseTo(1, 5);
 		expect(trunk.wall).toBeCloseTo(9, 5);
-		expect(valleyWidths(20).floor).toBeLessThan(0.2);
-		expect(valleyWidths(20).wall).toBeLessThan(trunk.wall / 3);
+		// As the lab's narrowest side valleys: about a third of the trunk's
+		// floor and under half its walls, draining a hundredth of its area.
+		expect(valleyWidths(20).floor).toBeLessThan(0.25);
+		expect(valleyWidths(20).wall).toBeLessThan(trunk.wall / 2);
+		expect(valleyWidths(200).floor).toBeGreaterThan(valleyWidths(20).floor);
 	});
 });
 

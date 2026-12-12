@@ -67,7 +67,10 @@
 
   Done. The skeleton fades in with the mountain relief (100–600 m of target above base), so plains stay within 30 m. "Rivers run in valleys" and "The highest peaks survive erosion" are checked on the elevation function, as the revised `terrain` delta says: a 26 km cell mean cannot hold a valley a few kilometres wide.
 
-- [ ] 5.3 Calibrate against the lab: render a 50 km crop of a region at zoom 10 next to `docs/mountain-lab/example-relief.png`. Tune `A_store`, the width constants, D, the high-ground share `a` and the strike factor until the valley hierarchy (a broad trunk, narrowing tributaries) and the spacing compare. Record the chosen constants and a side-by-side image in `docs/relief-skeleton/calibration.md`. Verify that the document and image exist and that all tests still pass.
+- [x] 5.3 Calibrate against the lab: render a 50 km crop of a region at zoom 10 next to `docs/mountain-lab/example-relief.png`. Tune `A_store`, the width constants, D, the high-ground share `a` and the strike factor until the valley hierarchy (a broad trunk, narrowing tributaries) and the spacing compare. Record the chosen constants and a side-by-side image in `docs/relief-skeleton/calibration.md`. Verify that the document and image exist and that all tests still pass.
+
+  Done, with `scripts/calibrate-relief.ts`. It compares the skeleton's elevation function, not the map: zoom 10 shows the skeleton only once 7.1 blends it in. The crop is the lab's own 47 km square, with its relief stretched to the lab's. The floor and wall exponents went from 0.5 and 0.3 to 0.35 and 0.2, and `a` from 0.55 to 0.4. A soft cap at the crest replaces the hard one. `A_store`, D and strike alignment are unchanged: a larger `A_store` matched the lab's spacing better but broke "A region resolves alpine valleys".
+
 - [ ] 5.4 Retire the old kernels: delete `height/erosion.ts` and `height/glaciation.ts` once nothing imports them, and move the routing helpers the skeleton still needs. Remove or rewrite their tests as the `terrain` delta says. Verify with `npm run check`, `npm run lint` and `npm test`.
 
 ## 6. Rivers through the valleys

@@ -36,6 +36,14 @@ const WALL_WIDTH = 9;
 const MAX_FLOOR_HALF_WIDTH = 6;
 const MAX_WALL_WIDTH = 30;
 /**
+ * How floors and walls narrow up the tree, as powers of the area drained. The
+ * lab's side valleys keep 0.26–0.8 of its trunk's floor and 0.4–0.8 of its
+ * walls while draining a tenth or less of its area: they narrow more slowly
+ * than a river's channel would. See docs/relief-skeleton/calibration.md.
+ */
+const FLOOR_EXPONENT = 0.35;
+const WALL_EXPONENT = 0.2;
+/**
  * Valleys are sampled at an eighth of the floor's half-width, or this,
  * whichever is larger; on a coarser skeleton, this times as much coarser.
  */
@@ -43,8 +51,10 @@ const MIN_STEP_KM = 0.5;
 /** Ridges only shape the broad high ground round them: they are sampled more coarsely. */
 const RIDGE_STEP_KM = 2;
 
-/** The share of a crest's relief the ground keeps far from any ridge. */
-export const HIGH_SHARE = 0.55;
+/** The share of a crest's relief the ground keeps far from any ridge: the lab's 0.4. */
+export const HIGH_SHARE = 0.4;
+/** From this share of a crest's relief, the high ground eases towards the crest. */
+const CREST_KNEE = 0.8;
 /** The spread of the high ground round a ridge and the farthest a ridge is looked for, in lab units. */
 const RIDGE_SPREAD = 0.012;
 const RIDGE_REACH = 0.27;
@@ -202,8 +212,8 @@ interface SampleAttributes {
 export function valleyWidths(area: number): { floor: number; wall: number } {
 	const share = Math.max(0, area) / TRUNK_AREA;
 	return {
-		floor: Math.min(MAX_FLOOR_HALF_WIDTH, FLOOR_HALF_WIDTH * Math.sqrt(share)),
-		wall: Math.min(MAX_WALL_WIDTH, WALL_WIDTH * Math.pow(share, 0.3))
+		floor: Math.min(MAX_FLOOR_HALF_WIDTH, FLOOR_HALF_WIDTH * Math.pow(share, FLOOR_EXPONENT)),
+		wall: Math.min(MAX_WALL_WIDTH, WALL_WIDTH * Math.pow(share, WALL_EXPONENT))
 	};
 }
 
@@ -668,8 +678,17 @@ export function skeletonElevation(
 		0.017 * noiseAt(point, 56 / labKm, seedWord);
 	const relief = Math.max(0, crestZ - base);
 	// Never above the crest: the peaks are the ridges'.
-	const high = base + relief * Math.min(1, HIGH_SHARE + (1 - HIGH_SHARE) * crest * near + texture);
+	const high = base + relief * belowCrest(HIGH_SHARE + (1 - HIGH_SHARE) * crest * near + texture);
 	return carve(prepared, x, y, kx, high);
+}
+
+/**
+ * A share of the crest's relief, eased below 1 from CREST_KNEE on: a hard
+ * cap would leave flat tops where the crests and their noise add up.
+ */
+function belowCrest(share: number): number {
+	if (share <= CREST_KNEE) return share;
+	return CREST_KNEE + (1 - CREST_KNEE) * Math.tanh((share - CREST_KNEE) / (1 - CREST_KNEE));
 }
 
 /** The high ground at (x, y) carved by every valley that reaches it: the lowest wins. */

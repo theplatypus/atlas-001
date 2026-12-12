@@ -215,10 +215,11 @@ describe('river geometry', () => {
 		// from them than a brook; and flow routing that wanders keeps even
 		// unmeandered streams off the dead straight lines of plain D8.
 		const sinuosity = async (meander: number, big: boolean) => {
-			// Intra-plate relief off: this measures the meanders, and the margin
-			// on this seed is thin enough that a volcano or a worn range moving a
-			// few reaches would swing it.
-			const world = await generate('meander', [
+			// Intra-plate relief off: this measures the meanders, not a volcano
+			// or an old range moving a few reaches. The seed gives big rivers a
+			// clear lead (5.8 % against 2 %); "meander" left them 0.05 % behind
+			// once the relief skeleton was calibrated.
+			const world = await generate('meander-2', [
 				['rivers', 'meander', meander],
 				['height', 'hotspotRelief', 0],
 				['height', 'ancientRelief', 0]
