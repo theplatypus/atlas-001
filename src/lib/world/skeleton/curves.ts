@@ -13,6 +13,8 @@ export interface SkeletonCurves {
 		glacial: Float32Array;
 		/** Strahler order of each valley. */
 		order: Int32Array;
+		/** Each valley's id, where the curves came from stored graphs. */
+		ids?: string[];
 	};
 	ridges: CurveSet;
 }
@@ -36,10 +38,17 @@ interface ValleyNode {
 	order?: number;
 }
 
-/** The curves of the stored skeleton graphs, in the order of their ids. */
-export function skeletonCurves(valleys: Graph, ridges: Graph): SkeletonCurves {
+/**
+ * The curves of the stored skeleton graphs, in the order of their ids; with
+ * no ridge graph, the valleys alone.
+ */
+export function skeletonCurves(valleys: Graph, ridges?: Graph): SkeletonCurves {
 	const spacingKm = Number(valleys.getAttribute('spacingKm')) || 4.5;
-	return { spacingKm, valleys: valleyCurves(valleys), ridges: ridgeCurves(ridges) };
+	return {
+		spacingKm,
+		valleys: valleyCurves(valleys),
+		ridges: ridges ? ridgeCurves(ridges) : emptySet(0, 0)
+	};
 }
 
 function valleyCurves(graph: Graph): SkeletonCurves['valleys'] {
@@ -101,7 +110,7 @@ function valleyCurves(graph: Graph): SkeletonCurves['valleys'] {
 		}
 	});
 	set.offsets[chains.length] = k;
-	return { ...set, area, glacial, order };
+	return { ...set, area, glacial, order, ids: chains.map((chain) => chain.id) };
 }
 
 function ridgeCurves(graph: Graph): CurveSet {
@@ -163,6 +172,46 @@ function ridgeCurves(graph: Graph): CurveSet {
 	});
 	set.offsets[chains.length] = k;
 	return set;
+}
+
+/**
+ * Only the valleys `keep`, in that order, and no ridge: what needs no more
+ * than those valleys' lines, prepared for a fraction of the work. Each keeps
+ * its salt, so its line is the one the whole skeleton draws.
+ */
+export function valleySubset(curves: SkeletonCurves, keep: readonly number[]): SkeletonCurves {
+	const v = curves.valleys;
+	let total = 0;
+	for (const c of keep) total += v.offsets[c + 1]! - v.offsets[c]!;
+	const set = emptySet(keep.length, total);
+	const area = new Float32Array(total);
+	const glacial = new Float32Array(total);
+	const order = new Int32Array(keep.length);
+	let k = 0;
+	keep.forEach((c, i) => {
+		set.offsets[i] = k;
+		set.salt[i] = v.salt[c]!;
+		order[i] = v.order[c]!;
+		for (let a = v.offsets[c]!; a < v.offsets[c + 1]!; a++, k++) {
+			set.x[k] = v.x[a]!;
+			set.y[k] = v.y[a]!;
+			set.z[k] = v.z[a]!;
+			area[k] = v.area[a]!;
+			glacial[k] = v.glacial[a]!;
+		}
+	});
+	set.offsets[keep.length] = k;
+	return {
+		spacingKm: curves.spacingKm,
+		valleys: {
+			...set,
+			area,
+			glacial,
+			order,
+			...(v.ids ? { ids: keep.map((c) => v.ids![c]!) } : {})
+		},
+		ridges: emptySet(0, 0)
+	};
 }
 
 function emptySet(curves: number, anchors: number): CurveSet {

@@ -228,6 +228,9 @@ describe('river geometry', () => {
 			let ratio = 0;
 			let reaches = 0;
 			graph.forEachEdge((_e, a) => {
+				// Outside the skeleton's valleys: down one, a river takes the
+				// valley's channel and no meander.
+				if (a.valley) return;
 				if ((a.order as number) > 1 !== big) return;
 				const line = (world.geometries.get(a.geometryId as string) as { coordinates: Position[] })
 					.coordinates;

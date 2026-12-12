@@ -18,7 +18,8 @@ import {
 	FIELD_LAND_MASK,
 	FIELD_LAND_POTENTIAL,
 	GRAPH_LAKES,
-	GRAPH_RIVERS
+	GRAPH_RIVERS,
+	GRAPH_SKELETON_VALLEYS
 } from '../../model/types.js';
 import { DIRECTION_COL, DIRECTION_ROW } from '../flow/types.js';
 import { wrapColumn } from '../flow/computeFlow.js';
@@ -33,6 +34,17 @@ import { smoothstep } from '../noise.js';
 import { computeStrahlerOrders, validateRiverDag } from '../../graph/riverDag.js';
 import { landMaskWithIslands, signedLandWithIslands } from '../land.js';
 import { ScalarField } from '../../fields/scalarField.js';
+import { burnValleys } from '../../skeleton/burn.js';
+import { skeletonCurves, valleySubset } from '../../skeleton/curves.js';
+import {
+	prepareSkeleton,
+	valleyChannel,
+	valleyPlace,
+	valleyPlaces
+} from '../../skeleton/evaluate.js';
+import { KM_PER_DEGREE } from '../../skeleton/domain.js';
+import { DEFAULT_SKELETON_PARAMS } from '../../skeleton/types.js';
+import type { SkeletonParams } from '../../skeleton/types.js';
 
 const STEP_ID = 'rivers';
 
@@ -55,6 +67,10 @@ const LOSING_SHARE = 0.85;
 const DELTA_MAX_ELEVATION = 120;
 /** Longest delta, from apex to sea, in grid cells. */
 const DELTA_MAX_CELLS = 6;
+/** A reach runs down a skeleton valley when the valley crosses this share of its cells. */
+const VALLEY_SHARE = 0.8;
+/** A valley river is simplified to within this share of its floor's half-width. */
+const CHANNEL_TOLERANCE = 0.2;
 
 export interface RiverParams extends Record<string, unknown> {
 	/**
@@ -124,6 +140,8 @@ export interface RiverEdgeAttributes {
 	intermittent: boolean;
 	/** One of the branches a delta splits a river into. */
 	distributary: boolean;
+	/** The relief skeleton valley it runs down, drawn along that valley's channel. */
+	valley?: string;
 }
 
 /**
@@ -265,6 +283,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		}
 		const grid = gridGeometry(extent, width, gridHeight);
 		const cellSize = Math.max(spanX / width, spanY / gridHeight);
+		const finestCell = Math.min(spanX / width, spanY / gridHeight);
 		const meanderNoise = createSurfaceNoise(
 			rngFromString(`${context.seedNamespace}::meander`),
 			extent
@@ -363,8 +382,16 @@ export const riversStep: GenerationStep<RiverParams> = {
 			smooth: Position[],
 			raw: Position[],
 			attributes: Omit<RiverEdgeAttributes, 'geometryId' | 'length' | 'slope'>,
-			wanderScale = 1
+			options: {
+				/** How much it meanders, as a share of a river's swing. */
+				wanderScale?: number;
+				/** For a reach drawn along a valley's channel: simplified this finely, not meandered. */
+				channelTolerance?: number;
+				/** No segment longer than a cell: where a river meets a valley's. */
+				fine?: boolean;
+			} = {}
 		): void => {
+			const { wanderScale = 1, channelTolerance, fine = false } = options;
 			let length = 0;
 			for (let i = 1; i < raw.length; i++) {
 				const a = raw[i - 1]!;
@@ -395,13 +422,10 @@ export const riversStep: GenerationStep<RiverParams> = {
 			// Meandered after smoothing, not before: smoothing a wiggle a few
 			// cells long flattens it to a fraction of its size, and that is
 			// exactly the wiggle a small stream needs.
-			const course = meander(
-				smooth,
-				wander,
-				cellSize * (0.6 + 0.4 * size),
-				meanderNoise,
-				`${from}__${to}`
-			);
+			const course =
+				channelTolerance === undefined
+					? meander(smooth, wander, cellSize * (0.6 + 0.4 * size), meanderNoise, `${from}__${to}`)
+					: smooth;
 			const geometryId = `${RIVER_GEOMETRY_PREFIX}${from}__${to}`;
 			geometryChanges.push({
 				kind: 'setGeometry',
@@ -413,7 +437,13 @@ export const riversStep: GenerationStep<RiverParams> = {
 					// points, which were 86% of the vertices and nearly all of
 					// the 24 MB a planet's rivers used to take.
 					coordinates: quantize(
-						simplifyPolyline(course, false, Math.max(0, params.simplify) * cellSize)
+						(fine ? (line: Position[]) => subdivide(line, finestCell) : (line: Position[]) => line)(
+							simplifyPolyline(
+								course,
+								false,
+								channelTolerance ?? Math.max(0, params.simplify) * cellSize
+							)
+						)
 					)
 				}
 			});
@@ -730,15 +760,221 @@ export const riversStep: GenerationStep<RiverParams> = {
 			});
 		}
 
+		// --- reaches down the skeleton's valleys follow their inner channel ---
+		// A reach the burned valley crosses for most of its cells is drawn
+		// along that valley's channel, as the close-zoom relief cuts it,
+		// between where its nodes fall on the valley. Its nodes move onto the
+		// channel, and the reaches meeting them bend to where they went.
+		const channels = new Map<Reach, { line: Position[]; tolerance: number; valley?: string }>();
+		const moved = new Set<string>();
+		const nodePosition = (node: string): Position => {
+			const shown = display.get(node);
+			if (shown) return shown;
+			const attributes = graph.getNodeAttributes(node) as RiverNodeAttributes;
+			return [attributes.x, attributes.y];
+		};
+		const skeletonValleys = world.graphs.get(GRAPH_SKELETON_VALLEYS);
+		if (skeletonValleys && skeletonValleys.order > 0) {
+			const curves = skeletonCurves(skeletonValleys);
+			const valleyOf = valleyReaches(
+				reaches,
+				burnValleys(curves, extent, width, gridHeight).cells,
+				cells
+			);
+			if (valleyOf.size > 0) {
+				const skeletonParams = {
+					...DEFAULT_SKELETON_PARAMS,
+					...(world.pipeline.stepParams.skeleton ?? {})
+				} as SkeletonParams;
+				// Only the valleys that carry a river, numbered afresh.
+				const kept = [...new Set(valleyOf.values())].sort((a, b) => a - b);
+				const slot = new Map(kept.map((c, i) => [c, i]));
+				for (const [r, c] of valleyOf) valleyOf.set(r, slot.get(c)!);
+				const hosts = valleySubset(curves, kept);
+				const prepared = prepareSkeleton(hosts, {
+					extent,
+					seed: world.metadata.seed,
+					variation: skeletonParams.variation
+				});
+				const valleyId = (c: number): string | undefined => hosts.valleys.ids?.[c];
+				const channelAt = (c: number, along: number, near: Position): Position =>
+					nearest(valleyChannel(prepared, c, along, along)[0]!, near);
+				/**
+				 * Where valley `c`'s channel reaches the sea, going down it from a
+				 * cell above `along`: the last point on land, to within 1% of a
+				 * cell. Undefined if it stays on land for a cell below `along`.
+				 */
+				const channelCoast = (c: number, along: number, near: Position): Position | undefined => {
+					const cellKm = cellSize * KM_PER_DEGREE;
+					const step = cellKm / 16;
+					let dry = -1;
+					for (let s = along + cellKm; s >= Math.max(0, along - cellKm); s -= step) {
+						if (sampleLand(channelAt(c, s, near)) >= 0.5) {
+							dry = s;
+							continue;
+						}
+						if (dry < 0) continue;
+						let wet = s;
+						for (let k = 0; k < 8; k++) {
+							const middle = (dry + wet) / 2;
+							if (sampleLand(channelAt(c, middle, near)) >= 0.5) dry = middle;
+							else wet = middle;
+						}
+						return channelAt(c, dry, near);
+					}
+					return undefined;
+				};
+				// Each node a valley river meets goes onto a channel: the valley
+				// the river goes on down, where a side valley's mouth meets it,
+				// or, where the river leaves the valleys, the one it comes down.
+				// Mouths and lake ends stay where they meet the water, and a node
+				// lying beyond its valley's end stays where it is.
+				const nodes = new Set<string>();
+				for (const r of valleyOf.keys()) nodes.add(r.from).add(r.to);
+				for (const node of nodes) {
+					const attributes = graph.getNodeAttributes(node) as RiverNodeAttributes;
+					if (attributes.lake || (attributes.into && attributes.into !== 'sea')) continue;
+					const p = nodePosition(node);
+					const out = outflowFrom.get(node);
+					const inflows = (inflowsTo.get(node) ?? [])
+						.filter((r) => valleyOf.has(r))
+						.sort((a, b) => b.inflow - a.inflow || (a.from < b.from ? -1 : 1));
+					let c: number | undefined;
+					let anchor = p;
+					if (out && valleyOf.has(out)) {
+						c = valleyOf.get(out)!;
+						const side = inflows.find((r) => valleyOf.get(r) !== c);
+						if (side) {
+							const v = hosts.valleys;
+							const mouth = v.offsets[valleyOf.get(side)!]!;
+							anchor = nearest([v.x[mouth]!, v.y[mouth]!], p);
+						}
+					} else if (inflows.length > 0) {
+						c = valleyOf.get(inflows[0]!)!;
+					}
+					if (c === undefined) continue;
+					const place = valleyPlace(prepared, c, anchor[0], anchor[1]);
+					if (place.end && place.distance > place.floor) continue;
+					let q: Position | undefined;
+					if (attributes.into === 'sea') {
+						// A valley reaching the sea: its river meets the coast where
+						// the channel does, if it does within a cell of the mouth.
+						q = channelCoast(c, place.along, p);
+						if (!q) continue;
+					} else {
+						q = channelAt(c, place.along, p);
+					}
+					display.set(node, q);
+					graph.mergeNodeAttributes(node, { x: q[0], y: q[1] });
+					moved.add(node);
+				}
+				// Each reach: along the channel while it is in its valley, its own
+				// line before it enters and after it leaves.
+				for (const [r, c] of valleyOf) {
+					const a = nodePosition(r.from);
+					const b = nodePosition(r.to);
+					const own = smoothed.get(r) ?? r.raw;
+					// Its own line, densely enough to tell where it enters and leaves.
+					const course = subdivide(
+						meetEnds(own, nearest(a, own[0]!), nearest(b, own[own.length - 1]!), cellSize),
+						cellSize / 4
+					);
+					const places = valleyPlaces(prepared, c, course);
+					const near = 0.75 * cellSize * KM_PER_DEGREE;
+					const inside = (k: number): boolean => {
+						const place = places[k]!;
+						if (place.distance <= place.floor) return true;
+						// Its ends are its nodes: in the valley only on its floor.
+						// Between them, a line drawn through cells strays from the
+						// valley's curve by up to most of a cell.
+						if (k === 0 || k === course.length - 1) return false;
+						return !place.end && place.distance <= near;
+					};
+					let first = 0;
+					while (first < course.length && !inside(first)) first++;
+					let last = course.length - 1;
+					while (last > first && !inside(last)) last--;
+					if (last <= first) continue;
+					const channel: Position[] = valleyChannel(
+						prepared,
+						c,
+						places[first]!.along,
+						places[last]!.along
+					);
+					if (channel.length < 2) continue;
+					const turn = nearest(channel[0]!, course[first]!)[0] - channel[0]![0];
+					let line: Position[] = channel.map(([x, y]) => [x + turn, y]);
+					// Onto its nodes where it starts or ends in the valley; its own
+					// line bent onto the channel where it enters or leaves.
+					line = meetEnds(
+						line,
+						first === 0 ? course[0]! : line[0]!,
+						last === course.length - 1 ? course[course.length - 1]! : line[line.length - 1]!,
+						0
+					);
+					if (first > 0) {
+						const before = course.slice(0, first + 1);
+						line = [...meetEnds(before, before[0]!, line[0]!, cellSize).slice(0, -1), ...line];
+					}
+					if (last < course.length - 1) {
+						const after = course.slice(last);
+						line = [
+							...line,
+							...meetEnds(after, line[line.length - 1]!, after[after.length - 1]!, cellSize).slice(
+								1
+							)
+						];
+					}
+					let floor = Infinity;
+					for (let k = first; k <= last; k++) floor = Math.min(floor, places[k]!.floor);
+					channels.set(r, {
+						line,
+						tolerance: (CHANNEL_TOLERANCE * Math.max(0.01, floor)) / KM_PER_DEGREE,
+						valley: valleyId(c)
+					});
+				}
+			}
+		}
+
+		// Where a river meets a valley's, its line keeps to cell-long steps.
+		const valleyEnds = new Set<string>();
+		for (const r of channels.keys()) valleyEnds.add(r.from).add(r.to);
 		let traced = 0;
 		for (const r of reaches) {
-			addReach(r.from, r.to, smoothed.get(r) ?? r.raw, r.raw, r.attributes);
+			const channel = channels.get(r);
+			if (channel) {
+				addReach(
+					r.from,
+					r.to,
+					channel.line,
+					r.raw,
+					{ ...r.attributes, ...(channel.valley ? { valley: channel.valley } : {}) },
+					{ wanderScale: 0, channelTolerance: channel.tolerance, fine: true }
+				);
+			} else {
+				let line = smoothed.get(r) ?? r.raw;
+				const meets = moved.has(r.from) || moved.has(r.to);
+				if (meets) {
+					line = meetEnds(
+						line,
+						nearest(nodePosition(r.from), line[0]!),
+						nearest(nodePosition(r.to), line[line.length - 1]!),
+						cellSize
+					);
+				}
+				addReach(r.from, r.to, line, r.raw, r.attributes, {
+					fine: valleyEnds.has(r.from) || valleyEnds.has(r.to)
+				});
+			}
 			traced += 1;
 		}
 		for (const b of branchesToDraw) {
 			const apex = display.get(b.from);
 			const line = apex ? [nearest(apex, b.line[0]!), ...b.line.slice(1)] : b.line;
-			addReach(b.from, b.to, line, line, b.attributes, 0.3);
+			addReach(b.from, b.to, line, line, b.attributes, {
+				wanderScale: 0.3,
+				fine: valleyEnds.has(b.from)
+			});
 			traced += 1;
 		}
 
@@ -782,6 +1018,106 @@ export const riversStep: GenerationStep<RiverParams> = {
 		};
 	}
 };
+
+/**
+ * The skeleton valley each reach runs down, if any: the valley whose burned
+ * cells cover the most of the reach's cells, when they cover at least
+ * VALLEY_SHARE of them. Delta branches run on the coast, never down one.
+ */
+function valleyReaches<R extends { cells: number[]; attributes: { distributary: boolean } }>(
+	reaches: R[],
+	valleyCells: Int32Array[],
+	cellCount: number
+): Map<R, number> {
+	// The valleys crossing each cell, as one list per cell.
+	const start = new Int32Array(cellCount + 1);
+	const seen = new Int32Array(cellCount).fill(-1);
+	valleyCells.forEach((path, c) => {
+		for (const i of path) {
+			if (seen[i] === c) continue;
+			seen[i] = c;
+			start[i + 1] = start[i + 1]! + 1;
+		}
+	});
+	for (let i = 0; i < cellCount; i++) start[i + 1] = start[i + 1]! + start[i]!;
+	const list = new Int32Array(start[cellCount]!);
+	const fill = start.slice(0, cellCount);
+	seen.fill(-1);
+	valleyCells.forEach((path, c) => {
+		for (const i of path) {
+			if (seen[i] === c) continue;
+			seen[i] = c;
+			list[fill[i]!] = c;
+			fill[i] = fill[i]! + 1;
+		}
+	});
+	const result = new Map<R, number>();
+	const tally = new Map<number, number>();
+	for (const r of reaches) {
+		if (r.attributes.distributary) continue;
+		tally.clear();
+		for (const i of r.cells) {
+			for (let k = start[i]!; k < start[i + 1]!; k++) {
+				tally.set(list[k]!, (tally.get(list[k]!) ?? 0) + 1);
+			}
+		}
+		let best = -1;
+		let most = 0;
+		for (const [c, n] of tally) {
+			if (n > most || (n === most && c < best)) {
+				best = c;
+				most = n;
+			}
+		}
+		if (best >= 0 && most >= VALLEY_SHARE * r.cells.length) result.set(r, best);
+	}
+	return result;
+}
+
+/** A line with every segment longer than `most` split evenly into shorter ones. */
+function subdivide(line: Position[], most: number): Position[] {
+	const out: Position[] = line.length > 0 ? [line[0]!] : [];
+	for (let i = 1; i < line.length; i++) {
+		const a = line[i - 1]!;
+		const b = line[i]!;
+		const pieces = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (0.9 * most));
+		for (let k = 1; k < pieces; k++) {
+			out.push([a[0] + ((b[0] - a[0]) * k) / pieces, a[1] + ((b[1] - a[1]) * k) / pieces]);
+		}
+		out.push(b);
+	}
+	return out;
+}
+
+/**
+ * A line moved to start at `a` and end at `b`: each end shifted all the way
+ * there, the shift fading out along the line over four times its size, and
+ * at least `reach`, but never past the middle.
+ */
+function meetEnds(line: Position[], a: Position, b: Position, reach: number): Position[] {
+	if (line.length < 2) return [a, b];
+	const along = [0];
+	for (let i = 1; i < line.length; i++) {
+		along.push(
+			along[i - 1]! + Math.hypot(line[i]![0] - line[i - 1]![0], line[i]![1] - line[i - 1]![1])
+		);
+	}
+	const total = along[along.length - 1]!;
+	const shift = (from: Position, to: Position) => {
+		const dx = to[0] - from[0];
+		const dy = to[1] - from[1];
+		return { dx, dy, length: Math.min(total / 2, Math.max(reach, 4 * Math.hypot(dx, dy))) };
+	};
+	const head = shift(line[0]!, a);
+	const tail = shift(line[line.length - 1]!, b);
+	return line.map((p, i) => {
+		const s = along[i]!;
+		const fa = head.length > 0 ? Math.max(0, 1 - s / head.length) : i === 0 ? 1 : 0;
+		const fb =
+			tail.length > 0 ? Math.max(0, 1 - (total - s) / tail.length) : i === line.length - 1 ? 1 : 0;
+		return [p[0] + head.dx * fa + tail.dx * fb, p[1] + head.dy * fa + tail.dy * fb];
+	});
+}
 
 /**
  * How many cells back from the sea a delta starts, or 0 for none: longer for

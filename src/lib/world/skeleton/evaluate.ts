@@ -905,3 +905,248 @@ function nearestRidge(
 	}
 	return ridgeResult;
 }
+
+// --- The inner channel ------------------------------------------------------
+
+/** Where a point lies along a valley: the nearest place on its curve. */
+export interface ValleyPlace {
+	/** Distance from the valley's mouth, km. */
+	along: number;
+	/** How far the point is from the curve, km. */
+	distance: number;
+	/** The floor's half-width there, km. */
+	floor: number;
+	/** Whether that is the valley's mouth or head, the point lying beyond it. */
+	end: boolean;
+}
+
+/**
+ * The nearest place to (x, y) on valley `c`'s curve. Longitudes are taken
+ * in the curve's own frame, a whole number of turns from `x` on a globe.
+ */
+export function valleyPlace(
+	prepared: PreparedSkeleton,
+	c: number,
+	x: number,
+	y: number
+): ValleyPlace {
+	const lines = prepared.valleys;
+	const { spans } = lines;
+	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
+	// The valley's runs of segments, each skipped when its box lies farther
+	// than the nearest segment found so far.
+	let lo = 0;
+	let hi = spans.count;
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1;
+		if (spans.curve[mid]! < c) lo = mid + 1;
+		else hi = mid;
+	}
+	let best = lines.curveFirst[c]!;
+	let bestDistance = Infinity;
+	for (let s = lo; s < spans.count && spans.curve[s] === c; s++) {
+		const qx = frameX(prepared, spans, s, x);
+		const ex = Math.max(0, spans.minX[s]! - qx, qx - spans.maxX[s]!) * kx;
+		const ey = Math.max(0, spans.minY[s]! - y, y - spans.maxY[s]!) * KM_PER_DEGREE;
+		if (Math.hypot(ex, ey) >= bestDistance) continue;
+		for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+			const distance = segmentDistance(prepared, j, x, y);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = j;
+			}
+		}
+	}
+	return placeAt(prepared, c, best, x, y);
+}
+
+/**
+ * The nearest places on valley `c` to a run of points that goes along it, as
+ * a river's line does: each point's search starts from where the last one's
+ * landed and goes on while the curve keeps getting nearer, so a long valley
+ * costs little more than a short one. The first point, and any that lands
+ * off the floor, is looked for along the whole valley.
+ */
+export function valleyPlaces(
+	prepared: PreparedSkeleton,
+	c: number,
+	points: readonly (readonly [number, number])[]
+): ValleyPlace[] {
+	const lines = prepared.valleys;
+	const first = lines.curveFirst[c]!;
+	const last = lines.curveFirst[c + 1]! - 1;
+	const places: ValleyPlace[] = [];
+	let j = -1;
+	let previous: ValleyPlace | undefined;
+	let px = 0;
+	let py = 0;
+	for (const [x, y] of points) {
+		if (j < 0 || !previous) {
+			previous = valleyPlace(prepared, c, x, y);
+			j = segmentOf(prepared, c, previous.along);
+		} else {
+			// The nearest place is no farther along the valley than the point
+			// moved, plus how far it and the last one lie from the curve.
+			const kx = KM_PER_DEGREE * Math.cos((y * Math.PI) / 180);
+			const qx = prepared.globe ? x - 360 * Math.round((x - px) / 360) : x;
+			const moved = Math.hypot((qx - px) * kx, (y - py) * KM_PER_DEGREE);
+			const from = previous.along;
+			let best = j;
+			let bestDistance = segmentDistance(prepared, j, x, y);
+			for (const step of [-1, 1]) {
+				for (let k = j + step; k >= first && k < last; k += step) {
+					const reach = moved + previous.distance + bestDistance + SEARCH_SLACK_KM;
+					const gap = step < 0 ? from - lines.along[k + 1]! : lines.along[k]! - from;
+					if (gap > reach) break;
+					const distance = segmentDistance(prepared, k, x, y);
+					if (distance < bestDistance) {
+						bestDistance = distance;
+						best = k;
+					}
+				}
+			}
+			previous = placeAt(prepared, c, best, x, y);
+			j = best;
+			if (previous.distance > previous.floor && !previous.end) {
+				// Off the floor beside it: the valley may loop back past the point.
+				const anywhere = valleyPlace(prepared, c, x, y);
+				if (anywhere.distance < previous.distance) {
+					previous = anywhere;
+					j = segmentOf(prepared, c, anywhere.along);
+				}
+			}
+		}
+		places.push(previous);
+		px = x;
+		py = y;
+	}
+	return places;
+}
+
+/** Leeway on how far along the valley a tracked search looks, km. */
+const SEARCH_SLACK_KM = 1;
+
+/** The segment of valley `c` that holds the place `along` km up it. */
+function segmentOf(prepared: PreparedSkeleton, c: number, along: number): number {
+	const lines = prepared.valleys;
+	let lo = lines.curveFirst[c]!;
+	let hi = lines.curveFirst[c + 1]! - 2;
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if (lines.along[mid]! <= along) lo = mid;
+		else hi = mid - 1;
+	}
+	return lo;
+}
+
+/** The longitude scale, km per degree, of the last segmentDistance call. */
+let scratchKx = 0;
+/** Where on its segment the last segmentDistance call's nearest point lies. */
+let scratchT = 0;
+
+/** The distance, km, from (x, y) to segment `j` of the valley lines. */
+function segmentDistance(prepared: PreparedSkeleton, j: number, x: number, y: number): number {
+	const lines = prepared.valleys;
+	scratchKx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
+	const qx = prepared.globe ? x - 360 * Math.round((x - lines.x[j]!) / 360) : x;
+	const ax = (lines.x[j]! - qx) * scratchKx;
+	const ay = (lines.y[j]! - y) * KM_PER_DEGREE;
+	const sx = (lines.x[j + 1]! - lines.x[j]!) * scratchKx;
+	const sy = (lines.y[j + 1]! - lines.y[j]!) * KM_PER_DEGREE;
+	const length2 = sx * sx + sy * sy;
+	let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	scratchT = t;
+	return Math.hypot(ax + t * sx, ay + t * sy);
+}
+
+/** The place nearest (x, y) on segment `j` of valley `c`. */
+function placeAt(
+	prepared: PreparedSkeleton,
+	c: number,
+	j: number,
+	x: number,
+	y: number
+): ValleyPlace {
+	const lines = prepared.valleys;
+	const first = lines.curveFirst[c]!;
+	const last = lines.curveFirst[c + 1]! - 1;
+	const distance = segmentDistance(prepared, j, x, y);
+	const t = scratchT;
+	return {
+		along: interpolate(lines.along, j, t),
+		distance,
+		floor: interpolate(lines.floor!, j, t),
+		end: (j === first && t === 0) || (j === last - 1 && t === 1)
+	};
+}
+
+/**
+ * Valley `c`'s inner channel from `from` to `to` km along it, as [x, y]
+ * positions in the curve's frame: the line the elevation function cuts its
+ * channel along, offset from the curve within the floor. Every sample of the
+ * curve between the two is kept, so the line follows each bend.
+ */
+export function valleyChannel(
+	prepared: PreparedSkeleton,
+	c: number,
+	from: number,
+	to: number
+): [number, number][] {
+	const lines = prepared.valleys;
+	const first = lines.curveFirst[c]!;
+	const last = lines.curveFirst[c + 1]! - 1;
+	if (last <= first) return [];
+	const length = lines.along[last]!;
+	const a = Math.min(length, Math.max(0, Math.min(from, to)));
+	const b = Math.min(length, Math.max(0, Math.max(from, to)));
+	const out: [number, number][] = [];
+	// The segment holding `s`, and where in it.
+	const at = (s: number): [number, number] => {
+		let j = first;
+		while (j < last - 1 && lines.along[j + 1]! < s) j++;
+		const span = lines.along[j + 1]! - lines.along[j]!;
+		return [j, span > 0 ? Math.min(1, Math.max(0, (s - lines.along[j]!) / span)) : 0];
+	};
+	const [ja, ta] = at(a);
+	const [jb, tb] = at(b);
+	out.push(channelPoint(prepared, c, ja, ta));
+	for (let j = ja + 1; j <= jb; j++) out.push(channelPoint(prepared, c, j, 0));
+	out.push(channelPoint(prepared, c, jb, tb));
+	if (from > to) out.reverse();
+	return out;
+}
+
+/** The inner channel at `t` of segment `j` of valley `c`. */
+function channelPoint(
+	prepared: PreparedSkeleton,
+	c: number,
+	j: number,
+	t: number
+): [number, number] {
+	const lines = prepared.valleys;
+	const { seedWord } = prepared;
+	const x = lines.x[j]! + (lines.x[j + 1]! - lines.x[j]!) * t;
+	const y = lines.y[j]! + (lines.y[j + 1]! - lines.y[j]!) * t;
+	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
+	const tx = (lines.x[j + 1]! - lines.x[j]!) * kx;
+	const ty = (lines.y[j + 1]! - lines.y[j]!) * KM_PER_DEGREE;
+	const tangent = Math.hypot(tx, ty) || 1;
+	const floor = interpolate(lines.floor!, j, t);
+	const along = interpolate(lines.along, j, t) / LAB_KM;
+	const wave = valueNoise2(along * 26, 2, seedWord + prepared.valleySalt[c]! * 51);
+	// As `carve` cuts it: the channel sits `innerOffset` to the left of the
+	// curve, its floor's roughness read where the channel is. A couple of
+	// rounds settle where that is.
+	const p = [0, 0, 0];
+	let px = x;
+	let py = y;
+	for (let round = 0; round < 3; round++) {
+		sphere(px, py, p);
+		const roughness = 1 + 0.22 * noiseAt(p, 15 / LAB_KM, seedWord);
+		const offset = 0.38 * floor * roughness * wave;
+		px = x + (-ty / tangent) * (offset / kx);
+		py = y + (tx / tangent) * (offset / KM_PER_DEGREE);
+	}
+	return [px, py];
+}
