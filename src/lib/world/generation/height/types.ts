@@ -59,18 +59,6 @@ export interface HeightParams extends Record<string, unknown> {
 	/** Their size, in world units. */
 	microScale?: number;
 	/**
-	 * How much the water that drains the land wears it down, 0 for none:
-	 * valleys cut into ranges where much water gathers on steep ground.
-	 * Optional so worlds saved before it existed still load; absent is none.
-	 */
-	erosion?: number;
-	/**
-	 * How much glaciers carve the ranges above the snowline, 0 for none:
-	 * broad troughs, and basins that hold lakes. Optional so worlds saved
-	 * before it existed still load; absent is none.
-	 */
-	glaciation?: number;
-	/**
 	 * Height of a hotspot's volcano above the ground around it, in metres: a
 	 * broad swell, then older and lower volcanoes along its track, and
 	 * seamounts at sea. Optional so worlds saved before it existed still load;
@@ -122,11 +110,6 @@ export interface HeightInput {
 	sutureRelief?: Float32Array;
 	intraplateWidth?: number;
 	intraplateHeight?: number;
-	/**
-	 * Seeds the jitter erosion routes water with: the flow stage's own, so
-	 * valleys are cut where the rivers will later be traced.
-	 */
-	routingSeed?: number;
 	/**
 	 * The relief skeleton, which shapes the mountains inside its domain: its
 	 * curves, with the seed and variation the elevation function uses.

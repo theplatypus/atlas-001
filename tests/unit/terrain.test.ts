@@ -719,13 +719,6 @@ describe('intra-plate relief', () => {
 			}
 		}
 		expect(seamounts).toBeGreaterThan(0);
-		// With erosion and glaciation as they run, the coast is still where it was.
-		const worn = { erosion: 1, glaciation: 1, hotspotIslands: false };
-		const wornOff = computeHeight(intraplateInput(world, worn, false));
-		const wornOn = computeHeight(intraplateInput(world, worn));
-		for (let i = 0; i < wornOn.data.length; i++) {
-			expect(wornOn.data[i]! > 0).toBe(wornOff.data[i]! > 0);
-		}
 	});
 
 	it('raises volcanoes on plains and old ranges across continents', async () => {
