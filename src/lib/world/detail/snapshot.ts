@@ -80,6 +80,11 @@ export interface DetailSkeleton {
 	base: DetailField;
 	/** The share of the skeleton's elevation in each cell, 0 off its domain. */
 	share: DetailField;
+	/**
+	 * Whether close zoom wears the mountains with finishing erosion; on when
+	 * absent. Off, a detail answers far faster wherever it first reaches.
+	 */
+	finishingErosion?: boolean;
 }
 
 /** A lake as the 3D relief flattens it: inside its rings by even-odd, the ground is its level. */

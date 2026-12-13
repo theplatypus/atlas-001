@@ -702,13 +702,87 @@ export function skeletonElevation(
 	target: number,
 	base: number,
 	first = 0,
-	second = 0
+	second = 0,
+	fine = 0,
+	floor?: SkeletonFloor
 ): number {
 	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
 	sphere(x, y, point);
-	const high = highGround(prepared, x, y, kx, target, base);
-	return carve(prepared, x, y, kx, high, first, second);
+	const high = highGround(prepared, x, y, kx, target, base, fine);
+	const h = carve(prepared, x, y, kx, high, first, second);
+	if (floor) {
+		floor.blend = lastBlend;
+		floor.bed = lastBed;
+	}
+	return h;
 }
+
+/** Where a place lies in the stored valleys: see `skeletonElevation`. */
+export interface SkeletonFloor {
+	/** 0 on a stored valley's floor, rising to 1 at the top of its walls and beyond. */
+	blend: number;
+	/** That valley's bed there, m; -Infinity beyond every valley's walls. */
+	bed: number;
+}
+
+/**
+ * Finer octaves of the high ground's texture, beyond the lab's three: each
+ * twice the frequency and this share of the weight of the one before, so
+ * each adds less slope.
+ */
+const FINE_GAIN = 0.4;
+const FINE_OCTAVES = 6;
+
+/** What finishing erosion needs of one place: see `finishingSource`. */
+export interface FinishingCell {
+	/** The skeleton's elevation with both generations of finer tributaries, m. */
+	elevation: number;
+	/** 0 on a stored valley's floor, rising to 1 at the top of its walls and beyond. */
+	blend: number;
+	/** The lab's uplift for one erosion pass, m: most near ridges, none on floors. */
+	uplift: number;
+}
+
+/** The lab's crest stands this far above its trunk's mouth, in its units. */
+const LAB_CREST = 0.303;
+
+/**
+ * The ground finishing erosion wears at (x, y), with what holds it: the
+ * skeleton's elevation with both generations of finer tributaries, how far
+ * up the stored valleys' walls it lies, and the lab's uplift there, scaled
+ * from the lab's crest to the range's relief.
+ */
+export function finishingSource(
+	prepared: PreparedSkeleton,
+	x: number,
+	y: number,
+	target: number,
+	base: number,
+	out: FinishingCell
+): void {
+	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
+	sphere(x, y, point);
+	const high = highGround(prepared, x, y, kx, target, base);
+	const ridge2 = lastRidge2;
+	const { labKm, seedWord } = prepared;
+	const near = (0.83 + 0.17 * noiseAt(point, 6 / labKm, seedWord + 416)) / LAB_CREST;
+	out.elevation = carve(prepared, x, y, kx, high, 1, 1);
+	out.blend = lastBlend;
+	out.uplift =
+		lastBlend *
+		(0.001 + 0.0035 * Math.exp(-ridge2 / (labKm * labKm) / 0.008)) *
+		near *
+		Math.max(0, target - base);
+}
+
+/** The squared distance to the nearest ridge, km², at the last `highGround`. */
+let lastRidge2 = Infinity;
+/** The lowest share of the way up any stored valley's walls, at the last `carve`, and that valley's bed. */
+let lastBlend = 1;
+let lastBed = -Infinity;
+/** The share of the way up its walls and its bed, at the last `valleyValue`. */
+let lastShare = 1;
+let lastValleyBed = -Infinity;
 
 /** The high ground at (x, y), before any valley carves it; `point` is set to (x, y). */
 function highGround(
@@ -717,12 +791,14 @@ function highGround(
 	y: number,
 	kx: number,
 	target: number,
-	base: number
+	base: number,
+	fine = 0
 ): number {
 	const { variation, seedWord, labKm } = prepared;
 
 	// The high ground: the crests near ridges, a share of them far away.
 	const ridge = nearestRidge(prepared, x, y, kx);
+	lastRidge2 = ridge.distance2;
 	const spread = RIDGE_SPREAD * labKm * labKm;
 	const crest = 1 + variation * 0.48 * noiseAt(point, 8 / labKm, seedWord + 179);
 	const breadth = 1 + variation * 0.42 * noiseAt(point, 5 / labKm, seedWord + 311);
@@ -736,10 +812,17 @@ function highGround(
 		crestZ =
 			target + (ridge.z - target) * fade * Math.exp(-ridge.distance2 / (4 * spread * breadth));
 	}
-	const texture =
+	let texture =
 		0.113 * noiseAt(point, 7 / labKm, seedWord) +
 		0.05 * noiseAt(point, 19 / labKm, seedWord) +
 		0.017 * noiseAt(point, 56 / labKm, seedWord);
+	// Finer octaves, octave k by the share ease((fine - k) / 2).
+	let weight = 0.017;
+	for (let k = 1; k <= FINE_OCTAVES && fine > k; k++) {
+		weight *= FINE_GAIN;
+		const c = Math.min(1, (fine - k) / 2);
+		texture += c * c * (3 - 2 * c) * weight * noiseAt(point, (56 << k) / labKm, seedWord + 997 * k);
+	}
 	const relief = Math.max(0, crestZ - base);
 	// Never above the crest: the peaks are the ridges'.
 	return base + relief * belowCrest(HIGH_SHARE + (1 - HIGH_SHARE) * crest * near + texture);
@@ -769,6 +852,8 @@ function carve(
 	second = 0
 ): number {
 	const lines = prepared.valleys;
+	lastBlend = 1;
+	lastBed = -Infinity;
 	const bucket = bucketAt(lines.index, x, y);
 	if (bucket < 0) return high;
 	const scratch = prepared.scratch;
@@ -912,13 +997,22 @@ function carve(
 			floorNoise
 		);
 		if (value < h) h = value;
+		if (lastShare < lastBlend) {
+			lastBlend = lastShare;
+			lastBed = lastValleyBed;
+		}
 	}
 	if ((first > 0 || second > 0) && prepared.terrain && candidates > 0) {
+		// Growing tributaries evaluates elevations of its own.
+		const blend = lastBlend;
+		const bed = lastBed;
 		h = carveTributaries(prepared, x, y, kx, h, candidates, first, second, {
 			roughness,
 			sideNoise,
 			floorNoise
 		});
+		lastBlend = blend;
+		lastBed = bed;
 	}
 	return h;
 }
@@ -989,6 +1083,7 @@ function valleyValue(
 	side = side * (1.5 - 0.5 * side * side);
 	const wallWidth = interpolate(lines.wall!, j, t) * (1 + side * 0.21 * sideNoise);
 	const across = Math.max(0, (d - w) / wallWidth);
+	lastShare = 1;
 	if (across >= 1) return high;
 	const bed0 = interpolate(lines.z, j, t);
 	const along = interpolate(lines.along, j, t) / LAB_KM;
@@ -1015,6 +1110,8 @@ function valleyValue(
 		FLOOR_RISE * floorEdge +
 		FLOOR_NOISE * floorNoise * floorEdge -
 		CHANNEL_DEPTH * Math.exp(-channel * channel) * (1 - floorEdge);
+	lastShare = f;
+	lastValleyBed = bed;
 	return bed + f * (high - bed);
 }
 

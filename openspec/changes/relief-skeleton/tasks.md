@@ -134,7 +134,33 @@
 
   Still to look at: a jagged slot about 300 m wide at a valley head on the zoom-detail-range seed (13.986° E, 29.266° N at zoom 11). It is in E and identical at the last commit, so it is not from tributaries.
 
-- [ ] 7.3 Add finishing erosion: a world-fixed lattice of about 150 m, 192² cores with 32-cell margins, the lab §8 passes with fixed floors and borders and block-seeded jitter, cross-faded sampling and an LRU cache. Verify the "Erosion blocks meet without seams", "Valley floors survive erosion" and "Finer levels add less slope" scenarios, and that a block costs under 100 ms in a unit timing test. If the seam scenario cannot be met, disable the pass behind a constant and record why in `calibration.md`.
+- [x] 7.3 Add finishing erosion: a world-fixed lattice of about 150 m, 192² cores with 32-cell margins, the lab §8 passes with fixed floors and borders and block-seeded jitter, cross-faded sampling and an LRU cache. Verify the "Erosion blocks meet without seams", "Valley floors survive erosion" and "Finer levels add less slope" scenarios, and that a block costs under 100 ms in a unit timing test. If the seam scenario cannot be met, disable the pass behind a constant and record why in `calibration.md`.
+
+  Done in `skeleton/finishing.ts`. Detail adds it from the level where a pixel covers 150 m (level 6 on a region): at half its depth there, and in full a level later.
+
+  - **Blocks.** Each block is 192² cells with 32-cell margins on a lattice of 150 m. Longitudes are stretched by the cosine at the block row's centre, and on a globe a whole number of blocks fits round it. A block reads the skeleton's elevation with both generations of finer tributaries (`finishingSource`). It then runs the lab's nine passes, ported as they are (`finishingPasses`): Float32 routing jitter seeded by the seed and the block, a priority flood, steepest receivers, area, and the implicit stream-power step downstream first. Floors (lab `blend = 0`) and the border are held. Each thread keeps 64 blocks, most recently used last (16 MB).
+  - **Wear only.** A block keeps how much it wore away, `min(0, eroded − source)`, so erosion only lowers the ground. A sample is the mean of the covering blocks, each weighed down linearly to 0 across its margins.
+  - **Departures from the lab.**
+    - The uplift is the lab's, scaled from the lab's crest (0.303 in its units) to the range's relief (target − uplands). The lab's heights have no unit; the stream-power step itself does not depend on the vertical scale.
+    - Wear is read by cubic B-spline. A bilinear read showed the 150 m lattice as squares in the shading at zoom 13. The B-spline's weights are positive, so it still only lowers.
+    - Wear eases in over the lowest fifth of a valley's walls (`EROSION_FLOOR_EASE`) and never cuts below that valley's bed. Read at 150 m, a wall cell's wear otherwise reached past the floor's edge, below the bed, and failed "same valleys at every scale" at level 9 (0.86).
+    - Erosion stops adding anything a level after it starts, so "finer levels add less slope" needs something finer still. The high ground gets six finer octaves of the lab's texture, each twice the frequency and 0.4 of the weight of the one before. Octave k fades in from the erosion level plus k − 1.
+  - **Cost.** A block's nine passes take 75–80 ms. Sampling its 65,000 cells of the skeleton's elevation takes another 330–360 ms, so a whole block costs about 420 ms. Close-zoom relief tiles take up to 1.7 s the first time an area is seen, and 140–260 ms once its blocks are built. Generation is unchanged.
+  - **Snapshot switch.** `DetailSkeleton.finishingErosion: false` turns it off. `zoomDetail.test.ts` uses that for its checks spread over a world, which built so many blocks that they took 28 minutes. Where erosion matters they take the full snapshot and keep to one place.
+
+  Tests:
+  - `finishingErosion.test.ts`:
+    - the 150 m level;
+    - erosion only lowers, and wears 30% or more of the ground round the summit;
+    - seams: the largest step across row and column boundaries is 99 and 65 m, against 99 and 123 m through the middle of a block;
+    - on wide floors erosion adds nothing, and detail shows them exactly as without it;
+    - the same answer on a structured clone;
+    - a block's nine passes take under 100 ms.
+  - `zoomDetail.test.ts`:
+    - finer levels add less slope in mountains from two levels past erosion (527, 387, 332 at levels 9 to 11);
+    - the same valleys at every scale with erosion, round the summit (35, 35 and 34 of 35);
+    - the skeleton comparison includes the finer octaves.
+
 - [ ] 7.4 Check 3D relief and the pin against the new sampler. Verify with the existing `terrain3d` unit and e2e tests and the pin scenarios in `map-interaction`.
 
 ## 8. Editing

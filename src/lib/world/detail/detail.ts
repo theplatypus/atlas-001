@@ -12,6 +12,8 @@ import { latitudeSnowline } from '../generation/snowline.js';
 import type { Valleys, ValleySample } from './valleys.js';
 import type { DetailField, DetailSnapshot } from './snapshot.js';
 import { prepareSkeleton, skeletonElevation } from '../skeleton/evaluate.js';
+import type { SkeletonFloor } from '../skeleton/evaluate.js';
+import { EROSION_CELL_KM, finishingErosion } from '../skeleton/finishing.js';
 import type { PreparedSkeleton } from '../skeleton/evaluate.js';
 
 /** A stored cell is drawn as is until it spans this many screen pixels. */
@@ -121,6 +123,13 @@ const SKELETON_FADE_LEVELS = 3;
  */
 const TRIBUTARY_FROM_PX = 40;
 const TRIBUTARY_FADE_LEVELS = 2;
+/** Finishing erosion fades in over this many levels, half way at the first. */
+const EROSION_FADE_LEVELS = 2;
+/**
+ * Erosion eases in from a valley floor's edge, full this share of the way
+ * up its walls: it is read on a lattice coarser than the walls are steep.
+ */
+const EROSION_FLOOR_EASE = 0.2;
 const KM_PER_DEGREE = 111.32;
 
 /** How tall a border wiggle is against its wavelength. */
@@ -148,6 +157,12 @@ export interface WorldDetail {
 	 * Infinity without a relief skeleton.
 	 */
 	readonly tributaryLevel: number;
+	/**
+	 * Level from which finishing erosion shows in mountains, where a screen
+	 * pixel covers its lattice's cell: at half its depth, fully a level
+	 * later. Infinity without a relief skeleton.
+	 */
+	readonly erosionLevel: number;
 	/** Land potential: positive on land, negative at sea. */
 	potential(x: number, y: number, level: number): number;
 	isLand(x: number, y: number, level: number): boolean;
@@ -361,6 +376,20 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		: Infinity;
 	const tributaryShare = (reliefLevel: number, generation: number): number =>
 		ease((reliefLevel - (tributaryLevel + generation - 2)) / TRIBUTARY_FADE_LEVELS);
+	// The level from which finishing erosion shows: where a pixel covers a
+	// cell of its lattice.
+	const erosionLevel = skeleton
+		? 1 +
+			Math.max(
+				0,
+				Math.ceil(Math.log2((heightCell * KM_PER_DEGREE) / (DETAIL_THRESHOLD_PX * EROSION_CELL_KM)))
+			)
+		: Infinity;
+	const erosionShare = (reliefLevel: number): number =>
+		skeleton?.finishingErosion === false
+			? 0
+			: ease((reliefLevel - (erosionLevel - 1)) / EROSION_FADE_LEVELS);
+	const floor: SkeletonFloor = { blend: 1, bed: -Infinity };
 	/**
 	 * The plains' detail at a place: the fine relief, calmed in stored
 	 * valleys, and the valleys cut along the rivers.
@@ -399,15 +428,26 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	const mountainsAt = (x: number, y: number, share: number, reliefLevel: number): number => {
 		const target = sampleBicubic(skeleton!.target, x, y);
 		const base = Math.max(0, Math.min(target, sampleBicubic(skeleton!.base, x, y)));
-		const e = skeletonElevation(
-			prepareOnce(),
+		const prepared = prepareOnce();
+		let e = skeletonElevation(
+			prepared,
 			x,
 			y,
 			target,
 			base,
 			tributaryShare(reliefLevel, 1),
-			tributaryShare(reliefLevel, 2)
+			tributaryShare(reliefLevel, 2),
+			// The finer octaves of the high ground's texture, one a level from
+			// where erosion shows: octave k half there at erosionLevel + k - 1.
+			Math.max(0, reliefLevel - erosionLevel + 2),
+			floor
 		);
+		const worn = erosionShare(reliefLevel);
+		if (worn > 0 && floor.blend > 0) {
+			// None on the floors, and never below the valley's bed.
+			const wear = worn * Math.min(1, floor.blend / EROSION_FLOOR_EASE);
+			e = Math.max(e + wear * finishingErosion(prepared, x, y), Math.min(e, floor.bed));
+		}
 		return Math.max(Math.min(1, target), target + share * (e - target));
 	};
 	const elevationWith =
@@ -666,6 +706,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		levelForZoom,
 		thresholdZoom,
 		tributaryLevel,
+		erosionLevel,
 		potential,
 		isLand: landAt,
 		elevation,

@@ -22,11 +22,11 @@ import {
 	sampleBilinear,
 	sampleBSpline,
 	reliefFields,
-	snapshotForDetail,
+	snapshotForDetail as fullSnapshot,
 	storedValley,
 	valleyCalm
 } from '../../src/lib/world/detail/index.js';
-import type { DetailField } from '../../src/lib/world/detail/index.js';
+import type { DetailField, DetailSnapshot } from '../../src/lib/world/detail/index.js';
 import {
 	LAB_KM,
 	prepareSkeleton,
@@ -44,6 +44,39 @@ import { landMaskWithIslands } from '../../src/lib/world/generation/land.js';
 
 let world: World;
 let detail: WorldDetail;
+
+/**
+ * A world's detail snapshot, with finishing erosion off: it builds its
+ * blocks wherever mountains are first asked for at close zoom, too slow
+ * for checks spread over a world. Where erosion matters, a test takes the
+ * full snapshot and keeps to one place; `finishingErosion.test.ts` checks
+ * erosion itself.
+ */
+function snapshotForDetail(w: World): DetailSnapshot {
+	const snap = fullSnapshot(w);
+	return snap.skeleton
+		? { ...snap, skeleton: { ...snap.skeleton, finishingErosion: false } }
+		: snap;
+}
+
+/** The highest stored cell's centre: the heart of the highest range. */
+function summitOf(w: World): { x: number; y: number } {
+	const f = w.fields.get(FIELD_HEIGHT)!;
+	let best = -Infinity;
+	let at = { x: 0, y: 0 };
+	for (let r = 0; r < f.height; r++) {
+		for (let c = 0; c < f.width; c++) {
+			const v = f.data[r * f.width + c]!;
+			if (v <= best) continue;
+			best = v;
+			at = {
+				x: f.extent.minX + ((c + 0.5) * (f.extent.maxX - f.extent.minX)) / f.width,
+				y: f.extent.minY + ((r + 0.5) * (f.extent.maxY - f.extent.minY)) / f.height
+			};
+		}
+	}
+	return at;
+}
 
 beforeAll(async () => {
 	world = createWorld({ seed: 'zoom-detail' });
@@ -588,8 +621,7 @@ describe('detailed elevation', () => {
 	});
 
 	it('adds less slope at each finer level on plains, from level 2', () => {
-		// In mountains, the skeleton's elevation is whole from level 3: what
-		// finer levels add there comes with finishing erosion (task 7.3).
+		// Mountains are checked on their own, from two levels past erosion.
 		const { extent } = world.metadata;
 		const cell = heightCell();
 		const { amplitude, mountain } = reliefFields(snapshotForDetail(world).height!);
@@ -620,6 +652,42 @@ describe('detailed elevation', () => {
 			expect(addedSlope(plains, level), `plains, level ${level}`).toBeLessThan(
 				addedSlope(plains, level - 1)
 			);
+		}
+	});
+
+	it('adds less slope at each finer level in mountains, from two levels past erosion', () => {
+		// Round the summit, where finishing erosion builds its blocks once.
+		const snap = fullSnapshot(world);
+		const eroded = createWorldDetail(snap);
+		const share = snap.skeleton!.share;
+		const summit = summitOf(world);
+		const cell = heightCell();
+		const places: Position[] = [];
+		for (let k = 0; places.length < 150 && k < 5000; k++) {
+			const x = summit.x + (((k * 0.6180339) % 1) - 0.5) * 0.15;
+			const y = summit.y + (((k * 0.4142135) % 1) - 0.5) * 0.15;
+			if (sampleBicubic(share, x, y) >= 1) places.push([x, y]);
+		}
+		expect(places.length).toBe(150);
+		const addedSlope = (level: number) => {
+			// A step well inside the finest wavelength added at this level.
+			const h = cell / 2 ** (level + 3);
+			const gain = (x: number, y: number) =>
+				eroded.elevation(x, y, level) - eroded.elevation(x, y, level - 1);
+			let sum = 0;
+			for (const [x, y] of places) {
+				const g = gain(x, y);
+				sum += Math.hypot(gain(x + h, y) - g, gain(x, y + h) - g) / h;
+			}
+			return sum / places.length;
+		};
+		const from = detail.erosionLevel + 3;
+		let before = addedSlope(from - 1);
+		for (let level = from; level <= 11; level++) {
+			const added = addedSlope(level);
+			console.log(`mountains, level ${level}: ${added.toFixed(0)} against ${before.toFixed(0)}`);
+			expect(added, `mountains, level ${level}`).toBeLessThan(before);
+			before = added;
 		}
 	});
 
@@ -1422,9 +1490,14 @@ describe('mountains from the relief skeleton', () => {
 			if (sampleBicubic(skeleton.share, x, y) < 1 - 1e-9) continue;
 			const target = sampleBicubic(skeleton.target, x, y);
 			const base = Math.max(0, Math.min(target, sampleBicubic(skeleton.base, x, y)));
-			const e = Math.max(Math.min(1, target), skeletonElevation(prepared, x, y, target, base));
 			for (const level of [3, detail.tributaryLevel - 1, detail.tributaryLevel + 1, 9]) {
 				if (!detail.isLand(x, y, level)) continue;
+				// With the high ground's finer octaves from the erosion level on.
+				const fine = Math.max(0, level - detail.erosionLevel + 2);
+				const e = Math.max(
+					Math.min(1, target),
+					skeletonElevation(prepared, x, y, target, base, 0, 0, fine)
+				);
 				const at = detail.elevation(x, y, level);
 				if (level < detail.tributaryLevel) {
 					expect(at).toBeCloseTo(Math.max(e, 1), 3);
@@ -1457,9 +1530,17 @@ describe('mountains from the relief skeleton', () => {
 		expect(off).toBeGreaterThan(1000);
 	});
 
-	it('shows the same valleys at every scale', () => {
-		const snap = snapshotForDetail(world);
-		const share = snap.skeleton!.share;
+	/**
+	 * Cross-sections of order-2 valleys, every `stride` samples, within
+	 * `near` if given: at each level, how many have their lowest ground on
+	 * the floor, within 5% of the local relief of the bed.
+	 */
+	const sameValleys = (
+		d: WorldDetail,
+		stride: number,
+		near?: { x: number; y: number; km: number }
+	): Map<number, { pass: number; total: number }> => {
+		const share = snapshotForDetail(world).skeleton!.share;
 		const prepared = preparedOf(world);
 		const lines = prepared.valleys;
 		const results = new Map<number, { pass: number; total: number }>();
@@ -1467,13 +1548,14 @@ describe('mountains from the relief skeleton', () => {
 			if (prepared.valleyOrder[c]! < 2) continue;
 			const first = lines.curveFirst[c]!;
 			const last = lines.curveFirst[c + 1]! - 1;
-			for (let j = first + 1; j < last; j += 41) {
+			for (let j = first + 1; j < last; j += stride) {
 				// Clear of the valley's mouth and head, where others join it.
 				if (lines.head![j]! < 0.15 || lines.head![j]! > 0.85) continue;
 				const x = lines.x[j]!;
 				const y = lines.y[j]!;
 				if (sampleBicubic(share, x, y) < 1 - 1e-9) continue;
 				const kx = 111.32 * Math.cos((y * Math.PI) / 180);
+				if (near && Math.hypot((x - near.x) * kx, (y - near.y) * 111.32) > near.km) continue;
 				const tx = (lines.x[j + 1]! - lines.x[j - 1]!) * kx;
 				const ty = (lines.y[j + 1]! - lines.y[j - 1]!) * 111.32;
 				const length = Math.hypot(tx, ty) || 1;
@@ -1490,7 +1572,7 @@ describe('mountains from the relief skeleton', () => {
 						const s = (k / 80) * (floor + wall);
 						const px = x + ((-ty / length) * s) / kx;
 						const py = y + ((tx / length) * s) / 111.32;
-						const e = detail.elevation(px, py, level);
+						const e = d.elevation(px, py, level);
 						if (Math.abs(s) <= floor + 0.5 * wall && e < lowest) {
 							lowest = e;
 							lowestAt = s;
@@ -1510,17 +1592,38 @@ describe('mountains from the relief skeleton', () => {
 				}
 			}
 		}
-		// The same valleys at every level; a few cross-sections reach a
-		// neighbouring valley lying lower within half the walls, and finer
-		// tributaries joining on the floor may move the lowest point.
+		return results;
+	};
+
+	/**
+	 * The same valleys at every level; a few cross-sections reach a
+	 * neighbouring valley lying lower within half the walls, and finer
+	 * tributaries joining on the floor may move the lowest point.
+	 */
+	const expectSameValleys = (
+		results: Map<number, { pass: number; total: number }>,
+		least: number
+	) => {
 		const passes = [...results.values()].map((r) => r.pass);
 		for (const [level, { pass, total }] of results) {
 			console.log(`level ${level}: ${pass} of ${total} cross-sections`);
-			expect(total).toBeGreaterThan(40);
+			expect(total).toBeGreaterThan(least);
 			expect(pass / total, `level ${level}`).toBeGreaterThan(0.9);
 		}
 		const total = results.get(3)!.total;
-		expect(Math.max(...passes) - Math.min(...passes)).toBeLessThanOrEqual(0.02 * total);
+		expect(Math.max(...passes) - Math.min(...passes)).toBeLessThanOrEqual(
+			Math.max(1, 0.02 * total)
+		);
+	};
+
+	it('shows the same valleys at every scale', () => {
+		expectSameValleys(sameValleys(detail, 41), 40);
+	});
+
+	it('shows the same valleys at every scale with finishing erosion, round the summit', () => {
+		// Erosion builds its blocks where it is first asked: round one place.
+		const eroded = createWorldDetail(fullSnapshot(world));
+		expectSameValleys(sameValleys(eroded, 5, { ...summitOf(world), km: 30 }), 15);
 	});
 
 	it('makes glaciated valleys troughs', () => {
