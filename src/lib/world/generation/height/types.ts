@@ -141,6 +141,12 @@ export interface HeightOutput {
 	 * the land mask, 0 elsewhere. All zero with volcanic islands off.
 	 */
 	islands: Uint8Array;
+	/**
+	 * What the skeleton shaped each cell from, where the input has one: the
+	 * elevation the ranges rise to, the uplands below them, and the share of
+	 * the skeleton's elevation in the cell (0 off its domain).
+	 */
+	skeleton?: { target: Float32Array; base: Float32Array; share: Float32Array };
 }
 
 export interface HeightGenerator {

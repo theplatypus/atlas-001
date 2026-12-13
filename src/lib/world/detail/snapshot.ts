@@ -3,10 +3,18 @@ import {
 	FIELD_HEIGHT,
 	FIELD_LAND_POTENTIAL,
 	FIELD_TEMPERATURE_SUMMER,
+	FIELD_SKELETON_BASE,
+	FIELD_SKELETON_SHARE,
+	FIELD_SKELETON_TARGET,
 	GRAPH_LAKES,
 	GRAPH_REGIONS,
-	GRAPH_RIVERS
+	GRAPH_RIVERS,
+	GRAPH_SKELETON_RIDGES,
+	GRAPH_SKELETON_VALLEYS
 } from '../model/types.js';
+import { skeletonCurves } from '../skeleton/curves.js';
+import type { SkeletonCurves } from '../skeleton/curves.js';
+import { DEFAULT_SKELETON_PARAMS } from '../skeleton/types.js';
 import type { Position } from '../geometry/geometry.js';
 import type { RegionAttributes } from '../generation/steps/regions.js';
 import type { RiverEdgeAttributes } from '../generation/steps/rivers.js';
@@ -54,6 +62,24 @@ export interface DetailSnapshot {
 	lapseRate: number;
 	/** How much glaciers carved the ranges, 0 for none: where they did, valleys are troughs. */
 	glaciation: number;
+	/** The relief skeleton, where the world has one: close zoom shows its mountains. */
+	skeleton?: DetailSkeleton;
+}
+
+/**
+ * The relief skeleton as detail needs it: its curves, to prepare its
+ * elevation function from, and what the height stage shaped each cell from.
+ */
+export interface DetailSkeleton {
+	curves: SkeletonCurves;
+	seed: string;
+	variation: number;
+	/** The elevation the ranges rise to; the stored elevation off the skeleton. */
+	target: DetailField;
+	/** The uplands below the ranges. */
+	base: DetailField;
+	/** The share of the skeleton's elevation in each cell, 0 off its domain. */
+	share: DetailField;
 }
 
 /** A lake as the 3D relief flattens it: inside its rings by even-odd, the ground is its level. */
@@ -84,6 +110,25 @@ function potentialWithIslands(world: ReadonlyWorld): DetailField | undefined {
 	const stored = fieldOf(world, FIELD_LAND_POTENTIAL);
 	const data = landPotentialWithIslands(world);
 	return stored && data ? { ...stored, data } : stored;
+}
+
+/** The skeleton's curves and the fields the height stage shaped from them, when all are there. */
+function skeletonFor(world: ReadonlyWorld): DetailSkeleton | undefined {
+	const valleys = world.graphs.get(GRAPH_SKELETON_VALLEYS);
+	const ridges = world.graphs.get(GRAPH_SKELETON_RIDGES);
+	const target = fieldOf(world, FIELD_SKELETON_TARGET);
+	const base = fieldOf(world, FIELD_SKELETON_BASE);
+	const share = fieldOf(world, FIELD_SKELETON_SHARE);
+	if (!valleys || !ridges || valleys.order === 0 || !target || !base || !share) return undefined;
+	const params = { ...DEFAULT_SKELETON_PARAMS, ...(world.pipeline.stepParams.skeleton ?? {}) };
+	return {
+		curves: skeletonCurves(valleys, ridges),
+		seed: world.metadata.seed,
+		variation: Number(params.variation),
+		target,
+		base,
+		share
+	};
 }
 
 /** The world's detail inputs, as plain data. */
@@ -135,7 +180,9 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 		}
 		lakes.push({ rings, level: attributes.level, bbox });
 	});
+	const skeleton = skeletonFor(world);
 	return {
+		...(skeleton ? { skeleton } : {}),
 		seed: world.metadata.seed,
 		extent: world.metadata.extent,
 		coastRoughness: Number(params.coastRoughness) || 0,

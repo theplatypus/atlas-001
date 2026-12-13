@@ -62,9 +62,14 @@ const RIDGE_REACH = 0.27;
 const FLOOR_RISE = 20;
 const FLOOR_NOISE = 22;
 const CHANNEL_DEPTH = 22;
-/** Glaciers widen the floor by up to this share, and raise the flank exponent by up to this. */
+/**
+ * Glaciers widen the floor and the walls by up to these shares, and raise
+ * the flank exponent by up to this: a trough half as wide again as the
+ * river's valley, its ground a third of the way out barely risen.
+ */
 const GLACIAL_WIDENING = 0.8;
-const GLACIAL_EXPONENT = 1.5;
+const GLACIAL_WALL_WIDENING = 0.5;
+const GLACIAL_EXPONENT = 3;
 
 /** Index buckets this wide, times as much as the skeleton is coarser. */
 const BUCKET_KM = 8;
@@ -399,7 +404,10 @@ function samplePolylines(
 					taper *
 					(1 + GLACIAL_WIDENING * sample.glacial) *
 					(1 + variation * 0.7 * noiseAt(p, 8 / LAB_KM, seedWord + 57));
-				const w = widths.wall * (1 + variation * 0.32 * noiseAt(p, 7 / LAB_KM, seedWord + 83));
+				const w =
+					widths.wall *
+					(1 + GLACIAL_WALL_WIDENING * sample.glacial) *
+					(1 + variation * 0.32 * noiseAt(p, 7 / LAB_KM, seedWord + 83));
 				floor[j] = Math.max(0.01, f);
 				wall[j] = Math.max(0.05, w);
 				glacial[j] = sample.glacial;

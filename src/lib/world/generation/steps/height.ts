@@ -13,6 +13,9 @@ import {
 	FIELD_HEIGHT,
 	FIELD_HOTSPOT_RELIEF,
 	FIELD_ISLANDS,
+	FIELD_SKELETON_BASE,
+	FIELD_SKELETON_SHARE,
+	FIELD_SKELETON_TARGET,
 	FIELD_LAND_MASK,
 	FIELD_SUTURE_RELIEF,
 	FIELD_TECTONICS,
@@ -37,6 +40,9 @@ export type { HeightParams };
  * only marshals plain values across that boundary and folds the result back
  * into the world: it contains no terrain maths of its own.
  */
+/** What the skeleton shaped the height from, in the order of `HeightOutput.skeleton`'s arrays. */
+const SKELETON_FIELDS = [FIELD_SKELETON_TARGET, FIELD_SKELETON_BASE, FIELD_SKELETON_SHARE];
+
 export const heightStep: GenerationStep<HeightParams> = {
 	id: STEP_ID,
 	label: 'Elevation',
@@ -51,7 +57,15 @@ export const heightStep: GenerationStep<HeightParams> = {
 	],
 	outputs: [ARTIFACT_HEIGHT],
 	contents: {
-		[ARTIFACT_HEIGHT]: { fields: [FIELD_HEIGHT, FIELD_ISLANDS] }
+		[ARTIFACT_HEIGHT]: {
+			fields: [
+				FIELD_HEIGHT,
+				FIELD_ISLANDS,
+				FIELD_SKELETON_TARGET,
+				FIELD_SKELETON_BASE,
+				FIELD_SKELETON_SHARE
+			]
+		}
 	},
 
 	defaultParams: {
@@ -250,7 +264,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 			return {
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_HEIGHT },
-					{ kind: 'removeField', fieldId: FIELD_ISLANDS }
+					{ kind: 'removeField', fieldId: FIELD_ISLANDS },
+					...SKELETON_FIELDS.map((fieldId) => ({ kind: 'removeField' as const, fieldId }))
 				],
 				counts: { cells: 0 }
 			};
@@ -349,7 +364,19 @@ export const heightStep: GenerationStep<HeightParams> = {
 					height: output.height,
 					extent: world.metadata.extent,
 					data: Float32Array.from(output.islands)
-				}
+				},
+				...SKELETON_FIELDS.map((fieldId, k) => {
+					const shaped = output.skeleton;
+					if (!shaped) return { kind: 'removeField' as const, fieldId };
+					return {
+						kind: 'setField' as const,
+						fieldId,
+						width: output.width,
+						height: output.height,
+						extent: world.metadata.extent,
+						data: [shaped.target, shaped.base, shaped.share][k]!
+					};
+				})
 			],
 			graphChanges,
 			counts: {

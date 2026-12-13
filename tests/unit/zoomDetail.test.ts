@@ -27,6 +27,9 @@ import {
 	valleyCalm
 } from '../../src/lib/world/detail/index.js';
 import type { DetailField } from '../../src/lib/world/detail/index.js';
+import { prepareSkeleton, skeletonElevation } from '../../src/lib/world/skeleton/evaluate.js';
+import type { PreparedSkeleton } from '../../src/lib/world/skeleton/evaluate.js';
+import type { SkeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import { createSurfaceNoise } from '../../src/lib/world/generation/surfaceNoise.js';
 import { rngFromString } from '../../src/lib/world/generation/rng.js';
 import type { Bounds, WorldDetail } from '../../src/lib/world/detail/index.js';
@@ -579,24 +582,23 @@ describe('detailed elevation', () => {
 		expect(spread(flat.slice(0, 40)) * 5).toBeLessThan(spread(steep.slice(0, 40)));
 	});
 
-	it('adds less slope at each finer level: on plains from level 2, in mountains past a kilometre', () => {
+	it('adds less slope at each finer level on plains, from level 2', () => {
+		// In mountains, the skeleton's elevation is whole from level 3: what
+		// finer levels add there comes with finishing erosion (task 7.3).
 		const { extent } = world.metadata;
 		const cell = heightCell();
 		const { amplitude, mountain } = reliefFields(snapshotForDetail(world).height!);
-		// Inland places, well clear of the coast at every level: calm plains and mountains.
+		// Inland places, well clear of the coast at every level: calm plains.
 		const plains: Position[] = [];
-		const ranges: Position[] = [];
-		for (let k = 0; (plains.length < 150 || ranges.length < 150) && k < 60000; k++) {
+		for (let k = 0; plains.length < 150 && k < 60000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
 			if (detail.potential(x, y, 0) <= 0.3 || detail.elevation(x, y, 0) <= 20) continue;
-			const m = sampleBSpline(mountain, x, y);
-			if (m === 0 && sampleBSpline(amplitude, x, y) < 120) {
-				if (plains.length < 150) plains.push([x, y]);
-			} else if (m > 0.9 && ranges.length < 150) ranges.push([x, y]);
+			if (sampleBSpline(mountain, x, y) === 0 && sampleBSpline(amplitude, x, y) < 120) {
+				plains.push([x, y]);
+			}
 		}
 		expect(plains.length).toBe(150);
-		expect(ranges.length).toBeGreaterThan(60);
 		const addedSlope = (places: Position[], level: number) => {
 			// A step well inside the finest wavelength added at this level.
 			const h = cell / 2 ** (level + 3);
@@ -614,23 +616,11 @@ describe('detailed elevation', () => {
 				addedSlope(plains, level - 1)
 			);
 		}
-		// Levels whose new octave is finer than a kilometre.
-		const cellMetres =
-			cell * METRES_PER_DEGREE * Math.cos((((extent.minY + extent.maxY) / 2) * Math.PI) / 180);
-		let first = 1;
-		while (cellMetres / 2 ** (first - 1) >= 1000) first++;
-		const steep: number[] = [];
-		for (let level = first - 1; level <= 11; level++) steep.push(addedSlope(ranges, level));
-		console.log(
-			`mountains, slope added from level ${first - 1}: ${steep.map((v) => v.toFixed(3)).join(', ')}`
-		);
-		for (let i = 1; i < steep.length; i++) {
-			expect(steep[i]!, `mountains, level ${first - 1 + i}`).toBeLessThan(steep[i - 1]!);
-		}
 	});
 
-	it('keeps the added relief within its amplitude, and plains as they were', () => {
+	it('keeps the added relief within its amplitude off the skeleton, and plains as they were', () => {
 		const snap = snapshotForDetail(world);
+		const share = snap.skeleton!.share;
 		const plain = createWorldDetail({ ...snap, rivers: [] });
 		const field = snap.height!;
 		const { amplitude, mountain } = reliefFields(field);
@@ -638,13 +628,15 @@ describe('detailed elevation', () => {
 		const noise = createSurfaceNoise(rngFromString(`${snap.seed}::height::relief`), snap.extent);
 		const { extent } = world.metadata;
 		let calm = 0;
-		let steep = 0;
+		let rough = 0;
 		for (let k = 0; k < 12000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
 			if (plain.potential(x, y, 0) < 0.3) continue;
 			const base = sampleBicubic(field, x, y);
 			if (base < 5) continue;
+			// Inside the skeleton's domain, the mountains are its own.
+			if (sampleBicubic(share, x, y) > 0) continue;
 			const a = sampleBSpline(amplitude, x, y);
 			const m = sampleBSpline(mountain, x, y);
 			for (const level of [1, 3, 8]) {
@@ -652,7 +644,7 @@ describe('detailed elevation', () => {
 				if (plain.elevation(x, y, level) > 1) {
 					expect(Math.abs(added)).toBeLessThanOrEqual(a + 1e-6);
 				}
-				if (m > 0.9) steep++;
+				if (a >= 120) rough++;
 				if (a < 120 && m === 0) {
 					// Calm plains: the plain octaves as before, the newest at half weight.
 					let expected = 0;
@@ -666,53 +658,28 @@ describe('detailed elevation', () => {
 			}
 		}
 		expect(calm).toBeGreaterThan(50);
-		expect(steep).toBeGreaterThan(50);
+		expect(rough).toBeGreaterThan(50);
 	});
 
-	it('fades new detail in: level 1 adds at most 60% of the first octave over a range', () => {
+	it('fades new detail in: level 1 adds at most 60% of what level 3 adds over a range', () => {
 		const snap = snapshotForDetail(world);
-		// Away from rivers: no valleys.
-		const plain = createWorldDetail({ ...snap, rivers: [] });
-		const field = snap.height!;
-		const { amplitude, mountain } = reliefFields(field);
-		const cell = heightCell();
+		const share = snap.skeleton!.share;
 		const { extent } = world.metadata;
-		const noise = createSurfaceNoise(rngFromString(`${snap.seed}::height::relief`), snap.extent);
-		// The first octave's full mountain weight: the mountain spectrum normalised to sum to 1.
-		const cellMetres =
-			cell * METRES_PER_DEGREE * Math.cos((((extent.minY + extent.maxY) / 2) * Math.PI) / 180);
-		let raw = 1;
-		let total = 0;
-		for (let k = 0; k < 64; k++) {
-			if (k > 0) raw *= cellMetres / 2 ** k >= 1000 ? 0.58 : 0.42;
-			total += raw;
-		}
-		let change = 0;
-		let octave = 0;
+		let first = 0;
+		let third = 0;
 		let count = 0;
 		for (let k = 0; k < 200000 && count < 300; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
-			const m = sampleBSpline(mountain, x, y);
-			if (m < 0.9 || plain.potential(x, y, 1) < 0.3) continue;
-			const a = sampleBSpline(amplitude, x, y);
-			const weight = 0.5 + (1 / total - 0.5) * m;
-			const n = noise.raw(x, y, 1 / cell);
-			// Leaning towards a ridge as the detail does: still within -1 to 1, so
-			// at most as large as the octave is.
-			const rough = Math.min(1, Math.max(0, (a - 120) / 400));
-			const soft = 0.1 - 0.05 * m;
-			const ridge =
-				1 -
-				(2 * (Math.sqrt(n * n + soft) - Math.sqrt(soft))) / (Math.sqrt(1 + soft) - Math.sqrt(soft));
-			const value = n + (ridge - n) * (0.6 + 0.4 * m) * rough;
-			change += (plain.elevation(x, y, 1) - plain.elevation(x, y, 0)) ** 2;
-			octave += (a * weight * value) ** 2;
+			if (sampleBicubic(share, x, y) < 0.9 || detail.potential(x, y, 1) < 0.3) continue;
+			const stored = detail.elevation(x, y, 0);
+			first += (detail.elevation(x, y, 1) - stored) ** 2;
+			third += (detail.elevation(x, y, 3) - stored) ** 2;
 			count++;
 		}
-		expect(count).toBeGreaterThan(60);
-		expect(Math.sqrt(change / count)).toBeLessThanOrEqual(0.6 * Math.sqrt(octave / count));
-		expect(Math.sqrt(change / count)).toBeGreaterThan(0.3 * Math.sqrt(octave / count));
+		expect(count).toBe(300);
+		expect(Math.sqrt(first / count)).toBeLessThanOrEqual(0.6 * Math.sqrt(third / count));
+		expect(Math.sqrt(first / count)).toBeGreaterThan(0.1 * Math.sqrt(third / count));
 	});
 });
 
@@ -823,13 +790,10 @@ describe('relief as the map shows it', () => {
 		const detail = createWorldDetail(snapshotForDetail(ranged));
 		const summit = highestCell(ranged);
 		expect(summit.height).toBeGreaterThan(3000);
-		// Slopes steepen as one zooms in, down to the hillslope.
-		let previous = 0;
-		for (const zoom of [7, 9, 11, 13]) {
-			const at = measureRelief(detail, summit.x, summit.y, zoom);
-			console.log(`zoom ${zoom}, range: ${percent(at)}`);
-			if (zoom <= 11) expect(at.median).toBeGreaterThan(previous);
-			previous = at.median;
+		for (const zoom of [7, 9, 13]) {
+			console.log(
+				`zoom ${zoom}, range: ${percent(measureRelief(detail, summit.x, summit.y, zoom))}`
+			);
 		}
 		const m = measureRelief(detail, summit.x, summit.y, 11);
 		console.log(`zoom 11, range (${summit.height.toFixed(0)} m): ${percent(m)}`);
@@ -1088,6 +1052,7 @@ describe('river-guided valleys', () => {
 		const { amplitude } = reliefFields(s.height!);
 		const sample: ValleySample = { carve: 0, near: 1 };
 		let carved = 0;
+		let mountain = 0;
 		for (const { points } of s.rivers) {
 			for (let i = 0; i < points.length; i += 2) {
 				for (const [dx, dy] of [
@@ -1102,6 +1067,11 @@ describe('river-guided valleys', () => {
 					if (!detail.isLand(x, y, level)) continue;
 					const value = detail.elevation(x, y, level);
 					expect(value).toBeGreaterThanOrEqual(1);
+					// Inside the skeleton's domain, its valleys replace these.
+					if (sampleBicubic(s.skeleton!.share, x, y) > 0) {
+						mountain++;
+						continue;
+					}
 					const base = sampleBicubic(s.height!, x, y);
 					const free = plain.elevation(x, y, level);
 					if (free < 2) continue;
@@ -1115,6 +1085,7 @@ describe('river-guided valleys', () => {
 			}
 		}
 		expect(carved).toBeGreaterThan(100);
+		expect(mountain).toBeGreaterThan(20);
 	});
 
 	it('answers the same from a view gathered for an area, inside it and out', () => {
@@ -1157,16 +1128,21 @@ describe('determinism', () => {
 		// The export time aside, which differs between any two exports.
 		const saved = () => worldSerializer.stringify(world).replace(/"exportedAt": "[^"]*"/, '');
 		const before = saved();
-		const other = createWorldDetail(structuredClone(snapshotForDetail(world)));
+		// As the tile worker receives it: a structured clone.
+		const snap = snapshotForDetail(world);
+		const other = createWorldDetail(structuredClone(snap));
 		const { extent } = world.metadata;
+		let mountains = 0;
 		for (let k = 0; k < 500; k++) {
 			const x = extent.minX + ((k * 0.7548776) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.5698402) % 1) * (extent.maxY - extent.minY);
+			if (sampleBicubic(snap.skeleton!.share, x, y) > 0.9) mountains++;
 			for (const level of [0, 3, 10]) {
 				expect(other.potential(x, y, level)).toBe(detail.potential(x, y, level));
 				expect(other.elevation(x, y, level)).toBe(detail.elevation(x, y, level));
 			}
 		}
+		expect(mountains).toBeGreaterThan(10);
 		expect(saved()).toBe(before);
 	});
 });
@@ -1255,20 +1231,21 @@ describe('glacial troughs', () => {
 	});
 });
 
-/** A world's stored cell, in degrees. */
-const cellOfWorld = (w: World) => {
-	const f = w.fields.get(FIELD_HEIGHT)!;
-	return Math.max(
-		(f.extent.maxX - f.extent.minX) / f.width,
-		(f.extent.maxY - f.extent.minY) / f.height
-	);
-};
+/** A world's skeleton, prepared as detail prepares it. */
+function preparedOf(w: World): PreparedSkeleton {
+	const skeleton = snapshotForDetail(w).skeleton!;
+	return prepareSkeleton(skeleton.curves, {
+		extent: w.metadata.extent,
+		seed: skeleton.seed,
+		variation: skeleton.variation
+	});
+}
 
 /**
- * How calm the stored valleys are: on mountain cells, with river valleys
- * set aside, the root-mean-square of the relief `level` adds over level 0
- * in the cells lying furthest below the mean of the stored ground within two
- * cells, over that in the cells standing furthest above it.
+ * How calm the skeleton's valley floors are at a level: the root-mean-square
+ * of the ground's roughness - its height over the mean of four points 200 m
+ * away - on the floors of valleys wider than that, over that on the ridge
+ * crests, all where the skeleton shapes the ground wholly.
  */
 function measureValleyCalm(
 	w: World,
@@ -1276,46 +1253,40 @@ function measureValleyCalm(
 ): { valleys: number; ridges: number; ratio: number } {
 	const snap = snapshotForDetail(w);
 	const d = createWorldDetail({ ...snap, rivers: [] });
-	const cell = cellOfWorld(w);
-	const { mountain } = reliefFields(snap.height!);
-	const f = w.fields.get(FIELD_HEIGHT)!;
-	const cells: { x: number; y: number; index: number }[] = [];
-	for (let r = 2; r < f.height - 2; r++) {
-		for (let c = 2; c < f.width - 2; c++) {
-			const i = r * f.width + c;
-			if (mountain.data[i]! < 0.5) continue;
-			const [x, y] = cellCentre(f, i);
-			if (!d.isLand(x, y, 0)) continue;
-			let sum = 0;
-			for (let dr = -2; dr <= 2; dr++) {
-				for (let dc = -2; dc <= 2; dc++) sum += f.data[(r + dr) * f.width + c + dc]!;
-			}
-			cells.push({ x, y, index: f.data[i]! - sum / 25 });
+	const prepared = preparedOf(w);
+	const share = snap.skeleton!.share;
+	const pick = (lines: PreparedSkeleton['valleys'], stride: number, floors: boolean) => {
+		const out: Position[] = [];
+		for (let j = 0; j < lines.x.length && out.length < 400; j += stride) {
+			const x = lines.x[j]!;
+			const y = lines.y[j]!;
+			if (sampleBicubic(share, x, y) < 0.95) continue;
+			if (floors && lines.floor![j]! < 1.2) continue;
+			out.push([x, y]);
 		}
-	}
-	cells.sort((a, b) => a.index - b.index);
-	const quarter = Math.min(150, Math.floor(cells.length / 4));
-	const rms = (group: { x: number; y: number }[]) => {
-		let s = 0;
-		let n = 0;
-		for (const { x, y } of group) {
-			for (const [u, v] of [
-				[-0.25, -0.25],
-				[0.25, -0.25],
-				[-0.25, 0.25],
-				[0.25, 0.25]
-			] as const) {
-				const px = x + u * cell;
-				const py = y + v * cell;
-				const added = d.elevation(px, py, level) - d.elevation(px, py, 0);
-				s += added * added;
-				n++;
-			}
-		}
-		return Math.sqrt(s / n);
+		return out;
 	};
-	const valleys = rms(cells.slice(0, quarter));
-	const ridges = rms(cells.slice(-quarter));
+	const h = 0.2 / 111.32;
+	const rms = (points: Position[]) => {
+		let sum = 0;
+		for (const [x, y] of points) {
+			const kx = Math.cos((y * Math.PI) / 180);
+			const around =
+				(d.elevation(x + h / kx, y, level) +
+					d.elevation(x - h / kx, y, level) +
+					d.elevation(x, y + h, level) +
+					d.elevation(x, y - h, level)) /
+				4;
+			sum += (d.elevation(x, y, level) - around) ** 2;
+		}
+		return Math.sqrt(sum / points.length);
+	};
+	const floors = pick(prepared.valleys, 97, true);
+	const crests = pick(prepared.ridges, 53, false);
+	expect(floors.length).toBeGreaterThan(100);
+	expect(crests.length).toBeGreaterThan(100);
+	const valleys = rms(floors);
+	const ridges = rms(crests);
 	return { valleys, ridges, ratio: valleys / ridges };
 }
 
@@ -1351,10 +1322,15 @@ describe('calm stored valleys', () => {
 			['region', plainRegion],
 			['planet', planet]
 		] as const) {
-			const d = createWorldDetail(snapshotForDetail(w));
+			const snap = snapshotForDetail(w);
+			const d = createWorldDetail(snap);
 			const { points, levels } = plains[name]!;
+			// Off the skeleton's domain and its edge: the plains' own detail.
+			const off = points.filter(([x, y]) => sampleBicubic(snap.skeleton!.share, x, y) === 0);
+			expect(off.length, name).toBeGreaterThan(0.8 * points.length);
 			for (let level = 1; level <= 9; level++) {
 				points.forEach(([x, y], k) => {
+					if (sampleBicubic(snap.skeleton!.share, x, y) > 0) return;
 					expect(d.elevation(x, y, level), `${name} level ${level}`).toBe(levels[level - 1]![k]);
 				});
 			}
@@ -1392,7 +1368,7 @@ describe('calm stored valleys', () => {
 		expect(valleyCalm(1, 0)).toBe(1);
 	});
 
-	it('gives stored valleys at most half the relief of stored ridges at zoom 9', () => {
+	it('keeps skeleton valley floors at most half as rough as ridges at zoom 9', () => {
 		const ratios = (
 			[
 				['region', ranged],
@@ -1408,4 +1384,186 @@ describe('calm stored valleys', () => {
 		});
 		for (const ratio of ratios) expect(ratio).toBeLessThanOrEqual(0.5);
 	}, 120_000);
+});
+
+describe('mountains from the relief skeleton', () => {
+	it('is the stored elevation at level 0 and the skeleton’s own from level 3', () => {
+		const snap = snapshotForDetail(world);
+		const skeleton = snap.skeleton!;
+		const prepared = preparedOf(world);
+		const { extent } = world.metadata;
+		let whole = 0;
+		for (let k = 0; k < 4000; k++) {
+			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
+			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
+			// No skeleton elevation at the stored scale.
+			const stored = sampleBicubic(snap.height!, x, y);
+			const coast = (value: number) =>
+				detail.isLand(x, y, 0) ? Math.max(value, 1) : Math.min(value, -1);
+			expect(detail.elevation(x, y, 0)).toBe(coast(stored));
+			if (sampleBicubic(skeleton.share, x, y) < 1 - 1e-9) continue;
+			const target = sampleBicubic(skeleton.target, x, y);
+			const base = Math.max(0, Math.min(target, sampleBicubic(skeleton.base, x, y)));
+			const e = Math.max(Math.min(1, target), skeletonElevation(prepared, x, y, target, base));
+			for (const level of [3, 6, 9]) {
+				if (!detail.isLand(x, y, level)) continue;
+				expect(detail.elevation(x, y, level)).toBeCloseTo(Math.max(e, 1), 3);
+			}
+			whole++;
+		}
+		expect(whole).toBeGreaterThan(50);
+	});
+
+	it('leaves the ground off the skeleton exactly as it is without one', () => {
+		const snap = snapshotForDetail(world);
+		const without = createWorldDetail({ ...snap, skeleton: undefined });
+		const { extent } = world.metadata;
+		let off = 0;
+		for (let k = 0; k < 4000; k++) {
+			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
+			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
+			if (sampleBicubic(snap.skeleton!.share, x, y) > 0) continue;
+			for (const level of [1, 4, 9]) {
+				expect(detail.elevation(x, y, level)).toBe(without.elevation(x, y, level));
+			}
+			off++;
+		}
+		expect(off).toBeGreaterThan(1000);
+	});
+
+	it('shows the same valleys at every scale', () => {
+		const snap = snapshotForDetail(world);
+		const share = snap.skeleton!.share;
+		const prepared = preparedOf(world);
+		const lines = prepared.valleys;
+		const results = new Map<number, { pass: number; total: number }>();
+		for (let c = 0; c < lines.count; c++) {
+			if (prepared.valleyOrder[c]! < 2) continue;
+			const first = lines.curveFirst[c]!;
+			const last = lines.curveFirst[c + 1]! - 1;
+			for (let j = first + 1; j < last; j += 41) {
+				// Clear of the valley's mouth and head, where others join it.
+				if (lines.head![j]! < 0.15 || lines.head![j]! > 0.85) continue;
+				const x = lines.x[j]!;
+				const y = lines.y[j]!;
+				if (sampleBicubic(share, x, y) < 1 - 1e-9) continue;
+				const kx = 111.32 * Math.cos((y * Math.PI) / 180);
+				const tx = (lines.x[j + 1]! - lines.x[j - 1]!) * kx;
+				const ty = (lines.y[j + 1]! - lines.y[j - 1]!) * 111.32;
+				const length = Math.hypot(tx, ty) || 1;
+				const floor = lines.floor![j]!;
+				const wall = lines.wall![j]!;
+				for (const level of [3, 6, 9]) {
+					// The lowest ground between the lower halves of its walls, and
+					// the local relief from wall top to wall top. Further out, a
+					// neighbouring valley may lie lower.
+					let lowest = Infinity;
+					let lowestAt = 0;
+					let highest = -Infinity;
+					for (let k = -80; k <= 80; k++) {
+						const s = (k / 80) * (floor + wall);
+						const px = x + ((-ty / length) * s) / kx;
+						const py = y + ((tx / length) * s) / 111.32;
+						const e = detail.elevation(px, py, level);
+						if (Math.abs(s) <= floor + 0.5 * wall && e < lowest) {
+							lowest = e;
+							lowestAt = s;
+						}
+						highest = Math.max(highest, e);
+					}
+					const bed = lines.z[j]!;
+					const r = results.get(level) ?? { pass: 0, total: 0 };
+					r.total++;
+					if (
+						Math.abs(lowestAt) <= floor &&
+						Math.abs(lowest - bed) <= 0.05 * Math.max(1, highest - lowest)
+					) {
+						r.pass++;
+					}
+					results.set(level, r);
+				}
+			}
+		}
+		// The same valleys at every level; a few cross-sections reach a
+		// neighbouring valley lying lower within half the walls.
+		const passes = [...results.values()].map((r) => r.pass);
+		for (const [level, { pass, total }] of results) {
+			console.log(`level ${level}: ${pass} of ${total} cross-sections`);
+			expect(total).toBeGreaterThan(40);
+			expect(pass / total, `level ${level}`).toBeGreaterThan(0.9);
+		}
+		expect(new Set(passes).size).toBe(1);
+	});
+
+	it('makes glaciated valleys troughs', () => {
+		// A straight valley of order 3 running north, with and without ice:
+		// close zoom shows the skeleton's elevation from level 3.
+		const curves = (ice: number, area: number): SkeletonCurves => {
+			const n = 21;
+			const valleys = {
+				offsets: Int32Array.from([0, n]),
+				x: new Float64Array(n),
+				y: new Float64Array(n),
+				z: new Float32Array(n),
+				salt: Int32Array.from([12345]),
+				area: new Float32Array(n),
+				glacial: new Float32Array(n),
+				order: Int32Array.from([3])
+			};
+			for (let k = 0; k < n; k++) {
+				valleys.y[k] = 40 + k * 0.05;
+				valleys.z[k] = 1000 + 40 * k;
+				valleys.area[k] = area * (1 - (0.5 * k) / n);
+				valleys.glacial[k] = ice;
+			}
+			const none = {
+				offsets: Int32Array.from([0]),
+				x: new Float64Array(0),
+				y: new Float64Array(0),
+				z: new Float32Array(0),
+				salt: new Int32Array(0)
+			};
+			return { spacingKm: 4.5, valleys, ridges: none };
+		};
+		const extent = { minX: -5, minY: 35, maxX: 5, maxY: 45 };
+		for (const area of [500, 2000]) {
+			// Averaged over cross-sections all along the valley: each meets its
+			// spurs and gullies at a different place.
+			const [river, trough] = [0, 1].map((ice) => {
+				const prepared = prepareSkeleton(curves(ice, area), {
+					extent,
+					seed: 'trough',
+					variation: 0
+				});
+				const lines = prepared.valleys;
+				let half = 0;
+				let third = 0;
+				let edge = 0;
+				let sections = 0;
+				for (let y = 40.2; y <= 40.8; y += 0.02) {
+					const kx = 111.32 * Math.cos((y * Math.PI) / 180);
+					const profile = Array.from({ length: 301 }, (_, i) =>
+						skeletonElevation(prepared, (i * 0.05) / kx, y, 4000, 500)
+					);
+					// The valley's edge, where its walls end, from the sample abreast.
+					let j = 0;
+					for (let i = 1; i < lines.x.length; i++) {
+						if (Math.abs(lines.y[i]! - y) < Math.abs(lines.y[j]! - y)) j = i;
+					}
+					const end = Math.round((lines.floor![j]! + lines.wall![j]!) / 0.05);
+					const bed = profile[0]!;
+					const rise = profile[end]! - bed;
+					// Its width: where its side has risen half way.
+					half += profile.findIndex((v) => v - bed >= 0.5 * rise) * 0.05;
+					third += profile[Math.round(end / 3)]! - bed;
+					edge += rise;
+					sections++;
+				}
+				return { half: half / sections, third: third / edge };
+			});
+			expect(trough!.half, `area ${area}`).toBeGreaterThanOrEqual(1.5 * river!.half);
+			expect(trough!.third, `area ${area}`).toBeLessThanOrEqual(0.15);
+			expect(river!.third, `area ${area}`).toBeGreaterThan(0.15);
+		}
+	});
 });

@@ -11,6 +11,8 @@ import { createValleys } from './valleys.js';
 import { latitudeSnowline } from '../generation/snowline.js';
 import type { Valleys, ValleySample } from './valleys.js';
 import type { DetailField, DetailSnapshot } from './snapshot.js';
+import { prepareSkeleton, skeletonElevation } from '../skeleton/evaluate.js';
+import type { PreparedSkeleton } from '../skeleton/evaluate.js';
 
 /** A stored cell is drawn as is until it spans this many screen pixels. */
 export const DETAIL_THRESHOLD_PX = 8;
@@ -110,6 +112,8 @@ const VALLEY_FADE_LEVELS = 3;
 const VALLEY_MAX_CUT = 0.7;
 /** Share of the fine relief left on a valley floor. */
 const VALLEY_FLOOR_RELIEF = 0.3;
+/** Levels over which detail moves from the stored elevation to the relief skeleton's. */
+const SKELETON_FADE_LEVELS = 3;
 
 /** How tall a border wiggle is against its wavelength. */
 const BORDER_STEEPNESS = 0.06;
@@ -311,28 +315,73 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			: undefined;
 	const valleys = createValleys(snapshot.rivers ?? [], extent, heightCell, glacial);
 	const valley: ValleySample = { carve: 0, near: 1 };
+	// The relief skeleton: inside its domain, the mountains are its own.
+	// Prepared on first use, once per thread.
+	const skeleton = snapshot.skeleton;
+	let prepared: PreparedSkeleton | undefined;
+	const prepareOnce = (): PreparedSkeleton =>
+		(prepared ??= prepareSkeleton(skeleton!.curves, {
+			extent,
+			seed: skeleton!.seed,
+			variation: skeleton!.variation
+		}));
+	/**
+	 * The plains' detail at a place: the fine relief, calmed in stored
+	 * valleys, and the valleys cut along the rivers.
+	 */
+	const plainsAt = (
+		valleys: Valleys,
+		x: number,
+		y: number,
+		stored: number,
+		reliefLevel: number
+	): number => {
+		let value = stored;
+		sampleBSplines(reliefLayers, x, y, reliefAt);
+		const amplitude = reliefAt[0]!;
+		const mountain = reliefAt[1]!;
+		let fine = amplitude * fineNoise(x, y, reliefLevel, amplitude, mountain);
+		if (mountain > 0) {
+			// Calm in the valleys the stored erosion cut.
+			fine *= valleyCalm(storedValley(value, reliefAt[2]!, reliefAt[3]!), mountain);
+		}
+		valleys.at(x, y, amplitude, valley);
+		if (valley.near < 1) {
+			// Valley floors are calm, and the valley cuts but never drowns the ground.
+			value += fine * (VALLEY_FLOOR_RELIEF + (1 - VALLEY_FLOOR_RELIEF) * ease(valley.near));
+			const carve = valley.carve * Math.min(1, reliefLevel / VALLEY_FADE_LEVELS);
+			value -= Math.min(carve, VALLEY_MAX_CUT * Math.max(0, value));
+		} else {
+			value += fine;
+		}
+		return value;
+	};
+	/**
+	 * The skeleton's ground at a place, as the height stage blends it into
+	 * the terrain: towards its elevation function by the stored share.
+	 */
+	const mountainsAt = (x: number, y: number, share: number): number => {
+		const target = sampleBicubic(skeleton!.target, x, y);
+		const base = Math.max(0, Math.min(target, sampleBicubic(skeleton!.base, x, y)));
+		const e = skeletonElevation(prepareOnce(), x, y, target, base);
+		return Math.max(Math.min(1, target), target + share * (e - target));
+	};
 	const elevationWith =
 		(valleys: Valleys) =>
 		(x: number, y: number, level: number, reliefLevel = level): number => {
 			if (!heightField) return 0;
-			let value = sampleBicubic(heightField, x, y);
+			const stored = sampleBicubic(heightField, x, y);
+			let value = stored;
 			if (reliefLevel > 0 && relief) {
-				sampleBSplines(reliefLayers, x, y, reliefAt);
-				const amplitude = reliefAt[0]!;
-				const mountain = reliefAt[1]!;
-				let fine = amplitude * fineNoise(x, y, reliefLevel, amplitude, mountain);
-				if (mountain > 0) {
-					// Calm in the valleys the stored erosion cut.
-					fine *= valleyCalm(storedValley(value, reliefAt[2]!, reliefAt[3]!), mountain);
+				const share = skeleton ? Math.min(1, Math.max(0, sampleBicubic(skeleton.share, x, y))) : 0;
+				// The plains' detail where the skeleton leaves the ground its own;
+				// the skeleton's, faded in over its first levels, where it shapes it.
+				if (share < 1) {
+					value += (1 - share) * (plainsAt(valleys, x, y, stored, reliefLevel) - stored);
 				}
-				valleys.at(x, y, amplitude, valley);
-				if (valley.near < 1) {
-					// Valley floors are calm, and the valley cuts but never drowns the ground.
-					value += fine * (VALLEY_FLOOR_RELIEF + (1 - VALLEY_FLOOR_RELIEF) * ease(valley.near));
-					const carve = valley.carve * Math.min(1, reliefLevel / VALLEY_FADE_LEVELS);
-					value -= Math.min(carve, VALLEY_MAX_CUT * Math.max(0, value));
-				} else {
-					value += fine;
+				if (share > 0) {
+					const fade = ease(reliefLevel / SKELETON_FADE_LEVELS);
+					value += fade * (mountainsAt(x, y, share) - stored);
 				}
 			}
 			// The coast decides; elevation never contradicts it.

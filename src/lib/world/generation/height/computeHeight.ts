@@ -71,6 +71,13 @@ export function computeHeight(input: HeightInput): HeightOutput {
 	const quarterY = worldHeight / gridHeight / 4;
 
 	const data = new Float32Array(gridWidth * gridHeight);
+	const shaped = skeleton
+		? {
+				target: new Float32Array(gridWidth * gridHeight),
+				base: new Float32Array(gridWidth * gridHeight),
+				share: new Float32Array(gridWidth * gridHeight)
+			}
+		: undefined;
 	// Sea cells a volcano raised above the sea, kept once they form islands.
 	const islands = new Uint8Array(gridWidth * gridHeight);
 
@@ -105,6 +112,11 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					}
 					// The mountains are the skeleton's; the land never sinks below the sea.
 					value = Math.max(Math.min(1, target), target + share * (sum / 4 - target));
+					if (shaped && share > 0) {
+						shaped.target[i] = target;
+						shaped.base[i] = base;
+						shaped.share[i] = share;
+					}
 				}
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
@@ -136,6 +148,11 @@ export function computeHeight(input: HeightInput): HeightOutput {
 			}
 			if (value > params.maxElevation) value = params.maxElevation;
 			data[i] = value;
+			if (shaped && shaped.share[i] === 0) {
+				// Off the skeleton, it shaped nothing: the ground is its own.
+				shaped.target[i] = value;
+				shaped.base[i] = value;
+			}
 			if (islandsOn && distance < 0 && value > 0) islands[i] = 1;
 
 			if (delaunay) {
@@ -190,7 +207,8 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		regionMin,
 		regionMean,
 		regionMax,
-		islands
+		islands,
+		...(shaped ? { skeleton: shaped } : {})
 	};
 }
 

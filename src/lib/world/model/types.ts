@@ -232,6 +232,16 @@ export const FIELD_HEIGHT = 'height';
  * height treats these cells as land.
  */
 export const FIELD_ISLANDS = 'islands';
+/**
+ * What the relief skeleton shaped each height cell from, at the height
+ * resolution: the elevation the ranges rise to (target), the uplands below
+ * them (base), and the share of the skeleton's elevation in the cell, 0 off
+ * its domain. Close-zoom detail rebuilds the skeleton's elevation from them.
+ * Stored only where the world has a skeleton.
+ */
+export const FIELD_SKELETON_TARGET = 'skeletonTarget';
+export const FIELD_SKELETON_BASE = 'skeletonBase';
+export const FIELD_SKELETON_SHARE = 'skeletonShare';
 export const FIELD_FLOW_DIRECTION = 'flowDirection';
 export const FIELD_FLOW_ACCUMULATION = 'flowAccumulation';
 export const FIELD_FILLED_HEIGHT = 'filledHeight';

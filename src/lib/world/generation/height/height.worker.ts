@@ -21,7 +21,10 @@ scope.onmessage = (event: MessageEvent<HeightRequest>) => {
 			output.regionMin.buffer,
 			output.regionMean.buffer,
 			output.regionMax.buffer,
-			output.islands.buffer
+			output.islands.buffer,
+			...(output.skeleton
+				? [output.skeleton.target.buffer, output.skeleton.base.buffer, output.skeleton.share.buffer]
+				: [])
 		]);
 	} catch (error) {
 		scope.postMessage({

@@ -2,8 +2,20 @@ import type { World } from '$world/model/types.js';
 import { FIELD_TEMPERATURE_SUMMER } from '$world/model/types.js';
 import { digestField } from '$world/pipeline/digest.js';
 
-/** Stages whose output decides what close-zoom tiles hold: `water` for the lakes that flatten the 3D relief. */
-const TILE_INPUTS = ['regions', 'landMask', 'plates', 'height', 'rivers', 'water', 'biomes'];
+/**
+ * Stages whose output decides what close-zoom tiles hold: `water` for the
+ * lakes that flatten the 3D relief, `skeleton` for the mountains.
+ */
+const TILE_INPUTS = [
+	'regions',
+	'landMask',
+	'plates',
+	'skeleton',
+	'height',
+	'rivers',
+	'water',
+	'biomes'
+];
 
 /**
  * What a world's tiles are made of, as a string: equal for two worlds whose

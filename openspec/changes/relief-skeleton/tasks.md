@@ -93,7 +93,31 @@
 
 ## 7. Close zoom
 
-- [ ] 7.1 Add the prepared skeleton to `DetailSnapshot` and the tile worker, then blend `detail = mix(bicubic(stored), E', smoothstep(0, 3, L))` inside the domain. Retire the mountain noise octaves and `valleys.ts` carving there, and keep plains detail. Verify the `zoom-detail` scenarios: no land below the sea, plains stay plains, mountain slopes, plains unchanged, new detail fades in, the same valleys at every scale, rivers in valleys, stored valleys calm, glaciated troughs, no valley at the stored scale, and the same answer on every thread.
+- [x] 7.1 Add the prepared skeleton to `DetailSnapshot` and the tile worker, then blend `detail = mix(bicubic(stored), E', smoothstep(0, 3, L))` inside the domain. Retire the mountain noise octaves and `valleys.ts` carving there, and keep plains detail. Verify the `zoom-detail` scenarios: no land below the sea, plains stay plains, mountain slopes, plains unchanged, new detail fades in, the same valleys at every scale, rivers in valleys, stored valleys calm, glaciated troughs, no valley at the stored scale, and the same answer on every thread.
+
+  Done, with these departures from the plan:
+  - E needs the terrain's target and uplands, which the height kernel works out but did not store. The height stage now stores them, with the skeleton's share, as `skeletonTarget`, `skeletonBase` and `skeletonShare`. Off the skeleton, target is the stored height, so the skeleton's term vanishes there exactly. A planet's save grows by about 12%.
+  - The snapshot carries the skeleton's curves, not the prepared skeleton. Each thread prepares it on first use (about 210 ms on a region), so the main thread does not pay for it each time tiles are resent.
+
+  The blend is `stored + (1 − share)·plains(L) + ease(L / 3)·(mountains − stored)`. Here `mountains` is the height kernel's own blend of E at the point, and `plains(L)` is the old fine noise with the river carving of `valleys.ts`. Both are retired where the share is 1 and kept untouched where it is 0. `skeleton` joins the tile signature's inputs.
+
+  Glaciated troughs did not meet their scenario: the trough widened by 1.1–1.2× and rose 14–46% of the way a third out. Glaciers now also widen the walls by up to half (`GLACIAL_WALL_WIDENING`), and the flank exponent rises by up to 3 rather than 1.5. Averaged along a valley, the trough is now more than twice as wide at half height, and rises 9–13% a third of the way out.
+
+  Tests in `zoomDetail.test.ts`:
+  - level 0 is the stored elevation everywhere, and from level 3 detail is the skeleton's own wherever the share is 1;
+  - the ground off the skeleton is exactly what it is without one;
+  - valleys are the same at levels 3, 6 and 9. On 94% of order-2 cross-sections, the lowest ground lies on the floor and within 5% of the relief of the bed; the rest reach a neighbouring valley within half the walls;
+  - level 1 adds 26% of what level 3 adds;
+  - glaciated troughs, on a synthetic valley;
+  - a structured clone (the worker's copy) answers alike over mountains.
+
+  Updated tests:
+  - plains tests, the amplitude bound and river carving are checked off the skeleton;
+  - the mountain half of "finer levels add less slope" waits for finishing erosion (7.3), as its scenario says;
+  - "slopes steepen with zoom" is dropped, as it is not in the spec: E is whole from level 3. The zoom 11 range has a 57% median slope and 5,400 m of relief;
+  - "stored valleys are calm" is now measured as roughness (the ground over the mean 200 m around it), on floors wider than 1.2 km against ridge crests: 0.20 on a region, 0.35 on a planet. The relief added over the stored grid cannot be calm on floors, as a 19 km stored cell holds floors and crests alike. The spec's wording should follow.
+
+  The plains fixture was re-recorded, as the retuned troughs move stored heights. Close-zoom mountain tiles take about 200 ms against 28 ms without the skeleton (group 10).
 - [ ] 7.2 Add level-of-detail tributaries: deterministic spawning per parent segment along both banks, heading up the high-ground gradient, stopping short of the ridge, with the lab tributary grade, and two generations by threshold. Verify the "Finer tributaries join their parent" scenario and that tributary sets are identical when queried from two different tile bounds.
 - [ ] 7.3 Add finishing erosion: a world-fixed lattice of about 150 m, 192² cores with 32-cell margins, the lab §8 passes with fixed floors and borders and block-seeded jitter, cross-faded sampling and an LRU cache. Verify the "Erosion blocks meet without seams", "Valley floors survive erosion" and "Finer levels add less slope" scenarios, and that a block costs under 100 ms in a unit timing test. If the seam scenario cannot be met, disable the pass behind a constant and record why in `calibration.md`.
 - [ ] 7.4 Check 3D relief and the pin against the new sampler. Verify with the existing `terrain3d` unit and e2e tests and the pin scenarios in `map-interaction`.
