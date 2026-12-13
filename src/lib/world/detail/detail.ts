@@ -114,6 +114,14 @@ const VALLEY_MAX_CUT = 0.7;
 const VALLEY_FLOOR_RELIEF = 0.3;
 /** Levels over which detail moves from the stored elevation to the relief skeleton's. */
 const SKELETON_FADE_LEVELS = 3;
+/**
+ * Finer tributaries appear once the stored valleys lie this many screen
+ * pixels apart, fading in over this many levels; the second generation one
+ * level later.
+ */
+const TRIBUTARY_FROM_PX = 40;
+const TRIBUTARY_FADE_LEVELS = 2;
+const KM_PER_DEGREE = 111.32;
 
 /** How tall a border wiggle is against its wavelength. */
 const BORDER_STEEPNESS = 0.06;
@@ -134,6 +142,12 @@ export interface WorldDetail {
 	levelForZoom(zoom: number): number;
 	/** Zoom from which the level of detail is above 0: where close-zoom drawing starts. */
 	readonly thresholdZoom: number;
+	/**
+	 * Level from which finer tributaries show in mountains, at half their
+	 * depth, fully a level later; the second generation one level on.
+	 * Infinity without a relief skeleton.
+	 */
+	readonly tributaryLevel: number;
 	/** Land potential: positive on land, negative at sea. */
 	potential(x: number, y: number, level: number): number;
 	isLand(x: number, y: number, level: number): boolean;
@@ -323,8 +337,30 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		(prepared ??= prepareSkeleton(skeleton!.curves, {
 			extent,
 			seed: skeleton!.seed,
-			variation: skeleton!.variation
+			variation: skeleton!.variation,
+			terrain: (x, y, out) => {
+				const target = sampleBicubic(skeleton!.target, x, y);
+				out[0] = target;
+				out[1] = Math.max(0, Math.min(target, sampleBicubic(skeleton!.base, x, y)));
+			}
 		}));
+	// The level from which finer tributaries show: where the stored valleys,
+	// `spacingKm` apart, span TRIBUTARY_FROM_PX screen pixels. A stored cell
+	// spans DETAIL_THRESHOLD_PX pixels at level 1, twice as many each level on.
+	const tributaryLevel = skeleton
+		? 1 +
+			Math.max(
+				0,
+				Math.ceil(
+					Math.log2(
+						(TRIBUTARY_FROM_PX * heightCell * KM_PER_DEGREE) /
+							(DETAIL_THRESHOLD_PX * skeleton.curves.spacingKm)
+					)
+				)
+			)
+		: Infinity;
+	const tributaryShare = (reliefLevel: number, generation: number): number =>
+		ease((reliefLevel - (tributaryLevel + generation - 2)) / TRIBUTARY_FADE_LEVELS);
 	/**
 	 * The plains' detail at a place: the fine relief, calmed in stored
 	 * valleys, and the valleys cut along the rivers.
@@ -360,10 +396,18 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	 * The skeleton's ground at a place, as the height stage blends it into
 	 * the terrain: towards its elevation function by the stored share.
 	 */
-	const mountainsAt = (x: number, y: number, share: number): number => {
+	const mountainsAt = (x: number, y: number, share: number, reliefLevel: number): number => {
 		const target = sampleBicubic(skeleton!.target, x, y);
 		const base = Math.max(0, Math.min(target, sampleBicubic(skeleton!.base, x, y)));
-		const e = skeletonElevation(prepareOnce(), x, y, target, base);
+		const e = skeletonElevation(
+			prepareOnce(),
+			x,
+			y,
+			target,
+			base,
+			tributaryShare(reliefLevel, 1),
+			tributaryShare(reliefLevel, 2)
+		);
 		return Math.max(Math.min(1, target), target + share * (e - target));
 	};
 	const elevationWith =
@@ -381,7 +425,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 				}
 				if (share > 0) {
 					const fade = ease(reliefLevel / SKELETON_FADE_LEVELS);
-					value += fade * (mountainsAt(x, y, share) - stored);
+					value += fade * (mountainsAt(x, y, share, reliefLevel) - stored);
 				}
 			}
 			// The coast decides; elevation never contradicts it.
@@ -621,6 +665,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	const detail: WorldDetail = {
 		levelForZoom,
 		thresholdZoom,
+		tributaryLevel,
 		potential,
 		isLand: landAt,
 		elevation,

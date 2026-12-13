@@ -27,7 +27,12 @@ import {
 	valleyCalm
 } from '../../src/lib/world/detail/index.js';
 import type { DetailField } from '../../src/lib/world/detail/index.js';
-import { prepareSkeleton, skeletonElevation } from '../../src/lib/world/skeleton/evaluate.js';
+import {
+	LAB_KM,
+	prepareSkeleton,
+	skeletonElevation,
+	tributariesOf
+} from '../../src/lib/world/skeleton/evaluate.js';
 import type { PreparedSkeleton } from '../../src/lib/world/skeleton/evaluate.js';
 import type { SkeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import { createSurfaceNoise } from '../../src/lib/world/generation/surfaceNoise.js';
@@ -1206,11 +1211,14 @@ describe('glacial troughs', () => {
 		const { extent } = ranged.metadata;
 		let differ = 0;
 		let checked = 0;
+		// Below the level finer tributaries show from: this samples the whole
+		// world, and would grow them all.
+		const level = 5;
 		for (let k = 0; k < 3000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
-			const a = glaciated.elevation(x, y, 6);
-			const b = plain.elevation(x, y, 6);
+			const a = glaciated.elevation(x, y, level);
+			const b = plain.elevation(x, y, level);
 			// Far below any glacier, valleys are the rivers'.
 			if (sampleBicubic(snap.height!, x, y) < latitudeSnowline(y) - 2000) {
 				expect(a).toBe(b);
@@ -1222,7 +1230,9 @@ describe('glacial troughs', () => {
 			for (const [x, y] of points) {
 				if (sampleBicubic(snap.height!, x, y) < latitudeSnowline(y) - 1000) continue;
 				for (const dx of [-0.08, -0.04, 0.04, 0.08]) {
-					if (glaciated.elevation(x + dx, y, 6) !== plain.elevation(x + dx, y, 6)) differ++;
+					if (glaciated.elevation(x + dx, y, level) !== plain.elevation(x + dx, y, level)) {
+						differ++;
+					}
 				}
 			}
 		}
@@ -1237,15 +1247,21 @@ function preparedOf(w: World): PreparedSkeleton {
 	return prepareSkeleton(skeleton.curves, {
 		extent: w.metadata.extent,
 		seed: skeleton.seed,
-		variation: skeleton.variation
+		variation: skeleton.variation,
+		terrain: (x, y, out) => {
+			const target = sampleBicubic(skeleton.target, x, y);
+			out[0] = target;
+			out[1] = Math.max(0, Math.min(target, sampleBicubic(skeleton.base, x, y)));
+		}
 	});
 }
 
 /**
  * How calm the skeleton's valley floors are at a level: the root-mean-square
  * of the ground's roughness - its height over the mean of four points 200 m
- * away - on the floors of valleys wider than that, over that on the ridge
- * crests, all where the skeleton shapes the ground wholly.
+ * away, times as far as the skeleton is coarser - on the floors of valleys
+ * wider than that, over that on the ridge crests, all where the skeleton
+ * shapes the ground wholly.
  */
 function measureValleyCalm(
 	w: World,
@@ -1266,7 +1282,8 @@ function measureValleyCalm(
 		}
 		return out;
 	};
-	const h = 0.2 / 111.32;
+	// 200 m, wider where the skeleton is coarser and its ridges broader.
+	const h = (0.2 * (prepared.labKm / LAB_KM)) / 111.32;
 	const rms = (points: Position[]) => {
 		let sum = 0;
 		for (const [x, y] of points) {
@@ -1387,12 +1404,13 @@ describe('calm stored valleys', () => {
 });
 
 describe('mountains from the relief skeleton', () => {
-	it('is the stored elevation at level 0 and the skeleton’s own from level 3', () => {
+	it('is the stored elevation at level 0 and the skeleton’s own from level 3, cut by tributaries', () => {
 		const snap = snapshotForDetail(world);
 		const skeleton = snap.skeleton!;
 		const prepared = preparedOf(world);
 		const { extent } = world.metadata;
 		let whole = 0;
+		let cut = 0;
 		for (let k = 0; k < 4000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
@@ -1405,13 +1423,21 @@ describe('mountains from the relief skeleton', () => {
 			const target = sampleBicubic(skeleton.target, x, y);
 			const base = Math.max(0, Math.min(target, sampleBicubic(skeleton.base, x, y)));
 			const e = Math.max(Math.min(1, target), skeletonElevation(prepared, x, y, target, base));
-			for (const level of [3, 6, 9]) {
+			for (const level of [3, detail.tributaryLevel - 1, detail.tributaryLevel + 1, 9]) {
 				if (!detail.isLand(x, y, level)) continue;
-				expect(detail.elevation(x, y, level)).toBeCloseTo(Math.max(e, 1), 3);
+				const at = detail.elevation(x, y, level);
+				if (level < detail.tributaryLevel) {
+					expect(at).toBeCloseTo(Math.max(e, 1), 3);
+				} else {
+					// Finer tributaries only cut into it.
+					expect(at).toBeLessThanOrEqual(Math.max(e, 1) + 1e-6);
+					if (at < Math.max(e, 1) - 1) cut++;
+				}
 			}
 			whole++;
 		}
 		expect(whole).toBeGreaterThan(50);
+		expect(cut).toBeGreaterThan(10);
 	});
 
 	it('leaves the ground off the skeleton exactly as it is without one', () => {
@@ -1485,14 +1511,16 @@ describe('mountains from the relief skeleton', () => {
 			}
 		}
 		// The same valleys at every level; a few cross-sections reach a
-		// neighbouring valley lying lower within half the walls.
+		// neighbouring valley lying lower within half the walls, and finer
+		// tributaries joining on the floor may move the lowest point.
 		const passes = [...results.values()].map((r) => r.pass);
 		for (const [level, { pass, total }] of results) {
 			console.log(`level ${level}: ${pass} of ${total} cross-sections`);
 			expect(total).toBeGreaterThan(40);
 			expect(pass / total, `level ${level}`).toBeGreaterThan(0.9);
 		}
-		expect(new Set(passes).size).toBe(1);
+		const total = results.get(3)!.total;
+		expect(Math.max(...passes) - Math.min(...passes)).toBeLessThanOrEqual(0.02 * total);
 	});
 
 	it('makes glaciated valleys troughs', () => {
@@ -1565,5 +1593,221 @@ describe('mountains from the relief skeleton', () => {
 			expect(trough!.third, `area ${area}`).toBeLessThanOrEqual(0.15);
 			expect(river!.third, `area ${area}`).toBeGreaterThan(0.15);
 		}
+	});
+});
+
+describe('finer tributaries', () => {
+	/** Distance in km between two points. */
+	const km = (ax: number, ay: number, bx: number, by: number) =>
+		Math.hypot(
+			(ax - bx) * 111.32 * Math.cos((((ay + by) / 2) * Math.PI) / 180),
+			(ay - by) * 111.32
+		);
+	/** The nearest point of a polyline's samples `first` to `last`: segment, place and distance. */
+	const nearestOn = (
+		xs: ArrayLike<number>,
+		ys: ArrayLike<number>,
+		first: number,
+		last: number,
+		x: number,
+		y: number
+	) => {
+		const kx = 111.32 * Math.cos((y * Math.PI) / 180);
+		let best = { j: first, t: 0, d: Infinity };
+		for (let j = first; j < last; j++) {
+			const ax = (xs[j]! - x) * kx;
+			const ay = (ys[j]! - y) * 111.32;
+			const sx = (xs[j + 1]! - xs[j]!) * kx;
+			const sy = (ys[j + 1]! - ys[j]!) * 111.32;
+			const length2 = sx * sx + sy * sy;
+			const t = Math.min(1, Math.max(0, length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0));
+			const d = Math.hypot(ax + t * sx, ay + t * sy);
+			if (d < best.d) best = { j, t, d };
+		}
+		return best;
+	};
+
+	it('shows them from where stored valleys lie 40 pixels apart, in two generations', () => {
+		const snap = snapshotForDetail(world);
+		const level = detail.tributaryLevel;
+		// A stored cell spans 8 pixels at level 1, twice as many each level on.
+		const apart = (l: number) =>
+			(snap.skeleton!.curves.spacingKm / (heightCell() * 111.32)) * 8 * 2 ** (l - 1);
+		expect(apart(level)).toBeGreaterThanOrEqual(40);
+		expect(apart(level - 1)).toBeLessThan(40);
+		const prepared = preparedOf(world);
+		const generations = new Set<number>();
+		for (let s = 0; s < prepared.valleys.spans.count; s += 211) {
+			for (const g of tributariesOf(prepared, s).generation) generations.add(g);
+		}
+		expect([...generations].sort()).toEqual([1, 2]);
+	});
+
+	it('joins each to its parent, at its bed, raises its bed upstream and stops short of the ridge', () => {
+		const prepared = preparedOf(world);
+		const share = snapshotForDetail(world).skeleton!.share;
+		const lines = prepared.valleys;
+		const ridges = prepared.ridges;
+		const level = detail.tributaryLevel + 2;
+		let first = 0;
+		let second = 0;
+		let followed = 0;
+		let rising = 0;
+		for (let s = 0; s < lines.spans.count && first < 200; s += 37) {
+			const c = lines.spans.curve[s]!;
+			const set = tributariesOf(prepared, s);
+			for (let q = 0; q < set.count; q++) {
+				const from = set.curveFirst[q]!;
+				const to = set.curveFirst[q + 1]! - 1;
+				const mx = set.x[from]!;
+				const my = set.y[from]!;
+				// Its mouth: on its parent, at the parent's bed there.
+				let parentWall: number;
+				if (set.generation[q] === 1) {
+					const at = nearestOn(
+						lines.x,
+						lines.y,
+						lines.curveFirst[c]!,
+						lines.curveFirst[c + 1]! - 1,
+						mx,
+						my
+					);
+					expect(at.d).toBeLessThan(1e-6);
+					const bed = lines.z[at.j]! + (lines.z[at.j + 1]! - lines.z[at.j]!) * at.t;
+					expect(set.z[from]).toBeCloseTo(bed, 2);
+					parentWall = lines.wall![at.j]! + (lines.wall![at.j + 1]! - lines.wall![at.j]!) * at.t;
+					first++;
+				} else {
+					// On a first-generation tributary of the same span.
+					let found: { d: number; z: number; wall: number } | undefined;
+					for (let p = 0; p < set.count; p++) {
+						if (set.generation[p] !== 1) continue;
+						const at = nearestOn(
+							set.x,
+							set.y,
+							set.curveFirst[p]!,
+							set.curveFirst[p + 1]! - 1,
+							mx,
+							my
+						);
+						if (!found || at.d < found.d) {
+							found = {
+								d: at.d,
+								z: set.z[at.j]! + (set.z[at.j + 1]! - set.z[at.j]!) * at.t,
+								wall: set.wall[at.j]!
+							};
+						}
+					}
+					expect(found!.d).toBeLessThan(1e-6);
+					expect(set.z[from]).toBeCloseTo(found!.z, 2);
+					parentWall = found!.wall;
+					second++;
+				}
+				// Its bed rises upstream.
+				for (let k = from + 1; k <= to; k++)
+					expect(set.z[k]!).toBeGreaterThanOrEqual(set.z[k - 1]!);
+				expect(set.z[to]!).toBeGreaterThan(set.z[from]!);
+				// Its head stops short of the ridge above: 0.15 of the parent's
+				// wall, where the ridge is near enough to steer it.
+				if (set.generation[q] === 1) {
+					let ridge = Infinity;
+					for (let r = 0; r + 1 < ridges.curveFirst.length; r++) {
+						const a = ridges.curveFirst[r]!;
+						const b = ridges.curveFirst[r + 1]! - 1;
+						if (b > a)
+							ridge = Math.min(
+								ridge,
+								nearestOn(ridges.x, ridges.y, a, b, set.x[to]!, set.y[to]!).d
+							);
+					}
+					if (ridge < 0.27 * prepared.labKm) expect(ridge).toBeGreaterThan(0.15 * parentWall);
+				}
+				// Followed down at a level where it shows, the ground along it
+				// falls to its mouth, on its parent's floor at its bed.
+				if (
+					set.generation[q] === 1 &&
+					sampleBicubic(share, mx, my) >= 1 &&
+					detail.isLand(mx, my, level)
+				) {
+					const along = (u: number) => {
+						const k = from + Math.round(u * (to - from));
+						return detail.elevation(set.x[k]!, set.y[k]!, level);
+					};
+					expect(Math.abs(along(0) - set.z[from]!)).toBeLessThan(70);
+					// Where its axis meets a lower neighbouring valley, that one wins.
+					if (along(0.9) > along(0)) rising++;
+					followed++;
+				}
+				expect(km(mx, my, set.x[to]!, set.y[to]!)).toBeGreaterThan(0);
+			}
+		}
+		expect(first).toBeGreaterThan(100);
+		expect(second).toBeGreaterThan(100);
+		expect(followed).toBeGreaterThan(20);
+		expect(rising / followed).toBeGreaterThan(0.9);
+	});
+
+	it('grows the same tributaries whichever tile asks first', () => {
+		const snap = snapshotForDetail(world);
+		const a = preparedOf(world);
+		const b = preparedOf(world);
+		const spans: number[] = [];
+		for (let s = 0; s < a.valleys.spans.count; s += 97) spans.push(s);
+		for (const s of spans) tributariesOf(a, s);
+		for (const s of [...spans].reverse()) tributariesOf(b, s);
+		for (const s of spans) expect(tributariesOf(b, s)).toEqual(tributariesOf(a, s));
+
+		// Two overlapping tiles' worth of ground, on two threads' details
+		// asked in different orders, agree where they overlap.
+		const prepared = preparedOf(world);
+		let cx = 0;
+		let cy = 0;
+		let most = -1;
+		for (let s = 0; s < prepared.valleys.spans.count; s += 13) {
+			const n = tributariesOf(prepared, s).count;
+			const j = prepared.valleys.spans.first[s]!;
+			const x = prepared.valleys.x[j]!;
+			const y = prepared.valleys.y[j]!;
+			if (n > most && sampleBicubic(snap.skeleton!.share, x, y) >= 1) {
+				most = n;
+				cx = x;
+				cy = y;
+			}
+		}
+		const level = detail.tributaryLevel + 2;
+		const size = 0.1;
+		const one = createWorldDetail(structuredClone(snap)).within({
+			minX: cx - size,
+			maxX: cx + size / 2,
+			minY: cy - size,
+			maxY: cy + size / 2
+		});
+		const other = createWorldDetail(structuredClone(snap)).within({
+			minX: cx - size / 2,
+			maxX: cx + size,
+			minY: cy - size / 2,
+			maxY: cy + size
+		});
+		const grid = (d: WorldDetail, reverse: boolean) => {
+			const out = new Map<string, number>();
+			for (let i = 0; i <= 30; i++) {
+				for (let j = 0; j <= 30; j++) {
+					const u = reverse ? 30 - i : i;
+					const v = reverse ? 30 - j : j;
+					const x = cx - size / 2 + (u / 30) * size;
+					const y = cy - size / 2 + (v / 30) * size;
+					out.set(`${u},${v}`, d.elevation(x, y, level));
+				}
+			}
+			return out;
+		};
+		const fromOne = grid(one, false);
+		const fromOther = grid(other, true);
+		let differs = 0;
+		for (const [key, value] of fromOne) {
+			expect(fromOther.get(key)).toBe(value);
+			if (value !== detail.elevation(0, 0, 0)) differs++;
+		}
+		expect(differs).toBeGreaterThan(0);
 	});
 });

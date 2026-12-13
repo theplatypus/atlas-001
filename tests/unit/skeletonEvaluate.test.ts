@@ -96,12 +96,54 @@ describe('mountain elevation from the skeleton', () => {
 			const x = 8 + 8 * ((k * 0.618034) % 1);
 			const y = 35 + 6 * ((k * 0.7548777) % 1);
 			const a = elevation(prepared, x, y);
-			expect(elevation(other, x, y)).toBe(a);
+			// To a micrometre: eased places sum their stretches in the order
+			// the index holds them, which rounds a little differently.
+			expect(elevation(other, x, y)).toBeCloseTo(a, 6);
 			const { target, base } = landAt(x, y);
 			if (a < base + 0.5 * (target - base)) carved++;
 		}
 		// The samples do cross valleys.
 		expect(carved).toBeGreaterThan(400);
+	});
+
+	it('has no steps, on the inside of bends or between two ridges', () => {
+		// Lines across the belt, sampled every 25 m: where neighbours differ
+		// much, the gap is halved down to a millimetre. Steep ground then
+		// differs by centimetres; a step keeps its height.
+		const steps: string[] = [];
+		let large = 0;
+		for (let line = 0; line < 10; line++) {
+			const y = BELT_EXTENT.minY + ((line + 0.5) / 10) * (BELT_EXTENT.maxY - BELT_EXTENT.minY);
+			const dx = 0.025 / (KM * Math.cos((y * Math.PI) / 180));
+			let prev = elevation(prepared, BELT_EXTENT.minX, y);
+			for (let x = BELT_EXTENT.minX + dx; x < BELT_EXTENT.maxX; x += dx) {
+				const e = elevation(prepared, x, y);
+				if (Math.abs(e - prev) > 20) {
+					large++;
+					let a = x - dx;
+					let b = x;
+					let ea = prev;
+					let eb = e;
+					for (let k = 0; k < 15; k++) {
+						const m = (a + b) / 2;
+						const em = elevation(prepared, m, y);
+						if (Math.abs(em - ea) > Math.abs(eb - em)) {
+							b = m;
+							eb = em;
+						} else {
+							a = m;
+							ea = em;
+						}
+					}
+					if (Math.abs(eb - ea) > 2)
+						steps.push(`${a.toFixed(5)}, ${y.toFixed(3)}: ${(eb - ea).toFixed(1)} m`);
+				}
+				prev = e;
+			}
+		}
+		// The lines do cross steep ground.
+		expect(large).toBeGreaterThan(50);
+		expect(steps).toEqual([]);
 	});
 
 	it('lays the beds on the valleys’ profiles', () => {

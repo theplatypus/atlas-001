@@ -6,6 +6,7 @@ import { MIN_SPACING_KM } from './points.js';
 import { smoothstep as sharedSmoothstep } from '../generation/noise.js';
 import type { CurveSet, SkeletonCurves } from './curves.js';
 import { valueNoise2 as sharedNoise2, valueNoise3 as sharedNoise3 } from './valueNoise.js';
+import { hashInts } from './hash.js';
 
 /**
  * Elevation from the skeleton: the mountain-lab model in world units.
@@ -71,6 +72,21 @@ const GLACIAL_WIDENING = 0.8;
 const GLACIAL_WALL_WIDENING = 0.5;
 const GLACIAL_EXPONENT = 3;
 
+/**
+ * A query's place along a valley is the mean of its places on the segments
+ * near it, weighted by (1 - u)³, where u is how much farther than the
+ * nearest they are, over this share of that distance plus this many km:
+ * segments farther still count for nothing.
+ */
+const PLACE_EASE = 0.15;
+const PLACE_EASE_MIN_KM = 0.08;
+
+/** The weight of a stretch `dj` km from the query, the nearest being `d` km away, over `span` km. */
+function easeWeight(dj: number, d: number, span: number): number {
+	const u = 1 - (dj - d) / span;
+	return u <= 0 ? 0 : u * u * u;
+}
+
 /** Index buckets this wide, times as much as the skeleton is coarser. */
 const BUCKET_KM = 8;
 /** Segments per run the index holds. */
@@ -81,6 +97,12 @@ export interface EvaluateOptions {
 	seed: string;
 	/** How far curves bend between their anchors, 0 to 1. */
 	variation: number;
+	/**
+	 * The terrain the skeleton shapes: writes the elevation the ranges rise
+	 * to and the uplands' below them at (x, y) into `out`. Finer tributaries
+	 * need it, to know where their heads lie; without it there are none.
+	 */
+	terrain?: (x: number, y: number, out: Float64Array) => void;
 }
 
 /** The skeleton, ready to answer elevations. */
@@ -97,6 +119,13 @@ export interface PreparedSkeleton {
 	valleyOrder: Int32Array;
 	valleyBasin: Float32Array;
 	valleySalt: Int32Array;
+	/** Per valley sample: how many finer tributaries join each bank below it. */
+	valleyMouths: Float32Array;
+	/** Per valley: the farthest its walls reach anywhere along it, km. */
+	valleyWalls: Float32Array;
+	terrain?: (x: number, y: number, out: Float64Array) => void;
+	/** Finer tributaries, by the span of valley they join: grown on first use. */
+	tributaries: Map<number, Tributaries>;
 	scratch: Scratch;
 }
 
@@ -145,6 +174,11 @@ interface Scratch {
 	bestSegment: Int32Array;
 	bestT: Float64Array;
 	bestQx: Float64Array;
+	/** The spans whose finer tributaries may reach the query. */
+	tributarySpans: Int32Array;
+	/** Per valley, its first candidate span; per candidate, the valley's next one (-1: none). */
+	firstCandidate: Int32Array;
+	nextCandidate: Int32Array;
 }
 
 /** Prepares the stored skeleton: once per world, or after an edit. */
@@ -182,6 +216,10 @@ export function prepareSkeleton(
 	const largest = Math.max(1, valleyCount);
 	const largestBucket = Math.max(1, fullestBucket(valleys.index), fullestBucket(ridges.index));
 	return {
+		valleyMouths: mouthsAlong(valleys),
+		valleyWalls: wallsOf(valleys),
+		...(options.terrain ? { terrain: options.terrain } : {}),
+		tributaries: new Map(),
 		extent,
 		globe,
 		seedWord,
@@ -202,7 +240,10 @@ export function prepareSkeleton(
 			bestD2: new Float64Array(largest),
 			bestSegment: new Int32Array(largest),
 			bestT: new Float64Array(largest),
-			bestQx: new Float64Array(largest)
+			bestQx: new Float64Array(largest),
+			tributarySpans: new Int32Array(largestBucket),
+			firstCandidate: new Int32Array(largest),
+			nextCandidate: new Int32Array(largestBucket)
 		}
 	};
 }
@@ -659,11 +700,26 @@ export function skeletonElevation(
 	x: number,
 	y: number,
 	target: number,
+	base: number,
+	first = 0,
+	second = 0
+): number {
+	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
+	sphere(x, y, point);
+	const high = highGround(prepared, x, y, kx, target, base);
+	return carve(prepared, x, y, kx, high, first, second);
+}
+
+/** The high ground at (x, y), before any valley carves it; `point` is set to (x, y). */
+function highGround(
+	prepared: PreparedSkeleton,
+	x: number,
+	y: number,
+	kx: number,
+	target: number,
 	base: number
 ): number {
 	const { variation, seedWord, labKm } = prepared;
-	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
-	sphere(x, y, point);
 
 	// The high ground: the crests near ridges, a share of them far away.
 	const ridge = nearestRidge(prepared, x, y, kx);
@@ -686,8 +742,7 @@ export function skeletonElevation(
 		0.017 * noiseAt(point, 56 / labKm, seedWord);
 	const relief = Math.max(0, crestZ - base);
 	// Never above the crest: the peaks are the ridges'.
-	const high = base + relief * belowCrest(HIGH_SHARE + (1 - HIGH_SHARE) * crest * near + texture);
-	return carve(prepared, x, y, kx, high);
+	return base + relief * belowCrest(HIGH_SHARE + (1 - HIGH_SHARE) * crest * near + texture);
 }
 
 /**
@@ -699,8 +754,20 @@ function belowCrest(share: number): number {
 	return CREST_KNEE + (1 - CREST_KNEE) * Math.tanh((share - CREST_KNEE) / (1 - CREST_KNEE));
 }
 
-/** The high ground at (x, y) carved by every valley that reaches it: the lowest wins. */
-function carve(prepared: PreparedSkeleton, x: number, y: number, kx: number, high: number): number {
+/**
+ * The high ground at (x, y) carved by every valley that reaches it: the
+ * lowest wins. Finer tributaries of the first and second generation carve
+ * it too, by the shares `first` and `second`.
+ */
+function carve(
+	prepared: PreparedSkeleton,
+	x: number,
+	y: number,
+	kx: number,
+	high: number,
+	first = 0,
+	second = 0
+): number {
 	const lines = prepared.valleys;
 	const bucket = bucketAt(lines.index, x, y);
 	if (bucket < 0) return high;
@@ -727,6 +794,7 @@ function carve(prepared: PreparedSkeleton, x: number, y: number, kx: number, hig
 			scratch.bestD2[c] = Infinity;
 			scratch.bound[c] = Infinity;
 			scratch.touched[touched++] = c;
+			scratch.firstCandidate[c] = -1;
 		}
 		const j = spans.first[s]!;
 		const l = spans.last[s]!;
@@ -736,6 +804,8 @@ function carve(prepared: PreparedSkeleton, x: number, y: number, kx: number, hig
 		const ey2 = (ly[l]! - y) * KM_PER_DEGREE;
 		const sampled = Math.min(dx * dx + dy * dy, ex2 * ex2 + ey2 * ey2);
 		if (sampled < scratch.bound[c]!) scratch.bound[c] = sampled;
+		scratch.nextCandidate[candidates] = scratch.firstCandidate[c]!;
+		scratch.firstCandidate[c] = candidates;
 		scratch.candidates[candidates] = s;
 		scratch.candidateBox[candidates++] = box;
 	}
@@ -769,69 +839,183 @@ function carve(prepared: PreparedSkeleton, x: number, y: number, kx: number, hig
 	}
 	if (touched === 0) return high;
 
+	// Where along each valley within reach the query lies, eased between the
+	// stretches nearest it: on the inside of a bend, the nearest point jumps.
+	for (let k = 0; k < touched; k++) {
+		const c = scratch.touched[k]!;
+		const d = Math.sqrt(scratch.bestD2[c]!);
+		// Beyond its walls anywhere, the valley leaves the high ground as it is.
+		if (d > prepared.valleyWalls[c]!) continue;
+		const span = PLACE_EASE * d + PLACE_EASE_MIN_KM;
+		const limit = d + span;
+		const limit2 = limit * limit;
+		let weights = 0;
+		let place = 0;
+		for (let m = scratch.firstCandidate[c]!; m >= 0; m = scratch.nextCandidate[m]!) {
+			if (scratch.candidateBox[m]! > limit2) continue;
+			const s = scratch.candidates[m]!;
+			const qx = frameX(prepared, spans, s, x);
+			const reach = spans.reach[s]!;
+			const reach2 = reach * reach;
+			for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+				const ax = (lx[j]! - qx) * kx;
+				const ay = (ly[j]! - y) * KM_PER_DEGREE;
+				const sx = (lx[j + 1]! - qx) * kx - ax;
+				const sy = (ly[j + 1]! - y) * KM_PER_DEGREE - ay;
+				const length2 = sx * sx + sy * sy;
+				let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+				t = t < 0 ? 0 : t > 1 ? 1 : t;
+				const px = ax + t * sx;
+				const py = ay + t * sy;
+				const d2 = px * px + py * py;
+				if (d2 > limit2 || d2 >= reach2) continue;
+				const dj = Math.sqrt(d2);
+				let weight = easeWeight(dj, d, span);
+				// Fading out by its reach, where the index stops holding it.
+				if (dj > 0.8 * reach) weight *= 1 - smoothstep(0.8 * reach, reach, dj);
+				weights += weight;
+				place += weight * (j + t);
+			}
+		}
+		if (weights > 0) {
+			const at = place / weights;
+			const j = Math.min(Math.floor(at), lines.curveFirst[c + 1]! - 2);
+			scratch.bestSegment[c] = j;
+			scratch.bestT[c] = Math.min(1, at - j);
+		}
+	}
+
 	const { seedWord } = prepared;
 	const roughness = 1 + 0.22 * noiseAt(point, 15 / LAB_KM, seedWord);
 	const sideNoise = noiseAt(point, 5 / LAB_KM, seedWord + 101);
 	const floorNoise = noiseAt(point, 42 / LAB_KM, seedWord + 763);
-	const floor = lines.floor!;
-	const wall = lines.wall!;
-	const head = lines.head!;
-	const glacial = lines.glacial!;
 	let h = high;
 	for (let k = 0; k < touched; k++) {
 		const c = scratch.touched[k]!;
-		const j = scratch.bestSegment[c]!;
-		const t = scratch.bestT[c]!;
-		const qx = scratch.bestQx[c]!;
-		const d = Math.sqrt(scratch.bestD2[c]!);
-		const w = interpolate(floor, j, t) * roughness;
-		const tx = (lx[j + 1]! - lx[j]!) * kx;
-		const ty = (ly[j + 1]! - ly[j]!) * KM_PER_DEGREE;
-		// The query relative to its projection: how far to which side it is.
-		const rx = (qx - (lx[j]! + (lx[j + 1]! - lx[j]!) * t)) * kx;
-		const ry = (y - (ly[j]! + (ly[j + 1]! - ly[j]!) * t)) * KM_PER_DEGREE;
-		const tangent = Math.hypot(tx, ty) || 1;
-		const lateral = (tx * ry - ty * rx) / tangent;
-		// The side, eased from one wall to the other across the floor, so that
-		// beyond a valley's ends, where the sides meet, nothing jumps.
-		let side = Math.max(-1, Math.min(1, lateral / Math.max(w, 0.2)));
-		side = side * (1.5 - 0.5 * side * side);
-		const wallWidth = interpolate(wall, j, t) * (1 + side * 0.21 * sideNoise);
-		const across = Math.max(0, (d - w) / wallWidth);
-		if (across >= 1) continue;
-		const bed0 = interpolate(lines.z, j, t);
-		const along = interpolate(lines.along, j, t) / LAB_KM;
-		const up = interpolate(head, j, t);
-		const ice = interpolate(glacial, j, t);
-		const salt = prepared.valleySalt[c]!;
-		// Each wall has gullies of its own, offset and warped uphill, for
-		// sweeping, unequal interfluves.
-		const phase =
-			along * 18 + (side * d * 6) / LAB_KM + 1.4 * sidedNoise(salt, side, 7 / LAB_KM, 0);
-		const wave = Math.abs(Math.sin(Math.PI * phase));
-		const tributary = Math.abs(
-			Math.sin(Math.PI * (phase * 1.83 + 0.8 * sidedNoise(salt, side, 12 / LAB_KM, 81)))
+		const value = valleyValue(
+			prepared,
+			lines,
+			lines.curveFirst[c]!,
+			lines.curveFirst[c + 1]! - 1,
+			scratch.bestSegment[c]!,
+			scratch.bestT[c]!,
+			scratch.bestQx[c]!,
+			y,
+			kx,
+			Math.sqrt(scratch.bestD2[c]!),
+			prepared.valleyOrder[c]!,
+			prepared.valleyBasin[c]!,
+			prepared.valleySalt[c]!,
+			high,
+			roughness,
+			sideNoise,
+			floorNoise
 		);
-		const spur = 0.48 + 0.4 * wave ** 0.75 + 0.12 * tributary;
-		const trunk = trunkness(prepared.valleyOrder[c]!);
-		const basin = prepared.valleyBasin[c]!;
-		const exponent =
-			0.63 + 0.65 * basin + 0.18 * up + (0.7 - (0.63 + 0.65 * basin + 0.18 * up)) * trunk;
-		const flank = (1 - (1 - across) ** 2) ** (exponent + GLACIAL_EXPONENT * ice);
-		const f = flank * (1 - (1 - spur) * (1 - across) ** 0.7);
-		const floorEdge = Math.min(1, d / w);
-		const innerOffset =
-			0.38 * w * valueNoise2(along * 26, 2, seedWord + prepared.valleySalt[c]! * 51);
-		const channel = (lateral - innerOffset) / (0.0015 * LAB_KM + 0.11 * w);
-		const bed =
-			bed0 +
-			FLOOR_RISE * floorEdge +
-			FLOOR_NOISE * floorNoise * floorEdge -
-			CHANNEL_DEPTH * Math.exp(-channel * channel) * (1 - floorEdge);
-		const value = bed + f * (high - bed);
 		if (value < h) h = value;
 	}
+	if ((first > 0 || second > 0) && prepared.terrain && candidates > 0) {
+		h = carveTributaries(prepared, x, y, kx, h, candidates, first, second, {
+			roughness,
+			sideNoise,
+			floorNoise
+		});
+	}
 	return h;
+}
+
+/** A valley's samples: what its cross-section is read from. */
+interface ValleyLines {
+	x: Float64Array;
+	y: Float64Array;
+	z: Float32Array;
+	along: Float32Array;
+	head?: Float32Array;
+	floor?: Float32Array;
+	wall?: Float32Array;
+	glacial?: Float32Array;
+}
+
+/**
+ * The high ground carved by one valley at a query `d` km from it, whose
+ * place is `t` along segment `j` of samples `first` to `last`: the lab's
+ * cross-section. Beyond its walls, the high ground itself.
+ */
+function valleyValue(
+	prepared: PreparedSkeleton,
+	lines: ValleyLines,
+	first: number,
+	last: number,
+	j: number,
+	t: number,
+	qx: number,
+	y: number,
+	kx: number,
+	d: number,
+	order: number,
+	basin: number,
+	salt: number,
+	high: number,
+	roughness: number,
+	sideNoise: number,
+	floorNoise: number
+): number {
+	const lx = lines.x;
+	const ly = lines.y;
+	const w = interpolate(lines.floor!, j, t) * roughness;
+	// The direction there, turning smoothly through each sample: the
+	// directions at both ends of the segment, eased between.
+	const a0 = j > first ? j - 1 : j;
+	const b1 = j + 2 <= last ? j + 2 : j + 1;
+	let ax = (lx[j + 1]! - lx[a0]!) * kx;
+	let ay = (ly[j + 1]! - ly[a0]!) * KM_PER_DEGREE;
+	let bx = (lx[b1]! - lx[j]!) * kx;
+	let by = (ly[b1]! - ly[j]!) * KM_PER_DEGREE;
+	const al = Math.sqrt(ax * ax + ay * ay) || 1;
+	const bl = Math.sqrt(bx * bx + by * by) || 1;
+	ax /= al;
+	ay /= al;
+	bx /= bl;
+	by /= bl;
+	const tx = ax + (bx - ax) * t;
+	const ty = ay + (by - ay) * t;
+	// The query relative to its place: how far to which side it is.
+	const rx = (qx - (lx[j]! + (lx[j + 1]! - lx[j]!) * t)) * kx;
+	const ry = (y - (ly[j]! + (ly[j + 1]! - ly[j]!) * t)) * KM_PER_DEGREE;
+	const tangent = Math.sqrt(tx * tx + ty * ty) || 1;
+	const lateral = (tx * ry - ty * rx) / tangent;
+	// The side, eased from one wall to the other across the floor, so that
+	// beyond a valley's ends, where the sides meet, nothing jumps.
+	let side = Math.max(-1, Math.min(1, lateral / Math.max(w, 0.2)));
+	side = side * (1.5 - 0.5 * side * side);
+	const wallWidth = interpolate(lines.wall!, j, t) * (1 + side * 0.21 * sideNoise);
+	const across = Math.max(0, (d - w) / wallWidth);
+	if (across >= 1) return high;
+	const bed0 = interpolate(lines.z, j, t);
+	const along = interpolate(lines.along, j, t) / LAB_KM;
+	const up = interpolate(lines.head!, j, t);
+	const ice = interpolate(lines.glacial!, j, t);
+	// Each wall has gullies of its own, offset and warped uphill, for
+	// sweeping, unequal interfluves.
+	const phase = along * 18 + (side * d * 6) / LAB_KM + 1.4 * sidedNoise(salt, side, 7 / LAB_KM, 0);
+	const wave = Math.abs(Math.sin(Math.PI * phase));
+	const tributary = Math.abs(
+		Math.sin(Math.PI * (phase * 1.83 + 0.8 * sidedNoise(salt, side, 12 / LAB_KM, 81)))
+	);
+	const spur = 0.48 + 0.4 * wave ** 0.75 + 0.12 * tributary;
+	const trunk = trunkness(order);
+	const exponent =
+		0.63 + 0.65 * basin + 0.18 * up + (0.7 - (0.63 + 0.65 * basin + 0.18 * up)) * trunk;
+	const flank = (1 - (1 - across) ** 2) ** (exponent + GLACIAL_EXPONENT * ice);
+	const f = flank * (1 - (1 - spur) * (1 - across) ** 0.7);
+	const floorEdge = Math.min(1, d / w);
+	const innerOffset = 0.38 * w * valueNoise2(along * 26, 2, prepared.seedWord + salt * 51);
+	const channel = (lateral - innerOffset) / (0.0015 * LAB_KM + 0.11 * w);
+	const bed =
+		bed0 +
+		FLOOR_RISE * floorEdge +
+		FLOOR_NOISE * floorNoise * floorEdge -
+		CHANNEL_DEPTH * Math.exp(-channel * channel) * (1 - floorEdge);
+	return bed + f * (high - bed);
 }
 
 /** Noise of a valley's wall: each side its own, eased between them across the floor. */
@@ -851,14 +1035,14 @@ function frameX(prepared: PreparedSkeleton, spans: Spans, s: number, x: number):
 	return middle + dx - 360 * Math.round(dx / 360);
 }
 
-const ridgeResult = { distance2: Infinity, z: 0 };
+const ridgeResult = { distance2: Infinity, z: 0, dx: 0, dy: 0 };
 
 function nearestRidge(
 	prepared: PreparedSkeleton,
 	x: number,
 	y: number,
 	kx: number
-): { distance2: number; z: number } {
+): { distance2: number; z: number; dx: number; dy: number } {
 	ridgeResult.distance2 = Infinity;
 	ridgeResult.z = 0;
 	const lines = prepared.ridges;
@@ -907,11 +1091,720 @@ function nearestRidge(
 			if (d2 < best && d2 <= reach * reach) {
 				best = d2;
 				ridgeResult.distance2 = d2;
-				ridgeResult.z = lines.z[j]! + (lines.z[j + 1]! - lines.z[j]!) * t;
+				// From the query to the ridge, km.
+				ridgeResult.dx = px;
+				ridgeResult.dy = py;
 			}
 		}
 	}
+	if (best === Infinity) return ridgeResult;
+	// The crest's height, eased between the stretches of ridge nearest the
+	// query: where two are about as near, the nearest one switches.
+	const d = Math.sqrt(best);
+	const span = PLACE_EASE * d + PLACE_EASE_MIN_KM;
+	const limit = d + span;
+	let weights = 0;
+	let z = 0;
+	for (let k = 0; k < candidates; k++) {
+		if (scratch.candidateBox[k]! > limit * limit) continue;
+		const s = scratch.candidates[k]!;
+		const qx = frameX(prepared, spans, s, x);
+		const reach = spans.reach[s]!;
+		for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+			const ax = (lines.x[j]! - qx) * kx;
+			const ay = (lines.y[j]! - y) * KM_PER_DEGREE;
+			const sx = (lines.x[j + 1]! - qx) * kx - ax;
+			const sy = (lines.y[j + 1]! - y) * KM_PER_DEGREE - ay;
+			const length2 = sx * sx + sy * sy;
+			let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			const px = ax + t * sx;
+			const py = ay + t * sy;
+			const d2 = px * px + py * py;
+			if (d2 > limit * limit || d2 >= reach * reach) continue;
+			const dj = Math.sqrt(d2);
+			// Fading out by its reach, where the index stops holding it.
+			const weight = easeWeight(dj, d, span) * (1 - smoothstep(0.8 * reach, reach, dj));
+			weights += weight;
+			z += weight * (lines.z[j]! + (lines.z[j + 1]! - lines.z[j]!) * t);
+		}
+	}
+	if (weights > 0) ridgeResult.z = z / weights;
+	else ridgeResult.distance2 = Infinity;
 	return ridgeResult;
+}
+
+// --- Finer tributaries ------------------------------------------------------
+
+/** Finer tributaries join each bank of a valley once per this share of its wall width. */
+const TRIBUTARY_SPACING = 0.5;
+/** Their floors and walls, as shares of their parent's: a valley draining an eighth of its area. */
+const TRIBUTARY_FLOOR = Math.pow(1 / 8, FLOOR_EXPONENT);
+const TRIBUTARY_WALL = Math.pow(1 / 8, WALL_EXPONENT);
+/** Their walls are at most this share of their length, so their heads stay below the ridge. */
+const TRIBUTARY_WALL_LENGTH = 0.25;
+/** They stop this share of their parent's wall short of a ridge... */
+const TRIBUTARY_STOP = 0.15;
+/** ...and go no further from their parent than its floor and this share of its wall. */
+const TRIBUTARY_REACH = 0.85;
+/** Steps a tributary grows by, at most. */
+const TRIBUTARY_STEPS = 16;
+/**
+ * A tributary cuts into the ground by this share of the ground's height
+ * above its parent's bed at its head, and by up to this share half way up:
+ * none at its mouth, on its parent's bed.
+ */
+const TRIBUTARY_HEAD_DEPTH = 0.05;
+const TRIBUTARY_DEPTH = 0.15;
+/** The ground under a tributary is read at every this many of its samples, and at its head. */
+const TRIBUTARY_GROUND_STRIDE = 3;
+/** No tributary where the ground stands less than this (m) above its parent's bed. */
+const TRIBUTARY_MIN_RELIEF = 40;
+/** Spans whose tributaries are kept, at most, per thread. */
+const TRIBUTARY_CACHE = 40000;
+
+/** The finer tributaries joining one span of a valley: both generations. */
+export interface Tributaries {
+	count: number;
+	/** Curve `q` holds samples `curveFirst[q]` to `curveFirst[q + 1] - 1`, from its mouth up. */
+	curveFirst: Int32Array;
+	x: Float64Array;
+	y: Float64Array;
+	z: Float32Array;
+	along: Float32Array;
+	head: Float32Array;
+	floor: Float32Array;
+	wall: Float32Array;
+	glacial: Float32Array;
+	/** Per curve: generation (1 or 2), basin shape, salt, box and reach in km. */
+	generation: Uint8Array;
+	basin: Float32Array;
+	salt: Int32Array;
+	minX: Float64Array;
+	maxX: Float64Array;
+	minY: Float64Array;
+	maxY: Float64Array;
+	reach: Float32Array;
+}
+
+/** Per valley: the farthest its walls reach, with their roughness and side noise. */
+function wallsOf(lines: Polylines): Float32Array {
+	const out = new Float32Array(Math.max(0, lines.curveFirst.length - 1));
+	for (let c = 0; c < out.length; c++) {
+		let most = 0;
+		for (let j = lines.curveFirst[c]!; j < lines.curveFirst[c + 1]!; j++) {
+			most = Math.max(most, 1.22 * lines.floor![j]! + 1.21 * lines.wall![j]!);
+		}
+		out[c] = most;
+	}
+	return out;
+}
+
+/** Per valley sample: how many tributaries join each bank between the mouth and there. */
+function mouthsAlong(lines: Polylines): Float32Array {
+	const out = new Float32Array(lines.count);
+	const wall = lines.wall!;
+	for (let c = 0; c + 1 < lines.curveFirst.length; c++) {
+		const first = lines.curveFirst[c]!;
+		const last = lines.curveFirst[c + 1]! - 1;
+		let n = 0;
+		for (let j = first; j <= last; j++) {
+			if (j > first) {
+				const step = lines.along[j]! - lines.along[j - 1]!;
+				n += (step * (1 / wall[j]! + 1 / wall[j - 1]!)) / (2 * TRIBUTARY_SPACING);
+			}
+			out[j] = n;
+		}
+	}
+	return out;
+}
+
+/** A curve tributaries grow from: its samples `first` to `last`. */
+interface Parent {
+	lines: ValleyLines;
+	first: number;
+	last: number;
+}
+
+/** Curves gathered while growing one span's tributaries. */
+interface Grown {
+	x: number[];
+	y: number[];
+	z: number[];
+	along: number[];
+	head: number[];
+	floor: number[];
+	wall: number[];
+	glacial: number[];
+	curveFirst: number[];
+	generation: number[];
+	basin: number[];
+	salt: number[];
+	reach: number[];
+}
+
+const terrainAt = new Float64Array(2);
+
+/**
+ * The finer tributaries joining span `s` of a valley, grown on first use:
+ * a function of the skeleton and the span alone, so every tile and thread
+ * sees the same ones.
+ */
+export function tributariesOf(prepared: PreparedSkeleton, s: number): Tributaries {
+	const cached = prepared.tributaries.get(s);
+	if (cached) return cached;
+	const lines = prepared.valleys;
+	const spans = lines.spans;
+	const c = spans.curve[s]!;
+	const first = spans.first[s]!;
+	const last = spans.last[s]!;
+	const parent: Parent = {
+		lines,
+		first: lines.curveFirst[c]!,
+		last: lines.curveFirst[c + 1]! - 1
+	};
+	const grown: Grown = {
+		x: [],
+		y: [],
+		z: [],
+		along: [],
+		head: [],
+		floor: [],
+		wall: [],
+		glacial: [],
+		curveFirst: [],
+		generation: [],
+		basin: [],
+		salt: [],
+		reach: []
+	};
+	if (prepared.terrain) {
+		const salt = (prepared.valleySalt[c]! ^ prepared.seedWord) | 0;
+		const psi = prepared.valleyMouths;
+		const budget = spans.reach[s]!;
+		for (const bank of [1, -1]) {
+			const offset = bank > 0 ? 0.25 : 0.75;
+			// The mouths this span owns, each moved a little along it.
+			for (let k = Math.ceil(psi[first]! - offset); k + offset < psi[last]!; k++) {
+				if (k + offset < psi[first]!) continue;
+				const jitter = 0.3 * (hashInts(salt, k, bank) - 0.5);
+				const at = Math.min(psi[last]!, Math.max(psi[first]!, k + offset + jitter));
+				let j = first;
+				while (j + 1 < last && psi[j + 1]! <= at) j++;
+				const t = psi[j + 1]! > psi[j]! ? (at - psi[j]!) / (psi[j + 1]! - psi[j]!) : 0;
+				if (interpolate(lines.head!, j, t) > 0.9) continue;
+				const ox = lines.x[j]! + (lines.x[j + 1]! - lines.x[j]!) * t;
+				const oy = lines.y[j]! + (lines.y[j + 1]! - lines.y[j]!) * t;
+				const tributarySalt = Math.floor(hashInts(salt, k, bank, 1) * 2147483647);
+				const firstGeneration = growTributary(
+					prepared,
+					parent,
+					j,
+					t,
+					bank,
+					tributarySalt,
+					ox,
+					oy,
+					budget,
+					grown,
+					1,
+					undefined
+				);
+				if (firstGeneration) {
+					spawnSecond(prepared, firstGeneration, ox, oy, budget, grown);
+				}
+			}
+		}
+	}
+	const set = packTributaries(grown);
+	if (prepared.tributaries.size >= TRIBUTARY_CACHE) prepared.tributaries.clear();
+	prepared.tributaries.set(s, set);
+	return set;
+}
+
+/** A grown first-generation tributary, read as a parent. */
+interface Grown1 {
+	lines: ValleyLines;
+	basin: number;
+	salt: number;
+}
+
+/** Second-generation tributaries along both banks of a first-generation one. */
+function spawnSecond(
+	prepared: PreparedSkeleton,
+	tributary: Grown1,
+	ox: number,
+	oy: number,
+	budget: number,
+	grown: Grown
+): void {
+	const lines = tributary.lines;
+	const n = lines.x.length;
+	const psi = new Float32Array(n);
+	for (let j = 1; j < n; j++) {
+		const step = lines.along[j]! - lines.along[j - 1]!;
+		psi[j] =
+			psi[j - 1]! +
+			(step * (1 / lines.wall![j]! + 1 / lines.wall![j - 1]!)) / (2 * TRIBUTARY_SPACING);
+	}
+	const parent: Parent = { lines, first: 0, last: n - 1 };
+	const surface = (hx: number, hy: number, ground: number, kx: number): number => {
+		// The ground there as the first generation cuts it.
+		let best = Infinity;
+		let bestJ = 0;
+		let bestT = 0;
+		for (let j = 0; j + 1 < n; j++) {
+			const ax = (lines.x[j]! - hx) * kx;
+			const ay = (lines.y[j]! - hy) * KM_PER_DEGREE;
+			const sx = (lines.x[j + 1]! - lines.x[j]!) * kx;
+			const sy = (lines.y[j + 1]! - lines.y[j]!) * KM_PER_DEGREE;
+			const length2 = sx * sx + sy * sy;
+			let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			const d2 = (ax + t * sx) ** 2 + (ay + t * sy) ** 2;
+			if (d2 < best) {
+				best = d2;
+				bestJ = j;
+				bestT = t;
+			}
+		}
+		const { seedWord } = prepared;
+		return valleyValue(
+			prepared,
+			lines,
+			0,
+			n - 1,
+			bestJ,
+			bestT,
+			hx,
+			hy,
+			kx,
+			Math.sqrt(best),
+			1,
+			tributary.basin,
+			tributary.salt,
+			ground,
+			1 + 0.22 * noiseAt(point, 15 / LAB_KM, seedWord),
+			noiseAt(point, 5 / LAB_KM, seedWord + 101),
+			noiseAt(point, 42 / LAB_KM, seedWord + 763)
+		);
+	};
+	for (const bank of [1, -1]) {
+		const offset = bank > 0 ? 0.25 : 0.75;
+		for (let k = 0; k + offset < psi[n - 1]!; k++) {
+			const jitter = 0.3 * (hashInts(tributary.salt, k, bank) - 0.5);
+			const at = Math.min(psi[n - 1]!, k + offset + jitter);
+			let j = 0;
+			while (j + 2 < n && psi[j + 1]! <= at) j++;
+			const t = psi[j + 1]! > psi[j]! ? Math.min(1, (at - psi[j]!) / (psi[j + 1]! - psi[j]!)) : 0;
+			const up = interpolate(lines.head!, j, t);
+			if (up < 0.1 || up > 0.8) continue;
+			growTributary(
+				prepared,
+				parent,
+				j,
+				t,
+				bank,
+				Math.floor(hashInts(tributary.salt, k, bank, 2) * 2147483647),
+				ox,
+				oy,
+				budget,
+				grown,
+				2,
+				surface
+			);
+		}
+	}
+}
+
+/**
+ * Grows one tributary from its parent's bed at `t` along segment `j`, on the
+ * left bank (`bank` 1) or the right (-1): it leaves at an angle upstream,
+ * then heads for the nearest ridge above that bank, and stops short of it.
+ * It never strays more than `budget` km, its walls included, from
+ * (`ox`, `oy`), so the span's own reach still holds it.
+ */
+function growTributary(
+	prepared: PreparedSkeleton,
+	parent: Parent,
+	j: number,
+	t: number,
+	bank: number,
+	salt: number,
+	ox: number,
+	oy: number,
+	budget: number,
+	grown: Grown,
+	generation: 1 | 2,
+	surface: ((x: number, y: number, high: number, kx: number) => number) | undefined
+): Grown1 | undefined {
+	const p = parent.lines;
+	const x0 = p.x[j]! + (p.x[j + 1]! - p.x[j]!) * t;
+	const y0 = p.y[j]! + (p.y[j + 1]! - p.y[j]!) * t;
+	const bed0 = interpolate(p.z, j, t);
+	const floorP = interpolate(p.floor!, j, t);
+	const wallP = interpolate(p.wall!, j, t);
+	const ice = interpolate(p.glacial!, j, t);
+	let kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y0 * Math.PI) / 180));
+	const tx = (p.x[j + 1]! - p.x[j]!) * kx;
+	const ty = (p.y[j + 1]! - p.y[j]!) * KM_PER_DEGREE;
+	const tl = Math.hypot(tx, ty);
+	if (tl < 1e-9) return undefined;
+	// Upstream, and away from the parent on this bank.
+	const ux = tx / tl;
+	const uy = ty / tl;
+	const outX = -uy * bank;
+	const outY = ux * bank;
+	const angle = 0.35 + 0.35 * hashInts(salt, 1);
+	let dirX = outX * Math.cos(angle) + ux * Math.sin(angle);
+	let dirY = outY * Math.cos(angle) + uy * Math.sin(angle);
+	const farthest = floorP + TRIBUTARY_REACH * wallP;
+	const stopShort = TRIBUTARY_STOP * wallP;
+	const step = (1.4 * farthest) / TRIBUTARY_STEPS;
+	const floor0 = Math.max(0.01, TRIBUTARY_FLOOR * floorP);
+	const wallT = Math.max(0.05, TRIBUTARY_WALL * wallP);
+	const reachBound = 1.49 * floor0 + 1.51 * Math.min(wallT, TRIBUTARY_WALL_LENGTH * 1.4 * farthest);
+	const xs = [x0];
+	const ys = [y0];
+	let px = x0;
+	let py = y0;
+	// The ridge nearest where it has got to, as a vector, km.
+	let ridge = nearestRidge(prepared, px, py, kx);
+	let ridgeD2 = ridge.distance2;
+	let ridgeX = ridge.dx;
+	let ridgeY = ridge.dy;
+	for (let k = 0; k < TRIBUTARY_STEPS; k++) {
+		let aimX = outX;
+		let aimY = outY;
+		if (ridgeD2 < Infinity) {
+			const rd = Math.sqrt(ridgeD2);
+			// The ridge above this bank, not the one across the valley.
+			if (rd > 1e-6 && (ridgeX * outX + ridgeY * outY) / rd > 0.2) {
+				aimX = ridgeX / rd;
+				aimY = ridgeY / rd;
+			}
+		}
+		const wander = 0.35 * valueNoise2(k * 0.37, 0.5, salt);
+		let nx = dirX + 0.5 * (aimX - dirX);
+		let ny = dirY + 0.5 * (aimY - dirY);
+		const nl = Math.hypot(nx, ny) || 1;
+		nx /= nl;
+		ny /= nl;
+		dirX = nx * Math.cos(wander) - ny * Math.sin(wander);
+		dirY = nx * Math.sin(wander) + ny * Math.cos(wander);
+		kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((py * Math.PI) / 180));
+		const qx = px + (dirX * step) / kx;
+		const qy = py + (dirY * step) / KM_PER_DEGREE;
+		if (distanceTo(parent, j, qx, qy, 2 * farthest) > farthest) break;
+		const ex = (qx - ox) * kx;
+		const ey = (qy - oy) * KM_PER_DEGREE;
+		if (Math.hypot(ex, ey) + reachBound > budget) break;
+		// Short of the ridge.
+		const qk = KM_PER_DEGREE * Math.max(1e-3, Math.cos((qy * Math.PI) / 180));
+		ridge = nearestRidge(prepared, qx, qy, qk);
+		if (ridge.distance2 <= stopShort * stopShort) break;
+		ridgeD2 = ridge.distance2;
+		ridgeX = ridge.dx;
+		ridgeY = ridge.dy;
+		xs.push(qx);
+		ys.push(qy);
+		px = qx;
+		py = qy;
+	}
+	const n = xs.length;
+	if (n < 4) return undefined;
+
+	const along = new Float32Array(n);
+	for (let k = 1; k < n; k++) {
+		const mk = KM_PER_DEGREE * Math.cos((((ys[k]! + ys[k - 1]!) / 2) * Math.PI) / 180);
+		along[k] =
+			along[k - 1]! + Math.hypot((xs[k]! - xs[k - 1]!) * mk, (ys[k]! - ys[k - 1]!) * KM_PER_DEGREE);
+	}
+	const length = along[n - 1]! || 1;
+
+	// The ground it cuts into, read at a few of its samples and eased between.
+	const ground = new Float64Array(n);
+	ground[0] = bed0;
+	let read = 0;
+	for (let k = 1; k < n; k++) {
+		if (k % TRIBUTARY_GROUND_STRIDE !== 0 && k !== n - 1) continue;
+		const wx = wrapX(prepared, xs[k]!);
+		prepared.terrain!(wx, ys[k]!, terrainAt);
+		const target = terrainAt[0]!;
+		const base = Math.max(0, Math.min(target, terrainAt[1]!));
+		let g = skeletonElevation(prepared, wx, ys[k]!, target, base);
+		if (surface) {
+			const gk = KM_PER_DEGREE * Math.max(1e-3, Math.cos((ys[k]! * Math.PI) / 180));
+			g = Math.min(g, surface(xs[k]!, ys[k]!, g, gk));
+		}
+		ground[k] = g;
+		for (let i = read + 1; i < k; i++) {
+			const u = (along[i]! - along[read]!) / (along[k]! - along[read]! || 1);
+			ground[i] = ground[read]! + u * (g - ground[read]!);
+		}
+		read = k;
+	}
+	if (ground[n - 1]! - bed0 < TRIBUTARY_MIN_RELIEF) return undefined;
+
+	const wall = Math.max(0.05, Math.min(wallT, TRIBUTARY_WALL_LENGTH * length));
+	const basin = 0.5 + 0.5 * hashInts(salt, 2);
+	const lines: ValleyLines = {
+		x: Float64Array.from(xs),
+		y: Float64Array.from(ys),
+		z: new Float32Array(n),
+		along,
+		head: new Float32Array(n),
+		floor: new Float32Array(n),
+		wall: new Float32Array(n).fill(wall),
+		glacial: new Float32Array(n).fill(ice)
+	};
+	grown.curveFirst.push(grown.x.length);
+	let bed = bed0;
+	for (let k = 0; k < n; k++) {
+		const u = along[k]! / length;
+		// Cut into the ground, deepest half way up; never falling upstream.
+		const depth =
+			TRIBUTARY_HEAD_DEPTH * u +
+			(TRIBUTARY_DEPTH - TRIBUTARY_HEAD_DEPTH * 0.5) * Math.sin(Math.PI * u);
+		bed = Math.max(bed, ground[k]! - depth * Math.max(0, ground[k]! - bed0));
+		lines.z[k] = bed;
+		lines.head![k] = u;
+		lines.floor![k] = Math.max(0.01, floor0 * (1 - 0.93 * u));
+		grown.x.push(xs[k]!);
+		grown.y.push(ys[k]!);
+		grown.z.push(bed);
+		grown.along.push(along[k]!);
+		grown.head.push(u);
+		grown.floor.push(lines.floor![k]!);
+		grown.wall.push(wall);
+		grown.glacial.push(ice);
+	}
+	grown.generation.push(generation);
+	grown.basin.push(basin);
+	grown.salt.push(salt);
+	grown.reach.push(1.49 * floor0 + 1.51 * wall);
+	return { lines, basin, salt };
+}
+
+/** The distance (km) from (x, y) to a parent near its sample `j`, looking `window` km along it. */
+function distanceTo(parent: Parent, j: number, x: number, y: number, window: number): number {
+	const p = parent.lines;
+	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
+	let best = Infinity;
+	const from = p.along[j]!;
+	for (const direction of [-1, 1]) {
+		for (let i = direction < 0 ? j : j + 1; i >= parent.first && i < parent.last; i += direction) {
+			if (Math.abs(p.along[i]! - from) > window) break;
+			const ax = (p.x[i]! - x) * kx;
+			const ay = (p.y[i]! - y) * KM_PER_DEGREE;
+			const sx = (p.x[i + 1]! - p.x[i]!) * kx;
+			const sy = (p.y[i + 1]! - p.y[i]!) * KM_PER_DEGREE;
+			const length2 = sx * sx + sy * sy;
+			let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			const d2 = (ax + t * sx) ** 2 + (ay + t * sy) ** 2;
+			if (d2 < best) best = d2;
+		}
+	}
+	return Math.sqrt(best);
+}
+
+/** A query's place along samples `first` to `last`, `d` km from the nearest: as `carve` eases it. */
+function easedPlace(
+	lines: ValleyLines,
+	first: number,
+	last: number,
+	qx: number,
+	y: number,
+	kx: number,
+	d: number
+): number {
+	const span = PLACE_EASE * d + PLACE_EASE_MIN_KM;
+	const limit = d + span;
+	let weights = 0;
+	let place = 0;
+	for (let j = first; j < last; j++) {
+		const ax = (lines.x[j]! - qx) * kx;
+		const ay = (lines.y[j]! - y) * KM_PER_DEGREE;
+		const sx = (lines.x[j + 1]! - lines.x[j]!) * kx;
+		const sy = (lines.y[j + 1]! - lines.y[j]!) * KM_PER_DEGREE;
+		const length2 = sx * sx + sy * sy;
+		let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+		t = t < 0 ? 0 : t > 1 ? 1 : t;
+		const px = ax + t * sx;
+		const py = ay + t * sy;
+		const d2 = px * px + py * py;
+		if (d2 > limit * limit) continue;
+		const weight = easeWeight(Math.sqrt(d2), d, span);
+		weights += weight;
+		place += weight * (j + t);
+	}
+	return weights > 0 ? place / weights : first;
+}
+
+/** A longitude inside the world, for samplers that do not wrap. */
+function wrapX(prepared: PreparedSkeleton, x: number): number {
+	if (!prepared.globe) return x;
+	const { minX, maxX } = prepared.extent;
+	const span = maxX - minX;
+	return minX + ((((x - minX) % span) + span) % span);
+}
+
+function packTributaries(grown: Grown): Tributaries {
+	const count = grown.generation.length;
+	const curveFirst = Int32Array.from([...grown.curveFirst, grown.x.length]);
+	const x = Float64Array.from(grown.x);
+	const y = Float64Array.from(grown.y);
+	const set: Tributaries = {
+		count,
+		curveFirst,
+		x,
+		y,
+		z: Float32Array.from(grown.z),
+		along: Float32Array.from(grown.along),
+		head: Float32Array.from(grown.head),
+		floor: Float32Array.from(grown.floor),
+		wall: Float32Array.from(grown.wall),
+		glacial: Float32Array.from(grown.glacial),
+		generation: Uint8Array.from(grown.generation),
+		basin: Float32Array.from(grown.basin),
+		salt: Int32Array.from(grown.salt),
+		minX: new Float64Array(count),
+		maxX: new Float64Array(count),
+		minY: new Float64Array(count),
+		maxY: new Float64Array(count),
+		reach: Float32Array.from(grown.reach)
+	};
+	for (let q = 0; q < count; q++) {
+		let minX = Infinity;
+		let maxX = -Infinity;
+		let minY = Infinity;
+		let maxY = -Infinity;
+		for (let k = curveFirst[q]!; k < curveFirst[q + 1]!; k++) {
+			minX = Math.min(minX, x[k]!);
+			maxX = Math.max(maxX, x[k]!);
+			minY = Math.min(minY, y[k]!);
+			maxY = Math.max(maxY, y[k]!);
+		}
+		set.minX[q] = minX;
+		set.maxX[q] = maxX;
+		set.minY[q] = minY;
+		set.maxY[q] = maxY;
+	}
+	return set;
+}
+
+/**
+ * The ground `h` carved further by the finer tributaries of the spans that
+ * reach the query, each generation by its share.
+ */
+function carveTributaries(
+	prepared: PreparedSkeleton,
+	x: number,
+	y: number,
+	kx: number,
+	h0: number,
+	candidates: number,
+	first: number,
+	second: number,
+	noise: { roughness: number; sideNoise: number; floorNoise: number }
+): number {
+	const scratch = prepared.scratch;
+	const spanList = scratch.tributarySpans;
+	for (let k = 0; k < candidates; k++) spanList[k] = scratch.candidates[k]!;
+	if (prepared.tributaries.size + candidates > TRIBUTARY_CACHE) prepared.tributaries.clear();
+	// Growing evaluates the skeleton elsewhere: the query's point is kept.
+	const p0 = point[0]!;
+	const p1 = point[1]!;
+	const p2 = point[2]!;
+	let grew = false;
+	for (let k = 0; k < candidates; k++) {
+		if (!prepared.tributaries.has(spanList[k]!)) {
+			tributariesOf(prepared, spanList[k]!);
+			grew = true;
+		}
+	}
+	if (grew) {
+		point[0] = p0;
+		point[1] = p1;
+		point[2] = p2;
+	}
+	// Each generation cuts into the ground as the one before left it.
+	let h = h0;
+	for (const generation of [1, 2]) {
+		const share = generation === 1 ? first : second;
+		if (share <= 0) continue;
+		const ground = h;
+		for (let k = 0; k < candidates; k++) {
+			const s = spanList[k]!;
+			const set = prepared.tributaries.get(s)!;
+			if (set.count === 0) continue;
+			const qx = frameX(prepared, prepared.valleys.spans, s, x);
+			for (let q = 0; q < set.count; q++) {
+				if (set.generation[q] !== generation) continue;
+				const value = tributaryValue(prepared, set, q, qx, y, kx, ground, noise);
+				if (value < ground) {
+					const carved = ground + share * (value - ground);
+					if (carved < h) h = carved;
+				}
+			}
+		}
+	}
+	return h;
+}
+
+/** The ground a tributary leaves at the query: `ground` beyond its walls. */
+function tributaryValue(
+	prepared: PreparedSkeleton,
+	set: Tributaries,
+	q: number,
+	qx: number,
+	y: number,
+	kx: number,
+	ground: number,
+	noise: { roughness: number; sideNoise: number; floorNoise: number }
+): number {
+	const ex = Math.max(0, set.minX[q]! - qx, qx - set.maxX[q]!) * kx;
+	const ey = Math.max(0, set.minY[q]! - y, y - set.maxY[q]!) * KM_PER_DEGREE;
+	const reach = set.reach[q]!;
+	if (ex * ex + ey * ey > reach * reach) return ground;
+	const first = set.curveFirst[q]!;
+	const last = set.curveFirst[q + 1]! - 1;
+	let best = Infinity;
+	for (let j = first; j < last; j++) {
+		const ax = (set.x[j]! - qx) * kx;
+		const ay = (set.y[j]! - y) * KM_PER_DEGREE;
+		const sx = (set.x[j + 1]! - set.x[j]!) * kx;
+		const sy = (set.y[j + 1]! - set.y[j]!) * KM_PER_DEGREE;
+		const length2 = sx * sx + sy * sy;
+		let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+		t = t < 0 ? 0 : t > 1 ? 1 : t;
+		const d2 = (ax + t * sx) ** 2 + (ay + t * sy) ** 2;
+		if (d2 < best) best = d2;
+	}
+	if (best > reach * reach) return ground;
+	const d = Math.sqrt(best);
+	const place = easedPlace(set, first, last, qx, y, kx, d);
+	const j = Math.min(Math.floor(place), last - 1);
+	return valleyValue(
+		prepared,
+		set,
+		first,
+		last,
+		j,
+		Math.min(1, place - j),
+		qx,
+		y,
+		kx,
+		d,
+		1,
+		set.basin[q]!,
+		set.salt[q]!,
+		ground,
+		noise.roughness,
+		noise.sideNoise,
+		noise.floorNoise
+	);
 }
 
 // --- The inner channel ------------------------------------------------------
