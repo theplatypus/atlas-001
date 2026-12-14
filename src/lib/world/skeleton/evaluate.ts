@@ -145,7 +145,25 @@ export interface Polylines {
 	glacial?: Float32Array;
 	spans: Spans;
 	index: BucketIndex;
+	/** Valleys only: per span, the range of what its cross-section is read from. */
+	spanBounds?: SpanBounds;
 }
+
+/**
+ * Per span of a valley, the lowest and highest bed, and the widest floor and
+ * walls, the most of the way to the head and the most ice among its
+ * samples: a valley's cross-section anywhere along the span is bounded by
+ * them, so the valleys that cannot lower a place can be passed over.
+ */
+type SpanBounds = Float32Array;
+/** What `SpanBounds` holds per span, in this order. */
+const BOUND_MIN_Z = 0;
+const BOUND_MAX_Z = 1;
+const BOUND_FLOOR = 2;
+const BOUND_WALL = 3;
+const BOUND_HEAD = 4;
+const BOUND_GLACIAL = 5;
+const BOUND_FIELDS = 6;
 
 /** Runs of a few samples along a curve: what the index holds. */
 interface Spans {
@@ -165,8 +183,6 @@ interface Scratch {
 	/** Spans near the query, and their boxes' squared distances. */
 	candidates: Int32Array;
 	candidateBox: Float64Array;
-	/** Per valley: an upper bound on its squared distance, from its samples. */
-	bound: Float64Array;
 	stamp: Int32Array;
 	query: number;
 	touched: Int32Array;
@@ -176,9 +192,19 @@ interface Scratch {
 	bestQx: Float64Array;
 	/** The spans whose finer tributaries may reach the query. */
 	tributarySpans: Int32Array;
+	/** The valleys within reach, nearest first, by their place in `touched`. */
+	order: Int32Array;
 	/** Per valley, its first candidate span; per candidate, the valley's next one (-1: none). */
 	firstCandidate: Int32Array;
 	nextCandidate: Int32Array;
+	/** The same lists in the order the spans were found: per valley its first and last, per candidate the next. */
+	headCandidate: Int32Array;
+	tailCandidate: Int32Array;
+	laterCandidate: Int32Array;
+	/** Per valley: the nearest of its candidate spans' boxes, squared, and its first and last candidate span. */
+	nearBox: Float64Array;
+	lowSpan: Int32Array;
+	highSpan: Int32Array;
 }
 
 /** Prepares the stored skeleton: once per world, or after an edit. */
@@ -233,7 +259,6 @@ export function prepareSkeleton(
 		scratch: {
 			candidates: new Int32Array(largestBucket),
 			candidateBox: new Float64Array(largestBucket),
-			bound: new Float64Array(largest),
 			stamp: new Int32Array(largest),
 			query: 0,
 			touched: new Int32Array(largest),
@@ -242,8 +267,15 @@ export function prepareSkeleton(
 			bestT: new Float64Array(largest),
 			bestQx: new Float64Array(largest),
 			tributarySpans: new Int32Array(largestBucket),
+			order: new Int32Array(largest),
 			firstCandidate: new Int32Array(largest),
-			nextCandidate: new Int32Array(largestBucket)
+			nextCandidate: new Int32Array(largestBucket),
+			headCandidate: new Int32Array(largest),
+			tailCandidate: new Int32Array(largest),
+			laterCandidate: new Int32Array(largestBucket),
+			nearBox: new Float64Array(largest),
+			lowSpan: new Int32Array(largest),
+			highSpan: new Int32Array(largest)
 		}
 	};
 }
@@ -508,6 +540,33 @@ function samplePolylines(
 		spans.reach[s] = reach;
 	}
 	polylines.spans = spans;
+	if (attributes) {
+		const bounds: SpanBounds = new Float32Array(spanCount * BOUND_FIELDS);
+		for (let s = 0; s < spanCount; s++) {
+			let minZ = Infinity;
+			let maxZ = -Infinity;
+			let floor = 0;
+			let wall = 0;
+			let head = -Infinity;
+			let glacial = -Infinity;
+			for (let j = spans.first[s]!; j <= spans.last[s]!; j++) {
+				minZ = Math.min(minZ, z[j]!);
+				maxZ = Math.max(maxZ, z[j]!);
+				floor = Math.max(floor, polylines.floor![j]!);
+				wall = Math.max(wall, polylines.wall![j]!);
+				head = Math.max(head, polylines.head![j]!);
+				glacial = Math.max(glacial, polylines.glacial![j]!);
+			}
+			const at = s * BOUND_FIELDS;
+			bounds[at + BOUND_MIN_Z] = minZ;
+			bounds[at + BOUND_MAX_Z] = maxZ;
+			bounds[at + BOUND_FLOOR] = floor;
+			bounds[at + BOUND_WALL] = wall;
+			bounds[at + BOUND_HEAD] = head;
+			bounds[at + BOUND_GLACIAL] = glacial;
+		}
+		polylines.spanBounds = bounds;
+	}
 	polylines.index = buildIndex(extent, globe, spans, BUCKET_KM * (labKm / LAB_KM));
 	return polylines;
 }
@@ -548,7 +607,12 @@ interface BucketIndex {
 	wrap: boolean;
 	starts: Int32Array;
 	items: Int32Array;
+	/** Per item, in the same order, its span's box and reach: minX, maxX, minY, maxY, reach. */
+	itemBoxes: Float64Array;
 }
+
+/** Numbers per item in `BucketIndex.itemBoxes`. */
+const ITEM_FIELDS = 5;
 
 /** Buckets about `bucketKm` across, narrower in longitude towards the poles. */
 function buildIndex(
@@ -581,7 +645,8 @@ function buildIndex(
 		rowStart,
 		wrap,
 		starts: new Int32Array(rowStart[rows]! + 1),
-		items: new Int32Array(0)
+		items: new Int32Array(0),
+		itemBoxes: new Float64Array(0)
 	};
 	const counts = new Int32Array(rowStart[rows]!);
 	for (let s = 0; s < spans.count; s++)
@@ -601,6 +666,16 @@ function buildIndex(
 			index.items[fill[b]!] = s;
 			fill[b] = fill[b]! + 1;
 		});
+	}
+	// Read in turn for every query in a bucket, so kept together.
+	index.itemBoxes = new Float64Array(total * ITEM_FIELDS);
+	for (let k = 0; k < total; k++) {
+		const s = index.items[k]!;
+		index.itemBoxes[k * ITEM_FIELDS] = spans.minX[s]!;
+		index.itemBoxes[k * ITEM_FIELDS + 1] = spans.maxX[s]!;
+		index.itemBoxes[k * ITEM_FIELDS + 2] = spans.minY[s]!;
+		index.itemBoxes[k * ITEM_FIELDS + 3] = spans.maxY[s]!;
+		index.itemBoxes[k * ITEM_FIELDS + 4] = spans.reach[s]!;
 	}
 	return index;
 }
@@ -709,7 +784,7 @@ export function skeletonElevation(
 	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
 	sphere(x, y, point);
 	const high = highGround(prepared, x, y, kx, target, base, fine);
-	const h = carve(prepared, x, y, kx, high, first, second);
+	const h = carve(prepared, x, y, kx, high, first, second, floor !== undefined);
 	if (floor) {
 		floor.blend = lastBlend;
 		floor.bed = lastBed;
@@ -766,7 +841,7 @@ export function finishingSource(
 	const ridge2 = lastRidge2;
 	const { labKm, seedWord } = prepared;
 	const near = (0.83 + 0.17 * noiseAt(point, 6 / labKm, seedWord + 416)) / LAB_CREST;
-	out.elevation = carve(prepared, x, y, kx, high, 1, 1);
+	out.elevation = carve(prepared, x, y, kx, high, 1, 1, true);
 	out.blend = lastBlend;
 	out.uplift =
 		lastBlend *
@@ -840,7 +915,10 @@ function belowCrest(share: number): number {
 /**
  * The high ground at (x, y) carved by every valley that reaches it: the
  * lowest wins. Finer tributaries of the first and second generation carve
- * it too, by the shares `first` and `second`.
+ * it too, by the shares `first` and `second`. Where the place lies in the
+ * stored valleys, `lastBlend` and `lastBed`, is only kept with `needBlend`:
+ * without it, valleys that cannot lower the ground are passed over even
+ * when they would lower the blend.
  */
 function carve(
 	prepared: PreparedSkeleton,
@@ -849,7 +927,8 @@ function carve(
 	kx: number,
 	high: number,
 	first = 0,
-	second = 0
+	second = 0,
+	needBlend = false
 ): number {
 	const lines = prepared.valleys;
 	lastBlend = 1;
@@ -862,121 +941,217 @@ function carve(
 	const { spans, index } = lines;
 	const lx = lines.x;
 	const ly = lines.y;
-	// First the spans within reach, and for each valley the distance to its
-	// nearest sample among them: a bound the nearest point cannot exceed.
+	// First the spans within reach, listed by valley, with the nearest any
+	// of each valley's spans can be and where along it they lie.
 	let candidates = 0;
+	const boxes = index.itemBoxes;
+	const globe = prepared.globe;
 	for (let k = index.starts[bucket]!; k < index.starts[bucket + 1]!; k++) {
-		const s = index.items[k]!;
-		const qx = frameX(prepared, spans, s, x);
-		const ex = Math.max(0, spans.minX[s]! - qx, qx - spans.maxX[s]!) * kx;
-		const ey = Math.max(0, spans.minY[s]! - y, y - spans.maxY[s]!) * KM_PER_DEGREE;
+		const at = k * ITEM_FIELDS;
+		const minX = boxes[at]!;
+		const maxX = boxes[at + 1]!;
+		const qx = globe ? frameOf(minX, maxX, x) : x;
+		const ex = Math.max(0, minX - qx, qx - maxX) * kx;
+		const ey = Math.max(0, boxes[at + 2]! - y, y - boxes[at + 3]!) * KM_PER_DEGREE;
 		const box = ex * ex + ey * ey;
-		const reach = spans.reach[s]!;
+		const reach = boxes[at + 4]!;
 		if (box > reach * reach) continue;
+		const s = index.items[k]!;
 		const c = spans.curve[s]!;
 		if (scratch.stamp[c] !== query) {
 			scratch.stamp[c] = query;
 			scratch.bestD2[c] = Infinity;
-			scratch.bound[c] = Infinity;
 			scratch.touched[touched++] = c;
 			scratch.firstCandidate[c] = -1;
+			scratch.headCandidate[c] = candidates;
+			scratch.tailCandidate[c] = -1;
+			scratch.nearBox[c] = box;
+			scratch.lowSpan[c] = s;
+			scratch.highSpan[c] = s;
+		} else {
+			if (box < scratch.nearBox[c]!) scratch.nearBox[c] = box;
+			if (s < scratch.lowSpan[c]!) scratch.lowSpan[c] = s;
+			if (s > scratch.highSpan[c]!) scratch.highSpan[c] = s;
 		}
-		const j = spans.first[s]!;
-		const l = spans.last[s]!;
-		const dx = (lx[j]! - qx) * kx;
-		const dy = (ly[j]! - y) * KM_PER_DEGREE;
-		const ex2 = (lx[l]! - qx) * kx;
-		const ey2 = (ly[l]! - y) * KM_PER_DEGREE;
-		const sampled = Math.min(dx * dx + dy * dy, ex2 * ex2 + ey2 * ey2);
-		if (sampled < scratch.bound[c]!) scratch.bound[c] = sampled;
 		scratch.nextCandidate[candidates] = scratch.firstCandidate[c]!;
 		scratch.firstCandidate[c] = candidates;
+		if (scratch.tailCandidate[c]! >= 0)
+			scratch.laterCandidate[scratch.tailCandidate[c]!] = candidates;
+		scratch.tailCandidate[c] = candidates;
+		scratch.laterCandidate[candidates] = -1;
 		scratch.candidates[candidates] = s;
 		scratch.candidateBox[candidates++] = box;
 	}
-	// Then the segments of the spans that may hold something nearer.
-	for (let k = 0; k < candidates; k++) {
-		const s = scratch.candidates[k]!;
-		const c = spans.curve[s]!;
-		const box = scratch.candidateBox[k]!;
-		if (box > scratch.bound[c]! || box >= scratch.bestD2[c]!) continue;
-		const qx = frameX(prepared, spans, s, x);
-		for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
-			const ax = (lx[j]! - qx) * kx;
-			const ay = (ly[j]! - y) * KM_PER_DEGREE;
-			const bx = (lx[j + 1]! - qx) * kx;
-			const by = (ly[j + 1]! - y) * KM_PER_DEGREE;
-			const sx = bx - ax;
-			const sy = by - ay;
-			const length2 = sx * sx + sy * sy;
-			let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
-			t = t < 0 ? 0 : t > 1 ? 1 : t;
-			const px = ax + t * sx;
-			const py = ay + t * sy;
-			const d2 = px * px + py * py;
-			if (d2 < scratch.bestD2[c]!) {
-				scratch.bestD2[c] = d2;
-				scratch.bestSegment[c] = j;
-				scratch.bestT[c] = t;
-				scratch.bestQx[c] = qx;
-			}
-		}
-	}
 	if (touched === 0) return high;
 
-	// Where along each valley within reach the query lies, eased between the
-	// stretches nearest it: on the inside of a bend, the nearest point jumps.
+	const { seedWord } = prepared;
+	const roughness = 1 + 0.22 * noiseAt(point, 15 / LAB_KM, seedWord);
+	const sideNoise = noiseAt(point, 5 / LAB_KM, seedWord + 101);
+	const floorNoise = noiseAt(point, 42 / LAB_KM, seedWord + 763);
+
+	// The valleys whose walls may reach the query, nearest first: the lowest
+	// ground is most often theirs, and the others can then be passed over
+	// when a bound on their cross-section shows they cannot lower it.
+	const order = scratch.order;
+	let count = 0;
 	for (let k = 0; k < touched; k++) {
 		const c = scratch.touched[k]!;
-		const d = Math.sqrt(scratch.bestD2[c]!);
 		// Beyond its walls anywhere, the valley leaves the high ground as it is.
-		if (d > prepared.valleyWalls[c]!) continue;
-		const span = PLACE_EASE * d + PLACE_EASE_MIN_KM;
-		const limit = d + span;
-		const limit2 = limit * limit;
-		let weights = 0;
-		let place = 0;
-		for (let m = scratch.firstCandidate[c]!; m >= 0; m = scratch.nextCandidate[m]!) {
-			if (scratch.candidateBox[m]! > limit2) continue;
-			const s = scratch.candidates[m]!;
+		if (Math.sqrt(scratch.nearBox[c]!) > prepared.valleyWalls[c]! + BOUND_MARGIN_KM) continue;
+		const d2 = scratch.nearBox[c]!;
+		let m = count++;
+		while (m > 0 && scratch.nearBox[scratch.touched[order[m - 1]!]!]! > d2) {
+			order[m] = order[m - 1]!;
+			m--;
+		}
+		order[m] = k;
+	}
+	const bounds = lines.spanBounds!;
+	const rise = FLOOR_RISE + FLOOR_NOISE * floorNoise;
+	const sideWidening = 1 + 0.21 * Math.abs(sideNoise);
+	let h = high;
+	// Which valley the blend and bed come from: on a tie, the first touched,
+	// whatever order they are looked at in.
+	let blendFrom = touched;
+	for (let m = 0; m < count; m++) {
+		const k = order[m]!;
+		const c = scratch.touched[k]!;
+		// First with the nearest any of its spans can be, over all of them,
+		// unless they are too many to be worth it.
+		if (
+			scratch.highSpan[c]! - scratch.lowSpan[c]! <= WIDEST_FIRST_BOUND &&
+			cannotLower(
+				prepared,
+				bounds,
+				c,
+				scratch.lowSpan[c]!,
+				scratch.highSpan[c]!,
+				Math.sqrt(scratch.nearBox[c]!),
+				high,
+				h,
+				roughness,
+				rise,
+				sideWidening,
+				needBlend ? lastBlend : -Infinity
+			)
+		) {
+			continue;
+		}
+		// The nearest point of the valley: first a bound it cannot exceed, the
+		// nearest of its spans' end samples, then the segments of the spans
+		// that may hold something nearer than found so far.
+		let bound = Infinity;
+		for (let q = scratch.headCandidate[c]!; q >= 0; q = scratch.laterCandidate[q]!) {
+			const s = scratch.candidates[q]!;
 			const qx = frameX(prepared, spans, s, x);
-			const reach = spans.reach[s]!;
-			const reach2 = reach * reach;
+			const j = spans.first[s]!;
+			const l = spans.last[s]!;
+			const dx = (lx[j]! - qx) * kx;
+			const dy = (ly[j]! - y) * KM_PER_DEGREE;
+			const ex2 = (lx[l]! - qx) * kx;
+			const ey2 = (ly[l]! - y) * KM_PER_DEGREE;
+			const sampled = Math.min(dx * dx + dy * dy, ex2 * ex2 + ey2 * ey2);
+			if (sampled < bound) bound = sampled;
+		}
+		for (let q = scratch.headCandidate[c]!; q >= 0; q = scratch.laterCandidate[q]!) {
+			const s = scratch.candidates[q]!;
+			const box = scratch.candidateBox[q]!;
+			if (box > bound || box >= scratch.bestD2[c]!) continue;
+			const qx = frameX(prepared, spans, s, x);
 			for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
 				const ax = (lx[j]! - qx) * kx;
 				const ay = (ly[j]! - y) * KM_PER_DEGREE;
-				const sx = (lx[j + 1]! - qx) * kx - ax;
-				const sy = (ly[j + 1]! - y) * KM_PER_DEGREE - ay;
+				const bx = (lx[j + 1]! - qx) * kx;
+				const by = (ly[j + 1]! - y) * KM_PER_DEGREE;
+				const sx = bx - ax;
+				const sy = by - ay;
 				const length2 = sx * sx + sy * sy;
 				let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
 				t = t < 0 ? 0 : t > 1 ? 1 : t;
 				const px = ax + t * sx;
 				const py = ay + t * sy;
 				const d2 = px * px + py * py;
-				if (d2 > limit2 || d2 >= reach2) continue;
-				const dj = Math.sqrt(d2);
-				let weight = easeWeight(dj, d, span);
-				// Fading out by its reach, where the index stops holding it.
-				if (dj > 0.8 * reach) weight *= 1 - smoothstep(0.8 * reach, reach, dj);
-				weights += weight;
-				place += weight * (j + t);
+				if (d2 < scratch.bestD2[c]!) {
+					scratch.bestD2[c] = d2;
+					scratch.bestSegment[c] = j;
+					scratch.bestT[c] = t;
+					scratch.bestQx[c] = qx;
+				}
 			}
 		}
-		if (weights > 0) {
-			const at = place / weights;
-			const j = Math.min(Math.floor(at), lines.curveFirst[c + 1]! - 2);
-			scratch.bestSegment[c] = j;
-			scratch.bestT[c] = Math.min(1, at - j);
+		const d = Math.sqrt(scratch.bestD2[c]!);
+		if (d > prepared.valleyWalls[c]! + BOUND_MARGIN_KM) continue;
+		const walls = d <= prepared.valleyWalls[c]!;
+		const span = PLACE_EASE * d + PLACE_EASE_MIN_KM;
+		const limit = d + span;
+		const limit2 = limit * limit;
+		if (walls) {
+			// Where along the valley the query's place can lie: between the
+			// first and last of its spans near enough to count.
+			let firstSpan = spans.count;
+			let lastSpan = -1;
+			for (let q = scratch.firstCandidate[c]!; q >= 0; q = scratch.nextCandidate[q]!) {
+				if (scratch.candidateBox[q]! > limit2) continue;
+				const s = scratch.candidates[q]!;
+				if (s < firstSpan) firstSpan = s;
+				if (s > lastSpan) lastSpan = s;
+			}
+			if (
+				lastSpan >= 0 &&
+				cannotLower(
+					prepared,
+					bounds,
+					c,
+					firstSpan,
+					lastSpan,
+					d,
+					high,
+					h,
+					roughness,
+					rise,
+					sideWidening,
+					needBlend ? lastBlend : -Infinity
+				)
+			) {
+				continue;
+			}
+			// Where along the valley the query lies, eased between the
+			// stretches nearest it: on the inside of a bend, the nearest point jumps.
+			let weights = 0;
+			let place = 0;
+			for (let q = scratch.firstCandidate[c]!; q >= 0; q = scratch.nextCandidate[q]!) {
+				if (scratch.candidateBox[q]! > limit2) continue;
+				const s = scratch.candidates[q]!;
+				const qx = frameX(prepared, spans, s, x);
+				const reach = spans.reach[s]!;
+				const reach2 = reach * reach;
+				for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+					const ax = (lx[j]! - qx) * kx;
+					const ay = (ly[j]! - y) * KM_PER_DEGREE;
+					const sx = (lx[j + 1]! - qx) * kx - ax;
+					const sy = (ly[j + 1]! - y) * KM_PER_DEGREE - ay;
+					const length2 = sx * sx + sy * sy;
+					let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+					t = t < 0 ? 0 : t > 1 ? 1 : t;
+					const px = ax + t * sx;
+					const py = ay + t * sy;
+					const d2 = px * px + py * py;
+					if (d2 > limit2 || d2 >= reach2) continue;
+					const dj = Math.sqrt(d2);
+					let weight = easeWeight(dj, d, span);
+					// Fading out by its reach, where the index stops holding it.
+					if (dj > 0.8 * reach) weight *= 1 - smoothstep(0.8 * reach, reach, dj);
+					weights += weight;
+					place += weight * (j + t);
+				}
+			}
+			if (weights > 0) {
+				const at = place / weights;
+				const j = Math.min(Math.floor(at), lines.curveFirst[c + 1]! - 2);
+				scratch.bestSegment[c] = j;
+				scratch.bestT[c] = Math.min(1, at - j);
+			}
 		}
-	}
-
-	const { seedWord } = prepared;
-	const roughness = 1 + 0.22 * noiseAt(point, 15 / LAB_KM, seedWord);
-	const sideNoise = noiseAt(point, 5 / LAB_KM, seedWord + 101);
-	const floorNoise = noiseAt(point, 42 / LAB_KM, seedWord + 763);
-	let h = high;
-	for (let k = 0; k < touched; k++) {
-		const c = scratch.touched[k]!;
 		const value = valleyValue(
 			prepared,
 			lines,
@@ -987,7 +1162,7 @@ function carve(
 			scratch.bestQx[c]!,
 			y,
 			kx,
-			Math.sqrt(scratch.bestD2[c]!),
+			d,
 			prepared.valleyOrder[c]!,
 			prepared.valleyBasin[c]!,
 			prepared.valleySalt[c]!,
@@ -997,24 +1172,147 @@ function carve(
 			floorNoise
 		);
 		if (value < h) h = value;
-		if (lastShare < lastBlend) {
+		if (lastShare < lastBlend || (lastShare === lastBlend && lastShare < 1 && k < blendFrom)) {
 			lastBlend = lastShare;
 			lastBed = lastValleyBed;
+			blendFrom = k;
 		}
 	}
 	if ((first > 0 || second > 0) && prepared.terrain && candidates > 0) {
 		// Growing tributaries evaluates elevations of its own.
 		const blend = lastBlend;
 		const bed = lastBed;
-		h = carveTributaries(prepared, x, y, kx, h, candidates, first, second, {
+		h = carveTributaries(
+			prepared,
+			x,
+			y,
+			kx,
+			h,
+			candidates,
+			first,
+			second,
 			roughness,
 			sideNoise,
 			floorNoise
-		});
+		);
 		lastBlend = blend;
 		lastBed = bed;
 	}
 	return h;
+}
+
+/** Slack for rounding in the bounds that pass valleys over, so answers stay exact. */
+const BOUND_MARGIN_KM = 1e-9;
+const BOUND_MARGIN_M = 1e-3;
+const BOUND_MARGIN_SHARE = 1e-9;
+/** Spans a valley's candidates may stretch over for the first, rough bound to be tried. */
+const WIDEST_FIRST_BOUND = 12;
+
+/** The share of the way up its walls a place can be at least, at the last `lowestCut`. */
+let boundShare = 0;
+
+/**
+ * A lower bound on what a valley's cross-section leaves of the ground
+ * `high` at a place `d` km from it, wherever its place lies among samples
+ * whose bounds start at `bounds[at]`, then `count` more: from their lowest
+ * bed, widest floor and walls, steepest flank and the gullies' deepest bite,
+ * whatever the noise. Infinity beyond its walls everywhere, where it leaves
+ * the ground as it is. With `below` finite, a bound from the bed alone when
+ * that already stands above `below`, the share then left at 0.
+ */
+function lowestCut(
+	bounds: Float32Array,
+	at: number,
+	count: number,
+	basin: number,
+	trunk: number,
+	d: number,
+	high: number,
+	below: number,
+	roughness: number,
+	rise: number,
+	sideWidening: number
+): number {
+	let minZ = Infinity;
+	let maxZ = -Infinity;
+	let floor = 0;
+	let wall = 0;
+	let head = -Infinity;
+	let glacial = -Infinity;
+	for (let b = at, end = at + count * BOUND_FIELDS; b < end; b += BOUND_FIELDS) {
+		const lo = bounds[b + BOUND_MIN_Z]!;
+		const hi = bounds[b + BOUND_MAX_Z]!;
+		const f = bounds[b + BOUND_FLOOR]!;
+		const wl = bounds[b + BOUND_WALL]!;
+		const hd = bounds[b + BOUND_HEAD]!;
+		const g = bounds[b + BOUND_GLACIAL]!;
+		if (lo < minZ) minZ = lo;
+		if (hi > maxZ) maxZ = hi;
+		if (f > floor) floor = f;
+		if (wl > wall) wall = wl;
+		if (hd > head) head = hd;
+		if (g > glacial) glacial = g;
+	}
+	const w = floor * roughness;
+	const across = Math.max(0, (d - w) / (wall * sideWidening));
+	boundShare = 0;
+	// Beyond its walls: the high ground as it is.
+	if (across > 1 + BOUND_MARGIN_SHARE) {
+		boundShare = Infinity;
+		return Infinity;
+	}
+	if (across >= 1) return -Infinity;
+	// The bed at its lowest, the channel at its deepest: the ground lies
+	// between it and the high ground.
+	const edge = Math.min(1, d / w);
+	const low = minZ + rise * edge - CHANNEL_DEPTH * (1 - edge);
+	if (low > below) return Math.min(low, high);
+	// The flank at its steepest, and the spurs between gullies at their lowest.
+	const shape = 0.63 + 0.65 * basin + 0.18 * head;
+	const open = 1 - across;
+	const flank = (1 - open * open) ** (shape + (0.7 - shape) * trunk + GLACIAL_EXPONENT * glacial);
+	const share = flank * (1 - 0.52 * open ** 0.7);
+	boundShare = share;
+	// And the bed at its highest.
+	const top = maxZ + Math.max(0, rise);
+	return Math.min(low + share * (high - low), top + share * (high - top));
+}
+
+/**
+ * Whether valley `c`, its place on the query somewhere along spans
+ * `firstSpan` to `lastSpan`, `d` km away, can neither lower the ground below
+ * `h` nor take the blend below `blend` (-Infinity: no blend wanted).
+ */
+function cannotLower(
+	prepared: PreparedSkeleton,
+	bounds: SpanBounds,
+	c: number,
+	firstSpan: number,
+	lastSpan: number,
+	d: number,
+	high: number,
+	h: number,
+	roughness: number,
+	rise: number,
+	sideWidening: number,
+	blend: number
+): boolean {
+	const lowest = lowestCut(
+		bounds,
+		firstSpan * BOUND_FIELDS,
+		lastSpan - firstSpan + 1,
+		prepared.valleyBasin[c]!,
+		trunkness(prepared.valleyOrder[c]!),
+		d,
+		high,
+		blend === -Infinity ? h + BOUND_MARGIN_M : Infinity,
+		roughness,
+		rise,
+		sideWidening
+	);
+	return (
+		lowest > h + BOUND_MARGIN_M && (blend === -Infinity || boundShare > blend + BOUND_MARGIN_SHARE)
+	);
 }
 
 /** A valley's samples: what its cross-section is read from. */
@@ -1127,7 +1425,12 @@ function sidedNoise(salt: number, side: number, frequency: number, offset: numbe
 /** The query's longitude in the frame of a span's unwrapped samples. */
 function frameX(prepared: PreparedSkeleton, spans: Spans, s: number, x: number): number {
 	if (!prepared.globe) return x;
-	const middle = (spans.minX[s]! + spans.maxX[s]!) / 2;
+	return frameOf(spans.minX[s]!, spans.maxX[s]!, x);
+}
+
+/** The longitude `x` in the frame of samples spanning `minX` to `maxX`. */
+function frameOf(minX: number, maxX: number, x: number): number {
+	const middle = (minX + maxX) / 2;
 	const dx = x - middle;
 	return middle + dx - 360 * Math.round(dx / 360);
 }
@@ -1150,14 +1453,19 @@ function nearestRidge(
 	// A bound from the spans' first samples, then segments only where it may be beaten.
 	let bound = Infinity;
 	let candidates = 0;
+	const boxes = index.itemBoxes;
+	const globe = prepared.globe;
 	for (let k = index.starts[bucket]!; k < index.starts[bucket + 1]!; k++) {
-		const s = index.items[k]!;
-		const qx = frameX(prepared, spans, s, x);
-		const ex = Math.max(0, spans.minX[s]! - qx, qx - spans.maxX[s]!) * kx;
-		const ey = Math.max(0, spans.minY[s]! - y, y - spans.maxY[s]!) * KM_PER_DEGREE;
+		const at = k * ITEM_FIELDS;
+		const minX = boxes[at]!;
+		const maxX = boxes[at + 1]!;
+		const qx = globe ? frameOf(minX, maxX, x) : x;
+		const ex = Math.max(0, minX - qx, qx - maxX) * kx;
+		const ey = Math.max(0, boxes[at + 2]! - y, y - boxes[at + 3]!) * KM_PER_DEGREE;
 		const box = ex * ex + ey * ey;
-		const reach = spans.reach[s]!;
+		const reach = boxes[at + 4]!;
 		if (box > reach * reach) continue;
+		const s = index.items[k]!;
 		const j = spans.first[s]!;
 		const l = spans.last[s]!;
 		const dx = (lines.x[j]! - qx) * kx;
@@ -1282,7 +1590,28 @@ export interface Tributaries {
 	minY: Float64Array;
 	maxY: Float64Array;
 	reach: Float32Array;
+	/** Per curve, what its cross-section is bounded by: see `SpanBounds`. */
+	bounds: Float32Array;
+	/**
+	 * A grid over the curves' boxes widened by their reach: cell (i, j) of
+	 * generation g lists its curves in `items` from `starts[b]` to
+	 * `starts[b + 1]`, b = ((j * columns + i) * 2 + g - 1). A place in no
+	 * cell's list is beyond every curve's reach.
+	 */
+	grid: {
+		minX: number;
+		minY: number;
+		cellX: number;
+		cellY: number;
+		columns: number;
+		rows: number;
+		starts: Int32Array;
+		items: Int32Array;
+	};
 }
+
+/** Cells across a span's tributaries' grid, at most, each way. */
+const TRIBUTARY_GRID = 8;
 
 /** Per valley: the farthest its walls reach, with their roughness and side noise. */
 function wallsOf(lines: Polylines): Float32Array {
@@ -1770,7 +2099,18 @@ function packTributaries(grown: Grown): Tributaries {
 		maxX: new Float64Array(count),
 		minY: new Float64Array(count),
 		maxY: new Float64Array(count),
-		reach: Float32Array.from(grown.reach)
+		reach: Float32Array.from(grown.reach),
+		bounds: new Float32Array(count * BOUND_FIELDS),
+		grid: {
+			minX: 0,
+			minY: 0,
+			cellX: 1,
+			cellY: 1,
+			columns: 0,
+			rows: 0,
+			starts: new Int32Array(1),
+			items: new Int32Array(0)
+		}
 	};
 	for (let q = 0; q < count; q++) {
 		let minX = Infinity;
@@ -1787,8 +2127,87 @@ function packTributaries(grown: Grown): Tributaries {
 		set.maxX[q] = maxX;
 		set.minY[q] = minY;
 		set.maxY[q] = maxY;
+		let minZ = Infinity;
+		let maxZ = -Infinity;
+		let floor = 0;
+		let wall = 0;
+		let head = -Infinity;
+		let glacial = -Infinity;
+		for (let k = curveFirst[q]!; k < curveFirst[q + 1]!; k++) {
+			minZ = Math.min(minZ, set.z[k]!);
+			maxZ = Math.max(maxZ, set.z[k]!);
+			floor = Math.max(floor, set.floor[k]!);
+			wall = Math.max(wall, set.wall[k]!);
+			head = Math.max(head, set.head[k]!);
+			glacial = Math.max(glacial, set.glacial[k]!);
+		}
+		const at = q * BOUND_FIELDS;
+		set.bounds[at + BOUND_MIN_Z] = minZ;
+		set.bounds[at + BOUND_MAX_Z] = maxZ;
+		set.bounds[at + BOUND_FLOOR] = floor;
+		set.bounds[at + BOUND_WALL] = wall;
+		set.bounds[at + BOUND_HEAD] = head;
+		set.bounds[at + BOUND_GLACIAL] = glacial;
 	}
+	if (count > 0) set.grid = tributaryGrid(set);
 	return set;
+}
+
+/**
+ * The grid over a set's tributaries. Each curve's box is widened by its
+ * reach in degrees at the least km per degree of longitude anywhere within
+ * it, so that a place outside the widened box is beyond its reach.
+ */
+function tributaryGrid(set: Tributaries): Tributaries['grid'] {
+	const count = set.count;
+	const boxes = new Float64Array(count * 4);
+	let minX = Infinity;
+	let maxX = -Infinity;
+	let minY = Infinity;
+	let maxY = -Infinity;
+	for (let q = 0; q < count; q++) {
+		// A hair wider, for rounding.
+		const reach = set.reach[q]! * (1 + 1e-6) + 1e-9;
+		const ry = reach / KM_PER_DEGREE;
+		const y0 = set.minY[q]! - ry;
+		const y1 = set.maxY[q]! + ry;
+		const widest = Math.min(90, Math.max(Math.abs(y0), Math.abs(y1)));
+		const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((widest * Math.PI) / 180));
+		const rx = reach / kx;
+		boxes[q * 4] = set.minX[q]! - rx;
+		boxes[q * 4 + 1] = set.maxX[q]! + rx;
+		boxes[q * 4 + 2] = y0;
+		boxes[q * 4 + 3] = y1;
+		minX = Math.min(minX, boxes[q * 4]!);
+		maxX = Math.max(maxX, boxes[q * 4 + 1]!);
+		minY = Math.min(minY, y0);
+		maxY = Math.max(maxY, y1);
+	}
+	const columns = TRIBUTARY_GRID;
+	const rows = TRIBUTARY_GRID;
+	// A hair wider, so that the far edges fall in the last cells.
+	const cellX = Math.max(1e-9, ((maxX - minX) / columns) * (1 + 1e-9));
+	const cellY = Math.max(1e-9, ((maxY - minY) / rows) * (1 + 1e-9));
+	const column = (x: number) => Math.min(columns - 1, Math.max(0, Math.floor((x - minX) / cellX)));
+	const row = (y: number) => Math.min(rows - 1, Math.max(0, Math.floor((y - minY) / cellY)));
+	const counts = new Int32Array(columns * rows * 2 + 1);
+	for (let pass = 0; pass < 2; pass++) {
+		const items = pass === 1 ? new Int32Array(counts[columns * rows * 2]!) : undefined;
+		const fill = pass === 1 ? counts.slice() : undefined;
+		for (let q = 0; q < count; q++) {
+			const g = set.generation[q]! - 1;
+			for (let j = row(boxes[q * 4 + 2]!); j <= row(boxes[q * 4 + 3]!); j++) {
+				for (let i = column(boxes[q * 4]!); i <= column(boxes[q * 4 + 1]!); i++) {
+					const b = (j * columns + i) * 2 + g;
+					if (items) items[fill![b]!++] = q;
+					else counts[b + 1]!++;
+				}
+			}
+		}
+		if (items) return { minX, minY, cellX, cellY, columns, rows, starts: counts, items };
+		for (let b = 0; b < columns * rows * 2; b++) counts[b + 1] = counts[b + 1]! + counts[b]!;
+	}
+	throw new Error('unreachable');
 }
 
 /**
@@ -1804,7 +2223,9 @@ function carveTributaries(
 	candidates: number,
 	first: number,
 	second: number,
-	noise: { roughness: number; sideNoise: number; floorNoise: number }
+	roughness: number,
+	sideNoise: number,
+	floorNoise: number
 ): number {
 	const scratch = prepared.scratch;
 	const spanList = scratch.tributarySpans;
@@ -1828,7 +2249,9 @@ function carveTributaries(
 	}
 	// Each generation cuts into the ground as the one before left it.
 	let h = h0;
-	for (const generation of [1, 2]) {
+	const rise = FLOOR_RISE + FLOOR_NOISE * floorNoise;
+	const sideWidening = 1 + 0.21 * Math.abs(sideNoise);
+	for (let generation = 1; generation <= 2; generation++) {
 		const share = generation === 1 ? first : second;
 		if (share <= 0) continue;
 		const ground = h;
@@ -1837,9 +2260,31 @@ function carveTributaries(
 			const set = prepared.tributaries.get(s)!;
 			if (set.count === 0) continue;
 			const qx = frameX(prepared, prepared.valleys.spans, s, x);
-			for (let q = 0; q < set.count; q++) {
-				if (set.generation[q] !== generation) continue;
-				const value = tributaryValue(prepared, set, q, qx, y, kx, ground, noise);
+			const grid = set.grid;
+			const i = Math.floor((qx - grid.minX) / grid.cellX);
+			const j = Math.floor((y - grid.minY) / grid.cellY);
+			if (i < 0 || j < 0 || i >= grid.columns || j >= grid.rows) continue;
+			const b = (j * grid.columns + i) * 2 + generation - 1;
+			for (let n = grid.starts[b]!; n < grid.starts[b + 1]!; n++) {
+				const q = grid.items[n]!;
+				// What it has to cut below to lower the ground below `h`, with
+				// room for rounding: anything not below that is passed over.
+				const needed = Math.min(ground, ground + (h - ground) / share) + BOUND_MARGIN_M;
+				const value = tributaryValue(
+					prepared,
+					set,
+					q,
+					qx,
+					y,
+					kx,
+					ground,
+					needed,
+					roughness,
+					sideNoise,
+					floorNoise,
+					rise,
+					sideWidening
+				);
 				if (value < ground) {
 					const carved = ground + share * (value - ground);
 					if (carved < h) h = carved;
@@ -1859,12 +2304,24 @@ function tributaryValue(
 	y: number,
 	kx: number,
 	ground: number,
-	noise: { roughness: number; sideNoise: number; floorNoise: number }
+	needed: number,
+	roughness: number,
+	sideNoise: number,
+	floorNoise: number,
+	rise: number,
+	sideWidening: number
 ): number {
 	const ex = Math.max(0, set.minX[q]! - qx, qx - set.maxX[q]!) * kx;
 	const ey = Math.max(0, set.minY[q]! - y, y - set.maxY[q]!) * KM_PER_DEGREE;
 	const reach = set.reach[q]!;
-	if (ex * ex + ey * ey > reach * reach) return ground;
+	const box = ex * ex + ey * ey;
+	if (box > reach * reach) return ground;
+	// Passed over when it cannot cut as low as needed, even as near as its box.
+	const at = q * BOUND_FIELDS;
+	const basin = set.basin[q]!;
+	const cut = (d: number) =>
+		lowestCut(set.bounds, at, 1, basin, 0, d, ground, needed, roughness, rise, sideWidening);
+	if (cut(Math.sqrt(box)) >= needed) return ground;
 	const first = set.curveFirst[q]!;
 	const last = set.curveFirst[q + 1]! - 1;
 	let best = Infinity;
@@ -1881,6 +2338,7 @@ function tributaryValue(
 	}
 	if (best > reach * reach) return ground;
 	const d = Math.sqrt(best);
+	if (cut(d) >= needed) return ground;
 	const place = easedPlace(set, first, last, qx, y, kx, d);
 	const j = Math.min(Math.floor(place), last - 1);
 	return valleyValue(
@@ -1898,9 +2356,9 @@ function tributaryValue(
 		set.basin[q]!,
 		set.salt[q]!,
 		ground,
-		noise.roughness,
-		noise.sideNoise,
-		noise.floorNoise
+		roughness,
+		sideNoise,
+		floorNoise
 	);
 }
 

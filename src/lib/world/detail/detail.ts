@@ -429,6 +429,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		const target = sampleBicubic(skeleton!.target, x, y);
 		const base = Math.max(0, Math.min(target, sampleBicubic(skeleton!.base, x, y)));
 		const prepared = prepareOnce();
+		const worn = erosionShare(reliefLevel);
 		let e = skeletonElevation(
 			prepared,
 			x,
@@ -440,9 +441,9 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			// The finer octaves of the high ground's texture, one a level from
 			// where erosion shows: octave k half there at erosionLevel + k - 1.
 			Math.max(0, reliefLevel - erosionLevel + 2),
-			floor
+			// Where the stored valleys' floors lie only matters to erosion.
+			worn > 0 ? floor : undefined
 		);
-		const worn = erosionShare(reliefLevel);
 		if (worn > 0 && floor.blend > 0) {
 			// None on the floors, and never below the valley's bed.
 			const wear = worn * Math.min(1, floor.blend / EROSION_FLOOR_EASE);
