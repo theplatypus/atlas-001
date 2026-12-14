@@ -30,7 +30,7 @@ export interface MapViewSettings {
 	showIntraplate: boolean;
 	showSeaIce: boolean;
 	showAdjacency: boolean;
-	handles: 'regions' | 'rivers' | 'plates' | 'hotspots' | 'none';
+	handles: 'regions' | 'rivers' | 'plates' | 'hotspots' | 'skeleton' | 'none';
 	/** Which graph the inspector shows. */
 	graphMode: 'regions' | 'rivers';
 }
@@ -97,6 +97,7 @@ export const STEP_VIEWS: Partial<Record<StepId, Partial<MapViewSettings>>> = {
 	},
 	hotspots: { ...HOTSPOTS_AT_WORK },
 	intraplate: { ...HOTSPOTS_AT_WORK },
+	skeleton: { hillshade: true, handles: 'skeleton', showContours: false },
 	height: { showRivers: false, showLakes: false },
 	coastline: { showContours: false, showRivers: false, showLakes: false },
 	relief: { showContours: false, showRivers: false, showLakes: false },

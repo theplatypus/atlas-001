@@ -1,4 +1,4 @@
-import type { ControlPointId, RegionId, StepId } from '$world/model/ids.js';
+import type { ControlPointId, RegionId, SkeletonAnchorId, StepId } from '$world/model/ids.js';
 import { DEFAULT_VIEW, viewForStep } from '../views.js';
 import { randomSeed } from '../randomSeed.js';
 import type { WorldDetail } from '$world/detail/index.js';
@@ -19,6 +19,7 @@ import {
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
 	ARTIFACT_RIVERS,
+	ARTIFACT_SKELETON,
 	FIELD_BIOME,
 	FIELD_TECTONICS,
 	FIELD_HEIGHT,
@@ -429,6 +430,24 @@ class EditorStore {
 		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		this.selection = { kind: 'hotspot', id: hotspotId };
 		this.bump(`Moved ${hotspotId}.`);
+		if (this.liveUpdate) void this.runAll();
+	}
+
+	/**
+	 * Moves an anchor of the relief skeleton. The skeleton stays valid - the
+	 * edit is applied to it in place - but the terrain, the rivers and
+	 * everything built on them are recomputed.
+	 */
+	moveSkeletonAnchor(anchorId: SkeletonAnchorId, x: number, y: number): void {
+		recordEdit(this.#world, {
+			kind: 'moveSkeletonAnchor',
+			target: ARTIFACT_SKELETON,
+			anchorId,
+			x,
+			y
+		});
+		invalidateDownstream(this.#world, ARTIFACT_SKELETON);
+		this.bump(`Moved ${anchorId}.`);
 		if (this.liveUpdate) void this.runAll();
 	}
 

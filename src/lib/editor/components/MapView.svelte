@@ -28,6 +28,14 @@
 	} from '$rendering/geojson.js';
 	import { DEFAULT_CONTOURS, traceContours } from '$rendering/contours.js';
 	import { TileService } from '$rendering/tiles/tileService.js';
+	import {
+		anchorOf,
+		draggedHandles,
+		incidentCurves,
+		skeletonHandles,
+		skeletonLayout
+	} from '$rendering/skeletonHandles.js';
+	import type { IncidentCurves, SkeletonAnchor } from '$rendering/skeletonHandles.js';
 	import { ARTIFACT_REGIONS, GRAPH_PLATES, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
 	import type { WorldExtent } from '$world/model/types.js';
 	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
@@ -44,7 +52,8 @@
 		terrainExaggeration
 	} from '$rendering/fieldImage.js';
 	import { biomeByIndex } from '$world/biome/biomes.js';
-	import type { ControlPointId } from '$world/model/ids.js';
+	import type { ControlPointId, SkeletonAnchorId } from '$world/model/ids.js';
+	import type { LineStringGeometry, PointGeometry } from '$world/geometry/geometry.js';
 
 	const DEBUG_PALETTE = [
 		'#2f5d8a',
@@ -177,9 +186,11 @@
 	 * is frozen on preview data while the drag lasts.
 	 */
 	let dragging = $state<{
-		kind: 'point' | 'riverNode' | 'plateTip' | 'hotspot';
+		kind: 'point' | 'riverNode' | 'plateTip' | 'hotspot' | 'skeletonAnchor';
 		id: string;
 	} | null>(null);
+	/** A skeleton anchor being dragged, and the curves through it. */
+	let skeletonDrag: { anchor: SkeletonAnchor; incident: IncidentCurves } | null = null;
 	/** Where the drag started, so a click that never moved records no edit. */
 	let dragOrigin: { x: number; y: number } | null = null;
 
@@ -275,6 +286,21 @@
 		const all = intraplateToGeoJSON(editor.world);
 		return { ...all, features: all.features.filter((f) => f.properties?.part === 'hotspot') };
 	});
+	/**
+	 * The relief skeleton's curves, as the terrain is carved from them: laid
+	 * out once per world, in skeleton mode only. The handles drawn from it
+	 * follow the part of the world in view.
+	 */
+	const skeleton = $derived.by(() => {
+		trackWorld();
+		return editor.handles === 'skeleton' ? skeletonLayout(editor.world) : undefined;
+	});
+	let skeletonView = $state<{ extent: WorldExtent; pixel: { x: number; y: number } } | null>(null);
+	const skeletonFeatures = $derived(
+		skeleton && skeletonView
+			? skeletonHandles(skeleton, skeletonView.extent, skeletonView.pixel)
+			: emptyCollection<LineStringGeometry | PointGeometry>()
+	);
 	const selectedHotspot = $derived(
 		editor.selection?.kind === 'hotspot' ? editor.selection.id : null
 	);
@@ -490,6 +516,19 @@
 				}
 				return;
 			}
+			if (dragging.kind === 'skeletonAnchor') {
+				// The anchor follows the cursor, and the curves through it bend to
+				// follow over the terrain as it was; it is carved again on release.
+				const source = map.getSource('skeleton-handles') as maplibregl.GeoJSONSource | undefined;
+				if (source && skeleton && skeletonDrag) {
+					const { lng, lat } = pointerLngLat(event);
+					const { anchor, incident } = skeletonDrag;
+					source.setData(
+						draggedHandles(skeletonFeatures, skeleton, anchor, incident, lng, lat) as never
+					);
+				}
+				return;
+			}
 			if (dragging.kind === 'hotspot') {
 				// The hotspot follows the cursor; its track is traced again on release.
 				const source = map.getSource('hotspot-handles') as maplibregl.GeoJSONSource | undefined;
@@ -520,6 +559,7 @@
 			if (!map || !dragging) return;
 			const { kind, id } = dragging;
 			dragging = null;
+			skeletonDrag = null;
 			map.dragPan.enable();
 			map.getCanvas().style.cursor = '';
 			// A press and release in place is a click, handled - and toggled - by
@@ -541,6 +581,8 @@
 				if (motion) editor.setPlateMotion(id, motion.speed, motion.heading);
 			} else if (kind === 'hotspot') {
 				editor.moveHotspot(id, lng, lat);
+			} else if (kind === 'skeletonAnchor') {
+				editor.moveSkeletonAnchor(id as SkeletonAnchorId, lng, lat);
 			} else {
 				editor.moveRiverNode(id, lng, lat);
 			}
@@ -967,7 +1009,9 @@
 				// hotspot mode, a control point otherwise.
 				if (event.originalEvent.shiftKey) {
 					if (editor.handles === 'hotspots') editor.addHotspot(event.lngLat.lng, event.lngLat.lat);
-					else editor.addControlPoint(event.lngLat.lng, event.lngLat.lat);
+					// The skeleton's anchors are moved, never added.
+					else if (editor.handles !== 'skeleton')
+						editor.addControlPoint(event.lngLat.lng, event.lngLat.lat);
 					return;
 				}
 				// Thin features first, then rivers, then the region underneath. A
@@ -1043,7 +1087,7 @@
 			// control-point layer frozen on its preview data for the rest of the
 			// session.
 			const startDrag = (
-				kind: 'point' | 'riverNode' | 'plateTip' | 'hotspot',
+				kind: 'point' | 'riverNode' | 'plateTip' | 'hotspot' | 'skeletonAnchor',
 				id: string,
 				event: MouseEvent
 			): void => {
@@ -1156,6 +1200,91 @@
 			map.on('mouseleave', 'hotspot-handles', () => {
 				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = '';
 			});
+
+			// The relief skeleton: ridges in orange, valleys in blue, wider as
+			// they grow, and a handle on each anchor, larger where tributaries
+			// join. Outlets, where water leaves it, are hollow: they stay put.
+			map.addSource('skeleton-handles', { type: 'geojson', data: skeletonFeatures });
+			map.addLayer({
+				id: 'skeleton-ridges',
+				type: 'line',
+				source: 'skeleton-handles',
+				filter: ['==', ['get', 'part'], 'ridge'],
+				layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' },
+				paint: { 'line-color': '#ff9f43', 'line-width': 1.6, 'line-opacity': 0.9 }
+			});
+			map.addLayer({
+				id: 'skeleton-valleys',
+				type: 'line',
+				source: 'skeleton-handles',
+				filter: ['==', ['get', 'part'], 'valley'],
+				layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' },
+				paint: {
+					'line-color': '#4aa8ff',
+					'line-width': ['interpolate', ['linear'], ['get', 'order'], 1, 1.2, 5, 3.2],
+					'line-opacity': 0.9
+				}
+			});
+			map.addLayer({
+				id: 'skeleton-anchors',
+				type: 'circle',
+				source: 'skeleton-handles',
+				filter: ['==', ['get', 'part'], 'anchor'],
+				layout: { visibility: 'none' },
+				paint: {
+					'circle-radius': ['case', ['get', 'confluence'], 6, 3.5],
+					'circle-color': [
+						'case',
+						['get', 'outlet'],
+						'rgba(0,0,0,0)',
+						['==', ['get', 'kind'], 'ridge'],
+						'#ff9f43',
+						'#4aa8ff'
+					],
+					'circle-stroke-color': ['case', ['get', 'outlet'], '#4aa8ff', '#1d2433'],
+					'circle-stroke-width': 1.5
+				}
+			});
+			map.on('mousedown', 'skeleton-anchors', (event) => {
+				if (!map || event.originalEvent.shiftKey) return;
+				const feature = event.features?.[0];
+				const anchorId = feature?.properties?.anchorId as string | undefined;
+				if (!anchorId || feature?.properties?.outlet === true || !skeleton) return;
+				const anchor = anchorOf(skeleton, anchorId);
+				if (!anchor) return;
+				event.preventDefault();
+				skeletonDrag = { anchor, incident: incidentCurves(editor.world, skeleton, anchorId) };
+				startDrag('skeletonAnchor', anchorId, event.originalEvent);
+			});
+			map.on('mouseenter', 'skeleton-anchors', (event) => {
+				if (!map || dragging || ruler.active) return;
+				if (event.features?.[0]?.properties?.outlet === true) return;
+				map.getCanvas().style.cursor = 'grab';
+			});
+			map.on('mouseleave', 'skeleton-anchors', () => {
+				if (map && !dragging && !ruler.active) map.getCanvas().style.cursor = '';
+			});
+			// The handles shown follow the part of the world in view.
+			const viewSkeleton = (): void => {
+				if (!map) return;
+				const bounds = map.getBounds();
+				const canvas = map.getCanvas();
+				const extent = {
+					minX: bounds.getWest(),
+					minY: bounds.getSouth(),
+					maxX: bounds.getEast(),
+					maxY: bounds.getNorth()
+				};
+				skeletonView = {
+					extent,
+					pixel: {
+						x: (extent.maxX - extent.minX) / Math.max(1, canvas.clientWidth),
+						y: (extent.maxY - extent.minY) / Math.max(1, canvas.clientHeight)
+					}
+				};
+			};
+			map.on('moveend', viewSkeleton);
+			viewSkeleton();
 
 			// River nodes are only drawn in the river view, so only draggable there.
 			map.on('mousedown', 'river-nodes', (event) => {
@@ -1308,6 +1437,10 @@
 	$effect(() => {
 		if (!ready) return;
 		if (dragging?.kind !== 'hotspot') setData('hotspot-handles', hotspotHandles);
+	});
+	$effect(() => {
+		if (!ready) return;
+		if (dragging?.kind !== 'skeletonAnchor') setData('skeleton-handles', skeletonFeatures);
 	});
 	$effect(() => {
 		if (!ready || !map) return;
@@ -1937,6 +2070,10 @@
 		const hotspots = editor.handles === 'hotspots' ? 'visible' : 'none';
 		map.setLayoutProperty('hotspot-handles', 'visibility', hotspots);
 		map.setLayoutProperty('hotspot-selected', 'visibility', hotspots);
+		const skeletonShown = editor.handles === 'skeleton' ? 'visible' : 'none';
+		for (const id of ['skeleton-ridges', 'skeleton-valleys', 'skeleton-anchors']) {
+			map.setLayoutProperty(id, 'visibility', skeletonShown);
+		}
 		map.setLayoutProperty('plate-boundary', 'visibility', editor.showPlates ? 'visible' : 'none');
 	});
 </script>

@@ -13,8 +13,6 @@ export interface SkeletonCurves {
 		glacial: Float32Array;
 		/** Strahler order of each valley. */
 		order: Int32Array;
-		/** Each valley's id, where the curves came from stored graphs. */
-		ids?: string[];
 	};
 	ridges: CurveSet;
 }
@@ -27,6 +25,11 @@ export interface CurveSet {
 	z: Float32Array;
 	/** A seed word per curve, from its id: a curve keeps its look when others change. */
 	salt: Int32Array;
+	/**
+	 * Each curve's valley or ridge id, where the curves came from stored
+	 * graphs. A ridge whose links were shared comes in several curves.
+	 */
+	ids?: string[];
 }
 
 interface ValleyNode {
@@ -171,15 +174,19 @@ function ridgeCurves(graph: Graph): CurveSet {
 		}
 	});
 	set.offsets[chains.length] = k;
-	return set;
+	return { ...set, ids: chains.map((chain) => chain.id.slice(0, chain.id.indexOf('#'))) };
 }
 
 /**
- * Only the valleys `keep`, in that order, and no ridge: what needs no more
- * than those valleys' lines, prepared for a fraction of the work. Each keeps
- * its salt, so its line is the one the whole skeleton draws.
+ * Only the valleys `keep` and the ridges `ridges`, in that order: what needs
+ * no more than those curves' lines, prepared for a fraction of the work.
+ * Each keeps its salt, so its line is the one the whole skeleton draws.
  */
-export function valleySubset(curves: SkeletonCurves, keep: readonly number[]): SkeletonCurves {
+export function valleySubset(
+	curves: SkeletonCurves,
+	keep: readonly number[],
+	ridges: readonly number[] = []
+): SkeletonCurves {
 	const v = curves.valleys;
 	let total = 0;
 	for (const c of keep) total += v.offsets[c + 1]! - v.offsets[c]!;
@@ -210,8 +217,26 @@ export function valleySubset(curves: SkeletonCurves, keep: readonly number[]): S
 			order,
 			...(v.ids ? { ids: keep.map((c) => v.ids![c]!) } : {})
 		},
-		ridges: emptySet(0, 0)
+		ridges: ridgeSubset(curves.ridges, ridges)
 	};
+}
+
+function ridgeSubset(r: CurveSet, keep: readonly number[]): CurveSet {
+	let total = 0;
+	for (const c of keep) total += r.offsets[c + 1]! - r.offsets[c]!;
+	const set = emptySet(keep.length, total);
+	let k = 0;
+	keep.forEach((c, i) => {
+		set.offsets[i] = k;
+		set.salt[i] = r.salt[c]!;
+		for (let a = r.offsets[c]!; a < r.offsets[c + 1]!; a++, k++) {
+			set.x[k] = r.x[a]!;
+			set.y[k] = r.y[a]!;
+			set.z[k] = r.z[a]!;
+		}
+	});
+	set.offsets[keep.length] = k;
+	return r.ids ? { ...set, ids: keep.map((c) => r.ids![c]!) } : set;
 }
 
 function emptySet(curves: number, anchors: number): CurveSet {

@@ -44,6 +44,11 @@
 			label: 'Hotspots',
 			title: 'Hotspots: drag to move, shift-click to add, click to inspect'
 		},
+		{
+			value: 'skeleton',
+			label: 'Skeleton',
+			title: 'Ridges and valleys: drag an anchor to move it, and the terrain follows'
+		},
 		{ value: 'none', label: 'None', title: 'No handles: the map is only for looking and selecting' }
 	];
 	let root: HTMLDivElement;
