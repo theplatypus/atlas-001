@@ -162,6 +162,12 @@
     - the skeleton comparison includes the finer octaves.
 
 - [ ] 7.4 Check 3D relief and the pin against the new sampler. Verify with the existing `terrain3d` unit and e2e tests and the pin scenarios in `map-interaction`.
+  - The `terrain3d` unit tests pass unchanged (9 of 9). Three e2e tests had failed since 5.3 (959e564); their tests were wrong, not the app:
+    - **Pin on a summit, and click on raised ground.** They clicked the summit's own projected point. That point is on its range's skyline: one pixel sees the summit, the next the ground far behind. With the calibrated crests, a click there read the far ground (2,400 m off, no region). The tests now click a whole pixel on the summit's face towards the camera, where neighbouring pixels see the same ground and no river is within the click box.
+    - **Stretched by the zoom alone.** The summit's raised height at zooms 6 and 8 changed by 15.5% beyond the exaggeration, against 15% allowed. The cause is the summit itself: the stored cells average a crest that the skeleton draws whole at a finer level. Heights are now taken over the summit's elevation at each zoom's tile level, which is what the `terrain-3d` scenario asks.
+    - The "no new tile on a quarter-level zoom" check now asks that no tile is rebuilt, rather than that none is built: on a tilted map a few tiles come into view at the far edge. Tile timings now record `z/x/y` for this.
+  - In the app, at 1200 × 800 tilted over the summit, the pin on the summit's face reports the summit's elevation and its region.
+  - **Open: tile build time.** Over the highest range, elevation and relief tiles take a median of about 280 ms against the test's 50 ms (25 ms before 7.1); vector tiles about 90 ms. Finishing erosion is not the cause: without it the medians are the same. The cost is the skeleton itself, about 5 µs per pixel, mostly the search for stored valleys (`carve`) and their cross-sections. No spec sets this budget; the test comes from the mountain-relief change.
 
 ## 8. Editing
 

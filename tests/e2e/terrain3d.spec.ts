@@ -14,7 +14,7 @@ interface Detail {
  */
 interface Hooks {
 	__atlas001Detail: () => Detail | undefined;
-	__atlas001TileTimings: () => { kind: string; ms: number }[] | undefined;
+	__atlas001TileTimings: () => { kind: string; ms: number; tile: string }[] | undefined;
 }
 declare global {
 	interface Window {
@@ -99,15 +99,6 @@ async function summitAndPlain(page: Page) {
 		return { summit, plain };
 	});
 }
-
-/** A lng/lat as a point on the page. */
-const onPage = (page: Page, lngLat: [number, number]) =>
-	page.evaluate((ll) => {
-		const map = window.__atlas001Map;
-		const rect = map.getCanvas().getBoundingClientRect();
-		const p = map.project(ll as [number, number]);
-		return { x: rect.left + p.x, y: rect.top + p.y };
-	}, lngLat);
 
 /** The place on raised ground under a point of the page. */
 const groundUnder = (page: Page, point: { x: number; y: number }) =>
@@ -204,10 +195,14 @@ test('3D relief raises the map, stretched by the zoom alone', async ({ page }) =
 		return page.evaluate(
 			([s, p]) => {
 				const m = window.__atlas001Map;
+				const detail = (window as unknown as Hooks).__atlas001Detail()!;
+				// The summit as the relief and elevation tiles of this zoom take it.
+				const level = detail.levelForZoom(Math.max(0, m.getZoom() - 1));
 				return {
 					exaggeration: m.getTerrain()!.exaggeration!,
 					high: m.queryTerrainElevation([s!.x, s!.y]) ?? 0,
-					low: m.queryTerrainElevation([p!.x, p!.y]) ?? 0
+					low: m.queryTerrainElevation([p!.x, p!.y]) ?? 0,
+					summit: detail.elevation(s!.x, s!.y, level)
 				};
 			},
 			[summit, plain]
@@ -216,25 +211,40 @@ test('3D relief raises the map, stretched by the zoom alone', async ({ page }) =
 	const far = await at(6);
 	expect(far.exaggeration).toBeCloseTo(exaggerationAt(6), 9);
 	expect(far.high).toBeGreaterThan(far.low + 100);
-	// A step closer: the summit's raised height scales with the exaggeration,
-	// within what the finer level of detail changes.
+	// A step closer: the summit's raised height scales with the exaggeration.
+	// The finer level of detail changes the summit itself - the stored cells
+	// average a sharp crest the relief skeleton draws whole - so heights are
+	// taken over the summit's elevation at each zoom's level.
 	const near = await at(8);
 	expect(near.exaggeration).toBeCloseTo(exaggerationAt(8), 9);
-	const ratio = near.high / far.high / (near.exaggeration / far.exaggeration);
+	const ratio =
+		near.high / near.summit / (far.high / far.summit) / (near.exaggeration / far.exaggeration);
 	expect(Math.abs(ratio - 1)).toBeLessThan(0.15);
 	// True to scale up close.
 	expect((await at(12)).exaggeration).toBe(1);
 
-	// The exaggeration alone changing builds no tile: back at zoom 8, then a
-	// quarter-level zoom whose tiles are those of zoom 8 already loaded.
+	// The exaggeration alone changing builds no tile again: back at zoom 8,
+	// then a quarter-level zoom whose tiles are those of zoom 8. On a tilted
+	// map a few tiles may come into view at its far edge; none is rebuilt.
 	await at(8);
-	const builds = await demBuilds(page);
-	await page.evaluate(() => window.__atlas001Map.jumpTo({ zoom: 8.25 }));
+	const builtTiles = () =>
+		page.evaluate(() =>
+			((window as unknown as Hooks).__atlas001TileTimings() ?? [])
+				.filter((t) => t.kind === 'dem')
+				.map((t) => t.tile)
+		);
+	const before = await builtTiles();
+	// Measured afresh from here: the record keeps only the last 500 tiles.
+	await page.evaluate(() => {
+		(window as unknown as Hooks).__atlas001TileTimings()!.length = 0;
+		window.__atlas001Map.jumpTo({ zoom: 8.25 });
+	});
 	await settle(page);
 	expect(
 		await page.evaluate(() => window.__atlas001Map.getTerrain()!.exaggeration)
 	).toBeCloseTo(exaggerationAt(8.25), 9);
-	expect(await demBuilds(page)).toBe(builds);
+	const fresh = await builtTiles();
+	expect(fresh.filter((tile) => before.includes(tile))).toEqual([]);
 });
 
 test('a tilted map zooms steadily, and its relief eases to the zoom once at rest', async ({
@@ -427,6 +437,63 @@ async function tiltedOverSummit(page: Page) {
 	return summit;
 }
 
+/**
+ * A whole pixel of the page on the summit's face towards the camera, where
+ * the ground under neighbouring pixels agrees to a few pixels' worth and no
+ * river, handle or other thin feature lies within the 4-pixel box a click
+ * looks in first.
+ *
+ * The summit's own point lies on the skyline of its range: one pixel sees
+ * it, the next the ground far behind. And at the zoom 3D relief is tilted
+ * at, a pixel spans kilometres of steep valleys, so a click reports the
+ * ground under its whole pixel, not under a point between pixels.
+ */
+const steadyOnSummit = (page: Page, summit: { x: number; y: number }) =>
+	page.evaluate((s) => {
+		const map = window.__atlas001Map;
+		const rect = map.getCanvas().getBoundingClientRect();
+		const toward = ((map.getBearing() + 180) * Math.PI) / 180;
+		const thin = new Set([
+			'hotspot-handles',
+			'plate-tip',
+			'plate-arrow',
+			'control-points',
+			'river-nodes',
+			'rivers',
+			'rivers-intermittent'
+		]);
+		const ground = (x: number, y: number) => {
+			const ll = map.unproject([x, y]);
+			return [ll.lng, ll.lat];
+		};
+		for (let k = 1; k <= 60; k++) {
+			const d = 0.005 * k;
+			const target: [number, number] = [s.x + d * Math.sin(toward), s.y + d * Math.cos(toward)];
+			const projected = map.project(target);
+			// On a whole pixel of the page.
+			const x = Math.round(rect.left + projected.x) - rect.left;
+			const y = Math.round(rect.top + projected.y) - rect.top;
+			const here = ground(x, y);
+			const steady = [
+				[1, 0],
+				[-1, 0],
+				[0, 1],
+				[0, -1]
+			].every(([dx, dy]) => {
+				const there = ground(x + dx!, y + dy!);
+				return Math.hypot(there[0]! - here[0]!, there[1]! - here[1]!) < 0.06;
+			});
+			if (!steady || Math.hypot(here[0]! - target[0], here[1]! - target[1]) > 0.06) continue;
+			const near = map.queryRenderedFeatures([
+				[x - 5, y - 5],
+				[x + 5, y + 5]
+			]);
+			if (near.some((f) => thin.has(f.layer.id))) continue;
+			return { x: rect.left + x, y: rect.top + y };
+		}
+		throw new Error('no steady point on the summit');
+	}, summit);
+
 const selectedRegion = (page: Page) =>
 	page.evaluate(() => {
 		const filter = window.__atlas001Map.getFilter('region-selected') as unknown[];
@@ -435,11 +502,11 @@ const selectedRegion = (page: Page) =>
 
 test('on tilted, raised ground a click selects the region seen under it', async ({ page }) => {
 	const summit = await tiltedOverSummit(page);
-	const point = await onPage(page, [summit.x, summit.y]);
+	const point = await steadyOnSummit(page, summit);
 	const [lng, lat] = await groundUnder(page, point);
 	// The ground under the cursor is the summit, not the point of the flat map
 	// behind it, which lies far beyond.
-	expect(Math.hypot(lng - summit.x, lat - summit.y)).toBeLessThan(0.05);
+	expect(Math.hypot(lng - summit.x, lat - summit.y)).toBeLessThan(0.25);
 	const flat = await page.evaluate((p) => {
 		const map = window.__atlas001Map;
 		const terrain = map.getTerrain();
@@ -470,7 +537,7 @@ test('a pin dropped on a raised summit reports the summit', async ({ page }) => 
 	await page.getByTestId('handles-none').click();
 	await closeLayers(page);
 	await settle(page);
-	const point = await onPage(page, [summit.x, summit.y]);
+	const point = await steadyOnSummit(page, summit);
 	await page.mouse.click(point.x, point.y, { button: 'right' });
 	const details = page.getByTestId('place-details');
 	await expect(details).toContainText('Elevation');

@@ -24,8 +24,8 @@ export class TileService {
 	#snapshot: DetailSnapshot | undefined;
 	#detail: WorldDetail | undefined;
 	version = 0;
-	/** Milliseconds the last tiles took to build in the worker, and their size, for measuring. */
-	readonly timings: { kind: TileKind; ms: number; bytes: number }[] = [];
+	/** Milliseconds the last tiles took to build in the worker, their size and `z/x/y`, for measuring. */
+	readonly timings: { kind: TileKind; ms: number; bytes: number; tile: string }[] = [];
 
 	constructor() {
 		this.#worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
@@ -105,7 +105,8 @@ export class TileService {
 			this.timings.push({
 				kind: kind as TileKind,
 				ms: response.ms,
-				bytes: response.data?.byteLength ?? 0
+				bytes: response.data?.byteLength ?? 0,
+				tile: `${z}/${x}/${y}`
 			});
 			if (this.timings.length > 500) this.timings.shift();
 		}
