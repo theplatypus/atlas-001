@@ -1023,7 +1023,10 @@
 				// In the river view a river node beats a control point on the same
 				// pixel, as it does for dragging.
 				const pointsFirst = editor.handles !== 'rivers';
+				// Skeleton anchors, then the curves: only drawn in skeleton mode.
 				const hit =
+					map.queryRenderedFeatures(box, { layers: ['skeleton-anchors'] })[0] ??
+					map.queryRenderedFeatures(box, { layers: ['skeleton-valleys', 'skeleton-ridges'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['hotspot-handles'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['plate-tip', 'plate-arrow'] })[0] ??
 					(pointsFirst
@@ -1052,7 +1055,18 @@
 					return;
 				}
 				// Clicking what is already selected lets it go.
-				if (hit.layer.id === 'hotspot-handles') {
+				const skeletonHit = hit.layer.id.startsWith('skeleton-');
+				const valleyId = skeletonHit ? (hit.properties?.valleyId as string | undefined) : undefined;
+				const ridgeId = skeletonHit ? (hit.properties?.ridgeId as string | undefined) : undefined;
+				if (valleyId) {
+					if (editor.isSelected('valley', valleyId)) editor.clearSelection();
+					else editor.selectValley(valleyId);
+				} else if (ridgeId) {
+					if (editor.isSelected('ridge', ridgeId)) editor.clearSelection();
+					else editor.selectRidge(ridgeId);
+				} else if (skeletonHit) {
+					editor.clearSelection();
+				} else if (hit.layer.id === 'hotspot-handles') {
 					const id = hit.properties?.hotspotId as string;
 					if (editor.isSelected('hotspot', id)) editor.clearSelection();
 					else editor.selectHotspot(id);
@@ -1224,6 +1238,15 @@
 					'line-width': ['interpolate', ['linear'], ['get', 'order'], 1, 1.2, 5, 3.2],
 					'line-opacity': 0.9
 				}
+			});
+			// The selected valley or ridge, under the handles.
+			map.addLayer({
+				id: 'skeleton-selected',
+				type: 'line',
+				source: 'skeleton-handles',
+				filter: ['==', ['get', 'valleyId'], ''],
+				layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' },
+				paint: { 'line-color': '#ffd166', 'line-width': 6, 'line-opacity': 0.9 }
 			});
 			map.addLayer({
 				id: 'skeleton-anchors',
@@ -1441,6 +1464,17 @@
 	$effect(() => {
 		if (!ready) return;
 		if (dragging?.kind !== 'skeletonAnchor') setData('skeleton-handles', skeletonFeatures);
+	});
+	$effect(() => {
+		if (!ready || !map) return;
+		const selected = editor.selection;
+		const filter =
+			selected?.kind === 'valley'
+				? ['all', ['==', ['get', 'part'], 'valley'], ['==', ['get', 'valleyId'], selected.id]]
+				: selected?.kind === 'ridge'
+					? ['all', ['==', ['get', 'part'], 'ridge'], ['==', ['get', 'ridgeId'], selected.id]]
+					: ['==', ['get', 'part'], 'nothing'];
+		map.setFilter('skeleton-selected', filter as maplibregl.FilterSpecification);
 	});
 	$effect(() => {
 		if (!ready || !map) return;
@@ -2071,7 +2105,12 @@
 		map.setLayoutProperty('hotspot-handles', 'visibility', hotspots);
 		map.setLayoutProperty('hotspot-selected', 'visibility', hotspots);
 		const skeletonShown = editor.handles === 'skeleton' ? 'visible' : 'none';
-		for (const id of ['skeleton-ridges', 'skeleton-valleys', 'skeleton-anchors']) {
+		for (const id of [
+			'skeleton-ridges',
+			'skeleton-valleys',
+			'skeleton-selected',
+			'skeleton-anchors'
+		]) {
 			map.setLayoutProperty(id, 'visibility', skeletonShown);
 		}
 		map.setLayoutProperty('plate-boundary', 'visibility', editor.showPlates ? 'visible' : 'none');

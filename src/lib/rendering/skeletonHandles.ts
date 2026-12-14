@@ -5,6 +5,7 @@ import type { SkeletonCurves } from '$world/skeleton/curves.js';
 import { prepareSkeleton } from '$world/skeleton/evaluate.js';
 import type { EvaluateOptions, Polylines } from '$world/skeleton/evaluate.js';
 import { offsetKm } from '$world/skeleton/graph.js';
+import { ridgeOfAnchor, valleyOfAnchor } from '$world/skeleton/inspect.js';
 import { DEFAULT_SKELETON_PARAMS } from '$world/skeleton/types.js';
 import type { Feature, FeatureCollection } from './geojson.js';
 import type { LineStringGeometry, PointGeometry, Position } from '$world/geometry/geometry.js';
@@ -49,6 +50,8 @@ export interface SkeletonAnchor {
 	size: number;
 	/** Valleys: the order of each valley flowing into it. */
 	inflows: number[];
+	/** The valley or ridge a click on it selects. */
+	curveId: string;
 	/** Where water leaves the skeleton: it cannot be moved. */
 	outlet: boolean;
 }
@@ -110,6 +113,7 @@ export function skeletonLayout(world: World): SkeletonLayout | undefined {
 			y: attributes.y as number,
 			size,
 			inflows,
+			curveId: valleyOfAnchor(valleys, id) ?? '',
 			outlet: attributes.outlet === true
 		});
 	});
@@ -125,6 +129,7 @@ export function skeletonLayout(world: World): SkeletonLayout | undefined {
 			y: attributes.y as number,
 			size,
 			inflows: [],
+			curveId: ridgeOfAnchor(ridges, id) ?? '',
 			outlet: false
 		});
 	});
@@ -334,6 +339,7 @@ function anchorFeature(a: SkeletonAnchor, confluence: boolean): Feature<PointGeo
 			part: 'anchor',
 			anchorId: a.id,
 			kind: a.kind,
+			...(a.kind === 'valley' ? { valleyId: a.curveId } : { ridgeId: a.curveId }),
 			confluence,
 			outlet: a.outlet
 		}

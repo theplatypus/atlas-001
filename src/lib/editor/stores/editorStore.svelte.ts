@@ -1,4 +1,10 @@
-import type { ControlPointId, RegionId, SkeletonAnchorId, StepId } from '$world/model/ids.js';
+import type {
+	ControlPointId,
+	RegionId,
+	SkeletonAnchorId,
+	StepId,
+	ValleyId
+} from '$world/model/ids.js';
 import { DEFAULT_VIEW, viewForStep } from '../views.js';
 import { randomSeed } from '../randomSeed.js';
 import type { WorldDetail } from '$world/detail/index.js';
@@ -61,6 +67,8 @@ export type Selection =
 	| { kind: 'riverNode'; id: string }
 	| { kind: 'plate'; id: string }
 	| { kind: 'hotspot'; id: string }
+	| { kind: 'valley'; id: string }
+	| { kind: 'ridge'; id: string }
 	| null;
 
 /** Which graph the inspector is currently reading. */
@@ -451,6 +459,21 @@ class EditorStore {
 		if (this.liveUpdate) void this.runAll();
 	}
 
+	/**
+	 * Removes a valley of the relief skeleton, with every valley joining it
+	 * upstream: the high ground stands where they ran once the terrain is
+	 * recomputed.
+	 */
+	removeValley(valleyId: ValleyId): void {
+		recordEdit(this.#world, { kind: 'removeValley', target: ARTIFACT_SKELETON, valleyId });
+		invalidateDownstream(this.#world, ARTIFACT_SKELETON);
+		if (this.selection?.kind === 'valley' && this.selection.id === valleyId) {
+			this.selection = null;
+		}
+		this.bump(`Removed ${valleyId} and the valleys upstream of it.`);
+		if (this.liveUpdate) void this.runAll();
+	}
+
 	/** Adds a hotspot by hand, with an `hs_m####` id, and selects it. */
 	addHotspot(x: number, y: number): string {
 		const hotspotId = nextManualHotspotId(this.#world.metadata.counters);
@@ -580,6 +603,18 @@ class EditorStore {
 
 	selectHotspot(id: string): void {
 		this.selection = { kind: 'hotspot', id };
+		this.graphMode = 'regions';
+		this.version += 1;
+	}
+
+	selectValley(id: string): void {
+		this.selection = { kind: 'valley', id };
+		this.graphMode = 'regions';
+		this.version += 1;
+	}
+
+	selectRidge(id: string): void {
+		this.selection = { kind: 'ridge', id };
 		this.graphMode = 'regions';
 		this.version += 1;
 	}

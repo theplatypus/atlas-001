@@ -13,7 +13,8 @@
 	import { islandAt } from '$world/generation/land.js';
 	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
 	import type { PlateAttributes } from '$world/generation/steps/plates.js';
-	import type { RegionId } from '$world/model/ids.js';
+	import type { RegionId, ValleyId } from '$world/model/ids.js';
+	import { ridgeFacts, valleyFacts } from '$world/skeleton/inspect.js';
 	import { biomeById } from '$world/biome/biomes.js';
 	import type { BiomeId } from '$world/biome/biomes.js';
 
@@ -145,6 +146,25 @@
 			island: track && !track.land ? islandAt(editor.world, x, y) : false
 		};
 	});
+
+	/** The selected valley or ridge of the relief skeleton. */
+	const valley = $derived.by(() => {
+		trackWorld();
+		return editor.selection?.kind === 'valley'
+			? valleyFacts(editor.world, editor.selection.id)
+			: undefined;
+	});
+	const ridge = $derived.by(() => {
+		trackWorld();
+		return editor.selection?.kind === 'ridge'
+			? ridgeFacts(editor.world, editor.selection.id)
+			: undefined;
+	});
+
+	/** Lengths and areas read best rounded to what they can mean. */
+	function km(value: number): string {
+		return value >= 10 ? `${Math.round(value)} km` : `${value.toFixed(1)} km`;
+	}
 
 	const point = $derived.by(() => {
 		trackWorld();
@@ -297,10 +317,12 @@
 			<dd data-testid="edit-count">{summary.edits}</dd>
 		</dl>
 
-		{#if !region && !point && !hotspot}
+		{#if !region && !point && !hotspot && !valley && !ridge}
 			<p class="hint">
 				{#if editor.handles === 'hotspots'}
 					Click a hotspot on the map. Shift-click adds one; drag one to move it.
+				{:else if editor.handles === 'skeleton'}
+					Click a valley or a ridge on the map. Drag an anchor to move it.
 				{:else}
 					Click a region or a control point on the map. Shift-click adds a point; drag a point to
 					move it.
@@ -396,6 +418,82 @@
 					>
 				</div>
 				<p class="hint">Drag it on the map, with hotspot handles shown, to move it.</p>
+			</article>
+		{/if}
+
+		{#if valley}
+			<article data-testid="valley-inspector">
+				<h3>Valley <span class="mono" data-testid="valley-id">{valley.id}</span></h3>
+				<dl>
+					<dt>order</dt>
+					<dd data-testid="valley-order">{valley.order}</dd>
+					<dt>length</dt>
+					<dd data-testid="valley-length">{km(valley.lengthKm)}</dd>
+					<dt>drains</dt>
+					<dd data-testid="valley-area">{Math.round(valley.areaKm2).toLocaleString('en')} km²</dd>
+					<dt>bed</dt>
+					<dd data-testid="valley-bed">
+						{metres(valley.mouthZ)} at its mouth, {metres(valley.headZ)} at its head
+					</dd>
+					<dt>ice</dt>
+					<dd data-testid="valley-ice">
+						{#if valley.glacial >= 0.05}glaciers carved it ({Math.round(valley.glacial * 100)}% at
+							most){:else}none: water cut it{/if}
+					</dd>
+					<dt>joins</dt>
+					<dd data-testid="valley-joins">
+						{#if valley.joins}
+							<button
+								data-testid="valley-parent"
+								onclick={() => editor.selectValley(valley.joins!)}
+							>
+								<span class="mono">{valley.joins}</span>
+							</button>
+						{:else}nothing: it leaves the mountains here{/if}
+					</dd>
+					<dt>tributaries</dt>
+					<dd data-testid="valley-tributaries">
+						{valley.tributaries}{#if valley.upstream > valley.tributaries}, {valley.upstream} valleys
+							upstream in all{/if}
+					</dd>
+					{#if valley.moved}
+						<dt>edited</dt>
+						<dd>an anchor was moved by hand</dd>
+					{/if}
+				</dl>
+				<div class="actions">
+					<button
+						data-testid="remove-valley"
+						onclick={() => editor.removeValley(valley.id as ValleyId)}>Remove valley</button
+					>
+				</div>
+				<p class="hint">
+					Removing it takes {valley.upstream === 0
+						? 'no other valley'
+						: valley.upstream === 1
+							? 'the valley upstream of it'
+							: `the ${valley.upstream} valleys upstream of it`} with it, and leaves the high ground where
+					it ran.
+				</p>
+			</article>
+		{/if}
+
+		{#if ridge}
+			<article data-testid="ridge-inspector">
+				<h3>Ridge <span class="mono" data-testid="ridge-id">{ridge.id}</span></h3>
+				<dl>
+					<dt>length</dt>
+					<dd data-testid="ridge-length">{km(ridge.lengthKm)}</dd>
+					<dt>crest</dt>
+					<dd data-testid="ridge-crest">
+						{metres(ridge.highestZ)} at its highest, {metres(ridge.lowestZ)} at its lowest
+					</dd>
+					{#if ridge.moved}
+						<dt>edited</dt>
+						<dd>an anchor was moved by hand</dd>
+					{/if}
+				</dl>
+				<p class="hint">Drag its anchors on the map, with skeleton handles shown, to move it.</p>
 			</article>
 		{/if}
 

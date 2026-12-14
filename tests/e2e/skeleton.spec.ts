@@ -24,6 +24,9 @@ interface Handles {
 	anchors: Record<string, { x: number; y: number; confluence: boolean; outlet: boolean }>;
 	/** Per valley id, its line's vertices on screen. */
 	valleys: Record<string, [number, number][]>;
+	/** Per valley id, the same vertices on the map, and its order. */
+	valleyCoords: Record<string, [number, number][]>;
+	orders: Record<string, number>;
 	ridges: number;
 	rect: { left: number; top: number; width: number; height: number };
 }
@@ -40,6 +43,8 @@ const handles = (page: Page): Promise<Handles> =>
 		const result: Handles = {
 			anchors: {},
 			valleys: {},
+			valleyCoords: {},
+			orders: {},
 			ridges: 0,
 			rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
 		};
@@ -65,6 +70,8 @@ const handles = (page: Page): Promise<Handles> =>
 				result.valleys[id] = (result.valleys[id] ?? []).concat(
 					line.map(([lng, lat]) => onPage(lng, lat))
 				);
+				result.valleyCoords[id] = (result.valleyCoords[id] ?? []).concat(line);
+				result.orders[id] = p.order as number;
 			} else if (p.part === 'ridge') {
 				result.ridges++;
 			}
@@ -207,4 +214,257 @@ test('dragging a confluence bends the valleys meeting there, logs one edit and r
 		})
 		.toBeLessThan(2);
 	expect(valleysAt(await handles(page), to, 3)).toEqual(meeting);
+});
+
+/** Shows the skeleton's handles, close enough in that valleys stand apart. */
+async function showSkeleton(page: Page): Promise<void> {
+	await generateWorld(page);
+	await openLayers(page);
+	await page.getByTestId('handles-skeleton').click();
+	await closeLayers(page);
+	await expect
+		.poll(async () => Object.keys((await handles(page)).anchors).length)
+		.toBeGreaterThan(20);
+	await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		map.jumpTo({ zoom: map.getZoom() + 2 });
+	});
+	await page.waitForTimeout(500);
+}
+
+interface Picked {
+	id: string;
+	order: number;
+	/** Where it is clicked, on the page. */
+	at: { x: number; y: number };
+	/** Its line on the map, from its mouth up. */
+	coords: [number, number][];
+	/** Its tributaries drawn: the valleys whose mouths lie on its line. */
+	tributaries: string[];
+}
+
+/** How far a point lies from a line drawn through vertices, px. */
+function distanceToLine([px, py]: [number, number], line: [number, number][]): number {
+	let best = Infinity;
+	for (let k = 0; k + 1 < line.length; k++) {
+		const [ax, ay] = line[k]!;
+		const [bx, by] = line[k + 1]!;
+		const dx = bx - ax;
+		const dy = by - ay;
+		const t = Math.max(
+			0,
+			Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1))
+		);
+		best = Math.min(best, Math.hypot(px - ax - t * dx, py - ay - t * dy));
+	}
+	return best;
+}
+
+/**
+ * Small valleys to click, smallest first, each at a vertex well inside the
+ * view that no anchor or other valley's line comes near; with `branched`,
+ * only those with tributaries drawn.
+ */
+function valleysToClick(h: Handles, branched: boolean): Picked[] {
+	const inside = ([x, y]: [number, number]) =>
+		x > h.rect.left + 80 &&
+		y > h.rect.top + 80 &&
+		x < h.rect.left + h.rect.width - 80 &&
+		y < h.rect.top + h.rect.height - 80;
+	const anchors = Object.values(h.anchors);
+	const picked: Picked[] = [];
+	const candidates = Object.keys(h.valleys)
+		.filter((id) => !branched || h.orders[id]! >= 2)
+		.sort((a, b) => h.orders[a]! - h.orders[b]! || (a < b ? -1 : 1));
+	for (const id of candidates) {
+		const line = h.valleys[id]!;
+		const tributaries = Object.keys(h.valleys).filter(
+			(other) => other !== id && distanceToLine(h.valleys[other]![0]!, line) <= 2
+		);
+		if (branched && tributaries.length === 0) continue;
+		const vertex = line.find(
+			(p) =>
+				inside(p) &&
+				anchors.every((a) => Math.hypot(a.x - p[0], a.y - p[1]) > 10) &&
+				Object.entries(h.valleys).every(([other, l]) => other === id || distanceToLine(p, l) > 8)
+		);
+		if (!vertex) continue;
+		picked.push({
+			id,
+			order: h.orders[id]!,
+			at: { x: vertex[0], y: vertex[1] },
+			coords: h.valleyCoords[id]!,
+			tributaries
+		});
+	}
+	return picked;
+}
+
+/** Those a click selects: what the map finds under them first, as the editor asks, is them. */
+async function clickable(page: Page, valleys: Picked[]): Promise<Picked[]> {
+	const hits = await page.evaluate(
+		(points) => {
+			const map = window.__atlas001Map;
+			const rect = map.getCanvas().getBoundingClientRect();
+			return points.map(({ x, y }) => {
+				const box: [[number, number], [number, number]] = [
+					[x - rect.left - 4, y - rect.top - 4],
+					[x - rect.left + 4, y - rect.top + 4]
+				];
+				if (map.queryRenderedFeatures(box, { layers: ['skeleton-anchors'] }).length > 0) return '';
+				const hit = map.queryRenderedFeatures(box, {
+					layers: ['skeleton-valleys', 'skeleton-ridges']
+				})[0];
+				return (hit?.properties?.valleyId as string | undefined) ?? '';
+			});
+		},
+		valleys.map((v) => v.at)
+	);
+	return valleys.filter((v, k) => hits[k] === v.id);
+}
+
+/** Clicks small valleys until one that joins another is selected. */
+async function selectTributary(page: Page): Promise<Picked> {
+	const valleys = await clickable(page, valleysToClick(await handles(page), false));
+	for (const valley of valleys.slice(0, 12)) {
+		await page.mouse.click(valley.at.x, valley.at.y);
+		await expect(page.getByTestId('valley-id')).toHaveText(valley.id);
+		if ((await page.getByTestId('valley-parent').count()) > 0) return valley;
+	}
+	throw new Error('no valley joining another to click');
+}
+
+const editCount = async (page: Page): Promise<number> =>
+	Number(
+		await page
+			.getByTestId('edit-count')
+			.textContent()
+			.catch(() => '0')
+	) || 0;
+
+/** The valleys drawn as selected. */
+const highlighted = (page: Page): Promise<string[]> =>
+	page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const ids = map
+			.queryRenderedFeatures(undefined, { layers: ['skeleton-selected'] })
+			.map((f) => f.properties!.valleyId as string);
+		return [...new Set(ids)].sort();
+	});
+
+test('clicking a valley shows it in the inspector and highlights it', async ({ page }) => {
+	await showSkeleton(page);
+	const valley = await selectTributary(page);
+
+	const inspector = page.getByTestId('valley-inspector');
+	await expect(inspector).toBeVisible();
+	await expect(page.getByTestId('valley-id')).toHaveText(valley.id);
+	await expect(page.getByTestId('valley-order')).toHaveText(String(valley.order));
+	await expect(page.getByTestId('valley-length')).toHaveText(/^[\d.]+ km$/);
+	await expect(page.getByTestId('valley-area')).toHaveText(/^[\d,]+ km²$/);
+	await expect(page.getByTestId('valley-bed')).toHaveText(
+		/^-?\d+ m at its mouth, -?\d+ m at its head$/
+	);
+	await expect(page.getByTestId('valley-ice')).not.toBeEmpty();
+	await expect(page.getByTestId('valley-parent')).toHaveText(/^vl_/);
+	await expect(page.getByTestId('valley-tributaries')).toHaveText(/^\d+/);
+	await expect(page.getByTestId('remove-valley')).toBeVisible();
+
+	// Highlighted on the map, alone.
+	await expect.poll(() => highlighted(page)).toEqual([valley.id]);
+
+	// Following where it goes selects the valley it joins.
+	const parent = (await page.getByTestId('valley-parent').textContent())!.trim();
+	await page.getByTestId('valley-parent').click();
+	await expect(page.getByTestId('valley-id')).toHaveText(parent);
+
+	// Clicking a ridge shows its crest.
+	const ridge = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		const rect = map.getCanvas().getBoundingClientRect();
+		const anchors = map
+			.queryRenderedFeatures(undefined, { layers: ['skeleton-anchors', 'skeleton-valleys'] })
+			.flatMap((f) => {
+				const g = f.geometry;
+				const points =
+					g.type === 'Point'
+						? [g.coordinates]
+						: g.type === 'LineString'
+							? g.coordinates
+							: g.type === 'MultiLineString'
+								? g.coordinates.flat()
+								: [];
+				return points.map((c) => map.project(c as [number, number]));
+			});
+		for (const f of map.queryRenderedFeatures(undefined, { layers: ['skeleton-ridges'] })) {
+			const g = f.geometry as GeoJSON.LineString | GeoJSON.MultiLineString;
+			const line = (g.type === 'LineString' ? g.coordinates : g.coordinates.flat()) as [
+				number,
+				number
+			][];
+			for (const c of line) {
+				const p = map.project(c);
+				if (p.x < 80 || p.y < 80 || p.x > rect.width - 80 || p.y > rect.height - 80) continue;
+				if (anchors.some((a) => Math.hypot(a.x - p.x, a.y - p.y) < 10)) continue;
+				return { x: rect.left + p.x, y: rect.top + p.y, id: f.properties!.ridgeId as string };
+			}
+		}
+		return undefined;
+	});
+	expect(ridge).toBeDefined();
+	await page.mouse.click(ridge!.x, ridge!.y);
+	await expect(page.getByTestId('ridge-inspector')).toBeVisible();
+	await expect(page.getByTestId('ridge-id')).toHaveText(ridge!.id);
+	await expect(page.getByTestId('ridge-length')).toHaveText(/^[\d.]+ km$/);
+	await expect(page.getByTestId('ridge-crest')).toHaveText(
+		/^-?\d+ m at its highest, -?\d+ m at its lowest$/
+	);
+	await expect(page.getByTestId('valley-inspector')).toHaveCount(0);
+});
+
+test('removing a valley takes its tributaries with it, raises the ground and logs one edit', async ({
+	page
+}) => {
+	await showSkeleton(page);
+	const valley = (await clickable(page, valleysToClick(await handles(page), true)))[0]!;
+	await page.mouse.click(valley.at.x, valley.at.y);
+	await expect(page.getByTestId('valley-id')).toHaveText(valley.id);
+	const edits = await editCount(page);
+
+	// Up its line, away from the valley it joins: on its floor.
+	const [x, y] = valley.coords[Math.floor(valley.coords.length * 0.6)]!;
+	await page.waitForFunction(() =>
+		Boolean((window as unknown as { __atlas001Detail: () => unknown }).__atlas001Detail())
+	);
+	const ground = () =>
+		page.evaluate(
+			([x, y]) =>
+				(
+					window as unknown as {
+						__atlas001Detail: () => { elevation(x: number, y: number, level: number): number };
+					}
+				)
+					.__atlas001Detail()
+					.elevation(x!, y!, 6),
+			[x, y]
+		);
+	const floor = await ground();
+
+	await page.getByTestId('remove-valley').click();
+	await expect(page.getByTestId('edit-count')).toHaveText(String(edits + 1));
+	for (const stage of ['skeleton', 'height', 'rivers', 'biomeMap']) {
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
+			timeout: 40_000
+		});
+	}
+	// Gone from the inspector and from the map, with its tributaries.
+	await expect(page.getByTestId('valley-inspector')).toHaveCount(0);
+	await expect
+		.poll(async () => {
+			const after = await handles(page);
+			return [valley.id, ...valley.tributaries].filter((id) => id in after.valleys);
+		})
+		.toEqual([]);
+	// Where it ran, the ground stands well above its old floor.
+	await expect.poll(ground).toBeGreaterThan(floor + 100);
 });
