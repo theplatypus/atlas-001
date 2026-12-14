@@ -1772,6 +1772,12 @@
 			const layer = style[index] as maplibregl.LayerSpecification & { source: string };
 			const before = style[index + 1]?.id;
 			const twin = { ...layer, id: twinOf(id), source: 'detail', 'source-layer': sourceLayer };
+			// Close up, finer tributaries crinkle the contours every few pixels:
+			// height labels may bend as far as MapLibre's default, or find no
+			// stretch straight enough over a dissected range.
+			if (id === 'contour-label' && 'layout' in twin) {
+				twin.layout = { ...twin.layout, 'text-max-angle': 45 };
+			}
 			target.addLayer(twin as maplibregl.LayerSpecification, before);
 		}
 		for (const method of ['setFilter', 'setPaintProperty', 'setLayoutProperty'] as const) {
