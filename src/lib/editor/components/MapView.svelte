@@ -1798,6 +1798,8 @@
 	let easing: number | undefined;
 	const stopExaggeration = (event?: object) => {
 		if (isOwnMove(event)) return;
+		// The ground stays as it is under a moving camera: see `holdElevation`.
+		tiles?.holdElevation(true);
 		if (restTimer !== undefined) clearTimeout(restTimer);
 		restTimer = undefined;
 		if (easing !== undefined) {
@@ -1860,6 +1862,7 @@
 		stopExaggeration();
 		restTimer = setTimeout(() => {
 			restTimer = undefined;
+			tiles?.holdElevation(false);
 			if (map && !map.isMoving()) settleExaggeration();
 		}, EXAGGERATION_REST_MS);
 	};
@@ -1881,6 +1884,7 @@
 			target.off('movestart', stopExaggeration);
 			target.off('moveend', restThenSettle);
 			stopExaggeration();
+			tiles?.holdElevation(false);
 			target.setTerrain(
 				raised
 					? { source: TERRAIN_SOURCE, exaggeration: terrainExaggeration(target.getZoom()) }

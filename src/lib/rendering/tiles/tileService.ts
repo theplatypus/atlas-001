@@ -8,8 +8,16 @@ import { tileSignature } from './tileSignature.js';
 export const TILE_PROTOCOL = 'wb';
 
 /**
- * Serves close-zoom tiles to the map through a `wb://` protocol, built in a
- * worker from the world's detail.
+ * Workers building tiles: as many as the machine has cores to spare, up to
+ * this many. Each holds the world and its own caches.
+ */
+const MAX_TILE_WORKERS = 4;
+
+/**
+ * Serves close-zoom tiles to the map through a `wb://` protocol, built in
+ * workers from the world's detail. A tile position always goes to the same
+ * worker, so its relief and 3D relief tiles share one elevation grid, and a
+ * tile asked for again comes from that worker's cache.
  *
  * The world is sent to the worker only when what tiles are made of has
  * changed - judged by the content hashes the pipeline records and the edit
@@ -17,23 +25,30 @@ export const TILE_PROTOCOL = 'wb';
  * never shows a tile of an older world.
  */
 export class TileService {
-	#worker: Worker;
+	#workers: Worker[];
 	#pending = new Map<number, (response: TileResponse) => void>();
 	#nextId = 0;
 	#signature = '';
 	#snapshot: DetailSnapshot | undefined;
 	#detail: WorldDetail | undefined;
 	version = 0;
+	#elevationHeld = false;
+	#heldElevation: (() => void)[] = [];
 	/** Milliseconds the last tiles took to build in the worker, their size and `z/x/y`, for measuring. */
 	readonly timings: { kind: TileKind; ms: number; bytes: number; tile: string }[] = [];
 
 	constructor() {
-		this.#worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
-		this.#worker.onmessage = (event: MessageEvent<TileResponse>) => {
-			const resolve = this.#pending.get(event.data.id);
-			this.#pending.delete(event.data.id);
-			resolve?.(event.data);
-		};
+		const cores = globalThis.navigator?.hardwareConcurrency ?? 2;
+		const count = Math.max(1, Math.min(MAX_TILE_WORKERS, cores - 2));
+		this.#workers = Array.from({ length: count }, () => {
+			const worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
+			worker.onmessage = (event: MessageEvent<TileResponse>) => {
+				const resolve = this.#pending.get(event.data.id);
+				this.#pending.delete(event.data.id);
+				resolve?.(event.data);
+			};
+			return worker;
+		});
 		maplibregl.addProtocol(TILE_PROTOCOL, (params) => this.#load(params.url));
 	}
 
@@ -48,12 +63,14 @@ export class TileService {
 		this.version += 1;
 		this.#snapshot = snapshotForDetail(world);
 		this.#detail = undefined;
-		this.#worker.postMessage({
-			type: 'world',
-			version: this.version,
-			snapshot: this.#snapshot,
-			regionProps
-		} satisfies TileRequest);
+		for (const worker of this.#workers) {
+			worker.postMessage({
+				type: 'world',
+				version: this.version,
+				snapshot: this.#snapshot,
+				regionProps
+			} satisfies TileRequest);
+		}
 		return true;
 	}
 
@@ -87,9 +104,10 @@ export class TileService {
 		if (!match) throw new Error(`Unknown tile ${url}`);
 		const [, kind, version, z, x, y, interval, shade] = match;
 		const id = this.#nextId++;
+		const worker = this.#workers[workerFor(Number(z), Number(x), Number(y), this.#workers.length)]!;
 		const response = await new Promise<TileResponse>((resolve) => {
 			this.#pending.set(id, resolve);
-			this.#worker.postMessage({
+			worker.postMessage({
 				type: 'tile',
 				id,
 				kind: kind as TileKind,
@@ -110,6 +128,10 @@ export class TileService {
 			});
 			if (this.timings.length > 500) this.timings.shift();
 		}
+		// Built, but given to the map only once its camera rests.
+		if (kind === 'dem' && this.#elevationHeld) {
+			await new Promise<void>((resolve) => this.#heldElevation.push(resolve));
+		}
 		if (response.data) return { data: response.data };
 		// A tile of a world the map is replacing: an empty vector tile is
 		// harmless, an image tile cannot be empty.
@@ -117,9 +139,29 @@ export class TileService {
 		throw new Error(`Stale ${kind} tile`);
 	}
 
+	/**
+	 * Holds 3D relief (DEM) tiles back from the map while `held`, and gives
+	 * it those held when let go. MapLibre puts a moving camera back on the
+	 * ground under it whenever that changes, so new ground arriving while
+	 * the camera moves would throw it about; they are still built meanwhile.
+	 */
+	holdElevation(held: boolean): void {
+		this.#elevationHeld = held;
+		if (held) return;
+		const waiting = this.#heldElevation;
+		this.#heldElevation = [];
+		for (const resolve of waiting) resolve();
+	}
+
 	dispose(): void {
 		maplibregl.removeProtocol(TILE_PROTOCOL);
-		this.#worker.terminate();
+		for (const worker of this.#workers) worker.terminate();
 		this.#pending.clear();
 	}
+}
+
+/** The worker a tile position goes to: neighbours spread over all of them. */
+function workerFor(z: number, x: number, y: number, count: number): number {
+	const h = Math.imul(z, 73856093) ^ Math.imul(x, 19349663) ^ Math.imul(y, 83492791);
+	return ((h ^ (h >>> 15)) >>> 0) % count;
 }
