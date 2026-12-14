@@ -230,6 +230,9 @@
 
 ## 10. Planet within 5 s
 
-- [ ] 10.1 Profile the planet with `npm run bench` and a CPU profile of the slowest stages left after groups 3 to 7 (expected: land mask, tectonics, climate, biome map, relief tracing). Record the hot spots in `docs/relief-skeleton/performance.md`. Verify that the document lists each stage's time and its main cost.
+- [x] 10.1 Profile the planet with `npm run bench` and a CPU profile of the slowest stages left after groups 3 to 7 (expected: land mask, tectonics, climate, biome map, relief tracing). Record the hot spots in `docs/relief-skeleton/performance.md`. Verify that the document lists each stage's time and its main cost.
+  - `docs/relief-skeleton/performance.md` lists every stage's time on the planet (two bench runs: 8.8 s and 10.1 s in all, the relief stages 4.3 and 4.6 s) and the main cost of each slow stage. Height is the slowest (about 2 s, skeleton elevation four times per mountain cell, noise and preparing the skeleton), then land mask (coast noise, warped region outlines), rivers (placing points on valleys), skeleton (building it, storing it as graphs), tectonics (three wide Gaussian blurs), climate, flow (priority flood), biome map, relief (ring containment) and intra-plate (chamfer distances).
+  - `npm run profile -- [preset] [dir]` (`scripts/profile.ts`) writes a CPU profile per stage and prints each slow stage's hot functions.
+  - Output-preserving fixes found (fusing the tectonic blurs, preparing the skeleton once, indexing ring containment, less allocation and hashing) look worth 1 to 1.5 s: short of 5 s. Reaching it likely needs changes to the output, which 10.2 says to split into their own change.
 - [ ] 10.2 Optimise those stages without changing their output: compare each stage's artifact hashes before and after on the three bench seeds. Verify that the hashes match and that `npm run bench` shows the planet under 5 s. If this needs more than targeted fixes, split it into its own change, and keep 10.3 only for the relief group's 2 s.
 - [ ] 10.3 Remove `it.fails` from `budget.test.ts`. Verify that `npm test` passes with all budgets met on the reference machine.
