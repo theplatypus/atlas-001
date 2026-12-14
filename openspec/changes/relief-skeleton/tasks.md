@@ -224,7 +224,9 @@
     - E2e: the skeleton stage reports that it ran in a web worker (`skeleton.spec.ts`), and the handles go from regions to rivers, plates, hotspots, the skeleton and none, one kind at a time (`editing.spec.ts`).
   - **Contour labels at close zoom.** Since the finer tributaries (7.x), contours crinkle every few pixels over a dissected range, and at 25° height labels found no straight enough stretch: none at zoom 7 over the highest range. The close-zoom label layer now allows 45° (MapLibre's default); the far one keeps 25°.
   - **Results.** Unit: 611 of 615 pass in a full run. The region and continent budgets miss under load (1.15 s and 2.36 s at a load average of about 11; about 1.2 s and 2.2 s with or without the river fix), and two timing tests pass when run alone. E2e: everything passes; two tests timed out in the full run and pass when run alone.
-- [ ] 9.2 Record "after" screenshots matching 1.3 in `docs/relief-skeleton/after/`. Verify that they exist and show valleys and ridges at zoom 10.
+- [x] 9.2 Record "after" screenshots matching 1.3 in `docs/relief-skeleton/after/`. Verify that they exist and show valleys and ridges at zoom 10.
+  - Recorded with `node scripts/screenshots.mjs after` against the dev server, as 1.3 was: seed `bench-1`, `region.png` as it opens, `region-zoom10.png` at zoom 10 around the region's highest stored ground (4,023 m at 8.550, 30.900), and `planet.png` as it opens.
+  - At zoom 10, where `before/` showed noise-textured relief without a drainage pattern, the crop shows a connected valley tree: broad flat-floored troughs winding between sharp snowy ridges, with side valleys and gullies cut into every wall.
 
 ## 10. Planet within 5 s
 
