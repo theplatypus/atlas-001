@@ -207,6 +207,10 @@
   - **Selecting.** In skeleton mode a click goes to an anchor first, then to a valley or ridge line, before the other handles; clicking the selected curve again lets it go. The selected curve is drawn as a wide yellow line under the anchors (`skeleton-selected`). The inspector's "joins" link selects the parent valley.
   - **Removing.** "Remove valley" records `removeValley`, clears the selection and regenerates from the skeleton on (8 stages in about 1.1 s on a region, dev server).
   - **Tests** (`tests/e2e/skeleton.spec.ts`): clicking a valley shows its id, order, length, area, bed at mouth and head, ice, the valley it joins and its tributaries, highlights it alone, and following "joins" selects the parent. Clicking a ridge shows its length and crest. Removing a valley with tributaries logs one edit, regenerates, takes it and the tributaries drawn off the map, and raises the ground 60% up its old line by more than 100 m (detail elevation, level 6).
+  - **Rivers after a removal.** Removing a valley can change the river network below it, so that a junction of valley rivers gets a bigger inflow from a side valley joining the trunk far upstream. The junction went to the biggest side valley's mouth, and the main river left its valley to reach it in a straight line (about 145 km on `atlas-01`). Now (`rivers.ts`):
+    - a junction goes to the lowest of its side valleys' mouths on the outflow valley's floor, since a river joining higher up can run down to it and none can run up;
+    - a reach that has left its valley and runs on into the outflow valley keeps to its own channel down to its mouth, where that mouth lies on the outflow valley's floor, then follows that valley's channel to the junction. Otherwise it takes its own line to where it enters the outflow valley, then that valley's channel.
+    - Unit test in `skeletonEdits.test.ts`: on `atlas-01`, before and after the removal, no junction stands above the mouth of an inflow's valley on the outflow valley, and the main river keeps to its valley's floor. It fails without the fix.
 
 ## 9. Spec scenarios end to end
 

@@ -843,11 +843,22 @@ export const riversStep: GenerationStep<RiverParams> = {
 					let anchor = p;
 					if (out && valleyOf.has(out)) {
 						c = valleyOf.get(out)!;
-						const side = inflows.find((r) => valleyOf.get(r) !== c);
-						if (side) {
-							const v = hosts.valleys;
-							const mouth = v.offsets[valleyOf.get(side)!]!;
-							anchor = nearest([v.x[mouth]!, v.y[mouth]!], p);
+						// The side valleys' rivers meet where the lowest of their
+						// mouths on this valley's floor joins it: one joining higher
+						// up runs on down this valley to it, and none can run up it.
+						// Failing any, at the biggest side valley's mouth.
+						const v = hosts.valleys;
+						let lowest = Infinity;
+						for (const side of inflows) {
+							const s = valleyOf.get(side)!;
+							if (s === c) continue;
+							const mouth = nearest([v.x[v.offsets[s]!]!, v.y[v.offsets[s]!]!], p);
+							const place = valleyPlace(prepared, c, mouth[0], mouth[1]);
+							const along = place.distance <= place.floor ? place.along : Infinity;
+							if (along < lowest || anchor === p) {
+								if (along < lowest) lowest = along;
+								anchor = mouth;
+							}
 						}
 					} else if (inflows.length > 0) {
 						c = valleyOf.get(inflows[0]!)!;
@@ -868,8 +879,67 @@ export const riversStep: GenerationStep<RiverParams> = {
 					graph.mergeNodeAttributes(node, { x: q[0], y: q[1] });
 					moved.add(node);
 				}
+				/**
+				 * The rest of a reach that has left its valley `own` at `fromAlong`
+				 * km up it, at `from`, where it runs on into the valley its river
+				 * goes on down and ends on that one's channel, at its end node.
+				 * Where its own valley's mouth lies on that one's floor, it keeps
+				 * to its own channel down to the mouth, then takes the other's;
+				 * otherwise its own line to where it enters the other, then the
+				 * other's channel. Undefined unless it enters that valley and keeps
+				 * to it from there, going down it.
+				 */
+				const downValley = (
+					r: Reach,
+					own: number,
+					after: Position[],
+					from: Position,
+					fromAlong: number
+				): Position[] | undefined => {
+					const out = outflowFrom.get(r.to);
+					if (!out || !moved.has(r.to)) return undefined;
+					const c = valleyOf.get(out);
+					if (c === undefined || c === own) return undefined;
+					const places = valleyPlaces(prepared, c, after);
+					const near = 0.75 * cellSize * KM_PER_DEGREE;
+					const enters = places.findIndex((place) => !place.end && place.distance <= place.floor);
+					if (enters < 0 || enters === after.length - 1) return undefined;
+					for (let k = enters; k < after.length; k++) {
+						if (places[k]!.distance > near) return undefined;
+					}
+					const end = after[after.length - 1]!;
+					const stop = places[after.length - 1]!;
+					const shifted = (channel: [number, number][], near: Position): Position[] => {
+						const turn = nearest(channel[0]!, near)[0] - channel[0]![0];
+						return channel.map(([x, y]) => [x + turn, y]);
+					};
+					const v = hosts.valleys;
+					const m = nearest([v.x[v.offsets[own]!]!, v.y[v.offsets[own]!]!], from);
+					const mouth = valleyPlace(prepared, c, m[0], m[1]);
+					if (mouth.distance <= mouth.floor && stop.along < mouth.along) {
+						const mine = valleyChannel(prepared, own, fromAlong, 0);
+						const theirs = valleyChannel(prepared, c, mouth.along, stop.along);
+						if (mine.length >= 2 && theirs.length >= 2) {
+							const down = shifted(mine, from);
+							const on = shifted(theirs, down[down.length - 1]!);
+							return [
+								...meetEnds(down, from, down[down.length - 1]!, 0),
+								...meetEnds(on, down[down.length - 1]!, end, 0).slice(1)
+							];
+						}
+					}
+					// Down it, not up.
+					if (stop.along >= places[enters]!.along) return undefined;
+					const channel = valleyChannel(prepared, c, places[enters]!.along, stop.along);
+					if (channel.length < 2) return undefined;
+					const on = shifted(channel, after[enters]!);
+					const down = meetEnds(on, on[0]!, end, 0);
+					const bridge = meetEnds(after.slice(0, enters + 1), from, down[0]!, cellSize);
+					return [...bridge.slice(0, -1), ...down];
+				};
 				// Each reach: along the channel while it is in its valley, its own
-				// line before it enters and after it leaves.
+				// line before it enters and after it leaves, or down the valley it
+				// runs on in.
 				for (const [r, c] of valleyOf) {
 					const a = nodePosition(r.from);
 					const b = nodePosition(r.to);
@@ -918,12 +988,18 @@ export const riversStep: GenerationStep<RiverParams> = {
 					}
 					if (last < course.length - 1) {
 						const after = course.slice(last);
-						line = [
-							...line,
-							...meetEnds(after, line[line.length - 1]!, after[after.length - 1]!, cellSize).slice(
-								1
-							)
-						];
+						const down = downValley(r, c, after, line[line.length - 1]!, places[last]!.along);
+						line = down
+							? [...line, ...down.slice(1)]
+							: [
+									...line,
+									...meetEnds(
+										after,
+										line[line.length - 1]!,
+										after[after.length - 1]!,
+										cellSize
+									).slice(1)
+								];
 					}
 					let floor = Infinity;
 					for (let k = first; k <= last; k++) floor = Math.min(floor, places[k]!.floor);
