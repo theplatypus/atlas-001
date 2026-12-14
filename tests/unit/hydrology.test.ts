@@ -130,6 +130,55 @@ describe('flow routing', () => {
 		}
 	});
 
+	it('drains every land cell to the sea or the border, down the skeleton’s valleys too', async () => {
+		const world = await buildWorld();
+		expect(world.graphs.require(GRAPH_SKELETON_VALLEYS).order).toBeGreaterThan(0);
+		const direction = world.fields.require(FIELD_FLOW_DIRECTION);
+		const mask = world.fields.require(FIELD_LAND_MASK);
+		const { width, height: rows, extent } = direction;
+		const isLand = (i: number) => {
+			const row = Math.floor(i / width);
+			const col = i - row * width;
+			return (
+				mask.sample(
+					extent.minX + ((col + 0.5) / width) * (extent.maxX - extent.minX),
+					extent.minY + ((row + 0.5) / rows) * (extent.maxY - extent.minY)
+				) >= 0.5
+			);
+		};
+		const onBorder = (i: number) => {
+			const row = Math.floor(i / width);
+			const col = i - row * width;
+			return row === 0 || row === rows - 1 || col === 0 || col === width - 1;
+		};
+		// 1: drains; 2: on the path being followed.
+		const state = new Uint8Array(width * rows);
+		let land = 0;
+		for (let start = 0; start < state.length; start++) {
+			if (state[start] || !isLand(start)) continue;
+			land++;
+			const path: number[] = [];
+			let i = start;
+			for (;;) {
+				state[i] = 2;
+				path.push(i);
+				const d = direction.data[i]!;
+				if (d === 0) {
+					expect(!isLand(i) || onBorder(i), `${start} ends on land at ${i}`).toBe(true);
+					break;
+				}
+				const row = Math.floor(i / width) + DIRECTION_ROW[d]!;
+				const col = (i - Math.floor(i / width) * width + DIRECTION_COL[d]! + width) % width;
+				expect(row >= 0 && row < rows, `${i} leaves the grid`).toBe(true);
+				i = row * width + col;
+				expect(state[i], `${start} runs in a loop`).not.toBe(2);
+				if (state[i] === 1) break;
+			}
+			for (const p of path) state[p] = 1;
+		}
+		expect(land).toBeGreaterThan(100);
+	});
+
 	it('conserves flow: total accumulation equals the number of land cells', async () => {
 		const world = await buildWorld();
 		const accumulation = world.fields.require(FIELD_FLOW_ACCUMULATION);

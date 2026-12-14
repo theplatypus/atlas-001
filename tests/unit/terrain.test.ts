@@ -187,6 +187,34 @@ describe('elevation', () => {
 	});
 });
 
+describe('mountains from tectonics only', () => {
+	it('raises no land above the upland relief and micro-relief, and grows no skeleton, without plates', async () => {
+		const world = await buildWorld('no-plates', { tectonicInfluence: 0 });
+		const params = world.pipeline.stepParams.height as HeightParams;
+		const ceiling = (params.baseRelief ?? 1600) + (params.microRelief ?? 0);
+		const height = world.fields.require(FIELD_HEIGHT).data;
+		const mask = world.fields.require(FIELD_LAND_MASK);
+		const land = resampleNearest(
+			mask.data,
+			mask.width,
+			mask.height,
+			world.fields.require(FIELD_HEIGHT).width,
+			world.fields.require(FIELD_HEIGHT).height
+		);
+		let landCells = 0;
+		let top = -Infinity;
+		for (let i = 0; i < height.length; i++) {
+			if (land[i]! < 0.5) continue;
+			landCells++;
+			top = Math.max(top, height[i]!);
+		}
+		expect(landCells).toBeGreaterThan(100);
+		expect(top).toBeLessThanOrEqual(ceiling);
+		expect(world.graphs.get(GRAPH_SKELETON_VALLEYS)?.order ?? 0).toBe(0);
+		expect(world.graphs.get(GRAPH_SKELETON_RIDGES)?.order ?? 0).toBe(0);
+	}, 60_000);
+});
+
 describe('height generator boundary', () => {
 	it('crosses the boundary with plain values only', async () => {
 		const landMask = new Float32Array(16 * 16);

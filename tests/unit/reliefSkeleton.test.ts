@@ -5,7 +5,14 @@ import {
 	MAX_ANCHORS
 } from '../../src/lib/world/skeleton/generate.js';
 import type { SkeletonBuild } from '../../src/lib/world/skeleton/generate.js';
-import { computeDomain, RING } from '../../src/lib/world/skeleton/domain.js';
+import {
+	cellAt,
+	computeDomain,
+	DOMAIN_THRESHOLD,
+	INSIDE,
+	OUTSIDE,
+	RING
+} from '../../src/lib/world/skeleton/domain.js';
 import { chooseSpacing, latticePoints } from '../../src/lib/world/skeleton/points.js';
 import { offsetKm } from '../../src/lib/world/skeleton/graph.js';
 import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
@@ -326,17 +333,73 @@ describe('the valley tree and the ridges', () => {
 	});
 });
 
+describe('the skeleton domain', () => {
+	it('holds all land a belt raises by more than 1,000 m, and no anchor beyond its margin', async () => {
+		const build = buildSkeleton(await presetInput('region'));
+		const { prepared, domain } = build;
+		let raised = 0;
+		for (let i = 0; i < prepared.mask.length; i++) {
+			if (prepared.mask[i]! < 0.5) continue;
+			const belt = prepared.terrain.mountainBound(prepared.tectonics![i]!, 0, 0);
+			if (belt <= 1000) continue;
+			raised++;
+			expect(domain.cls[i], `cell ${i}`).toBe(INSIDE);
+		}
+		expect(raised).toBeGreaterThan(1000);
+		// Ridges lie on the core or its margin. Valleys run on to their outlets
+		// on the ring of cells beyond, where they leave for the plains: points
+		// are jittered within their own lattice, so within a cell of it.
+		const outside: string[] = [];
+		const { valleys, ridges } = build.extracted;
+		const nearDomain = (cell: number): boolean => {
+			const row = Math.floor(cell / domain.width);
+			const col = cell - row * domain.width;
+			for (let dr = -1; dr <= 1; dr++) {
+				for (let dc = -1; dc <= 1; dc++) {
+					const r = row + dr;
+					const c = col + dc;
+					if (r < 0 || r >= domain.height || c < 0 || c >= domain.width) continue;
+					if (domain.cls[r * domain.width + c] !== OUTSIDE) return true;
+				}
+			}
+			return false;
+		};
+		let onRing = 0;
+		for (let a = 0; a < valleys.count; a++) {
+			const cell = cellAt(domain, valleys.x[a]!, valleys.y[a]!);
+			if (domain.cls[cell] !== INSIDE) onRing++;
+			if (!nearDomain(cell)) outside.push(`valley ${a}`);
+		}
+		expect(onRing / valleys.count).toBeLessThan(0.05);
+		for (let a = 0; a < ridges.count; a++) {
+			if (domain.cls[cellAt(domain, ridges.x[a]!, ridges.y[a]!)] !== INSIDE) {
+				outside.push(`ridge ${a}`);
+			}
+		}
+		expect(valleys.count).toBeGreaterThan(1000);
+		expect(outside).toEqual([]);
+		// The core is the land mountains raise by more than the threshold.
+		let core = 0;
+		for (let i = 0; i < prepared.mask.length; i++) {
+			if (prepared.mask[i]! >= 0.5 && domain.bound[i]! > DOMAIN_THRESHOLD) core++;
+		}
+		expect(core).toBe(domain.coreCells);
+	}, 120_000);
+
+	it('is empty, and so is the skeleton, without the plates', async () => {
+		const input = await presetInput('region');
+		const flat = { ...input, heightParams: { ...input.heightParams, tectonicInfluence: 0 } };
+		expect(buildSkeleton(flat).domain.coreCells).toBe(0);
+		const output = generateSkeleton(flat);
+		expect(output.valleys.count).toBe(0);
+		expect(output.ridges.count).toBe(0);
+	}, 120_000);
+});
+
 describe('skeleton density', () => {
 	it("spaces a region's first-order valleys finely", async () => {
 		const build = buildSkeleton(await presetInput('region'));
 		const valleys = build.extracted.valleys;
-		console.log(
-			'REGION',
-			valleys.count,
-			build.extracted.ridges.count,
-			build.storeArea,
-			build.spacing!.spacingKm
-		);
 		// Inside the belts: anchors on the most mountainous points.
 		const weight = new Map<string, number>();
 		for (let i = 0; i < build.points!.count; i++) {

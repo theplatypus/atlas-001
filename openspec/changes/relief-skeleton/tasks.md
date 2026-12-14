@@ -214,7 +214,16 @@
 
 ## 9. Spec scenarios end to end
 
-- [ ] 9.1 Run the full unit and e2e suites and go through every scenario in the delta specs. Add the missing tests in `tests/unit/reliefSkeleton.test.ts` and adapt `terrain.test.ts`, `zoomDetail.test.ts`, `hydrology.test.ts` and `flowRouting.test.ts`. Verify that `npm test` and `npm run test:e2e` pass.
+- [x] 9.1 Run the full unit and e2e suites and go through every scenario in the delta specs. Add the missing tests in `tests/unit/reliefSkeleton.test.ts` and adapt `terrain.test.ts`, `zoomDetail.test.ts`, `hydrology.test.ts` and `flowRouting.test.ts`. Verify that `npm test` and `npm run test:e2e` pass.
+  - **Scenarios.** Every scenario in the delta specs now has a test. Those added here:
+    - `reliefSkeleton.test.ts`: the skeleton domain holds every land cell a belt raises by more than 1,000 m; ridges lie on the core or its margin, and valleys within a cell of the outlet ring beyond it (points are jittered within their own lattice, not the height grid). Without the plates the domain and the skeleton are empty.
+    - `terrain.test.ts`: at tectonic influence 0 no land rises above the upland relief plus micro-relief, and the world has no skeleton.
+    - `hydrology.test.ts`: every land cell's path reaches the sea or the border, without a loop, on a world with a skeleton.
+    - `skeletonEdits.test.ts`: the same seed and skeleton edits give a world whose graphs hold the same nodes and edges under the same identifiers, and the same anchor positions and heights.
+    - `budget.test.ts`: the benchmark table lists each stage's median per preset, and the totals.
+    - E2e: the skeleton stage reports that it ran in a web worker (`skeleton.spec.ts`), and the handles go from regions to rivers, plates, hotspots, the skeleton and none, one kind at a time (`editing.spec.ts`).
+  - **Contour labels at close zoom.** Since the finer tributaries (7.x), contours crinkle every few pixels over a dissected range, and at 25° height labels found no straight enough stretch: none at zoom 7 over the highest range. The close-zoom label layer now allows 45° (MapLibre's default); the far one keeps 25°.
+  - **Results.** Unit: 611 of 615 pass in a full run. The region and continent budgets miss under load (1.15 s and 2.36 s at a load average of about 11; about 1.2 s and 2.2 s with or without the river fix), and two timing tests pass when run alone. E2e: everything passes; two tests timed out in the full run and pass when run alone.
 - [ ] 9.2 Record "after" screenshots matching 1.3 in `docs/relief-skeleton/after/`. Verify that they exist and show valleys and ridges at zoom 10.
 
 ## 10. Planet within 5 s

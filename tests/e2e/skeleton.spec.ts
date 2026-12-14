@@ -154,6 +154,12 @@ test('the relief skeleton stage shows ridges and valleys with their handles, ove
 		.toBeGreaterThan(Math.min(before, 3));
 });
 
+test('the relief skeleton is computed in a web worker', async ({ page }) => {
+	await generateWorld(page);
+	await page.getByTestId('stage-skeleton').click();
+	await expect(page.getByTestId('notes-skeleton')).toContainText('web worker');
+});
+
 test('dragging a confluence bends the valleys meeting there, logs one edit and regenerates', async ({
 	page
 }) => {

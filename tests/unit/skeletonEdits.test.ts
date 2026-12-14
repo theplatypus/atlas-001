@@ -197,6 +197,71 @@ describe('relief skeleton edits', () => {
 		expect(kinds.filter((k) => k === 'removeValley')).toHaveLength(1);
 	}, 60_000);
 
+	it('give the same world, every identity kept, when made again from the same seed and edits', async () => {
+		const make = async () => {
+			const world = await generate('skeleton-edit-identities');
+			const graph = valleys(world);
+			const members = valleyMembers(graph);
+			const removed = [...members.keys()]
+				.sort()
+				.find((id) => !graph.getNodeAttribute(members.get(id)!.mouth, 'outlet'))!;
+			const gone = upstreamOf(graph, members.get(removed)!.anchors);
+			const anchor = graph
+				.nodes()
+				.sort()
+				.find((id) => !gone.has(id) && !graph.getNodeAttribute(id, 'outlet'))!;
+			const [x, y] = positionOf(graph, anchor);
+			editSkeleton(world, {
+				kind: 'moveSkeletonAnchor',
+				target: ARTIFACT_SKELETON,
+				anchorId: anchor as SkeletonAnchorId,
+				x: x + 0.04,
+				y: y - 0.03
+			});
+			editSkeleton(world, {
+				kind: 'removeValley',
+				target: ARTIFACT_SKELETON,
+				valleyId: removed as ValleyId
+			});
+			await runStale(world);
+			return world;
+		};
+		const a = await make();
+		const b = await make();
+		const ids = a.graphs.ids().sort();
+		expect(b.graphs.ids().sort()).toEqual(ids);
+		expect(ids).toEqual(expect.arrayContaining([GRAPH_SKELETON_VALLEYS, GRAPH_SKELETON_RIDGES]));
+		// Regions, plates, hotspots, skeleton anchors, river nodes, lakes: every
+		// graph has the same nodes and edges, under the same identifiers.
+		for (const id of ids) {
+			const ga = a.graphs.require(id);
+			const gb = b.graphs.require(id);
+			expect(gb.nodes().sort(), id).toEqual(ga.nodes().sort());
+			expect(gb.edges().sort(), id).toEqual(ga.edges().sort());
+		}
+		// The skeleton's anchors stand at the same places and heights, in the
+		// same valleys and ridges.
+		for (const id of [GRAPH_SKELETON_VALLEYS, GRAPH_SKELETON_RIDGES]) {
+			const ga = a.graphs.require(id);
+			const gb = b.graphs.require(id);
+			expect(ga.order).toBeGreaterThan(100);
+			ga.forEachNode((node, attributes) => {
+				const other = gb.getNodeAttributes(node);
+				expect([other.x, other.y, other.z], node).toEqual([
+					attributes.x,
+					attributes.y,
+					attributes.z
+				]);
+			});
+			ga.forEachEdge((edge, attributes) => {
+				const other = gb.getEdgeAttributes(edge);
+				expect(other.valleyId ?? other.ridgeId, edge).toBe(
+					attributes.valleyId ?? attributes.ridgeId
+				);
+			});
+		}
+	}, 120_000);
+
 	it('move the mouth of every tributary with the confluence they join at', async () => {
 		const world = await generate('skeleton-edit-confluence');
 		const graph = valleys(world);

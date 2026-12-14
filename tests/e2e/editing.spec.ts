@@ -141,7 +141,7 @@ test('the layers menu closes when the map is clicked', async ({ page }) => {
 	await expect(page.getByTestId('layers-menu')).toBeHidden();
 });
 
-test('one kind of handle at a time: control points, river nodes or plate arrows', async ({
+test('one kind of handle at a time: control points, river nodes, plate arrows, hotspots or the skeleton', async ({
 	page
 }) => {
 	await generateWorld(page);
@@ -164,9 +164,25 @@ test('one kind of handle at a time: control points, river nodes or plate arrows'
 	// Plate boundaries stay their own choice.
 	expect(await visible('plate-boundary')).toBe('none');
 
-	await page.getByTestId('handles-none').click();
+	await page.getByTestId('handles-hotspots').click();
+	await expect.poll(() => visible('hotspot-handles')).not.toBe('none');
 	await expect.poll(() => visible('plate-tip')).toBe('none');
-	expect(await visible('control-points')).toBe('none');
+	expect(await visible('plate-boundary')).toBe('none');
+
+	const skeleton = ['skeleton-ridges', 'skeleton-valleys', 'skeleton-anchors'];
+	await page.getByTestId('handles-skeleton').click();
+	for (const layer of skeleton) await expect.poll(() => visible(layer), layer).toBe('visible');
+	await expect.poll(() => visible('hotspot-handles')).toBe('none');
+	expect(await nodes()).toBe(0);
+	for (const layer of ['control-points', 'plate-tip']) expect(await visible(layer)).toBe('none');
+	expect(await visible('plate-boundary')).toBe('none');
+
+	await page.getByTestId('handles-none').click();
+	for (const layer of skeleton) await expect.poll(() => visible(layer), layer).toBe('none');
+	for (const layer of ['control-points', 'plate-tip', 'hotspot-handles']) {
+		expect(await visible(layer), layer).toBe('none');
+	}
+	expect(await nodes()).toBe(0);
 });
 
 test('regions can be hidden', async ({ page }) => {
