@@ -6,6 +6,8 @@ import {
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	GRAPH_RIVERS,
+	GRAPH_SKELETON_RIDGES,
+	GRAPH_SKELETON_VALLEYS,
 	arcDistance,
 	clampInsideExtent,
 	spansGlobe
@@ -15,6 +17,7 @@ import type { PolygonGeometry, Position } from '../geometry/geometry.js';
 import { pointInRing, ringBounds } from '../geometry/geometry.js';
 import { quantize } from '../geometry/simplify.js';
 import type { RegionId } from './ids.js';
+import { isRidgeAnchorId, isValleyAnchorId } from './ids.js';
 import { plateMotion } from '../generation/steps/plates.js';
 import type { PlateAttributes } from '../generation/steps/plates.js';
 
@@ -133,6 +136,10 @@ export function applyEditToWorld(world: World, edit: WorldEdit): boolean {
 			graph.dropNode(edit.hotspotId);
 			return true;
 		}
+		case 'moveSkeletonAnchor':
+			return moveSkeletonAnchor(world, edit.anchorId, edit.x, edit.y);
+		case 'removeValley':
+			return removeValley(world, edit.valleyId);
 		case 'setStepParameter': {
 			const params = world.pipeline.stepParams[edit.stepId] ?? {};
 			params[edit.key] = edit.value;
@@ -198,5 +205,56 @@ function moveRiverNode(world: World, nodeId: string, x: number, y: number): bool
 		graph.mergeEdgeAttributes(edgeId, { length, slope: length > 0 ? drop / length : 0 });
 	});
 	graph.mergeNodeAttributes(nodeId, { x: nx, y: ny, moved: true });
+	return true;
+}
+
+/**
+ * Moves a skeleton anchor, its elevation kept. Every curve through it bends
+ * to follow, tributaries joining there included, since they share it.
+ */
+function moveSkeletonAnchor(world: World, anchorId: string, x: number, y: number): boolean {
+	const graphId = isValleyAnchorId(anchorId)
+		? GRAPH_SKELETON_VALLEYS
+		: isRidgeAnchorId(anchorId)
+			? GRAPH_SKELETON_RIDGES
+			: undefined;
+	const graph = graphId ? world.graphs.get(graphId) : undefined;
+	if (!graph?.hasNode(anchorId)) return false;
+	// Water leaves the skeleton there, onto the plain or the coast below.
+	if (graph.getNodeAttribute(anchorId, 'outlet') === true) return false;
+	const [nx, ny] = clampInsideExtent(world.metadata.extent, x, y);
+	graph.mergeNodeAttributes(anchorId, { x: nx, y: ny, moved: true });
+	return true;
+}
+
+/**
+ * Removes a valley's anchors and everything upstream of them: the valleys
+ * joining it, theirs, and so on. The anchor it flows into belongs to its
+ * parent and stays, unless it is an outlet nothing flows into any more.
+ */
+function removeValley(world: World, valleyId: string): boolean {
+	const graph = world.graphs.get(GRAPH_SKELETON_VALLEYS);
+	if (!graph) return false;
+	const removed = new Set<string>();
+	const mouths = new Set<string>();
+	graph.forEachEdge((_edge, attributes, source, target) => {
+		if (attributes.valleyId !== valleyId) return;
+		removed.add(source);
+		mouths.add(target);
+	});
+	if (removed.size === 0) return false;
+	const upstream = [...removed];
+	while (upstream.length > 0) {
+		graph.forEachInNeighbor(upstream.pop()!, (above) => {
+			if (removed.has(above)) return;
+			removed.add(above);
+			upstream.push(above);
+		});
+	}
+	for (const node of removed) graph.dropNode(node);
+	for (const mouth of mouths) {
+		if (!graph.hasNode(mouth) || graph.degree(mouth) > 0) continue;
+		if (graph.getNodeAttribute(mouth, 'outlet') === true) graph.dropNode(mouth);
+	}
 	return true;
 }

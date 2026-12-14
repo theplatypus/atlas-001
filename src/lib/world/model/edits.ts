@@ -1,4 +1,12 @@
-import type { ArtifactId, ControlPointId, EditId, RegionId, StepId } from './ids.js';
+import type {
+	ArtifactId,
+	ControlPointId,
+	EditId,
+	RegionId,
+	SkeletonAnchorId,
+	StepId,
+	ValleyId
+} from './ids.js';
 
 /**
  * Manual changes are first-class, replayable world data.
@@ -103,6 +111,31 @@ export interface RemoveHotspot extends WorldEditBase {
 	hotspotId: string;
 }
 
+/**
+ * Moves an anchor of the relief skeleton, a ridge's or a valley's, keeping
+ * its elevation. A confluence is one anchor shared by the valleys meeting
+ * there, so every tributary's mouth moves with it; the curves' other anchors
+ * stay put. A trunk's outlet, where water leaves the skeleton, does not move.
+ * Replayed whenever the skeleton is regenerated; if the anchor is no longer
+ * there, it does nothing.
+ */
+export interface MoveSkeletonAnchor extends WorldEditBase {
+	kind: 'moveSkeletonAnchor';
+	anchorId: SkeletonAnchorId;
+	x: number;
+	y: number;
+}
+
+/**
+ * Removes a valley of the relief skeleton and every valley joining it
+ * upstream, leaving the high ground where they ran. The anchor where it
+ * joins its parent stays, and so do the ridges.
+ */
+export interface RemoveValley extends WorldEditBase {
+	kind: 'removeValley';
+	valleyId: ValleyId;
+}
+
 export interface SetStepParameter extends WorldEditBase {
 	kind: 'setStepParameter';
 	stepId: StepId;
@@ -121,6 +154,8 @@ export type WorldEdit =
 	| MoveHotspot
 	| AddHotspot
 	| RemoveHotspot
+	| MoveSkeletonAnchor
+	| RemoveValley
 	| SetStepParameter;
 
 export type WorldEditKind = WorldEdit['kind'];

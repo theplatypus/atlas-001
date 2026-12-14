@@ -177,13 +177,23 @@
 
 ## 8. Editing
 
-- [ ] 8.1 Add `moveSkeletonAnchor` and `removeValley` to `edits.ts` and `applyEdit.ts`, targeting `ARTIFACT_SKELETON`:
+- [x] 8.1 Add `moveSkeletonAnchor` and `removeValley` to `edits.ts` and `applyEdit.ts`, targeting `ARTIFACT_SKELETON`:
   - positions are clamped;
   - outlet anchors refuse moves;
   - removal is recursive upstream and keeps the parent's node;
   - add the identifier rules to `ids.ts`.
 
   Verify the `world-edits` scenarios: replay after regeneration, the terrain follows a moved valley, a removed valley leaves high ground, edits on a changed skeleton, and the invalidation of skeleton edits.
+
+  - **Edits.** `moveSkeletonAnchor { anchorId, x, y }` finds the anchor's graph from its id (`sk_v` valleys, `sk_r` ridges), clamps the position inside the world, keeps `z` and marks the anchor `moved`. A confluence is one shared node, so every tributary's mouth follows it. An outlet anchor refuses the move. `removeValley { valleyId }` drops the valley's anchors and everything upstream of them, keeps the anchor it flows into, and drops a trunk's outlet only once nothing flows into it. Ridges are untouched. `ids.ts` gains the `SkeletonAnchorId` and `ValleyId` types, the naming rules and `isValleyAnchorId` / `isRidgeAnchorId`.
+  - **Tests** (`skeletonEdits.test.ts`, 10 tests, region preset):
+    - Edits keep the skeleton, intra-plate relief and tectonics valid, and dirty height and everything after.
+    - They replay after the skeleton regenerates, each logged once.
+    - Moving a confluence moves the mouths of the tributaries joining there.
+    - Outlets stay put, positions are clamped, and missing ids change nothing.
+    - **Moved valley:** an anchor moved 10 km across its valley moves the lowest ground there by 10 km (within 1.5 km). The river down that valley passes within 1.5 km of the anchor and stays on the valley's floor for 15 km around it.
+    - **Removed valley:** its tributaries go with it. Each place it ran, more than 12 km from its parent, had been cut at least 200 m below the high ground and rises back by more than 85% of that cut. At least half rise all the way; the rest lie within a neighbouring valley's walls.
+    - **Changed skeleton:** after every plate's motion is changed, the edits naming anchors that are gone do nothing, the others apply, and every stage completes.
 
 - [ ] 8.2 Add the "Relief skeleton" handle kind in `views.ts`, `editorStore`, `MapLayers.svelte` and `MapView.svelte`: ridges in orange and valleys in blue, larger confluence handles, at most 2,000 handles filtered by order and zoom, live curve rebuild while dragging, and an edit on release. Add the skeleton stage view. Verify with an e2e test that dragging a confluence logs one edit and regenerates, and with the `map-view` scenario for opening the stage.
 - [ ] 8.3 Add valley and ridge inspection with "Remove valley" in `GraphInspector.svelte`. Verify the `graph-inspector` scenarios with an e2e test.

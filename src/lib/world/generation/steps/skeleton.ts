@@ -37,6 +37,8 @@ export interface ValleyAnchorAttributes {
 	order: number;
 	/** Where water leaves the skeleton: such an anchor cannot be moved. */
 	outlet?: true;
+	/** Moved by hand. */
+	moved?: true;
 }
 
 /** A ridge anchor, as stored in `skeletonRidges`. */
@@ -45,6 +47,8 @@ export interface RidgeAnchorAttributes {
 	y: number;
 	/** Crest elevation, metres. */
 	z: number;
+	/** Moved by hand. */
+	moved?: true;
 }
 
 /**

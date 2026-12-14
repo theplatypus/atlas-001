@@ -27,6 +27,29 @@ export type ArtifactId = string;
 export type StepId = string;
 export type EditId = `ed_${string}`;
 
+/**
+ * The relief skeleton's anchors and curves are named by the lattice cells of
+ * the points they were made from (see `skeleton/ids.ts`), so a name survives
+ * a regeneration that changes the skeleton elsewhere:
+ *
+ *   sk_v<level>_<i>_<j>     a valley anchor, by its point's cell
+ *   sk_r<cell>_<cell>       a ridge anchor, by the two cells its divide
+ *                           separates, sorted
+ *   vl_<anchor>             a valley, by its first anchor above the mouth,
+ *                           without `sk_`
+ *   rd_<anchor>             a ridge, by its first anchor, without `sk_`
+ */
+export type SkeletonAnchorId = `sk_${string}`;
+export type ValleyId = `vl_${string}`;
+
+export function isValleyAnchorId(id: string): id is SkeletonAnchorId {
+	return id.startsWith('sk_v');
+}
+
+export function isRidgeAnchorId(id: string): id is SkeletonAnchorId {
+	return id.startsWith('sk_r');
+}
+
 /** Monotonic counters, serialized with the world so ids are never reused. */
 export interface IdCounters {
 	manualControlPoint: number;
