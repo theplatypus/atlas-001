@@ -26,7 +26,7 @@ Hills, uplands and plateaus SHALL come from noise - provinces deciding where gro
 
 ### Requirement: Mountains from tectonics only
 
-Mountains SHALL rise only from the plates. Most SHALL rise where the uplift field is positive, highest at the core of the hardest collisions, where they reach "max elevation" (default 7000 m), which SHALL also be a ceiling. Lesser heights SHALL rise at hotspots and along sutures, as "Intra-plate relief" sets out. Erosion SHALL wear the highest peaks down by at most a tenth of it. "Tectonic influence" SHALL set how much the plates decide; at 0 there SHALL be no mountains, from boundaries, hotspots or sutures. Rifts SHALL sink the ground without taking it below sea level.
+Mountains SHALL rise only from the plates. Most SHALL rise where the uplift field is positive, highest at the core of the hardest collisions, where they reach "max elevation" (default 7000 m), which SHALL also be a ceiling. Lesser heights SHALL rise at hotspots and along sutures, as "Intra-plate relief" sets out. On land, all of them SHALL be built through the relief skeleton, whose valleys wear the highest peaks down by at most a tenth of the height the terrain reaches without them. "Tectonic influence" SHALL set how much the plates decide; at 0 there SHALL be no mountains, from boundaries, hotspots or sutures. Rifts SHALL sink the ground without taking it below sea level.
 
 #### Scenario: No plates, no mountains
 
@@ -35,76 +35,8 @@ Mountains SHALL rise only from the plates. Most SHALL rise where the uplift fiel
 
 #### Scenario: The highest peaks survive erosion
 
-- **WHEN** a world whose highest peak reaches the maximum elevation without erosion is generated with erosion on
-- **THEN** its highest peak is within 10% of the maximum elevation, and never above it
-
-### Requirement: Rivers carve the stored elevation
-
-The height stage SHALL erode the elevation it generates by the water that drains it: each land cell SHALL be worn down the more the more ground drains through it and the steeper it falls towards where its water goes, so valleys cut back into ranges and branch. "Erosion" SHALL set how much the land is worn; at 0 the elevation SHALL be exactly what it is without erosion, and a world saved without the parameter SHALL be treated as 0. Erosion SHALL only lower land, SHALL leave every land cell above sea level, SHALL leave the sea floor unchanged, and SHALL NOT move the coast. The eroded elevation SHALL replace the stored elevation, with no other field saved for it, and region elevation statistics SHALL be taken from it.
-
-#### Scenario: Erosion only wears land down
-
-- **WHEN** a world is generated with erosion on and again with erosion at 0
-- **THEN** every land cell is at most as high with erosion as without, still above sea level, and every sea cell is the same in both
-
-#### Scenario: No erosion is today's terrain
-
-- **WHEN** erosion is 0, or a world saved before the parameter existed is regenerated
-- **THEN** the elevation is identical to the terrain without erosion
-
-#### Scenario: Valleys are cut where water gathers
-
-- **WHEN** the lowering erosion causes on mountainous ground is compared between cells draining at least 50 cells and cells draining only themselves
-- **THEN** the median lowering of the cells draining many is at least three times that of the cells draining only themselves
-
-#### Scenario: Rivers run in valleys
-
-- **WHEN** the flow stage's river cells of 20 or more draining cells are examined on ground above 1000 m, comparing each with the ground two cells away on either side across its flow direction
-- **THEN** at least 80% of them lie lower than the ground on both sides, and more of them than without erosion
-
-#### Scenario: Plains stay plains
-
-- **WHEN** a lowland plain below 200 m, away from ranges, is eroded
-- **THEN** no cell of it is lowered by more than 30 m
-
-#### Scenario: Nothing more is saved
-
-- **WHEN** a world generated with erosion is saved
-- **THEN** its document holds the same fields as without erosion
-
-### Requirement: Glaciers deepen valleys and dig basins
-
-After the rivers' erosion, the height stage SHALL let ice gather on ground above the snowline - about 600 m at the poles, rising with the cosine of latitude to 5200 m at the equator - and flow down the valleys the water takes, melting below the snowline. Where ice flows, the valley floor SHALL be lowered, the more the more ice runs through it, whatever its slope, so ice MAY lower a floor below the point its valley leaves, leaving basins behind where the glacier ended. "Glaciation" SHALL set how much ice carves; at 0 the elevation SHALL be exactly what it is without glaciers, and a world saved without the parameter SHALL be treated as 0. Glaciers SHALL only lower land, SHALL leave every land cell above sea level, SHALL leave the sea floor unchanged, SHALL NOT move the coast, SHALL leave ground below 200 m as it is, and together with the rivers' erosion SHALL wear the highest peaks down by at most a tenth of the maximum elevation. No field SHALL be saved for them beyond the stored elevation. A glacial trough's broad floor is narrower than a stored cell, so its shape is drawn by close-zoom detail.
-
-#### Scenario: Glaciers only wear land down
-
-- **WHEN** a world is generated with glaciation on and again with glaciation at 0
-- **THEN** every land cell is at most as high with glaciation as without, still above sea level, and every sea cell is the same in both
-
-#### Scenario: No glaciation is the rivers' terrain
-
-- **WHEN** glaciation is 0, or a world saved before the parameter existed is regenerated
-- **THEN** the elevation is identical to the terrain the rivers' erosion leaves
-
-#### Scenario: No ice below the snowline
-
-- **WHEN** a range rises nowhere above the snowline
-- **THEN** glaciation leaves it exactly as it was
-
-#### Scenario: Valleys deepened where ice ran
-
-- **WHEN** valley cells draining 5 or more cells whose floor lies above the snowline are compared with and without glaciation
-- **THEN** their floors are lowered by a median of at least 200 m
-
-#### Scenario: Lakes in and below glaciated ranges
-
-- **WHEN** a world whose ranges rise above the snowline is generated with glaciation on and at 0
-- **THEN** it has more lakes with glaciation, in basins the ice dug, as the great lakes at the foot of glaciated ranges lie
-
-#### Scenario: Plains and summits are kept
-
-- **WHEN** a world is glaciated
-- **THEN** no cell below 200 m changes, and its highest peak is at most a tenth of the maximum elevation lower than with neither erosion nor glaciation
+- **WHEN** a world is generated with erosion and glaciation at their defaults
+- **THEN** its highest peak on the elevation function is within 10% of the highest the terrain reaches without the skeleton, no stored cell is above the maximum elevation, and no peak is either
 
 ### Requirement: Micro-relief on plains
 
@@ -145,7 +77,7 @@ The height stage SHALL raise the land and the sea floor by the intra-plate stage
 - "Hotspot relief" (default 3000 m): a volcano at each hotspot under land with a broad swell around it, lower volcanoes along its track, and seamounts at sea.
 - "Ancient ranges" (default 1500 m): broad, rounded ranges along sutures, with crests already worn rather than sharp.
 
-Both SHALL be independent of the maximum elevation, which SHALL stay a ceiling. Both SHALL be scaled by tectonic influence as the ranges are: none at 0, in full from half influence up. Intra-plate relief SHALL only raise ground. It SHALL leave every land cell of the land mask above sea level, and SHALL NOT move the coast of the land mask; at sea it SHALL leave every cell below sea level except the volcanic islands. A world saved without these parameters SHALL treat both as 0, and at 0 the elevation SHALL be exactly what it is without intra-plate relief.
+On land, both SHALL be raised through the relief skeleton like the collision ranges, so volcanoes and old ranges get their own valleys. Both SHALL be independent of the maximum elevation, which SHALL stay a ceiling. Both SHALL be scaled by tectonic influence as the ranges are: none at 0, in full from half influence up. Intra-plate relief SHALL only raise ground before valleys are carved into it. It SHALL leave every land cell of the land mask above sea level, and SHALL NOT move the coast of the land mask; at sea it SHALL leave every cell below sea level except the volcanic islands. A world saved without these parameters SHALL treat both as 0, and at 0 the elevation SHALL be exactly what it is without intra-plate relief.
 
 #### Scenario: No intra-plate relief is today's terrain
 
@@ -195,3 +127,27 @@ With "Volcanic islands" on (the default for a new world), a hotspot volcano at s
 
 - **WHEN** a world is generated with "Volcanic islands" on and off
 - **THEN** every cell that is land with it on and sea with it off lies within the hotspot relief of a hotspot or its track
+
+### Requirement: Stored mountains from the skeleton
+
+Inside the relief skeleton's domain, the stored elevation SHALL be the skeleton's elevation averaged over each stored cell, not sampled at its centre, so valleys narrower than a cell lower it in proportion to the ground they cover. Outside the domain the stored elevation SHALL be the upland noise, micro-relief and plate rules alone. The two SHALL meet without a step. The height stage SHALL NOT erode the stored elevation itself. Every land cell SHALL stay above sea level, the sea floor SHALL be unaffected by the skeleton, and the coast SHALL NOT move. Region elevation statistics SHALL be taken from the stored elevation.
+
+#### Scenario: Land stays land
+
+- **WHEN** a world with a skeleton is generated
+- **THEN** every land cell is above sea level, every sea cell is as it is without a skeleton, and the coast is unchanged
+
+#### Scenario: Rivers run in valleys
+
+- **WHEN** the skeleton's valleys draining 20 or more stored cells are sampled with the elevation function the stored grid averages, at their anchors on ground above 1000 m, and compared with the ground a floor's half-width and a wall's width away on either side across the curve
+- **THEN** at least 80% of the anchors lie lower than the ground on both sides
+
+#### Scenario: Plains stay plains
+
+- **WHEN** a lowland plain below 200 m, away from ranges, is generated with and without a skeleton elsewhere in the world
+- **THEN** no cell of it changes by more than 30 m
+
+#### Scenario: No seam at the foot of a range
+
+- **WHEN** the stored elevation is compared across the edge of the skeleton domain
+- **THEN** no step between neighbouring cells there is larger than the largest step between neighbouring cells within two cells of the edge on the plains side, plus a tenth of the local relief

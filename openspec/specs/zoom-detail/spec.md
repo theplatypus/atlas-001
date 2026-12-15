@@ -55,15 +55,17 @@ Land and sea at a level of detail SHALL come from the stored land potential, com
 
 ### Requirement: Detailed elevation agrees with the coast
 
-Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus further octaves of the terrain's noise, one more per level of detail, each fading in over two levels rather than appearing at full size.
+Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus what each level of detail adds, each addition fading in over about two levels rather than appearing at full size.
 
-**Plains.** On plains the added relief SHALL be bounded at any point by a quarter of the elevation range among the stored cell's neighbours plus 20 m, and each octave SHALL weigh less than half the one before.
+**Plains.** Outside the relief skeleton's domain, the added relief SHALL be further octaves of the terrain's noise, one more per level of detail, bounded at any point by a quarter of the elevation range among the stored cell's neighbours plus 20 m, each octave weighing less than half the one before.
 
-**Mountains.** On mountainous ground the added relief SHALL be sized by how far the ground stands above the lowland around it, so that a high range gets hundreds to thousands of metres of relief within a stored cell, never more than that height. Octaves whose wavelength is at least about a kilometre SHALL each weigh more than half the one before, so slopes steepen as one zooms in. Octaves finer than that SHALL weigh less than half the one before, so the slope they add converges as levels are added. The added relief SHALL lean towards ridges, be rougher on high ground than on valley floors, and shift smoothly from plains to mountains, without creases along stored cell lines.
+**Mountains.** Inside the relief skeleton's domain, detailed elevation SHALL move from the interpolated stored elevation towards the skeleton's own elevation as the level rises, reaching it fully by level 3. So valleys, ridges, spurs and gullies are those of the skeleton at every level, and valley floors stay where the stored world puts them.
 
-**Stored valleys.** On mountainous ground the added relief SHALL be calmer where the stored ground lies below the ground around it, in the valleys the stored erosion and glaciers cut, than on the stored ridges between them, so those valleys read through the detail along the whole eroded network and not only along stored river lines. The calm SHALL follow the stored ground's own shape between stored cells, shift smoothly from valley to ridge without creases, and leave plains exactly as they are.
+**Finer valleys.** From the level at which a stored valley's spacing exceeds about 40 screen pixels, finer tributaries SHALL be added. They are grown from the stored valleys' walls with the seed, carved the same way, and SHALL NOT be stored. Each SHALL join its parent at the parent's bed, rise upstream, and stop short of the ridge above it. At most two such generations SHALL be added.
 
-**Valleys.** Past level 0, detailed elevation SHALL be carved along the world's stored river lines into valleys that are wider and deeper the higher the river's stream order - V-shaped for small streams, flat-floored for large rivers - and deeper where the relief is larger, with the added relief calmed on valley floors. Where glaciers ran - glaciation on, and the valley floor within reach of the snowline - a valley SHALL instead be a trough: wider, with a broad flat floor and steep walls, shifting smoothly from the river's shape as the floor falls further below the snowline. Carving SHALL fade in over the first levels of detail and SHALL never take the ground below 30% of its uncarved height.
+**Finishing erosion.** From the level where a screen pixel covers about 150 m, water SHALL wear the skeleton's elevation as the mountain-lab experiment does: nine passes of drainage and stream-power wear, with valley floors held at their elevation. It SHALL be computed on a fixed grid, in overlapping blocks that are cross-faded where they meet, each block a deterministic function of the world and its position. It SHALL only lower ground.
+
+**Blending.** The mountain and plains additions SHALL shift smoothly into each other at the skeleton domain's edge, without creases along stored cell lines.
 
 **Coast and stored values.** Elevation SHALL be at least 1 m wherever the detailed land/sea function says land and below 0 wherever it says sea, at the same level. At level 0 it SHALL equal the stored elevation at stored cell centres, except at the few coastal cells where locking it to the coast raises it to 1 m or lowers it below 0.
 
@@ -87,45 +89,70 @@ Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus fu
 - **WHEN** the same measure is taken over a lowland plain below 200 m, away from rivers
 - **THEN** the median slope stays under 5%
 
-#### Scenario: Finer levels add less slope
-
-- **WHEN** the mean slope of what each level adds over the level before is measured over a mountain range, for levels whose octave is finer than a kilometre
-- **THEN** each such level adds less slope than the level before it, and on plains every level from 2 on adds less slope than the one before
-
-#### Scenario: Stored valleys are calm
-
-- **WHEN** the relief added at the level of detail of zoom 9, river valleys set aside, is compared on mountainous ground between the stored cells lying furthest below the ground within two cells of them and those standing furthest above it
-- **THEN** its root-mean-square in the stored valleys is at most half that on the stored ridges
-
 #### Scenario: Plains are unchanged
 
-- **WHEN** detailed elevation is sampled on ground the mountain field leaves at 0
-- **THEN** it is exactly what it was before gullies
+- **WHEN** detailed elevation is sampled on ground outside the skeleton domain and away from its edge
+- **THEN** it is exactly what it is without a skeleton
 
 #### Scenario: New detail fades in
 
-- **WHEN** detailed elevation at level 1 is compared with level 0 over a mountain range, away from rivers
-- **THEN** the root-mean-square difference is at most 60% of what the first octave adds at full weight
+- **WHEN** detailed elevation at level 1 is compared with level 0 over a mountain range
+- **THEN** the root-mean-square difference is at most 60% of the difference between level 3 and level 0
+
+#### Scenario: The same valleys at every scale
+
+- **WHEN** detailed elevation is sampled across a stored valley of order 2 or more at levels 3, 6 and 9
+- **THEN** at each level the lowest sample across it lies within a floor's half-width of the valley's curve, and within 5% of the local relief of its bed
 
 #### Scenario: Rivers run in valleys
 
-- **WHEN** elevation is sampled across a stored river of stream order 2 or more at level 4 or deeper
+- **WHEN** elevation is sampled across a mountain river of stream order 2 or more at level 4 or deeper
 - **THEN** the ground at the river line is lower than the ground a valley's width away on either side
 
-#### Scenario: Glaciated valleys are troughs
+#### Scenario: Finer tributaries join their parent
 
-- **WHEN** elevation is sampled across a stored river of stream order 2 or more whose floor lies above the snowline less 700 m, at level 4 or deeper, with glaciation on
-- **THEN** the valley is at least half as wide again as a river valley of the same order, and the ground a third of the way out from its axis rises by at most 15% of what it rises at its edge
+- **WHEN** a tributary added by detail is followed downstream at a level where it shows
+- **THEN** it ends on its parent's floor, at the parent's bed, and its bed rises upstream from there
+
+#### Scenario: Erosion blocks meet without seams
+
+- **WHEN** finishing erosion is sampled along a line crossing a block boundary, and along a parallel line through the middle of a block
+- **THEN** the largest step between neighbouring samples on the first line is at most 1.5 times that on the second
+
+#### Scenario: Valley floors survive erosion
+
+- **WHEN** finishing erosion runs over a valley floor
+- **THEN** the floor's elevation is unchanged
+
+#### Scenario: Finer levels add less slope
+
+- **WHEN** the mean slope of what each level adds over the level before is measured over a mountain range, for levels deeper than the one finishing erosion starts at plus two
+- **THEN** each such level adds less slope than the level before it, and on plains every level from 2 on adds less slope than the one before
 
 #### Scenario: Valleys cut but do not drown
 
 - **WHEN** a valley is carved through low ground near the coast
-- **THEN** no carved land sample falls below 30% of its uncarved height, nor below 1 m
+- **THEN** no carved land sample falls below 1 m
+
+#### Scenario: Stored valleys are calm
+
+- **WHEN** the relief added at the level of detail of zoom 9 is compared on mountainous ground between points on skeleton valley floors and points on ridges
+- **THEN** its root-mean-square on the floors is at most half that on the ridges
+
+#### Scenario: Glaciated valleys are troughs
+
+- **WHEN** elevation is sampled across a skeleton valley of order 2 or more whose bed lies above the snowline less 700 m, at level 4 or deeper, with glaciation on
+- **THEN** the valley is at least half as wide again as with glaciation at 0, and the ground a third of the way out from its axis rises by at most 15% of what it rises at its edge
 
 #### Scenario: No valley at the stored scale
 
 - **WHEN** elevation is sampled at level 0
-- **THEN** it is the same as without river carving
+- **THEN** it is the interpolated stored elevation, with no skeleton elevation, finer tributary or finishing erosion added
+
+#### Scenario: Same answer on every thread
+
+- **WHEN** detailed mountain elevation, with finer tributaries and finishing erosion, is asked for at one position and level on the main thread and in the tile worker
+- **THEN** both return the same value
 
 ### Requirement: Detailed region borders
 
