@@ -129,3 +129,88 @@ Shares are of the stage's samples. "Inclusive" counts a function with everything
 - **Hash less**, for example by reusing the digest of an artifact that a stage has just produced instead of computing it again from the data.
 
 Together these are likely worth 1 to 1.5 s on the planet: well short of the 4 to 5 s needed. The rest sits in per-cell work that is already tight loops: noise in the land mask, skeleton elevation in height, and the flood fill. Reaching 5 s will likely take changes that alter the output, such as fewer elevation samples per cell, cheaper noise for the coast, or running independent stages at the same time in the browser. By 10.2's own rule, that belongs in its own change, with 10.3 kept for the relief group's 2 s. That group is at 4.3 to 4.6 s, so it needs halving too.
+
+## What 10.2 changed
+
+Every change below leaves the output identical. `npm run hashes` records every stage's output hashes on the three bench seeds of each preset, and `npm run hashes -- --diff <file>` compares a run with an earlier one. After all the changes, all 9 runs (3 presets × 3 seeds) match the hashes taken before them, stage by stage. `tests/unit/exactKernels.test.ts` also holds the rewritten blur and chamfer to the code they replaced, kept in the test.
+
+| Change                                                                                                                                                                                                                                                                         | Stage                                | Planet, before → after |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ | ---------------------: |
+| **Gaussian blur.** Sparse rows are spread from their few non-zero cells, the vertical pass reads whole rows instead of striding down the columns, and a caller can ask for only the cells it reads. Each cell still adds its taps in the same order, so the sums are the same. | tectonics, biomeMap, landMask, water | biomeMap 530 → 435–505 |
+| **Tectonic rates blurred only at boundary cells,** the only cells they are read at. The test for a cell on a plate boundary no longer builds an array per cell.                                                                                                                | tectonics                            |      920–940 → 380–410 |
+| **`chamferNearest` written out** instead of two closures and a `Math.hypot` per cell. It weighs the neighbours in the same order.                                                                                                                                              | tectonics, intraplate                |   intraplate 290 → 177 |
+| **Long rings indexed by latitude band** before they are asked what they hold. Only the edges in the probe's band are tested, exactly as `pointInRing` tests them.                                                                                                              | relief, biomeMap, water              |      360–370 → 270–290 |
+| **The skeleton's curves kept per graph** until the graph changes. Height, flow and rivers read them once between them, each getting its own copy.                                                                                                                              | flow, rivers                         |      630–660 → 520–610 |
+
+The planet now takes **8.0 to 8.5 s** (three runs, with a load average of 4 to 15), against 8.8 to 10.1 s before. The relief stages take 4.2 to 4.4 s. The continent takes 2.04 to 2.09 s against its 2 s budget, and passed its budget test when run on its own. The region takes 1.07 to 1.4 s against 1 s.
+
+### Tried and left out
+
+- **Speeding up the noise kernels.** Writing `fbm` out on the sphere and replacing `Math.floor` with an integer floor in the simplex kernel changed nothing measurable: V8 already inlines both. The kernel itself is about 40 ns a call, and the land mask alone makes some 15 million calls.
+- **Faster digests.** Skipping the key sort for objects whose keys are already sorted, and reading a number's bits through a typed array instead of a `DataView`, changed nothing measurable. Hashing between stages costs about 460 ms on the planet, mostly in walking the skeleton and river graphs.
+- **Flooding land only in the flow stage.** It was not faster, and it changed which of two equally low cells the flood pops first. That moved 386 flow directions on the planet.
+- **Skipping the skeleton where its share is zero.** Only 2% of the skeleton's cells have a zero share.
+- **Preparing the skeleton faster.** It takes about 300 ms on both the region and the planet. A line-level profile spreads that over sampling the curves, bending them, their per-sample attributes and the bucket index, with no single hot spot. Working out the log areas once per anchor gained nothing.
+
+### What is left
+
+The remaining 3 s are not in any one place:
+
+- Height's skeleton elevation (about 750 ms), and preparing the skeleton (300 ms, done again in part by rivers).
+- The skeleton stage itself (about 900 ms).
+- The noise in the land mask, the flood fill and the climate loop.
+
+Any further cut there either changes the output or is a rewrite of a kernel. The options:
+
+- **Fewer mountain samples.** Two skeleton samples per mountain cell instead of four would save about 0.35 s. Narrow valleys would alias a little more.
+- **Half-resolution land mask noise.** The continent noise and the border warp read at half resolution and interpolated would save about 0.35 s. Coasts and region borders would move by up to a cell in places.
+- **`Math.hypot` replaced by `sqrt(x² + y²)`** in the skeleton's per-sample loops: it is ten times faster. The two differ in the last bit in about 38% of calls.
+- **Running the kernels elsewhere.** Independent stages could run at once in workers, or the kernels could be ported to WebAssembly. Neither shows in the Node bench as it is measured.
+
+## Trying parallel rows
+
+After 10.2, the per-cell kernels were split by bands of rows across threads, to see whether parallelism alone brings the planet under 5 s. It does not, but it takes a quarter off.
+
+### How it works
+
+- **Row kernels** (`src/lib/world/parallel/rows.ts`). A kernel computes rows `from` to `to - 1` of a grid from a plain, cloneable value, and reads nothing from other rows' results. A stage with several passes (climate: the wind's walk, the eddies' blur across rows, then cooling and seasons) is written once as a generator that yields each pass of rows. `runInline` runs it whole on the calling thread; `runOnPool` runs each pass by bands on a pool.
+- **The pool** (`src/lib/world/parallel/pool.ts`). The pool sends each job's shared value once to every thread, then hands out bands (six per thread) as threads finish theirs, so mountain rows do not hold the job up. Typed arrays go through `SharedArrayBuffer`: one copy, read by every thread. Each thread keeps its own scratch: the skeleton's query buffers are written by every query, so `forThread` gives each thread fresh ones.
+- **The kernels split so far** (`src/lib/world/parallel/kernels.ts`):
+  - height: its half-resolution land and its per-cell loop;
+  - the land mask's continent noise, border warp and coast detail;
+  - climate's two passes.
+    The region of each cell is found in the bands. Per-region sums are still added on the calling thread, in row-major order as before, since a different order would change the last bits.
+- **Threads under Node** (`scripts/nodeRowPool.ts`). The scripts start Node threads, with the thread's entry bundled by esbuild first: `npm run bench -- --threads [N]` and `npm run hashes -- --threads [N]`. Without the flag, and in the tests and the browser, everything runs inline as before.
+
+### Output
+
+The output is identical. `npm run hashes` matches the baseline on all 9 runs, both inline and on 8 and 10 threads. `tests/unit/rowPool.test.ts` generates a region through the real pool protocol, with three pretend threads that clone every message, and requires every stage's hashes to equal the inline run's. Removing a kernel from the registry makes it fail.
+
+### Timings
+
+Planet, median of the three bench seeds, 10 threads on the M3 Pro (5 performance and 6 efficiency cores), with other programs loading the machine:
+
+| Stage     |                                Inline |                                    10 threads |
+| --------- | ------------------------------------: | --------------------------------------------: |
+| height    |                                  2100 |                                      840–1000 |
+| landMask  |                                  1430 |                                       300–390 |
+| climate   |                                   660 |                                       170–250 |
+| **total** | **7680** (load 5), **8980** (load 11) | **5780** (load 5), **6620–6850** (load 11–14) |
+
+The region (about 1.08 s) and the continent (1.93–2.0 s) do not change. Their time is in the skeleton and in preparing it for height, both sequential at that size.
+
+### What is left on the planet, at about 5.8 s
+
+- **Sequential by nature:**
+  - the flood fill in flow (about 0.3 s);
+  - building and storing graphs in skeleton and rivers;
+  - hashing between stages (about 0.46 s);
+  - preparing the skeleton for height (about 0.3 s).
+- **Parallel, but not split yet:**
+  - the skeleton stage's terrain grid (about 0.14 s);
+  - placing river points on their valleys (about 0.25 s, called from inside the rivers stage's sequential loop);
+  - biomeMap's per-biome blurs (about 0.15 s).
+
+  Together they would bring the planet to about 5.3–5.5 s on a quiet machine: still not under 5 s.
+
+- **Not wired yet:** threads in the browser. The pool would need Web Workers started inside the stage workers. It would also need the page served cross-origin isolated (COOP and COEP headers) to share memory; without that, every thread gets its own copy.

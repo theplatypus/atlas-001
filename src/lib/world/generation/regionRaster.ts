@@ -90,16 +90,33 @@ export function warpedSources(
 	noiseX: SurfaceNoise,
 	noiseY: SurfaceNoise
 ): Int32Array {
-	const sources = new Int32Array(width * height);
+	return warpedSourceRows(extent, width, height, wrapX, reach, scale, noiseX, noiseY, 0, height);
+}
+
+/** The same for rows `from` to `to - 1` alone: entry `k` is cell `from * width + k`'s source. */
+export function warpedSourceRows(
+	extent: WorldExtent,
+	width: number,
+	height: number,
+	wrapX: boolean,
+	reach: number,
+	scale: number,
+	noiseX: SurfaceNoise,
+	noiseY: SurfaceNoise,
+	from: number,
+	to: number
+): Int32Array {
+	const sources = new Int32Array((to - from) * width);
 	const spanX = extentWidth(extent);
 	const spanY = extentHeight(extent);
 	const params = { octaves: 3, frequency: 1 / scale, persistence: 0.5, lacunarity: 2 };
-	for (let row = 0; row < height; row++) {
+	for (let row = from; row < to; row++) {
 		const y = extent.minY + ((row + 0.5) / height) * spanY;
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
+			const o = i - from * width;
 			if (reach <= 0) {
-				sources[i] = i;
+				sources[o] = i;
 				continue;
 			}
 			const x = extent.minX + ((col + 0.5) / width) * spanX;
@@ -108,7 +125,7 @@ export function warpedSources(
 			let c = Math.round(col + (dx / spanX) * width);
 			const r = Math.min(height - 1, Math.max(0, Math.round(row + (dy / spanY) * height)));
 			c = wrapX ? ((c % width) + width) % width : Math.min(width - 1, Math.max(0, c));
-			sources[i] = r * width + c;
+			sources[o] = r * width + c;
 		}
 	}
 	return sources;

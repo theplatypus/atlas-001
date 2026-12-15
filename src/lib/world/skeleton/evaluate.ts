@@ -280,6 +280,22 @@ export function prepareSkeleton(
 	};
 }
 
+/**
+ * The prepared skeleton for another thread: the same curves and indexes, with
+ * scratch buffers and a tributary cache of its own, since every query writes
+ * to them. The curves may then be shared between threads, never the scratch.
+ */
+export function forThread(prepared: PreparedSkeleton): PreparedSkeleton {
+	const scratch = { ...prepared.scratch, query: 0 } as Record<string, unknown>;
+	for (const [key, value] of Object.entries(prepared.scratch)) {
+		if (ArrayBuffer.isView(value)) {
+			const Type = value.constructor as new (length: number) => Int32Array;
+			scratch[key] = new Type((value as Int32Array).length);
+		}
+	}
+	return { ...prepared, scratch: scratch as unknown as Scratch, tributaries: new Map() };
+}
+
 interface SampleAttributes {
 	area: number;
 	glacial: number;

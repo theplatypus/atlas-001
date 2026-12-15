@@ -1,12 +1,16 @@
-import { computeHeight } from './computeHeight.js';
+import { heightSteps } from './computeHeight.js';
+import { runRows } from '../../parallel/rows.js';
 import type { HeightGenerator, HeightInput, HeightOutput } from './types.js';
 import type { HeightResponse } from './height.worker.js';
 import { curveTransfers } from '../../skeleton/curves.js';
 
-/** Runs the computation on the calling thread. Used in tests and as a fallback. */
+/**
+ * Runs the computation from the calling thread: its rows on the thread's row
+ * pool if it has one, else inline. Used in tests and as a fallback.
+ */
 export const inlineHeightGenerator: HeightGenerator = {
 	label: 'main thread',
-	generate: async (input) => computeHeight(input)
+	generate: (input) => runRows(heightSteps(input))
 };
 
 /**

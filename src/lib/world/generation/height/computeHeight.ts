@@ -1,10 +1,12 @@
 import { Delaunay } from 'd3-delaunay';
 import { smoothstep, toUnit } from '../noise.js';
 import type { HeightInput, HeightOutput } from './types.js';
-import { prepareTerrainGrid } from './landTerrain.js';
-import type { LandSample, TerrainGrid } from './landTerrain.js';
+import { createTerrain, prepareTerrainGrid } from './landTerrain.js';
+import type { LandSample, Terrain, TerrainGrid } from './landTerrain.js';
+import { runInline } from '../../parallel/rows.js';
+import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
 import { computeDomain } from '../../skeleton/domain.js';
-import { prepareSkeleton, skeletonElevation } from '../../skeleton/evaluate.js';
+import { forThread, prepareSkeleton, skeletonElevation } from '../../skeleton/evaluate.js';
 import type { PreparedSkeleton } from '../../skeleton/evaluate.js';
 
 /**
@@ -52,47 +54,194 @@ import type { PreparedSkeleton } from '../../skeleton/evaluate.js';
  * must stay free of DOM and world-model dependencies.
  */
 export function computeHeight(input: HeightInput): HeightOutput {
+	return runInline(heightSteps(input));
+}
+
+/**
+ * The computation as passes of rows, to run inline or by bands on a pool of
+ * threads (`runRows`): the same field to the bit either way, since no row
+ * reads another's.
+ */
+export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 	const started = Date.now();
-	const { extent, params } = input;
+	const { extent } = input;
 	const prepared = prepareTerrainGrid(input);
-	const { width: gridWidth, height: gridHeight, grid, coast, terrain } = prepared;
-	const worldWidth = extent.maxX - extent.minX;
-	const worldHeight = extent.maxY - extent.minY;
-	const tectonics = prepared.tectonics;
-	const hotspotField = prepared.hotspot;
-	const { tectonicWeight, rangeShare, hotspotHeight, islandsOn, fbmParams } = terrain;
-	const octaves = terrain.octaves;
-	const basinNoise = terrain.basinNoise;
-	const warped: [number, number] = [0, 0];
-	const half = halfResolutionLand(prepared, extent);
+	const terrain: TerrainSpec = {
+		seed: input.seed,
+		extent,
+		params: input.params,
+		cellSize: prepared.cellSize,
+		hasTectonics: Boolean(input.tectonics),
+		hasIntraplate: Boolean(
+			input.hotspotRelief && input.sutureRelief && input.intraplateWidth && input.intraplateHeight
+		)
+	};
+	const optional = {
+		...(prepared.tectonics ? { tectonics: prepared.tectonics } : {}),
+		...(prepared.hotspot ? { hotspot: prepared.hotspot } : {})
+	};
+	const halfWidth = Math.ceil(prepared.width / 2);
+	const halfHeight = Math.ceil(prepared.height / 2);
+	const memo = (): Map<string, unknown> => new Map([['terrain', prepared.terrain]]);
+	const halfRows = yield {
+		name: 'halfLandRows',
+		kernel: halfLandRows as RowKernel<never>,
+		shared: {
+			terrain,
+			extent,
+			width: prepared.width,
+			height: prepared.height,
+			wrap: prepared.grid.wrapX,
+			mask: prepared.mask,
+			coast: prepared.coast,
+			...optional,
+			...(prepared.suture ? { suture: prepared.suture } : {})
+		} satisfies HalfLandShared,
+		rows: halfHeight,
+		width: halfWidth,
+		memo: memo()
+	};
+	const half: HalfLandGrid = {
+		width: halfWidth,
+		height: halfHeight,
+		wrap: prepared.grid.wrapX,
+		value: halfRows.value as Float32Array,
+		mountain: halfRows.mountain as Float32Array,
+		province: halfRows.province as Float32Array
+	};
 	const skeleton = skeletonFor(input);
 	const weight = skeleton ? computeDomain(prepared, extent).weight : undefined;
+	const shared: HeightRowsShared = {
+		terrain,
+		width: prepared.width,
+		height: prepared.height,
+		coast: prepared.coast,
+		...optional,
+		half,
+		...(skeleton ? { skeleton, weight } : {}),
+		sites: input.sites
+	};
+	const rows = yield {
+		name: 'heightRows',
+		kernel: heightRows as RowKernel<never>,
+		shared,
+		rows: prepared.height,
+		width: prepared.width,
+		memo: new Map<string, unknown>([...memo(), ['skeleton', skeleton]])
+	};
+	return finishHeight({ prepared, shared }, rows, started);
+}
+
+/** What the terrain is built from on any thread: `createTerrain`'s arguments. */
+export interface TerrainSpec {
+	seed: string;
+	extent: HeightInput['extent'];
+	params: HeightInput['params'];
+	cellSize: number;
+	hasTectonics: boolean;
+	hasIntraplate: boolean;
+}
+
+/** The terrain `spec` describes, built once per thread and job. */
+function terrainFor(spec: TerrainSpec, memo: Map<string, unknown>): Terrain {
+	let terrain = memo.get('terrain') as Terrain | undefined;
+	if (!terrain) {
+		terrain = createTerrain(
+			spec.seed,
+			spec.extent,
+			spec.params,
+			spec.cellSize,
+			spec.hasTectonics,
+			spec.hasIntraplate
+		);
+		memo.set('terrain', terrain);
+	}
+	return terrain;
+}
+
+/** What the rows are computed from: plain values, sent as they are to other threads. */
+export interface HeightRowsShared {
+	terrain: TerrainSpec;
+	width: number;
+	height: number;
+	coast: Float32Array;
+	tectonics?: Float32Array;
+	hotspot?: Float32Array;
+	half: HalfLandGrid;
+	skeleton?: PreparedSkeleton;
+	weight?: Float32Array;
+	sites: Float64Array;
+}
+
+interface HeightJob {
+	prepared: TerrainGrid;
+	shared: HeightRowsShared;
+}
+
+/**
+ * Rows `from` to `to - 1` of the elevation field, and of what goes with it:
+ * the skeleton's share, the island candidates and each cell's region.
+ */
+export function heightRows(
+	shared: HeightRowsShared,
+	from: number,
+	to: number,
+	memo: Map<string, unknown>
+): RowOutput {
+	const { width: gridWidth, height: gridHeight, coast, weight } = shared;
+	const { extent, params } = shared.terrain;
+	// Every query writes to the skeleton's scratch: each thread has its own.
+	let skeleton = memo.get('skeleton') as PreparedSkeleton | undefined;
+	if (!skeleton && shared.skeleton) {
+		skeleton = forThread(shared.skeleton);
+		memo.set('skeleton', skeleton);
+	}
+	const terrain = terrainFor(shared.terrain, memo);
+	let half = memo.get('half') as HalfResolutionLand | undefined;
+	if (!half) {
+		half = halfReader(shared.half);
+		memo.set('half', half);
+	}
+	const siteCount = shared.sites.length / 2;
+	let delaunay = memo.get('delaunay') as Delaunay<number> | undefined;
+	if (!delaunay && siteCount > 0) {
+		delaunay = new Delaunay(shared.sites);
+		memo.set('delaunay', delaunay);
+	}
+	const worldWidth = extent.maxX - extent.minX;
+	const worldHeight = extent.maxY - extent.minY;
+	const tectonics = shared.tectonics;
+	const hotspotField = shared.hotspot;
+	const { tectonicWeight, rangeShare, hotspotHeight, islandsOn, fbmParams } = terrain;
+	const basinNoise = terrain.basinNoise;
+	const warped: [number, number] = [0, 0];
 	const quarterX = worldWidth / gridWidth / 4;
 	const quarterY = worldHeight / gridHeight / 4;
 
-	const data = new Float32Array(gridWidth * gridHeight);
+	const cells = (to - from) * gridWidth;
+	const offset = from * gridWidth;
+	const data = new Float32Array(cells);
 	const shaped = skeleton
 		? {
-				target: new Float32Array(gridWidth * gridHeight),
-				base: new Float32Array(gridWidth * gridHeight),
-				share: new Float32Array(gridWidth * gridHeight)
+				target: new Float32Array(cells),
+				base: new Float32Array(cells),
+				share: new Float32Array(cells)
 			}
 		: undefined;
 	// Sea cells a volcano raised above the sea, kept once they form islands.
-	const islands = new Uint8Array(gridWidth * gridHeight);
+	const islands = new Uint8Array(cells);
 
 	// Each cell belongs to the region whose site is nearest, which is the
 	// definition of a Voronoi cell, found in this pass: walking row-major makes
 	// the previous result a good search hint.
-	const siteCount = input.sites.length / 2;
-	const siteOf = new Int32Array(gridWidth * gridHeight).fill(-1);
-	const delaunay = siteCount > 0 ? new Delaunay(input.sites) : undefined;
+	const siteOf = new Int32Array(cells).fill(-1);
 	let hint = 0;
 
-	for (let row = 0; row < gridHeight; row++) {
+	for (let row = from; row < to; row++) {
 		const y = extent.minY + ((row + 0.5) / gridHeight) * worldHeight;
 		for (let col = 0; col < gridWidth; col++) {
 			const i = row * gridWidth + col;
+			const o = i - offset;
 			const x = extent.minX + ((col + 0.5) / gridWidth) * worldWidth;
 			const distance = coast[i]!;
 			const tectonic = tectonics ? tectonics[i]! : 0;
@@ -113,9 +262,9 @@ export function computeHeight(input: HeightInput): HeightOutput {
 					// The mountains are the skeleton's; the land never sinks below the sea.
 					value = Math.max(Math.min(1, target), target + share * (sum / 4 - target));
 					if (shaped && share > 0) {
-						shaped.target[i] = target;
-						shaped.base[i] = base;
-						shaped.share[i] = share;
+						shaped.target[o] = target;
+						shaped.base[o] = base;
+						shaped.share[o] = share;
 					}
 				}
 			} else {
@@ -147,20 +296,38 @@ export function computeHeight(input: HeightInput): HeightOutput {
 				}
 			}
 			if (value > params.maxElevation) value = params.maxElevation;
-			data[i] = value;
-			if (shaped && shaped.share[i] === 0) {
+			data[o] = value;
+			if (shaped && shaped.share[o] === 0) {
 				// Off the skeleton, it shaped nothing: the ground is its own.
-				shaped.target[i] = value;
-				shaped.base[i] = value;
+				shaped.target[o] = value;
+				shaped.base[o] = value;
 			}
-			if (islandsOn && distance < 0 && value > 0) islands[i] = 1;
+			if (islandsOn && distance < 0 && value > 0) islands[o] = 1;
 
 			if (delaunay) {
 				hint = delaunay.find(x, y, hint);
-				siteOf[i] = hint;
+				siteOf[o] = hint;
 			}
 		}
 	}
+	return { data, islands, siteOf, ...(shaped ?? {}) };
+}
+
+/** The whole field from its rows: islands kept or drowned, and each region's elevation. */
+function finishHeight(job: HeightJob, rows: RowOutput, started: number): HeightOutput {
+	const { prepared, shared } = job;
+	const { width: gridWidth, height: gridHeight, grid } = prepared;
+	const data = rows.data as Float32Array;
+	const islands = rows.islands as Uint8Array;
+	const siteOf = rows.siteOf as Int32Array;
+	const shaped = shared.skeleton
+		? {
+				target: rows.target as Float32Array,
+				base: rows.base as Float32Array,
+				share: rows.share as Float32Array
+			}
+		: undefined;
+	const siteCount = shared.sites.length / 2;
 
 	// Islands too small to read stay shoals just below the surface.
 	keepIslands(data, islands, gridWidth, gridHeight, grid.wrapX);
@@ -200,7 +367,7 @@ export function computeHeight(input: HeightInput): HeightOutput {
 		data,
 		width: gridWidth,
 		height: gridHeight,
-		octaves,
+		octaves: prepared.terrain.octaves,
 		min: Number.isFinite(min) ? min : 0,
 		max: Number.isFinite(max) ? max : 0,
 		computeMs: Date.now() - started,
@@ -227,28 +394,54 @@ function skeletonFor(input: HeightInput): PreparedSkeleton | undefined {
 	});
 }
 
+/** The land less its micro-relief, on a grid of half the resolution. */
+interface HalfLandGrid {
+	width: number;
+	height: number;
+	wrap: boolean;
+	value: Float32Array;
+	mountain: Float32Array;
+	province: Float32Array;
+}
+
 interface HalfResolutionLand {
 	value(col: number, row: number): number;
 	mountain(col: number, row: number): number;
 	province(col: number, row: number): number;
 }
 
+/** What the half-resolution land is computed from. */
+export interface HalfLandShared {
+	terrain: TerrainSpec;
+	extent: HeightInput['extent'];
+	width: number;
+	height: number;
+	wrap: boolean;
+	mask: Float32Array;
+	coast: Float32Array;
+	tectonics?: Float32Array;
+	hotspot?: Float32Array;
+	suture?: Float32Array;
+}
+
 /**
- * The land less its micro-relief, on a grid of half the resolution: a point
- * at the middle of each 2 x 2 block of cells near land, from the block's mean
- * coast distance, uplift and intra-plate relief. Read back bilinearly.
+ * Rows `from` to `to - 1` of the land less its micro-relief, on a grid of
+ * half the resolution: a point at the middle of each 2 x 2 block of cells
+ * near land, from the block's mean coast distance, uplift and intra-plate
+ * relief. Read back bilinearly.
  */
-function halfResolutionLand(
-	prepared: TerrainGrid,
-	extent: HeightInput['extent']
-): HalfResolutionLand {
-	const { width, height, mask, coast, terrain, grid } = prepared;
-	const wrap = grid.wrapX;
+export function halfLandRows(
+	shared: HalfLandShared,
+	from: number,
+	to: number,
+	memo: Map<string, unknown>
+): RowOutput {
+	const { width, height, wrap, mask, coast, extent } = shared;
+	const terrain = terrainFor(shared.terrain, memo);
 	const halfWidth = Math.ceil(width / 2);
-	const halfHeight = Math.ceil(height / 2);
-	const value = new Float32Array(halfWidth * halfHeight);
-	const mountain = new Float32Array(halfWidth * halfHeight);
-	const province = new Float32Array(halfWidth * halfHeight);
+	const value = new Float32Array(halfWidth * (to - from));
+	const mountain = new Float32Array(halfWidth * (to - from));
+	const province = new Float32Array(halfWidth * (to - from));
 	const worldWidth = extent.maxX - extent.minX;
 	const worldHeight = extent.maxY - extent.minY;
 	const sample: LandSample = { value: 0, mountain: 0 };
@@ -260,7 +453,7 @@ function halfResolutionLand(
 		}
 		return r * width + c;
 	};
-	for (let hr = 0; hr < halfHeight; hr++) {
+	for (let hr = from; hr < to; hr++) {
 		for (let hc = 0; hc < halfWidth; hc++) {
 			// Only blocks within a cell of land are read.
 			let near = false;
@@ -284,21 +477,27 @@ function halfResolutionLand(
 					if (r >= height || c >= width) continue;
 					const i = r * width + c;
 					distance += coast[i]!;
-					tectonic += prepared.tectonics ? prepared.tectonics[i]! : 0;
-					hot += prepared.hotspot ? prepared.hotspot[i]! : 0;
-					suture += prepared.suture ? prepared.suture[i]! : 0;
+					tectonic += shared.tectonics ? shared.tectonics[i]! : 0;
+					hot += shared.hotspot ? shared.hotspot[i]! : 0;
+					suture += shared.suture ? shared.suture[i]! : 0;
 					n++;
 				}
 			}
 			const x = extent.minX + (Math.min(2 * hc + 1, width - 0.5) / width) * worldWidth;
 			const y = extent.minY + (Math.min(2 * hr + 1, height - 0.5) / height) * worldHeight;
 			terrain.landCore(x, y, Math.max(0, distance / n), tectonic / n, hot / n, suture / n, sample);
-			const k = hr * halfWidth + hc;
+			const k = (hr - from) * halfWidth + hc;
 			value[k] = sample.value;
 			mountain[k] = sample.mountain;
 			province[k] = sample.province ?? 0;
 		}
 	}
+	return { value, mountain, province };
+}
+
+/** Reads a half-resolution grid bilinearly at a cell of the full grid. */
+function halfReader(half: HalfLandGrid): HalfResolutionLand {
+	const { width: halfWidth, height: halfHeight, wrap } = half;
 	// A cell's centre in half-grid units: cell 2k lies a quarter before point k.
 	const read = (data: Float32Array, col: number, row: number): number => {
 		const u = (col - 0.5) / 2;
@@ -325,9 +524,9 @@ function halfResolutionLand(
 		return top * (1 - fv) + bottom * fv;
 	};
 	return {
-		value: (col, row) => read(value, col, row),
-		mountain: (col, row) => read(mountain, col, row),
-		province: (col, row) => read(province, col, row)
+		value: (col, row) => read(half.value, col, row),
+		mountain: (col, row) => read(half.mountain, col, row),
+		province: (col, row) => read(half.province, col, row)
 	};
 }
 

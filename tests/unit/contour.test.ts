@@ -189,6 +189,28 @@ describe('areas', () => {
 		});
 	}
 
+	it('nests lakes and islands right inside a coast of thousands of vertices', () => {
+		// Rings this long are indexed before they are tested for what they hold.
+		const noise = createNoise2D(rngFromString('long coast'));
+		const width = 240;
+		const height = 160;
+		const g = grid(width, height, REGION, false, (c, r) => {
+			const dx = (c - width / 2) / (width / 2);
+			const dy = (r - height / 2) / (height / 2);
+			return 0.75 - Math.hypot(dx, dy) + 0.35 * noise(c * 0.09, r * 0.09);
+		});
+		const polygons = traceAreas(g, 0, 0);
+		const longest = Math.max(...polygons.map((p) => p.rings[0]!.length));
+		expect(longest).toBeGreaterThan(1000);
+		expect(polygons.some((p) => p.rings.length > 1)).toBe(true);
+		for (let r = 0; r < height; r++) {
+			for (let c = 0; c < width; c++) {
+				const [x, y] = centre(g, c, r);
+				expect(covered(polygons, x, y), `at ${c},${r}`).toBe(g.values[r * width + c]! > 0);
+			}
+		}
+	});
+
 	it('resolves saddles without leaving a ring open', () => {
 		const g = grid(20, 20, REGION, false, (c, r) => ((c + r) % 2 === 0 ? 1 : -1));
 		const polygons = traceAreas(g, 0, 0);

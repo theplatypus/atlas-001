@@ -1,0 +1,17 @@
+import type { RowKernel } from './rows.js';
+import { halfLandRows, heightRows } from '../generation/height/computeHeight.js';
+import { landMaskRows } from '../generation/steps/landMask.js';
+import { climateAir, climateSurface } from '../generation/climate/computeClimate.js';
+
+/**
+ * Every row kernel a pool can run, by name. The pool's threads load this
+ * module, so a kernel listed here must stay free of DOM and world-model
+ * dependencies, like the stage kernels it comes from.
+ */
+export const ROW_KERNELS: Record<string, RowKernel<never>> = {
+	halfLandRows: halfLandRows as RowKernel<never>,
+	heightRows: heightRows as RowKernel<never>,
+	landMaskRows: landMaskRows as RowKernel<never>,
+	climateAir: climateAir as RowKernel<never>,
+	climateSurface: climateSurface as RowKernel<never>
+};

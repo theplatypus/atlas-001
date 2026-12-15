@@ -1,5 +1,6 @@
 import type Graph from 'graphology';
 import { hashString } from '../generation/rng.js';
+import { graphMemo } from '../model/graphMemo.js';
 
 /**
  * The stored skeleton as plain arrays, to send to a worker: each valley's
@@ -47,10 +48,32 @@ interface ValleyNode {
  */
 export function skeletonCurves(valleys: Graph, ridges?: Graph): SkeletonCurves {
 	const spacingKm = Number(valleys.getAttribute('spacingKm')) || 4.5;
+	// Height, flow and rivers each read the same graphs: they are walked
+	// once, and each caller gets its own copy, free to send to a worker.
+	const v = keptValleys(valleys);
 	return {
 		spacingKm,
-		valleys: valleyCurves(valleys),
-		ridges: ridges ? ridgeCurves(ridges) : emptySet(0, 0)
+		valleys: {
+			...copySet(v),
+			area: v.area.slice(),
+			glacial: v.glacial.slice(),
+			order: v.order.slice()
+		},
+		ridges: ridges ? copySet(keptRidges(ridges)) : emptySet(0, 0)
+	};
+}
+
+const keptValleys = graphMemo(valleyCurves);
+const keptRidges = graphMemo(ridgeCurves);
+
+function copySet(set: CurveSet): CurveSet {
+	return {
+		offsets: set.offsets.slice(),
+		x: set.x.slice(),
+		y: set.y.slice(),
+		z: set.z.slice(),
+		salt: set.salt.slice(),
+		...(set.ids ? { ids: set.ids.slice() } : {})
 	};
 }
 

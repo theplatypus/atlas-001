@@ -156,47 +156,59 @@ export function chamferNearest(
 			dist[i] = INF;
 		}
 	}
-	const shift = (col: number, by: number): number => {
-		const next = col + by;
-		if (next >= 0 && next < width) return next;
-		if (!wrapX) return -1;
-		return (next + width) % width;
-	};
-	const relax = (row: number, col: number, forward: boolean): void => {
-		const i = row * width + col;
-		if (dist[i] === 0) return;
-		let best = dist[i]!;
-		let from = source[i]!;
-		const consider = (j: number, step: number): void => {
-			const candidate = dist[j]! + step;
-			if (candidate < best) {
-				best = candidate;
-				from = source[j]!;
-			}
-		};
-		const dx = widthAt(row);
-		const near = shift(col, forward ? -1 : 1);
-		if (near >= 0) consider(row * width + near, dx);
-		const otherRow = forward ? row - 1 : row + 1;
-		if (otherRow >= 0 && otherRow < height) {
-			const dd = Math.hypot((dx + widthAt(otherRow)) / 2, dy);
-			const base = otherRow * width;
-			consider(base + col, dy);
-			const left = shift(col, -1);
-			const right = shift(col, 1);
-			if (left >= 0) consider(base + left, dd);
-			if (right >= 0) consider(base + right, dd);
+	// Written out rather than through a per-cell closure: this runs over
+	// every cell of the planet four times, and allocating the closures was
+	// most of its cost. Each cell weighs its neighbours in the same order
+	// and keeps the first strictly nearer one, as it always has.
+	const last = width - 1;
+	const consider = (j: number, step: number): void => {
+		const candidate = dist[j]! + step;
+		if (candidate < best) {
+			best = candidate;
+			from = source[j]!;
 		}
-		dist[i] = best;
-		source[i] = from;
 	};
+	let best = 0;
+	let from = -1;
 	const rounds = wrapX ? 2 : 1;
 	for (let round = 0; round < rounds; round++) {
-		for (let row = 0; row < height; row++) {
-			for (let col = 0; col < width; col++) relax(row, col, true);
-		}
-		for (let row = height - 1; row >= 0; row--) {
-			for (let col = width - 1; col >= 0; col--) relax(row, col, false);
+		for (let forward = 1; forward >= 0; forward--) {
+			for (let k = 0; k < height; k++) {
+				const row = forward ? k : height - 1 - k;
+				const dx = widthAt(row);
+				const otherRow = forward ? row - 1 : row + 1;
+				const hasOther = otherRow >= 0 && otherRow < height;
+				const dd = hasOther ? Math.hypot((dx + widthAt(otherRow)) / 2, dy) : 0;
+				const base = otherRow * width;
+				for (let m = 0; m < width; m++) {
+					const col = forward ? m : last - m;
+					const i = row * width + col;
+					if (dist[i] === 0) continue;
+					best = dist[i]!;
+					from = source[i]!;
+					const near = forward
+						? col > 0
+							? col - 1
+							: wrapX
+								? last
+								: -1
+						: col < last
+							? col + 1
+							: wrapX
+								? 0
+								: -1;
+					if (near >= 0) consider(row * width + near, dx);
+					if (hasOther) {
+						consider(base + col, dy);
+						const left = col > 0 ? col - 1 : wrapX ? last : -1;
+						const right = col < last ? col + 1 : wrapX ? 0 : -1;
+						if (left >= 0) consider(base + left, dd);
+						if (right >= 0) consider(base + right, dd);
+					}
+					dist[i] = best;
+					source[i] = from;
+				}
+			}
 		}
 	}
 	return { distance: dist, source };

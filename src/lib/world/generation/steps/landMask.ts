@@ -16,7 +16,10 @@ import { createSurfaceNoise } from '../surfaceNoise.js';
 import type { SurfaceNoise } from '../surfaceNoise.js';
 import { fieldDimensions, usableOctaves } from '../gridGeometry.js';
 import { gaussianBlur } from '../vector/smooth.js';
-import { rasterizeRegions, regionOrder, warpedSources } from '../regionRaster.js';
+import { rasterizeRegions, regionOrder, warpedSourceRows } from '../regionRaster.js';
+import { rngFromString } from '../rng.js';
+import { onePass, runRows } from '../../parallel/rows.js';
+import type { RowKernel } from '../../parallel/rows.js';
 
 const STEP_ID = 'landMask';
 
@@ -208,7 +211,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		}
 	],
 
-	run(world, params, context): WorldPatch {
+	async run(world, params, context): Promise<WorldPatch> {
 		const regions = world.graphs.get(GRAPH_REGIONS);
 		if (!regions || regions.order === 0) {
 			return {
@@ -222,7 +225,6 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		}
 
 		const extent = world.metadata.extent;
-		const noise = createSurfaceNoise(context.rng.forStep(STEP_ID), extent);
 		// Octaves finer than the raster can hold would only add aliasing.
 		const maskDims = fieldDimensions(extent, params.resolution);
 		const cellSize = Math.max(
@@ -230,7 +232,11 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			extentHeight(extent) / maskDims.height
 		);
 		const octaves = usableOctaves(params.octaves, params.noiseScale, params.lacunarity, cellSize);
-		const sample = createContinentSampler(noise, extent, { ...params, octaves });
+		const sample = createContinentSampler(
+			createSurfaceNoise(context.rng.forStep(STEP_ID), extent),
+			extent,
+			{ ...params, octaves }
+		);
 
 		// Which region each cell is in, from the regions as drawn - curved
 		// borders included.
@@ -279,38 +285,46 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		const height = extentHeight(extent);
 		const cells = dims.width * dims.height;
 
-		// The continent noise, relative to sea level, scaled to about +-0.5.
-		const relief = new Float32Array(cells);
-		let reach = 0;
-		for (let row = 0; row < dims.height; row++) {
-			const y = extent.minY + ((row + 0.5) / dims.height) * height;
-			for (let col = 0; col < dims.width; col++) {
-				const x = extent.minX + ((col + 0.5) / dims.width) * width;
-				const above = sample(x, y) - params.seaLevel;
-				relief[row * dims.width + col] = above;
-				reach = Math.max(reach, Math.abs(above));
-			}
-		}
-
 		// Whether each cell's region is land, smoothed below so the coast
 		// rounds the corners of the cells it follows.
 		const roughness = Math.max(0, params.coastRoughness);
+		const spacing = Math.sqrt((width * height) / Math.max(regions.order, 1));
+
+		// The noise of every cell: the continent's, the border warp's and the
+		// coast detail's, by bands of rows on the row pool if there is one.
+		const shared: LandMaskRowsShared = {
+			extent,
+			width: dims.width,
+			height: dims.height,
+			wrapX,
+			params: { ...params, octaves },
+			continentSeed: context.rng.namespaceFor(STEP_ID),
+			warpXSeed: context.rng.namespaceFor(`${STEP_ID}::warpX`),
+			warpYSeed: context.rng.namespaceFor(`${STEP_ID}::warpY`),
+			detailSeed: context.rng.namespaceFor(`${STEP_ID}::coast`),
+			warpReach: roughness * BORDER_WARP * spacing,
+			spacing
+		};
+		const rows = await runRows(
+			onePass({
+				name: 'landMaskRows',
+				kernel: landMaskRows as RowKernel<never>,
+				shared,
+				rows: dims.height,
+				width: dims.width
+			})
+		);
+		// The continent noise, relative to sea level, scaled to about +-0.5.
+		const relief = rows.relief as Float32Array;
+		const rowReach = rows.reach as Float64Array;
+		let reach = 0;
+		for (let row = 0; row < dims.height; row++) reach = Math.max(reach, rowReach[row]!);
 
 		// Each cell reads the region a short, noisy distance away, which bends
 		// the borders into headlands and inlets while keeping which regions are
 		// land. The result is kept: the plates stage reads the same bent
 		// regions, so a mountain belt along a coast follows that coast.
-		const spacing = Math.sqrt((width * height) / Math.max(regions.order, 1));
-		const sources = warpedSources(
-			extent,
-			dims.width,
-			dims.height,
-			wrapX,
-			roughness * BORDER_WARP * spacing,
-			spacing,
-			createSurfaceNoise(context.rng.forStep(`${STEP_ID}::warpX`), extent),
-			createSurfaceNoise(context.rng.forStep(`${STEP_ID}::warpY`), extent)
-		);
+		const sources = rows.sources as Int32Array;
 		const regionCells = new Float32Array(cells);
 		const regionLand = new Float32Array(cells);
 		for (let i = 0; i < cells; i++) {
@@ -326,27 +340,16 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 
 		// Detail at a few cells' scale, so the coast has capes and bays of its
 		// own instead of being only the outline of the regions.
-		const detail = createSurfaceNoise(context.rng.forStep(`${STEP_ID}::coast`), extent);
-		const detailParams = {
-			octaves: 3,
-			frequency: 1 / (COAST_DETAIL_CELLS * Math.max(width / dims.width, height / dims.height)),
-			persistence: 0.5,
-			lacunarity: 2
-		};
+		const detail = rows.detail as Float64Array;
 
 		const influence = Math.min(Math.max(params.regionInfluence, 0), 1);
-		for (let row = 0; row < dims.height; row++) {
-			const y = extent.minY + ((row + 0.5) / dims.height) * height;
-			for (let col = 0; col < dims.width; col++) {
-				const i = row * dims.width + col;
-				const x = extent.minX + ((col + 0.5) / dims.width) * width;
-				const value =
-					influence * (shaped[i]! - 0.5) +
-					((1 - influence) * (0.5 * relief[i]!)) / Math.max(reach, 1e-9) +
-					roughness * COAST_DETAIL_AMPLITUDE * detail.fbm(x, y, detailParams);
-				potential[i] = value;
-				data[i] = value > 0 ? 1 : 0;
-			}
+		for (let i = 0; i < cells; i++) {
+			const value =
+				influence * (shaped[i]! - 0.5) +
+				((1 - influence) * (0.5 * relief[i]!)) / Math.max(reach, 1e-9) +
+				roughness * COAST_DETAIL_AMPLITUDE * detail[i]!;
+			potential[i] = value;
+			data[i] = value > 0 ? 1 : 0;
 		}
 
 		return {
@@ -385,6 +388,91 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		};
 	}
 };
+
+/** What the land mask's noise is computed from: plain values, sent as they are to other threads. */
+export interface LandMaskRowsShared {
+	extent: WorldExtent;
+	width: number;
+	height: number;
+	wrapX: boolean;
+	/** The stage's parameters, with the octaves the raster can hold. */
+	params: LandMaskParams;
+	/** Seed namespaces of the continent, border warp and coast detail noise. */
+	continentSeed: string;
+	warpXSeed: string;
+	warpYSeed: string;
+	detailSeed: string;
+	/** How far borders are bent, and the spacing of regions, in world units. */
+	warpReach: number;
+	spacing: number;
+}
+
+/**
+ * Rows `from` to `to - 1` of the land mask's noise: the continent field less
+ * sea level (`relief`) and the most it departs from it per row (`reach`),
+ * where each cell reads its region from (`sources`), and the coast detail.
+ */
+export function landMaskRows(
+	shared: LandMaskRowsShared,
+	from: number,
+	to: number,
+	memo: Map<string, unknown>
+): Record<string, Float32Array | Float64Array | Int32Array> {
+	const { extent, width: columns, height: rows, params } = shared;
+	let noise = memo.get('noise') as
+		| { sample: ContinentSampler; warpX: SurfaceNoise; warpY: SurfaceNoise; detail: SurfaceNoise }
+		| undefined;
+	if (!noise) {
+		noise = {
+			sample: createContinentSampler(
+				createSurfaceNoise(rngFromString(shared.continentSeed), extent),
+				extent,
+				params
+			),
+			warpX: createSurfaceNoise(rngFromString(shared.warpXSeed), extent),
+			warpY: createSurfaceNoise(rngFromString(shared.warpYSeed), extent),
+			detail: createSurfaceNoise(rngFromString(shared.detailSeed), extent)
+		};
+		memo.set('noise', noise);
+	}
+	const width = extentWidth(extent);
+	const height = extentHeight(extent);
+	const relief = new Float32Array((to - from) * columns);
+	const reach = new Float64Array(to - from);
+	const detail = new Float64Array((to - from) * columns);
+	const detailParams = {
+		octaves: 3,
+		frequency: 1 / (COAST_DETAIL_CELLS * Math.max(width / columns, height / rows)),
+		persistence: 0.5,
+		lacunarity: 2
+	};
+	for (let row = from; row < to; row++) {
+		const y = extent.minY + ((row + 0.5) / rows) * height;
+		let most = 0;
+		for (let col = 0; col < columns; col++) {
+			const o = (row - from) * columns + col;
+			const x = extent.minX + ((col + 0.5) / columns) * width;
+			const above = noise.sample(x, y) - params.seaLevel;
+			relief[o] = above;
+			most = Math.max(most, Math.abs(above));
+			detail[o] = noise.detail.fbm(x, y, detailParams);
+		}
+		reach[row - from] = most;
+	}
+	const sources = warpedSourceRows(
+		extent,
+		columns,
+		rows,
+		shared.wrapX,
+		shared.warpReach,
+		shared.spacing,
+		noise.warpX,
+		noise.warpY,
+		from,
+		to
+	);
+	return { relief, reach, sources, detail };
+}
 
 /**
  * Ids of the regions holding a cell on the frame of the grid. Where a clip

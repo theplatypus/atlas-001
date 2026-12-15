@@ -175,23 +175,28 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		// remembers which region is across, so the belt spreading from it knows
 		// what it is a belt of.
 		const across = new Int32Array(cells).fill(-1);
+		const onOther = (j: number, p: number): boolean =>
+			j >= 0 && plateAt[j]! >= 0 && plateAt[j] !== p;
 		for (let row = 0; row < height; row++) {
 			for (let col = 0; col < width; col++) {
 				const i = row * width + col;
 				const p = plateAt[i]!;
 				if (p < 0) continue;
-				const neighbours = [
-					col > 0 ? i - 1 : wrapX ? i + width - 1 : -1,
-					col < width - 1 ? i + 1 : wrapX ? i - width + 1 : -1,
-					row > 0 ? i - width : -1,
-					row < height - 1 ? i + width : -1
-				];
-				for (const j of neighbours) {
-					if (j >= 0 && plateAt[j]! >= 0 && plateAt[j] !== p) {
-						across[i] = regionCells[j]!;
-						break;
-					}
-				}
+				// West, east, north, south: the first on another plate.
+				const west = col > 0 ? i - 1 : wrapX ? i + width - 1 : -1;
+				const east = col < width - 1 ? i + 1 : wrapX ? i - width + 1 : -1;
+				const north = row > 0 ? i - width : -1;
+				const south = row < height - 1 ? i + width : -1;
+				const j = onOther(west, p)
+					? west
+					: onOther(east, p)
+						? east
+						: onOther(north, p)
+							? north
+							: onOther(south, p)
+								? south
+								: -1;
+				if (j >= 0) across[i] = regionCells[j]!;
 			}
 		}
 		const grid = gridGeometry(extent, width, height);
@@ -220,21 +225,24 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		// would jump from pair to pair and a range would come out as a string
 		// of beads. Averaged over half a region spacing, they vary as the
 		// plates' rotations do: smoothly.
+		// The rates are only read at boundary cells, so only those are blurred.
 		const seedMask = new Float32Array(cells);
 		const closingRaw = new Float32Array(cells);
 		const shearRaw = new Float32Array(cells);
+		const seeds: number[] = [];
 		for (let i = 0; i < cells; i++) {
 			if (across[i]! < 0) continue;
 			const motion = pairMotion(regionCells[i]!, across[i]!);
 			seedMask[i] = 1;
 			closingRaw[i] = motion.closing;
 			shearRaw[i] = motion.shear;
+			seeds.push(i);
 		}
 		const sigma = Math.max(1, (0.5 * spacing) / grid.cellHeight);
-		const weight = gaussianBlur(seedMask, width, height, sigma, wrapX);
-		const closingAt = gaussianBlur(closingRaw, width, height, sigma, wrapX);
-		const shearAt = gaussianBlur(shearRaw, width, height, sigma, wrapX);
-		for (let i = 0; i < cells; i++) {
+		const weight = gaussianBlur(seedMask, width, height, sigma, wrapX, seeds);
+		const closingAt = gaussianBlur(closingRaw, width, height, sigma, wrapX, seeds);
+		const shearAt = gaussianBlur(shearRaw, width, height, sigma, wrapX, seeds);
+		for (const i of seeds) {
 			const w = weight[i]!;
 			closingAt[i] = w > 1e-6 ? closingAt[i]! / w : 0;
 			shearAt[i] = w > 1e-6 ? shearAt[i]! / w : 0;

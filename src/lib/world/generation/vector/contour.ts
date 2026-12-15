@@ -346,6 +346,62 @@ export function traceAreaLevels(
 	return out;
 }
 
+/** Rings with at least this many vertices are indexed before they are tested. */
+const INDEXED_RING = 256;
+
+/** A ring's edges by latitude band: band `k` lists the edges spanning any of it. */
+interface RingIndex {
+	minY: number;
+	bandHeight: number;
+	starts: Int32Array;
+	edges: Int32Array;
+}
+
+/** Edge `i` joins vertex `i` and the one before it, as `pointInRing` reads them. */
+function ringIndex(ring: Position[], minY: number, maxY: number): RingIndex {
+	const n = ring.length;
+	const bands = Math.max(1, Math.min(4096, Math.ceil(n / 8)));
+	const bandHeight = (maxY - minY) / bands || 1;
+	const band = (y: number) => Math.min(bands - 1, Math.max(0, Math.floor((y - minY) / bandHeight)));
+	const counts = new Int32Array(bands + 1);
+	for (let i = 0, j = n - 1; i < n; j = i++) {
+		const lo = band(Math.min(ring[i]![1], ring[j]![1]));
+		const hi = band(Math.max(ring[i]![1], ring[j]![1]));
+		for (let k = lo; k <= hi; k++) counts[k + 1]!++;
+	}
+	for (let k = 0; k < bands; k++) counts[k + 1]! += counts[k]!;
+	const fill = counts.slice(0, bands);
+	const edges = new Int32Array(counts[bands]!);
+	for (let i = 0, j = n - 1; i < n; j = i++) {
+		const lo = band(Math.min(ring[i]![1], ring[j]![1]));
+		const hi = band(Math.max(ring[i]![1], ring[j]![1]));
+		for (let k = lo; k <= hi; k++) edges[fill[k]!++] = i;
+	}
+	return { minY, bandHeight, starts: counts, edges };
+}
+
+/**
+ * `pointInRing`, testing only the edges of the probe's band: every edge it
+ * leaves out lies wholly above or below the probe and could not flip the
+ * answer, and the ones it tests are tested exactly as there.
+ */
+function inIndexedRing(ring: Position[], index: RingIndex, x: number, y: number): boolean {
+	const bands = index.starts.length - 1;
+	const k = Math.floor((y - index.minY) / index.bandHeight);
+	if (k < 0 || k >= bands) return pointInRing(ring, x, y);
+	const n = ring.length;
+	let inside = false;
+	for (let e = index.starts[k]!; e < index.starts[k + 1]!; e++) {
+		const i = index.edges[e]!;
+		const a = ring[i]!;
+		const b = ring[i === 0 ? n - 1 : i - 1]!;
+		if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) {
+			inside = !inside;
+		}
+	}
+	return inside;
+}
+
 /** Closed chains at one level, nested into polygons with holes and simplified. */
 function assemble(chains: Chain[], extent: WorldExtent, tolerance: number): TracedPolygon[] {
 	const rings = chains
@@ -368,12 +424,19 @@ function assemble(chains: Chain[], extent: WorldExtent, tolerance: number): Trac
 	// One probe per ring, preferring a vertex off the world's edge: rings can
 	// run along the same stretch of edge, but never share an interior crossing.
 	const probes = rings.map((ring) => ring.find((p) => sides(p, extent) === 0) ?? ring[0]!);
+	// A long ring is asked about many others - a coast about every lake and
+	// island inside it - so its edges are indexed by latitude band.
+	const indexes = new Map<number, RingIndex>();
 	const contains = (outer: number, inner: number): boolean => {
 		const a = bounds[outer]!;
 		const b = bounds[inner]!;
 		if (b.minX < a.minX || b.maxX > a.maxX || b.minY < a.minY || b.maxY > a.maxY) return false;
 		const [x, y] = probes[inner]!;
-		return pointInRing(rings[outer]!, x, y);
+		const ring = rings[outer]!;
+		if (ring.length < INDEXED_RING) return pointInRing(ring, x, y);
+		let index = indexes.get(outer);
+		if (!index) indexes.set(outer, (index = ringIndex(ring, a.minY, a.maxY)));
+		return inIndexedRing(ring, index, x, y);
 	};
 	const depth = rings.map((_, r) =>
 		rings.reduce((n, _ring, o) => (o !== r && contains(o, r) ? n + 1 : n), 0)

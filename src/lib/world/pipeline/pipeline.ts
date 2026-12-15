@@ -11,7 +11,7 @@ import {
 	stepProducing
 } from './registry.js';
 import type { AnyGenerationStep } from './step.js';
-import type Graph from 'graphology';
+import { graphMemo } from '../model/graphMemo.js';
 import { digestField, digestGeometries, digestGraph, digestParts } from './digest.js';
 
 export function createPipelineState(steps: AnyGenerationStep[] = STEPS): PipelineState {
@@ -145,45 +145,11 @@ export function hashArtifact(
  * A graph's digest, kept until the graph changes.
  *
  * Most steps take a graph they never touch, so it would otherwise be rehashed
- * once per consumer. "Until it changes" is decided by the graph itself rather
- * than by its callers remembering to say so: graphology emits an event on
- * every mutation, and any of them drops the cached digest. A cache relying on
- * every writer to invalidate it would go quietly stale the first time someone
- * forgot - which is how the parameter controls drifted.
- *
- * Fields have no such events - a land override stamps straight into the mask
- * - so they are not cached; one pass over their words is cheap.
+ * once per consumer. Fields have no change events - a land override stamps
+ * straight into the mask - so they are not kept; one pass over their words
+ * is cheap.
  */
-const graphDigests = new WeakMap<Graph, string>();
-const watchedGraphs = new WeakSet<Graph>();
-const GRAPH_MUTATIONS = [
-	'nodeAdded',
-	'edgeAdded',
-	'nodeDropped',
-	'edgeDropped',
-	'cleared',
-	'edgesCleared',
-	'attributesUpdated',
-	'nodeAttributesUpdated',
-	'edgeAttributesUpdated',
-	'eachNodeAttributesUpdated',
-	'eachEdgeAttributesUpdated'
-] as const;
-
-function graphDigest(graph: Graph): string {
-	const cached = graphDigests.get(graph);
-	if (cached !== undefined) return cached;
-	if (!watchedGraphs.has(graph)) {
-		const forget = (): void => {
-			graphDigests.delete(graph);
-		};
-		for (const event of GRAPH_MUTATIONS) graph.on(event, forget);
-		watchedGraphs.add(graph);
-	}
-	const digest = digestGraph(graph);
-	graphDigests.set(graph, digest);
-	return digest;
-}
+const graphDigest = graphMemo(digestGraph);
 
 export async function runStep(
 	world: World,

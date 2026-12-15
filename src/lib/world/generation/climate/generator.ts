@@ -1,10 +1,11 @@
-import { computeClimate } from './computeClimate.js';
+import { climateSteps } from './computeClimate.js';
+import { runRows } from '../../parallel/rows.js';
 import type { ClimateGenerator, ClimateInput, ClimateOutput } from './types.js';
 import type { ClimateResponse } from './climate.worker.js';
 
 export const inlineClimateGenerator: ClimateGenerator = {
 	label: 'main thread',
-	generate: async (input) => computeClimate(input)
+	generate: (input) => runRows(climateSteps(input))
 };
 
 export function createWorkerClimateGenerator(): ClimateGenerator {
