@@ -1,0 +1,176 @@
+# Design
+
+## Context
+
+See proposal.md for the motivation. What the code does today, and what was measured while drafting this change:
+
+- **Calibration so far.** `scripts/calibrate-relief.ts` renders the skeleton's elevation function `E` (`skeletonElevation` in `skeleton/evaluate.ts`) over 47 km crops centred on the eight highest stored anchors draining 1,000–4,000 km². It stretches each crop vertically, about 5×, until its relief matches the lab's, and then compares slope, flat ground and valley spacing with the lab. `docs/relief-skeleton/calibration.md` records the result. Its section "What still differs" leaves gullies to finishing erosion, finer valleys to the level-of-detail tributaries, and absolute relief uncompared.
+- **Constants now** (from that calibration):
+
+  | Constant                                 | Value               | Where                 |
+  | ---------------------------------------- | ------------------- | --------------------- |
+  | `FLOOR_EXPONENT`, `WALL_EXPONENT`        | 0.35, 0.2           | `skeleton/evaluate.ts` |
+  | Floor half-width and wall at 2,000 km²   | 1 km, 9 km          | `skeleton/evaluate.ts` |
+  | `HIGH_SHARE` (a), `CREST_KNEE`           | 0.4, 0.8            | `skeleton/evaluate.ts` |
+  | `STORE_POINTS` (`A_store` in finest points) | 1                | `skeleton/generate.ts` |
+  | `DEPTH_SHARE` (D)                        | 0.95                | `skeleton/relief.ts`   |
+  | Strike alignment default, `MAX_ANISOTROPY` | 0.5, 3            | `skeleton/types.ts`, `skeleton/solver.ts` |
+  | `TRIBUTARY_SPACING`, `TRIBUTARY_DEPTH`   | 0.5 of the wall, 0.15 | `skeleton/evaluate.ts` |
+
+- **Finer tributaries now.** `tributariesOf(prepared, s)` grows both generations for span `s` at once and caches them, at most 40,000 spans per thread (`TRIBUTARY_CACHE`). `spawnSecond` grows the second generation from the walls of the first. The tributaries' bucket grid and the carving loop in `skeletonElevation` hard-code two generations: `b = (j * columns + i) * 2 + generation - 1`, and `for (generation = 1; generation <= 2; …)`. In `detail/detail.ts`, `tributaryLevel` is the first level at which `spacingKm`, the skeleton's finest point spacing, spans 40 pixels (`TRIBUTARY_FROM_PX`). The second generation starts one level later, and each fades in over 2 levels (`TRIBUTARY_FADE_LEVELS`).
+- **Measured on `bench-1` while drafting** (Node, scripts in a scratch folder, not committed):
+
+  | Measure                                                          | Region       | Continent    |
+  | ---------------------------------------------------------------- | ------------ | ------------ |
+  | Skeleton spacing (`spacingKm`)                                   | 4.5 km       | 9 km         |
+  | Stored valley anchors                                            | 36,664       | 30,911       |
+  | Zoom of the first and second tributary generations              | 10, 11       | 9, 10        |
+  | Hack exponent, anchors draining 1,000–100,000 km², along anchors | 0.63         | 0.69         |
+  | Valley length per km² of drained area: stored, + gen 1, + gen 2   | 0.054, 0.19, 0.34 | 0.026, 0.10, 0.17 |
+  | Mean length of a gen 1 and a gen 2 tributary                     | 5.9, 1.4 km  | 9.1, 2.2 km  |
+  | Mean slope of `E` at 131 m, unstretched, in the eight crops       | 19.4°        | 14.7°        |
+  | Ground flatter than 5°, same crops                               | 14 %         | 20 %         |
+  | Relief within 5 km of crop points (median)                       | 2,119 m      | 1,686 m      |
+  | (mean − min) / (max − min) in those circles (median)             | 0.41         | 0.52         |
+
+  The valley densities are taken over the whole area the outlets drain, margins included, so the core's density is higher. The Hack fit uses straight lines between anchors, so the lengths are short by the curves' bends. Both are first readings, which the harness replaces.
+- **Budgets.**
+  - Generation, from `generation-pipeline`: region 1 s, continent 2 s, planet 5 s, with the planet's relief stages 2 s. The planet fails today at about 9–10 s (`docs/relief-skeleton/performance.md`), and that is left to a later change.
+  - Close-zoom tiles: `tests/e2e/terrain3d.spec.ts` checks median tile times from zoom 8 to 14 over the highest range. The budgets are 300 ms for relief and elevation tiles and 120 ms for vector tiles. Commit `b1b00a8` raised them from 50 ms, because the exact skeleton cannot be interpolated over a tile. Today's medians are about 210 ms and 70 ms.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Every target in the specs is measured on generated worlds by one script, in real units, with a band and a source.
+- Constants are chosen by the measures, not by eye, and the choice is recorded.
+- The number of finer tributary generations follows from a rule tied to a physical scale, the hillslope length, instead of a fixed count.
+- The budgets that hold today still hold.
+
+**Non-Goals:**
+
+- Bundling or downloading real elevation data. Published values are enough to set bands, and a DEM comparison can come later.
+- New editor parameters. Strike alignment stays the only calibration lever exposed.
+- Changing the skeleton's structure: the solver, the extraction and the elevation model stay as they are, and only constants and the generation count move. If a band cannot be met that way, it is reported, not forced (see Risks).
+- The planet budget, and calibrating the planet. The planet is not among the calibration worlds, because one run would take about 10 s per seed.
+
+## Decisions
+
+### 1. Reference values and bands
+
+Each band is a published range for real mountains, widened where generated worlds and the measuring method cannot match real ones exactly. The values below are recalled from the literature. Task 1.2 checks each one against its source, records the page or table, and adjusts a band before any tuning starts.
+
+| Measure (spec scenario)                   | Reference                                                                                          | Band                         |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------- |
+| Hack exponent h, L ∝ A^h                  | Hack 1957, h ≈ 0.6; Rigon et al. 1996, 0.57 ± 0.03; Montgomery & Dietrich 1992, about 0.5 for large basins | 0.5–0.62                     |
+| Bifurcation ratio                         | Horton 1945; Strahler 1957: 3–5 in natural networks                                                 | median 3–5, each 2–7         |
+| Half-width / outlet spacing               | Hovius 1996: 1.91–2.23 over eleven linear belts; Talling et al. 1997 for fault blocks              | 1.6–2.6                      |
+| Relief within 5 km                        | Ahnert 1970; Montgomery & Brandon 2002: local relief in active ranges levels off at about 1–2 km  | 1,200–2,500 m                |
+| (mean − min) / (max − min)                | Strahler 1952 hypsometric integral; Pike & Wilson 1971 show the ratio equals it                     | 0.35–0.6                     |
+| Floor width ∝ A^b                         | Leopold & Maddock 1953, channel width ∝ Q^0.5; valley floor studies (e.g. Clubb et al. 2022) find 0.3–0.5 | b 0.3–0.5; 0.5–2.5 km at 1,000 km² |
+| Mean slope at 90 m                        | Burbank et al. 1996; Montgomery 2001; Larsen & Montgomery 2012: threshold hillslopes, 25–35° in active ranges at 90 m | 22–35°, ≤ 10 % above 45°, ≤ 12 % below 5° |
+| Valley density at zoom 14                 | Montgomery & Dietrich 1988, 1989 (channel heads); Roering et al. 2007 (hillslope length 50–250 m): Dd ≈ 1 / (2 × hillslope length), 2–5 km⁻¹ | 1.2–5 km⁻¹                   |
+| Spacing at which generations stop         | Twice a hillslope of about 200 m                                                                     | 0.4 km                       |
+
+Two kinds of measure are kept apart:
+
+- **Gated measures** are the spec scenarios. The script fails when one is out of band.
+- **Reported measures** have no scenario: the lab comparison, slopes at 30 m and 1 km, Hack's coefficient, Horton's length ratio, and per-seed spread. They are printed for judgement only.
+
+_Alternative: calibrate against DEM tiles (SRTM 90 m) of the Alps or the Southern Alps._ This would be more faithful, but it needs data the repository does not hold, and every measure here already has a published range.
+
+### 2. The harness
+
+- **Measuring code.** `src/lib/world/skeleton/geomorphometry.ts` holds pure functions on plain data, with no rendering:
+  - `calibrationWindows(world)`;
+  - `hackFit(curves)`, with lengths along the prepared polylines (`prepared.valleys.along`), so curve bends count;
+  - `bifurcationRatios(curves.order)`;
+  - `outletSpacing(skeleton, divide, front)`;
+  - `windowRelief` and `hypsometry(sample)`;
+  - `floorWidths(sample, valleys)`;
+  - `valleyDensity(detail, windows, zoom)`, counting valleys along straight lines in four directions and multiplying the crossings per km by π/2, the line-intercept estimate of a line density;
+  - `slopeStats(detail, windows, level, stepM)`.
+
+  It lives in `src/` so the tests and the script import the same code. It is tree-shaken from the app.
+- **The script.**
+  - `scripts/calibrate.ts`, run by `npm run calibrate` through `vite-node` like `bench` and `profile`, generates the six calibration worlds.
+  - It prints one Markdown table per preset: measure, value per seed, median, band, source, and in or out.
+  - It exits with code 1 when a gated median is out of band.
+  - It then runs the existing lab panel (`calibrate-relief.ts`, kept) as the reference section.
+  - `CAL_PARAMS` still overrides skeleton parameters. Constants are changed in the code and the script rerun: exposing every constant as an override would add plumbing that outlives the tuning.
+- **Outlet spacing** is measured on the straight-belt fixture (`beltInput` in `tests/unit/helpers/skeletonFixtures.ts`): an east–west Gaussian belt with a known crest line, which is the main divide. The mountain front is the edge of the skeleton domain. Generated worlds have curved, branching belts with no clean front, so the Hovius ratio is not defined on them.
+- **Speed.** Each continent costs about 1.5–3 s to generate. Its density and slope measures at zooms 9–14 take a few hundred thousand detailed-elevation samples, so a full run should take a few minutes. The test subset, region `bench-1` only, measures the stored tree, relief, hypsometry and one slope square, plus the belt fixture. It must stay under 10 s.
+
+### 3. Tuning order and levers
+
+The constants are tuned in dependency order, one lever at a time, with the script rerun after each change:
+
+1. **The tree** (skeleton stage output):
+   - The Hack exponent is high, 0.63–0.69. Long trunks along the strike elongate the large basins, which raises h.
+   - The levers are strike alignment (default and `MAX_ANISOTROPY`) and `STORE_POINTS`.
+   - The constraint is "Valleys follow the grain of the range": at 0.5, more length must still lie along the belt than at 0.
+   - The bifurcation ratio and outlet spacing move with the same levers.
+2. **The elevation function**:
+   - relief and hypsometry move with D and `a` (and `CREST_KNEE`);
+   - floor widths move with `FLOOR_EXPONENT` and `FLOOR_HALF_WIDTH`.
+
+   These settle relief-skeleton's open question on D, `a` and the width exponents.
+3. **Close zoom**:
+   - slopes at 90 m move with `WALL_EXPONENT` and `WALL_WIDTH`, the tributary depth (`TRIBUTARY_DEPTH`, `TRIBUTARY_HEAD_DEPTH`), the fine texture (`FINE_GAIN`) and finishing erosion;
+   - valley density moves with the generation rule (decision 4) and `TRIBUTARY_SPACING`.
+
+`A_store` keeps a hard constraint: "A region resolves alpine valleys" (median first-order spacing at most 8 km), which ruled out 2 in the first calibration, and the 60,000-anchor cap.
+
+The lab panel is still printed. A real-world band wins over the lab when the two disagree, since the lab has no units.
+
+### 4. Generations by level
+
+This settles relief-skeleton's second open question. The rule is in the `zoom-detail` delta: generation g is added from the level at which the spacing of the stored valleys plus generations 1 to g − 1 spans 40 pixels, and no generation is added that would bring that spacing below 0.4 km.
+
+- **Spacing.** The spacing is the mountain ground's area divided by valley length, where mountain ground means the skeleton share is 1 and the target is above base. It is computed once per world in `prepareSkeleton`:
+  - the stored valleys' spacing from their polylines;
+  - each generation's added length from a fixed sample of spans, every k-th span by index, up to 256 spans, grown to that generation.
+
+  Both are deterministic, so every thread derives the same levels. The stored spacing replaces `spacingKm` in `tributaryLevel`. That may move the first generation by a level; task 4.3 records it.
+- **Growing on demand.**
+  - `tributariesOf(prepared, s, depth)` grows a span's generations up to `depth` and keeps them, adding deeper ones when asked.
+  - A generation's curves depend only on the generation before, so asking for depth 2 then 4 gives the same curves as asking for 4 at once.
+  - `spawnSecond` becomes `spawnNext(generation)`, using the same `TRIBUTARY_FLOOR` and `TRIBUTARY_WALL` ratios at every step.
+  - The bucket index becomes `b = (j * columns + i) * G + g − 1`, with G the world's generation count.
+  - The cache limit counts curves instead of spans, because a deep span holds about 4.5 times as many curves per generation.
+- **Shares.** `skeletonElevation` takes a short array of per-generation shares instead of `first` and `second`. `detail.ts` fills it from each generation's start level, with the same 2-level fade.
+- **Expected count.** On a region, generations 1 and 2 raise valley length by about 3.5× and 1.8×. If later ones keep near 1.5–2× and the mountain core's stored spacing is a few km, the 0.4 km floor is reached after three to five generations, at about zoom 12–15. A continent starts twice as coarse and takes about one more. The harness reports the actual numbers, and task 4.5 records them.
+- _Alternative: a fixed third generation at zoom 14._ This is simpler, but it is tied to one world size, since the continent's skeleton is twice as coarse, and it has no physical stopping point.
+- _Alternative: no more generations, with density from finishing erosion alone._ Erosion runs on a 150 m lattice in 47 km-equivalent blocks, and only from about zoom 10. It makes gullies, not valleys with floors and walls that join their parent at its bed. It is kept for what lies below 0.4 km.
+
+### 5. Budgets
+
+- **Generation.** Only constants change in the skeleton and height stages. Wider walls or more stored anchors raise the cost of `carve` in the height stage. `npm run bench` is recorded before and after:
+  - `tests/unit/budget.test.ts` must still pass for the region and the continent;
+  - the planet, expected to keep failing, must not slow by more than 5 %.
+- **Tiles.**
+  - Deeper generations show only from about zoom 12, where a 512 px tile covers about 10 km and touches few spans, and each span's growth is cached.
+  - The e2e tile budget test (300 / 300 / 120 ms) must still pass, and the medians are recorded before and after.
+  - If a deep generation breaks the budget, growth is made cheaper first: fewer `TRIBUTARY_STEPS` for deep generations, or a coarser ground read. The 0.4 km floor is not raised silently. Raising it would change the spec, and needs a recorded reason.
+
+## Risks / Trade-offs
+
+- **[A band conflicts with an existing scenario]** For example, lowering the Hack exponent by weakening strike alignment may break "Long valleys run along the belt". → Existing scenarios win. The band's measure is reported as out, and the spec band is revisited with a recorded reason in `calibration.md`. Nothing is tuned against the existing tests.
+- **[Recalled reference values are off]** → Task 1.2 checks every source before tuning and adjusts the bands and the spec delta first.
+- **[Overfitting three seeds]** → Medians are gated, but per-seed values are printed. Task 6.2 runs two other seeds and reports any that fall out of band.
+- **[The measuring method decides the number]** Valley counts depend on the 10 m depth threshold and the 4-pixel spacing, and floor width on the 5 % rule. → The method is fixed in the specs and the code. A change to it is a spec change.
+- **["Finer levels add less slope"]** A deep generation fading in at level 8–10 may add more slope than the level before, against that scenario. → Each generation's depth already scales with the ground above its parent's bed (`TRIBUTARY_DEPTH`), so deeper generations cut less. If the scenario fails, deeper generations' depth share is reduced until it passes.
+- **[Steeper mountains change other views]** Steeper close-zoom mountains change the 3D auto-exaggeration and the contour labels. → Before and after screenshots at zooms 10, 12 and 14 in 2D and 3D, and the e2e suite.
+- **[Mountain rivers move]** Rivers follow the valleys' inner channels, and changed widths move them. → `tests/unit/skeletonRivers.test.ts` stays green.
+
+## Migration Plan
+
+- No document change. Worlds regenerate with the new constants, as for any relief change.
+- If `STORE_POINTS` changes, valley ids change and saved `moveSkeletonAnchor` and `removeValley` edits may no longer find their targets. They then do nothing, as after any regeneration.
+- Rollback is reverting the change.
+
+## Open Questions
+
+- Whether slopes at 30 m and 1 km should become gated scenarios once the 90 m band is met. For now they are reported only. The tasks do not depend on it.
+- Whether glaciated ranges should get bands of their own, since U-shaped troughs shift the hypsometry and widen floors. The bands above are for ranges in general. Splitting them can come with more seeds.
+- Whether the planet should join the calibration worlds once the performance change brings it under budget.
