@@ -39,18 +39,18 @@ level, sea below), and both neighbours of a border share its detail exactly.
 On plains each finer octave of relief weighs less than half the one before, so
 the slope it adds shrinks and the shading settles as one zooms in, rather than
 turning to grain; on rough ground the broad octaves lean towards rounded
-ridges. Mountains get mountain relief: ground standing well above the lowland
-around it (the lowest stored height within about 230 km) takes relief in
-proportion to that height, so a high range holds over a kilometre of relief in
-a 16 km view and slopes of 20-25% at zoom 11. Down to about a kilometre each
-octave keeps more than half the weight of the one before, so mountain slopes
-steepen as one zooms in, as real ones do down to the hillslope; finer octaves
-fall off again. Mountain crests are sharp, detail piles up on high ground and
-thins in hollows, and each new octave fades in over two zoom levels instead of
-popping in. The valleys the stored erosion and glaciers cut stay calm: where
-the stored ground lies below the ground around it (within two cells, about
-50 km), mountain detail keeps only about a third of its relief, so the eroded
-network reads through the detail between rough ridges. Rivers
+ridges. Mountains are not noise: inside the relief skeleton's domain (see
+`skeleton` under Pipeline) the detail moves from the stored elevation to the
+skeleton's own elevation function by the third level, so the ridges, valleys,
+spurs and gullies seen up close are the ones the stored world was averaged
+from, and valley floors stay where it puts them. Once the stored valleys lie
+about 40 pixels apart, finer tributaries grow from their walls - two
+generations at most, each joining its parent at the parent's bed and stopping
+short of the ridge above - and from about 150 m a pixel a finishing erosion
+runs as the mountain-lab experiment does: nine passes of drainage and
+stream-power wear with the valley floors held fixed, in overlapping blocks
+cross-faded where they meet. None of it is stored, and each addition fades in
+over about two levels instead of popping in. Rivers
 carve their valleys: along every stored river line, past the stored scale, the
 ground is lowered into a valley that is wider and deeper the higher the
 river's stream order - V-shaped for streams, flat-floored for big rivers - with
@@ -84,8 +84,13 @@ reshape regions, river nodes to bend the rivers that meet them, the tips of
 plate motion arrows (or type a speed and heading in a plate's inspector) to
 change how plates move, or hotspots - drag one to move it, shift-click to add
 one, and remove one from its inspector, which also says whether it rises into
-an island or stays a seamount. All are replayable edits that survive
-regeneration; a hotspot edit redoes its track and relief, never the plates.
+an island or stays a seamount - or the relief skeleton ("Skeleton"): drag a
+ridge or valley anchor and the terrain and rivers follow it; dragging a
+confluence moves every tributary mouth on it, and a valley's inspector removes
+it with everything upstream, leaving high ground where it ran. All are
+replayable edits that survive regeneration; a hotspot edit redoes its track
+and relief, never the plates, and a skeleton edit naming an anchor that a
+regenerated skeleton no longer has does nothing.
 Click something selected to let it go, or press Escape. Right-click drops a pin
 with everything the world knows about that place; drag the pin and the details
 follow it, and close them (or press Escape) to remove it. The ruler beside the zoom buttons
@@ -174,14 +179,20 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
     height/             the height kernel and its worker boundary
     flow/               the flow-routing kernel and its worker boundary
     vector/             marching squares: field -> polygons and contour lines
+  skeleton/             the relief skeleton: valley tree, ridges, their elevation
+    lab/                the exact port of the mountain-lab experiment
   detail/               close-zoom detail: a pure function of a world snapshot
+  parallel/             a row pool that splits per-cell kernels across threads
   serialization/        WorldSerializer (JSON today, swappable)
 
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
   tiles/                close-zoom vector and relief tiles, built in a worker
 src/lib/editor/         Svelte stores and components
+src/routes/lab/         dev page rendering the mountain-lab reference patch
 static/glyphs/          the map's font glyphs (see below)
-scripts/                build-glyphs.mjs, which makes them
+scripts/                build-glyphs.mjs, which makes them; bench, hashes and
+                        profile (generation time, stage output hashes, CPU
+                        profiles per stage), calibrate-relief, screenshots
 ```
 
 The map draws text only from signed distance field glyphs, served by the app
@@ -299,8 +310,8 @@ These are enforced by review, by the type system and by tests:
 ## Pipeline
 
 ```
-controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► hotspots ──► intraplate ──► height ──┬─► flow ────┬─► water ──► rivers
-                                                                                                         └─► climate ─┴─► biomes
+controlPoints ──► regions ──► landMask ──► plates ──► tectonics ──► hotspots ──► intraplate ──► skeleton ──► height ──┬─► flow ────┬─► water ──► rivers
+                                                                                                                     └─► climate ─┴─► biomes
 ```
 
 `landMask` classifies each region as land or sea and draws the mask from those
@@ -331,19 +342,58 @@ Plates of an earlier cycle, grown again from the regions with a salt of their
 own, leave worn ranges where they once collided, crossing today's continents,
 broken into massifs and fading where an active belt takes over. Both are fields
 from 0 to 1, with the hotspots, their tracks and the sutures as lines for the
-"Hotspots and sutures" overlay. `height` turns the mask into an elevation field, with micro-relief -
+"Hotspots and sutures" overlay.
+
+`skeleton` builds the mountains' structure before any height is set, as the
+mountain-lab experiment (`/lab`, `src/lib/world/skeleton/lab`) does on one
+patch. Its domain is the mountainous land: where the uplift field, the old
+ranges or the hotspot volcanoes would raise the ground by more than a
+threshold, plus a margin. Points are scattered densely there and sparsely
+elsewhere ("Point budget" caps them), uplift raises them and stream-power
+erosion wears them down until a drainage network and its divides emerge.
+Erosion runs more easily along a belt than across it ("Strike alignment"), so
+trunk valleys run along the ranges and tributaries cut across them, as in
+folded mountains. The result is stored as two graphs: a **valley tree** -
+anchors from each mouth upstream, with a bed elevation and the area drained,
+tributaries sharing their parent's anchor at the confluence, every trunk ending
+at the sea, a lake, the world's edge or the edge of the domain - and **ridge
+curves** along the divides, each anchor carrying a crest height above the
+valleys beside it. "Erosion" (1 by default) sets how deep the valleys are cut
+below the crests; at 0 the mountains are the high ground alone. "Glaciation"
+(1 by default) turns the valleys whose ground rises near or above the snowline
+(about 600 m at the poles, 5,200 m at the equator) into troughs - wider,
+flatter floors, walls rising late and steeply - lowering their beds the more
+ice ran through them, so basins are left where the glaciers ended. The
+highest crests stand at the core of the hardest collisions and reach "max
+elevation" there; old ranges and volcanoes rise to their own heights. A
+region-size world resolves valleys about 5 km apart; larger worlds are coarser,
+and no world stores more than 60,000 anchors.
+
+From the skeleton, mountain elevation is a function of position, the same on
+any thread: each curve passes through its anchors as a Catmull-Rom spline,
+bent between them by seeded noise ("Variation"); the high ground rises to the
+ridge crests; and each valley lowers it to a bed along its profile, with a
+floor that widens with the area drained, two walls shaped independently with
+their own spurs and gullies, and a shallow inner channel wandering across the
+floor - the lowest valley winning, so the order they are taken in does not
+matter. Plains have no skeleton: there, grid routing and noise still decide.
+
+`height` turns the mask into an elevation field, with micro-relief -
 low rises a few cells across and a few tens of metres high, strongest on plains -
 laid over everything, so a coastal plain is rolling ground whose water gathers
-into valleys rather than an even ramp drained by parallel streams. Its heights are of
-two kinds. Hills, uplands and plateaus come from noise and stay within "upland
-relief" (1600 m by default), whatever the peaks do. Mountains come from the
-plates alone, where the uplift field says, highest at the core of the hardest
-collisions, where they reach "max elevation" - so raising the highest peaks
-makes the ranges taller without lifting the plains. "Tectonic influence" sets
-how much the plates decide; at 0 there are no mountains, only uplands. The
-intra-plate fields are laid on with heights of their own, "Hotspot relief"
-(3000 m) and "Ancient ranges" (1500 m), also scaled by tectonic influence: they
-only raise the ground and never move the coast of the land mask. At sea, with
+into valleys rather than an even ramp drained by parallel streams. Hills,
+uplands and plateaus come from noise and stay within "upland relief" (1600 m by
+default), whatever the peaks do. Inside the skeleton's domain the stored height
+is the skeleton's elevation averaged over each cell, not sampled at its
+centre, so a valley narrower than a cell lowers it in proportion to the ground
+it covers; it meets the plains around it without a step, and the height stage
+does no erosion of its own. "Tectonic influence" sets how much the plates
+decide; at 0 there is no skeleton and no mountains, only uplands. Mountains
+come from the plates alone, so raising "max elevation" makes the ranges taller
+without lifting the plains, and the intra-plate fields bring their own
+heights, "Hotspot relief" (3000 m) and "Ancient ranges" (1500 m), also scaled
+by tectonic influence: they only raise the ground and never move the coast of
+the land mask. At sea, with
 "Volcanic islands" on (the default), a volcano set on the sea floor breaks the
 surface where its cone is taller than the water is deep: over shallow basins
 and at the young end of a chain the volcanoes become islands, the older and
@@ -352,28 +402,16 @@ the surface. Off, every seamount stays under the sea. The islands are an
 output of their own, and every stage after `height` treats them as land: the
 coast draws their shores, water drains them to their own shores, and climate,
 biomes and close-zoom detail cover them; the regions and the land mask stay as
-they were, the islands lying in sea regions. Last,
-the water that drains the land wears it down ("Erosion", 1 by default): water
-is routed over the ground as `flow` routes it, and each cell is lowered by the
-stream-power law, faster the more ground drains through it and the steeper it
-falls, solved implicitly in a dozen steps. Valleys cut back into every range and
-branch, so massifs break into ridges and spurs and the rivers `flow` traces
-afterwards lie at their floors; summits, which drain only themselves, lose
-little, and lowlands below a few hundred metres are not cut at all. Erosion only
-lowers land, never moves the coast and saves nothing more: the worn field is the
-elevation. Then glaciers carve the ranges that rise above the snowline
-("Glaciation", 1 by default): ice gathers above it, flows down the valleys the
-water took and melts below it, and the more ice runs down a valley the deeper
-it grinds the floor, whatever its slope - so it digs below the lip where the
-glacier ended, and leaves basins the water stage fills into lakes, the great
-lakes in and at the foot of glaciated ranges. At close zoom the valleys along
-the stored rivers whose floor nears the snowline become troughs: wider, with
-broad flat floors and steep walls. Worlds saved before erosion, glaciation,
-intra-plate relief or volcanic islands existed load with them at 0 (or off) and
-regenerate as they were made, a hotspot count saved with the intra-plate stage
-moving to the hotspots stage. It also computes
-per-region elevation statistics, from the worn ground;
-`flow` fills depressions and routes water over the bare ground. Steepest
+they were, the islands lying in sea regions. Worlds saved before intra-plate
+relief or volcanic islands existed load with them at 0 (or off) and regenerate
+as they were made, a hotspot count saved with the intra-plate stage moving to
+the hotspots stage; erosion and glaciation values saved with the height stage
+move to the skeleton stage. It also computes per-region elevation statistics,
+from the stored ground;
+`flow` fills depressions and routes water over the bare ground, with the
+skeleton's valleys burned into the routing surface first - the bed
+interpolated along each valley, never rising downstream - so mountain water
+drains down them; the stored height is left as it is. Steepest
 descent alone sends every cell of an even slope the same way, so plains drained
 in combs of parallel streams that never met; each slope is jittered a little
 (by "wander") so near-equal ways down are taken at random, and paths that step
@@ -541,7 +579,11 @@ confluence along the biggest inflow, the cell staircase is straightened to
 within half a cell, rounded, and cut back into reaches where the nodes land on
 the curve, so a river does not kink at every confluence. Meanders scale with
 the channel - wide loops on big lowland rivers, barely a bend on a brook - and
-advance unevenly, so no stream is a regular zigzag.
+advance unevenly, so no stream is a regular zigzag. In the mountains a reach
+that runs down a skeleton valley (at least 80% of its cells on the valley's
+burned line) takes the valley's inner channel as its line instead, its nodes
+snapped onto it, and is not meandered: the river lies on the floor the terrain
+carved for it at every zoom.
 
 Clicking a river on the map selects its edge and highlights the whole path to
 the sea. That question - "where does this water go" - is a walk over the graph,
@@ -580,20 +622,25 @@ would replace.
   Bridson can replace it behind the same signature.
 - The whole world is serialized as JSON. Field encoding is base64 and will not
   scale, which is fine until fields get large.
-- Erosion is detachment-limited stream power on the stored grid, driven by
-  drained area rather than the climate's rainfall (the climate comes after the
-  elevation it depends on). Nothing is deposited: rivers do not build alluvial
-  plains or deltas, so lowlands are simply left uncut rather than filled, and
-  there are no hillslope processes beyond what the noise gives. Valleys are as
-  fine as the stored grid.
+- Erosion is the skeleton's: detachment-limited stream power on its points,
+  driven by drained area rather than the climate's rainfall (the climate comes
+  after the elevation it depends on), and only in the mountains - plains are
+  not eroded at all. Nothing is deposited: rivers do not build alluvial plains
+  or deltas, so lowlands are simply left uncut rather than filled, and there
+  are no hillslope processes beyond the finishing erosion at close zoom.
 - Glaciers follow a snowline from latitude alone (about 600 m at the poles,
   5200 m at the equator), not the climate, which comes after the elevation: a
-  dry range is glaciated like a wet one. Ice is a mass balance routed down the
-  valleys, not an ice-flow model; there are no moraines or fjords, and the coast
-  does not move. A lake covers at least three stored cells, about 26 km each, so
-  glacial lakes are great piedmont lakes, never cirque tarns. Close-zoom troughs
-  follow the stored rivers, which rarely reach the highest valleys.
-- Before erosion, elevation comes from a province mask (how calm
+  dry range is glaciated like a wet one. Ice is carried down the skeleton's
+  valleys as a mass balance, not an ice-flow model; there are no moraines or
+  fjords, and the coast does not move. A lake covers at least three stored
+  cells, about 26 km each, so glacial lakes are great piedmont lakes, never
+  cirque tarns.
+- The skeleton's constants - the drained area a stored valley needs, the
+  width exponents, the share of relief the valleys take and the high ground's
+  share - were calibrated against the mountain-lab render on region crops
+  (`docs/relief-skeleton/calibration.md`), not against real ranges, and two
+  generations of close-zoom tributaries may be too few from zoom 14 in.
+- Outside the skeleton, elevation comes from a province mask (how calm
   or mountainous a place is), fBm blended towards ridged noise, a redistribution
   exponent and terracing, with a short coastal ramp that only takes elevation to
   zero at the shore. Tuning it is a matter of the `height` stage parameters:
@@ -611,12 +658,6 @@ would replace.
   source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
-- Mountain relief finer than the stored grid is noise shaped to look eroded,
-  not erosion: it is calmed in the stored valleys, but there are no gullies -
-  between the stored valleys ridges and hollows have no downhill order, and
-  hollows can be closed basins. Gullies steered by the slope were tried and
-  parked (branch `parked/erosion-gullies`): they cost about four times as much
-  per mountain sample, past the tile budget.
 - Without a climate, snow follows an Earth-like snowline by latitude.
 - Close-zoom detail covers the coast, relief and region borders. Rivers, lakes
   and sea ice keep their stored lines, so a river mouth can sit slightly off the
@@ -630,12 +671,20 @@ would replace.
   its level, leaving a small step at the shore. The relief shading stays baked
   with its light from the north-west, so on a turned map the light comes from an
   unusual side.
-- Climate is a single zonal pass: no seasons, no meridional transport, no
-  feedback between moisture and temperature. It is a plausible-looking heuristic,
+- Climate is a single zonal pass with seasons (the warmest and coldest month,
+  from the orbit, damped by the ocean's thermal inertia): no meridional
+  transport, no feedback between moisture and temperature. It is a plausible-looking heuristic,
   not a conservation model - the water dropped as rain is not balanced against
   the moisture removed from the air.
-- Only the height, flow and climate stages run off-thread. The land mask and river
-  extraction are cheap enough to stay inline.
+- Only the skeleton, height, flow and climate stages run off-thread. The land
+  mask and river extraction stay inline. Per-cell kernels can be split across
+  threads (`src/lib/world/parallel`, `npm run bench -- --threads`), with
+  identical output, but only under Node: the browser does not use the pool yet.
+- Generation has a time budget, measured by `npm run bench` on the three
+  presets: a region within 1 s, a continent within 2 s, a planet within 5 s.
+  The planet takes about 7.7 s inline (5.8 s on 10 threads), so its budget
+  test is marked as failing; `docs/relief-skeleton/performance.md` records
+  where its time goes.
 - Flow routing is D8: each cell sends all its water to a single neighbour. That
   makes crisp single-thread channels, at the cost of the more diffuse drainage a
   multiple-flow-direction algorithm would give on flat ground.
