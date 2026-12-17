@@ -374,8 +374,16 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 				)
 			)
 		: Infinity;
-	const tributaryShare = (reliefLevel: number, generation: number): number =>
-		ease((reliefLevel - (tributaryLevel + generation - 2)) / TRIBUTARY_FADE_LEVELS);
+	const tributaryShares = new Float64Array(2);
+	/** Both generations' shares at a level. */
+	const tributaryShare = (reliefLevel: number): Float64Array => {
+		for (let generation = 1; generation <= 2; generation++) {
+			tributaryShares[generation - 1] = ease(
+				(reliefLevel - (tributaryLevel + generation - 2)) / TRIBUTARY_FADE_LEVELS
+			);
+		}
+		return tributaryShares;
+	};
 	// The level from which finishing erosion shows: where a pixel covers a
 	// cell of its lattice.
 	const erosionLevel = skeleton
@@ -436,8 +444,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			y,
 			target,
 			base,
-			tributaryShare(reliefLevel, 1),
-			tributaryShare(reliefLevel, 2),
+			tributaryShare(reliefLevel),
 			// The finer octaves of the high ground's texture, one a level from
 			// where erosion shows: octave k half there at erosionLevel + k - 1.
 			Math.max(0, reliefLevel - erosionLevel + 2),

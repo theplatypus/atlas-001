@@ -42,7 +42,7 @@
 
 ## 4. Finer tributaries by level
 
-- [ ] 4.1 Generalise the tributaries in `skeleton/evaluate.ts`:
+- [x] 4.1 Generalise the tributaries in `skeleton/evaluate.ts`:
   - `tributariesOf(prepared, s, depth)` grows a span's generations up to `depth` and keeps them, adding deeper ones on demand;
   - `spawnSecond` becomes `spawnNext` for any generation;
   - the bucket index uses G generations;
@@ -52,7 +52,7 @@
   - with `depth = 2`, every span's curves are identical to today's;
   - asking for depth 2 then 4 gives the same curves as asking for 4 at once;
   - "grows the same tributaries whichever tile asks first" still passes.
-- [ ] 4.2 Compute in `prepareSkeleton` the mountain ground's area, the stored valleys' spacing, and each generation's spacing from a fixed sample of up to 256 spans, stopping at the first generation that would fall below 0.4 km. Verify with unit tests that:
+- [x] 4.2 Compute in `prepareSkeleton` the mountain ground's area, the stored valleys' spacing, and each generation's spacing from a fixed sample of up to 256 spans, stopping at the first generation that would fall below 0.4 km. Verify with unit tests that:
   - the result is identical on two `forThread` copies;
   - the sample is the same whatever spans were grown before;
   - the reported spacings fall with each generation.

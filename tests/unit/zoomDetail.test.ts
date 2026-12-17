@@ -1496,7 +1496,7 @@ describe('mountains from the relief skeleton', () => {
 				const fine = Math.max(0, level - detail.erosionLevel + 2);
 				const e = Math.max(
 					Math.min(1, target),
-					skeletonElevation(prepared, x, y, target, base, 0, 0, fine)
+					skeletonElevation(prepared, x, y, target, base, undefined, fine)
 				);
 				const at = detail.elevation(x, y, level);
 				if (level < detail.tributaryLevel) {

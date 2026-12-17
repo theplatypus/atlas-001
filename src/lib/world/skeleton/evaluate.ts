@@ -126,6 +126,10 @@ export interface PreparedSkeleton {
 	terrain?: (x: number, y: number, out: Float64Array) => void;
 	/** Finer tributaries, by the span of valley they join: grown on first use. */
 	tributaries: Map<number, Tributaries>;
+	/** Curves held in `tributaries`, all generations. */
+	tributaryCurves: number;
+	/** See `generationSpacings`: measured on first use, a generation at a time. */
+	spacing?: SpacingState;
 	scratch: Scratch;
 }
 
@@ -246,6 +250,7 @@ export function prepareSkeleton(
 		valleyWalls: wallsOf(valleys),
 		...(options.terrain ? { terrain: options.terrain } : {}),
 		tributaries: new Map(),
+		tributaryCurves: 0,
 		extent,
 		globe,
 		seedWord,
@@ -293,7 +298,13 @@ export function forThread(prepared: PreparedSkeleton): PreparedSkeleton {
 			scratch[key] = new Type((value as Int32Array).length);
 		}
 	}
-	return { ...prepared, scratch: scratch as unknown as Scratch, tributaries: new Map() };
+	return {
+		...prepared,
+		scratch: scratch as unknown as Scratch,
+		tributaries: new Map(),
+		tributaryCurves: 0,
+		spacing: undefined
+	};
 }
 
 interface SampleAttributes {
@@ -792,15 +803,14 @@ export function skeletonElevation(
 	y: number,
 	target: number,
 	base: number,
-	first = 0,
-	second = 0,
+	tributaries?: ArrayLike<number>,
 	fine = 0,
 	floor?: SkeletonFloor
 ): number {
 	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
 	sphere(x, y, point);
 	const high = highGround(prepared, x, y, kx, target, base, fine);
-	const h = carve(prepared, x, y, kx, high, first, second, floor !== undefined);
+	const h = carve(prepared, x, y, kx, high, tributaries, floor !== undefined);
 	if (floor) {
 		floor.blend = lastBlend;
 		floor.bed = lastBed;
@@ -857,7 +867,7 @@ export function finishingSource(
 	const ridge2 = lastRidge2;
 	const { labKm, seedWord } = prepared;
 	const near = (0.83 + 0.17 * noiseAt(point, 6 / labKm, seedWord + 416)) / LAB_CREST;
-	out.elevation = carve(prepared, x, y, kx, high, 1, 1, true);
+	out.elevation = carve(prepared, x, y, kx, high, BOTH_GENERATIONS, true);
 	out.blend = lastBlend;
 	out.uplift =
 		lastBlend *
@@ -865,6 +875,9 @@ export function finishingSource(
 		near *
 		Math.max(0, target - base);
 }
+
+/** Finishing erosion wears the ground the first two generations of tributaries leave. */
+const BOTH_GENERATIONS = [1, 1];
 
 /** The squared distance to the nearest ridge, km², at the last `highGround`. */
 let lastRidge2 = Infinity;
@@ -930,8 +943,8 @@ function belowCrest(share: number): number {
 
 /**
  * The high ground at (x, y) carved by every valley that reaches it: the
- * lowest wins. Finer tributaries of the first and second generation carve
- * it too, by the shares `first` and `second`. Where the place lies in the
+ * lowest wins. Finer tributaries carve it too, generation g + 1 by the
+ * share `tributaries[g]`. Where the place lies in the
  * stored valleys, `lastBlend` and `lastBed`, is only kept with `needBlend`:
  * without it, valleys that cannot lower the ground are passed over even
  * when they would lower the blend.
@@ -942,8 +955,7 @@ function carve(
 	y: number,
 	kx: number,
 	high: number,
-	first = 0,
-	second = 0,
+	tributaries: ArrayLike<number> | undefined,
 	needBlend = false
 ): number {
 	const lines = prepared.valleys;
@@ -1194,7 +1206,8 @@ function carve(
 			blendFrom = k;
 		}
 	}
-	if ((first > 0 || second > 0) && prepared.terrain && candidates > 0) {
+	const depth = tributaryDepth(tributaries);
+	if (depth > 0 && prepared.terrain && candidates > 0) {
 		// Growing tributaries evaluates elevations of its own.
 		const blend = lastBlend;
 		const bed = lastBed;
@@ -1205,8 +1218,8 @@ function carve(
 			kx,
 			h,
 			candidates,
-			first,
-			second,
+			tributaries!,
+			depth,
 			roughness,
 			sideNoise,
 			floorNoise
@@ -1579,14 +1592,28 @@ const TRIBUTARY_HEAD_DEPTH = 0.05;
 const TRIBUTARY_DEPTH = 0.15;
 /** The ground under a tributary is read at every this many of its samples, and at its head. */
 const TRIBUTARY_GROUND_STRIDE = 3;
-/** No tributary where the ground stands less than this (m) above its parent's bed. */
+/**
+ * No tributary where the ground at its head stands less than this (m)
+ * above its parent's bed, or less than this many metres per km of its
+ * length: a short one only needs to rise as steeply as a long one.
+ */
 const TRIBUTARY_MIN_RELIEF = 40;
-/** Spans whose tributaries are kept, at most, per thread. */
-const TRIBUTARY_CACHE = 40000;
+const TRIBUTARY_MIN_RISE = Infinity;
+/** Tributary curves kept, at most, per thread: about 40,000 spans of two generations. */
+const TRIBUTARY_CACHE = 500000;
 
-/** The finer tributaries joining one span of a valley: both generations. */
+/** The generations that carve with a share above 0: one past the last such. */
+function tributaryDepth(shares: ArrayLike<number> | undefined): number {
+	if (!shares) return 0;
+	for (let g = shares.length; g > 0; g--) if (shares[g - 1]! > 0) return g;
+	return 0;
+}
+
+/** The finer tributaries joining one span of a valley: its first `depth` generations. */
 export interface Tributaries {
 	count: number;
+	/** Generations grown. */
+	depth: number;
 	/** Curve `q` holds samples `curveFirst[q]` to `curveFirst[q + 1] - 1`, from its mouth up. */
 	curveFirst: Int32Array;
 	x: Float64Array;
@@ -1597,8 +1624,10 @@ export interface Tributaries {
 	floor: Float32Array;
 	wall: Float32Array;
 	glacial: Float32Array;
-	/** Per curve: generation (1 or 2), basin shape, salt, box and reach in km. */
+	/** Per curve: generation (1 to `depth`), basin shape, salt, box and reach in km. */
 	generation: Uint8Array;
+	/** Per curve: the curve it joins, -1 for the first generation, which joins the span. */
+	parent: Int32Array;
 	basin: Float32Array;
 	salt: Int32Array;
 	minX: Float64Array;
@@ -1611,10 +1640,11 @@ export interface Tributaries {
 	/**
 	 * A grid over the curves' boxes widened by their reach: cell (i, j) of
 	 * generation g lists its curves in `items` from `starts[b]` to
-	 * `starts[b + 1]`, b = ((j * columns + i) * 2 + g - 1). A place in no
-	 * cell's list is beyond every curve's reach.
+	 * `starts[b + 1]`, b = ((j * columns + i) * generations + g - 1). A
+	 * place in no cell's list is beyond every curve's reach.
 	 */
 	grid: {
+		generations: number;
 		minX: number;
 		minY: number;
 		cellX: number;
@@ -1680,6 +1710,7 @@ interface Grown {
 	glacial: number[];
 	curveFirst: number[];
 	generation: number[];
+	parent: number[];
 	basin: number[];
 	salt: number[];
 	reach: number[];
@@ -1688,24 +1719,151 @@ interface Grown {
 const terrainAt = new Float64Array(2);
 
 /**
- * The finer tributaries joining span `s` of a valley, grown on first use:
- * a function of the skeleton and the span alone, so every tile and thread
- * sees the same ones.
+ * The finer tributaries joining span `s` of a valley, at least `depth`
+ * generations of them, grown on first use: a function of the skeleton and
+ * the span alone, so every tile and thread sees the same ones. Each
+ * generation grows from the one before alone, so a span grown to one depth
+ * and then deepened holds the same curves as one grown that deep at once.
  */
-export function tributariesOf(prepared: PreparedSkeleton, s: number): Tributaries {
+export function tributariesOf(prepared: PreparedSkeleton, s: number, depth = 2): Tributaries {
 	const cached = prepared.tributaries.get(s);
-	if (cached) return cached;
+	if (cached && cached.depth >= depth) return cached;
+	if (!cached && prepared.tributaryCurves >= TRIBUTARY_CACHE) {
+		prepared.tributaries.clear();
+		prepared.tributaryCurves = 0;
+	}
+	let set = cached ?? firstGeneration(prepared, s);
+	while (set.depth < depth) set = nextGeneration(prepared, s, set);
+	prepared.tributaryCurves += set.count - (cached?.count ?? 0);
+	prepared.tributaries.set(s, set);
+	return set;
+}
+
+/** No generation of finer tributaries is added that would bring their spacing below this, km. */
+export const FINEST_SPACING_KM = 0.4;
+/** Spans grown to measure the first generation's spacing; a quarter as many each generation on. */
+const SPACING_SAMPLE = 256;
+/** ...but never fewer than this. */
+const SPACING_SAMPLE_MIN = 4;
+/** Places the mountain ground's area is measured at, each way. */
+const SPACING_AREA_GRID = 256;
+/** Generations of finer tributaries, at most, whatever their spacing. */
+export const MAX_GENERATIONS = 8;
+
+/** What `generationSpacings` has measured so far. */
+interface SpacingState {
+	spacings: number[];
+	/** Whether the last generation is known: the next would fall below the finest spacing. */
+	complete: boolean;
+	area: number;
+	/** The stored valleys' length on the mountain ground, and with each generation, km. */
+	total: number;
+	length: number;
+	onMountain: number[];
+	/** Its own copy of the skeleton, whose cache the sample fills. */
+	own: PreparedSkeleton;
+}
+
+/**
+ * The spacing of the valleys on the mountain ground, km: its area divided
+ * by the valleys' length. Entry 0 is the stored valleys', entry g theirs
+ * with generations 1 to g of finer tributaries. Measured until entry
+ * `generations` is known, or until the next generation would bring it
+ * below `FINEST_SPACING_KM`: then the last entry is the last generation.
+ * Mountain ground is where `share` is 1 and the ranges rise above the
+ * uplands.
+ *
+ * The stored valleys are measured whole. Each generation's length is
+ * measured as a share of the stored valleys' from a fixed sample of spans,
+ * a quarter as many each generation on, since each holds four times as
+ * many curves or more: so the answer is the same on every thread, whatever
+ * was grown there before. What is measured is kept.
+ */
+export function generationSpacings(
+	prepared: PreparedSkeleton,
+	share: (x: number, y: number) => number,
+	generations = MAX_GENERATIONS
+): readonly number[] {
+	const state = (prepared.spacing ??= spacingState(prepared, share));
 	const lines = prepared.valleys;
 	const spans = lines.spans;
-	const c = spans.curve[s]!;
-	const first = spans.first[s]!;
-	const last = spans.last[s]!;
-	const parent: Parent = {
-		lines,
-		first: lines.curveFirst[c]!,
-		last: lines.curveFirst[c + 1]! - 1
+	while (
+		!state.complete &&
+		state.spacings.length <= Math.min(generations, MAX_GENERATIONS) &&
+		state.spacings.length > 0
+	) {
+		const g = state.spacings.length;
+		const count = Math.max(SPACING_SAMPLE_MIN, SPACING_SAMPLE >> (2 * (g - 1)));
+		const every = Math.max(1, Math.ceil(state.onMountain.length / count));
+		let added = 0;
+		let sampled = 0;
+		for (let k = 0; k < state.onMountain.length; k += every) {
+			const s = state.onMountain[k]!;
+			sampled += lines.along[spans.last[s]!]! - lines.along[spans.first[s]!]!;
+			const set = tributariesOf(state.own, s, g);
+			for (let q = 0; q < set.count; q++) {
+				if (set.generation[q] === g) added += set.along[set.curveFirst[q + 1]! - 1]!;
+			}
+		}
+		const total = state.total + (sampled > 0 ? (added / sampled) * state.length : 0);
+		const spacing = state.area / total;
+		if (added <= 0 || spacing < FINEST_SPACING_KM || g > MAX_GENERATIONS) {
+			state.complete = true;
+			break;
+		}
+		state.total = total;
+		state.spacings.push(spacing);
+		if (g === MAX_GENERATIONS) state.complete = true;
+	}
+	return state.spacings;
+}
+
+function spacingState(
+	prepared: PreparedSkeleton,
+	share: (x: number, y: number) => number
+): SpacingState {
+	const terrain = prepared.terrain;
+	const mountain = (x: number, y: number): boolean => {
+		if (share(x, y) < 1 - 1e-6 || !terrain) return false;
+		terrain(wrapX(prepared, x), y, terrainAt);
+		return terrainAt[0]! > Math.max(0, terrainAt[1]!) + 1e-6;
 	};
-	const grown: Grown = {
+	const { minX, maxX, minY, maxY } = prepared.extent;
+	const n = SPACING_AREA_GRID;
+	const dx = (maxX - minX) / n;
+	const dy = (maxY - minY) / n;
+	let area = 0;
+	for (let j = 0; j < n; j++) {
+		const y = minY + (j + 0.5) * dy;
+		const cell = dx * KM_PER_DEGREE * Math.cos((y * Math.PI) / 180) * dy * KM_PER_DEGREE;
+		for (let i = 0; i < n; i++) if (mountain(minX + (i + 0.5) * dx, y)) area += cell;
+	}
+	const lines = prepared.valleys;
+	const spans = lines.spans;
+	let length = 0;
+	const onMountain: number[] = [];
+	for (let s = 0; s < spans.count; s++) {
+		const a = spans.first[s]!;
+		const b = spans.last[s]!;
+		const m = (a + b) >> 1;
+		if (!mountain(lines.x[m]!, lines.y[m]!)) continue;
+		length += lines.along[b]! - lines.along[a]!;
+		onMountain.push(s);
+	}
+	const found = area > 0 && length > 0;
+	return {
+		spacings: found ? [area / length] : [],
+		complete: !found,
+		area,
+		total: length,
+		length,
+		onMountain,
+		own: forThread(prepared)
+	};
+}
+
+function emptyGrown(): Grown {
+	return {
 		x: [],
 		y: [],
 		z: [],
@@ -1716,10 +1874,26 @@ export function tributariesOf(prepared: PreparedSkeleton, s: number): Tributarie
 		glacial: [],
 		curveFirst: [],
 		generation: [],
+		parent: [],
 		basin: [],
 		salt: [],
 		reach: []
 	};
+}
+
+/** The first generation of span `s`'s tributaries, grown from the span's banks. */
+function firstGeneration(prepared: PreparedSkeleton, s: number): Tributaries {
+	const lines = prepared.valleys;
+	const spans = lines.spans;
+	const c = spans.curve[s]!;
+	const first = spans.first[s]!;
+	const last = spans.last[s]!;
+	const parent: Parent = {
+		lines,
+		first: lines.curveFirst[c]!,
+		last: lines.curveFirst[c + 1]! - 1
+	};
+	const grown = emptyGrown();
 	if (prepared.terrain) {
 		const salt = (prepared.valleySalt[c]! ^ prepared.seedWord) | 0;
 		const psi = prepared.valleyMouths;
@@ -1738,7 +1912,7 @@ export function tributariesOf(prepared: PreparedSkeleton, s: number): Tributarie
 				const ox = lines.x[j]! + (lines.x[j + 1]! - lines.x[j]!) * t;
 				const oy = lines.y[j]! + (lines.y[j + 1]! - lines.y[j]!) * t;
 				const tributarySalt = Math.floor(hashInts(salt, k, bank, 1) * 2147483647);
-				const firstGeneration = growTributary(
+				growTributary(
 					prepared,
 					parent,
 					j,
@@ -1750,37 +1924,80 @@ export function tributariesOf(prepared: PreparedSkeleton, s: number): Tributarie
 					budget,
 					grown,
 					1,
+					-1,
 					undefined
 				);
-				if (firstGeneration) {
-					spawnSecond(prepared, firstGeneration, ox, oy, budget, grown);
-				}
 			}
 		}
 	}
-	const set = packTributaries(grown);
-	if (prepared.tributaries.size >= TRIBUTARY_CACHE) prepared.tributaries.clear();
-	prepared.tributaries.set(s, set);
-	return set;
+	return packTributaries(grown, 1);
 }
 
-/** A grown first-generation tributary, read as a parent. */
-interface Grown1 {
-	lines: ValleyLines;
-	basin: number;
-	salt: number;
+/** Curve `q` of a set of tributaries, read as a valley. */
+function curveLines(set: Tributaries, q: number): ValleyLines {
+	const a = set.curveFirst[q]!;
+	const b = set.curveFirst[q + 1]!;
+	return {
+		x: set.x.subarray(a, b),
+		y: set.y.subarray(a, b),
+		z: set.z.subarray(a, b),
+		along: set.along.subarray(a, b),
+		head: set.head.subarray(a, b),
+		floor: set.floor.subarray(a, b),
+		wall: set.wall.subarray(a, b),
+		glacial: set.glacial.subarray(a, b)
+	};
 }
 
-/** Second-generation tributaries along both banks of a first-generation one. */
-function spawnSecond(
+/** The set's tributaries and one more generation, grown along both banks of its deepest. */
+function nextGeneration(prepared: PreparedSkeleton, s: number, set: Tributaries): Tributaries {
+	const generation = set.depth + 1;
+	const grown = emptyGrown();
+	const keep = (from: ArrayLike<number>, to: number[]) => {
+		for (let k = 0; k < from.length; k++) to.push(from[k]!);
+	};
+	keep(set.x, grown.x);
+	keep(set.y, grown.y);
+	keep(set.z, grown.z);
+	keep(set.along, grown.along);
+	keep(set.head, grown.head);
+	keep(set.floor, grown.floor);
+	keep(set.wall, grown.wall);
+	keep(set.glacial, grown.glacial);
+	keep(set.curveFirst.subarray(0, set.count), grown.curveFirst);
+	keep(set.generation, grown.generation);
+	keep(set.parent, grown.parent);
+	keep(set.basin, grown.basin);
+	keep(set.salt, grown.salt);
+	keep(set.reach, grown.reach);
+	const budget = prepared.valleys.spans.reach[s]!;
+	for (let q = 0; q < set.count; q++) {
+		if (set.generation[q] !== set.depth) continue;
+		// The first generation's mouth on the span: the budget holds from there.
+		let root = q;
+		while (set.parent[root]! >= 0) root = set.parent[root]!;
+		const mouth = set.curveFirst[root]!;
+		spawnNext(prepared, set, q, set.x[mouth]!, set.y[mouth]!, budget, grown, generation);
+	}
+	return packTributaries(grown, generation);
+}
+
+/**
+ * Tributaries of generation `generation` along both banks of curve `q`, the
+ * generation before. The ground they cut into is the skeleton's as `q` and
+ * every curve it joins carve it.
+ */
+function spawnNext(
 	prepared: PreparedSkeleton,
-	tributary: Grown1,
+	set: Tributaries,
+	q: number,
 	ox: number,
 	oy: number,
 	budget: number,
-	grown: Grown
+	grown: Grown,
+	generation: number
 ): void {
-	const lines = tributary.lines;
+	const lines = curveLines(set, q);
 	const n = lines.x.length;
 	const psi = new Float32Array(n);
 	for (let j = 1; j < n; j++) {
@@ -1790,51 +2007,67 @@ function spawnSecond(
 			(step * (1 / lines.wall![j]! + 1 / lines.wall![j - 1]!)) / (2 * TRIBUTARY_SPACING);
 	}
 	const parent: Parent = { lines, first: 0, last: n - 1 };
+	// `q` and the curves it joins, from the first generation down.
+	const chain: number[] = [];
+	for (let a = q; a >= 0; a = set.parent[a]!) chain.unshift(a);
+	const chainLines = chain.map((a) => (a === q ? lines : curveLines(set, a)));
+	// Their basin shapes at full precision, as `growTributary` drew them: the
+	// set keeps them rounded, for carving.
+	const chainBasin = chain.map((a) => 0.5 + 0.5 * hashInts(set.salt[a]!, 2));
 	const surface = (hx: number, hy: number, ground: number, kx: number): number => {
-		// The ground there as the first generation cuts it.
-		let best = Infinity;
-		let bestJ = 0;
-		let bestT = 0;
-		for (let j = 0; j + 1 < n; j++) {
-			const ax = (lines.x[j]! - hx) * kx;
-			const ay = (lines.y[j]! - hy) * KM_PER_DEGREE;
-			const sx = (lines.x[j + 1]! - lines.x[j]!) * kx;
-			const sy = (lines.y[j + 1]! - lines.y[j]!) * KM_PER_DEGREE;
-			const length2 = sx * sx + sy * sy;
-			let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
-			t = t < 0 ? 0 : t > 1 ? 1 : t;
-			const d2 = (ax + t * sx) ** 2 + (ay + t * sy) ** 2;
-			if (d2 < best) {
-				best = d2;
-				bestJ = j;
-				bestT = t;
+		// The ground there as each of them cuts it in turn.
+		let h = ground;
+		for (let i = 0; i < chain.length; i++) {
+			const a = chain[i]!;
+			const al = chainLines[i]!;
+			const an = al.x.length;
+			let best = Infinity;
+			let bestJ = 0;
+			let bestT = 0;
+			for (let j = 0; j + 1 < an; j++) {
+				const ax = (al.x[j]! - hx) * kx;
+				const ay = (al.y[j]! - hy) * KM_PER_DEGREE;
+				const sx = (al.x[j + 1]! - al.x[j]!) * kx;
+				const sy = (al.y[j + 1]! - al.y[j]!) * KM_PER_DEGREE;
+				const length2 = sx * sx + sy * sy;
+				let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
+				t = t < 0 ? 0 : t > 1 ? 1 : t;
+				const d2 = (ax + t * sx) ** 2 + (ay + t * sy) ** 2;
+				if (d2 < best) {
+					best = d2;
+					bestJ = j;
+					bestT = t;
+				}
 			}
+			const { seedWord } = prepared;
+			const value = valleyValue(
+				prepared,
+				al,
+				0,
+				an - 1,
+				bestJ,
+				bestT,
+				hx,
+				hy,
+				kx,
+				Math.sqrt(best),
+				1,
+				chainBasin[i]!,
+				set.salt[a]!,
+				h,
+				1 + 0.22 * noiseAt(point, 15 / LAB_KM, seedWord),
+				noiseAt(point, 5 / LAB_KM, seedWord + 101),
+				noiseAt(point, 42 / LAB_KM, seedWord + 763)
+			);
+			h = Math.min(h, value);
 		}
-		const { seedWord } = prepared;
-		return valleyValue(
-			prepared,
-			lines,
-			0,
-			n - 1,
-			bestJ,
-			bestT,
-			hx,
-			hy,
-			kx,
-			Math.sqrt(best),
-			1,
-			tributary.basin,
-			tributary.salt,
-			ground,
-			1 + 0.22 * noiseAt(point, 15 / LAB_KM, seedWord),
-			noiseAt(point, 5 / LAB_KM, seedWord + 101),
-			noiseAt(point, 42 / LAB_KM, seedWord + 763)
-		);
+		return h;
 	};
+	const salt = set.salt[q]!;
 	for (const bank of [1, -1]) {
 		const offset = bank > 0 ? 0.25 : 0.75;
 		for (let k = 0; k + offset < psi[n - 1]!; k++) {
-			const jitter = 0.3 * (hashInts(tributary.salt, k, bank) - 0.5);
+			const jitter = 0.3 * (hashInts(salt, k, bank) - 0.5);
 			const at = Math.min(psi[n - 1]!, k + offset + jitter);
 			let j = 0;
 			while (j + 2 < n && psi[j + 1]! <= at) j++;
@@ -1847,12 +2080,13 @@ function spawnSecond(
 				j,
 				t,
 				bank,
-				Math.floor(hashInts(tributary.salt, k, bank, 2) * 2147483647),
+				Math.floor(hashInts(salt, k, bank, generation) * 2147483647),
 				ox,
 				oy,
 				budget,
 				grown,
-				2,
+				generation,
+				q,
 				surface
 			);
 		}
@@ -1877,9 +2111,10 @@ function growTributary(
 	oy: number,
 	budget: number,
 	grown: Grown,
-	generation: 1 | 2,
+	generation: number,
+	parentCurve: number,
 	surface: ((x: number, y: number, high: number, kx: number) => number) | undefined
-): Grown1 | undefined {
+): boolean {
 	const p = parent.lines;
 	const x0 = p.x[j]! + (p.x[j + 1]! - p.x[j]!) * t;
 	const y0 = p.y[j]! + (p.y[j + 1]! - p.y[j]!) * t;
@@ -1891,7 +2126,7 @@ function growTributary(
 	const tx = (p.x[j + 1]! - p.x[j]!) * kx;
 	const ty = (p.y[j + 1]! - p.y[j]!) * KM_PER_DEGREE;
 	const tl = Math.hypot(tx, ty);
-	if (tl < 1e-9) return undefined;
+	if (tl < 1e-9) return false;
 	// Upstream, and away from the parent on this bank.
 	const ux = tx / tl;
 	const uy = ty / tl;
@@ -1954,7 +2189,7 @@ function growTributary(
 		py = qy;
 	}
 	const n = xs.length;
-	if (n < 4) return undefined;
+	if (n < 4) return false;
 
 	const along = new Float32Array(n);
 	for (let k = 1; k < n; k++) {
@@ -1986,20 +2221,12 @@ function growTributary(
 		}
 		read = k;
 	}
-	if (ground[n - 1]! - bed0 < TRIBUTARY_MIN_RELIEF) return undefined;
+	if (ground[n - 1]! - bed0 < Math.min(TRIBUTARY_MIN_RELIEF, TRIBUTARY_MIN_RISE * length)) {
+		return false;
+	}
 
 	const wall = Math.max(0.05, Math.min(wallT, TRIBUTARY_WALL_LENGTH * length));
 	const basin = 0.5 + 0.5 * hashInts(salt, 2);
-	const lines: ValleyLines = {
-		x: Float64Array.from(xs),
-		y: Float64Array.from(ys),
-		z: new Float32Array(n),
-		along,
-		head: new Float32Array(n),
-		floor: new Float32Array(n),
-		wall: new Float32Array(n).fill(wall),
-		glacial: new Float32Array(n).fill(ice)
-	};
 	grown.curveFirst.push(grown.x.length);
 	let bed = bed0;
 	for (let k = 0; k < n; k++) {
@@ -2009,23 +2236,21 @@ function growTributary(
 			TRIBUTARY_HEAD_DEPTH * u +
 			(TRIBUTARY_DEPTH - TRIBUTARY_HEAD_DEPTH * 0.5) * Math.sin(Math.PI * u);
 		bed = Math.max(bed, ground[k]! - depth * Math.max(0, ground[k]! - bed0));
-		lines.z[k] = bed;
-		lines.head![k] = u;
-		lines.floor![k] = Math.max(0.01, floor0 * (1 - 0.93 * u));
 		grown.x.push(xs[k]!);
 		grown.y.push(ys[k]!);
 		grown.z.push(bed);
 		grown.along.push(along[k]!);
 		grown.head.push(u);
-		grown.floor.push(lines.floor![k]!);
+		grown.floor.push(Math.max(0.01, floor0 * (1 - 0.93 * u)));
 		grown.wall.push(wall);
 		grown.glacial.push(ice);
 	}
 	grown.generation.push(generation);
+	grown.parent.push(parentCurve);
 	grown.basin.push(basin);
 	grown.salt.push(salt);
 	grown.reach.push(1.49 * floor0 + 1.51 * wall);
-	return { lines, basin, salt };
+	return true;
 }
 
 /** The distance (km) from (x, y) to a parent near its sample `j`, looking `window` km along it. */
@@ -2092,13 +2317,14 @@ function wrapX(prepared: PreparedSkeleton, x: number): number {
 	return minX + ((((x - minX) % span) + span) % span);
 }
 
-function packTributaries(grown: Grown): Tributaries {
+function packTributaries(grown: Grown, depth: number): Tributaries {
 	const count = grown.generation.length;
 	const curveFirst = Int32Array.from([...grown.curveFirst, grown.x.length]);
 	const x = Float64Array.from(grown.x);
 	const y = Float64Array.from(grown.y);
 	const set: Tributaries = {
 		count,
+		depth,
 		curveFirst,
 		x,
 		y,
@@ -2109,6 +2335,7 @@ function packTributaries(grown: Grown): Tributaries {
 		wall: Float32Array.from(grown.wall),
 		glacial: Float32Array.from(grown.glacial),
 		generation: Uint8Array.from(grown.generation),
+		parent: Int32Array.from(grown.parent),
 		basin: Float32Array.from(grown.basin),
 		salt: Int32Array.from(grown.salt),
 		minX: new Float64Array(count),
@@ -2118,6 +2345,7 @@ function packTributaries(grown: Grown): Tributaries {
 		reach: Float32Array.from(grown.reach),
 		bounds: new Float32Array(count * BOUND_FIELDS),
 		grid: {
+			generations: depth,
 			minX: 0,
 			minY: 0,
 			cellX: 1,
@@ -2206,22 +2434,26 @@ function tributaryGrid(set: Tributaries): Tributaries['grid'] {
 	const cellY = Math.max(1e-9, ((maxY - minY) / rows) * (1 + 1e-9));
 	const column = (x: number) => Math.min(columns - 1, Math.max(0, Math.floor((x - minX) / cellX)));
 	const row = (y: number) => Math.min(rows - 1, Math.max(0, Math.floor((y - minY) / cellY)));
-	const counts = new Int32Array(columns * rows * 2 + 1);
+	const generations = set.depth;
+	const buckets = columns * rows * generations;
+	const counts = new Int32Array(buckets + 1);
 	for (let pass = 0; pass < 2; pass++) {
-		const items = pass === 1 ? new Int32Array(counts[columns * rows * 2]!) : undefined;
+		const items = pass === 1 ? new Int32Array(counts[buckets]!) : undefined;
 		const fill = pass === 1 ? counts.slice() : undefined;
 		for (let q = 0; q < count; q++) {
 			const g = set.generation[q]! - 1;
 			for (let j = row(boxes[q * 4 + 2]!); j <= row(boxes[q * 4 + 3]!); j++) {
 				for (let i = column(boxes[q * 4]!); i <= column(boxes[q * 4 + 1]!); i++) {
-					const b = (j * columns + i) * 2 + g;
+					const b = (j * columns + i) * generations + g;
 					if (items) items[fill![b]!++] = q;
 					else counts[b + 1]!++;
 				}
 			}
 		}
-		if (items) return { minX, minY, cellX, cellY, columns, rows, starts: counts, items };
-		for (let b = 0; b < columns * rows * 2; b++) counts[b + 1] = counts[b + 1]! + counts[b]!;
+		if (items) {
+			return { generations, minX, minY, cellX, cellY, columns, rows, starts: counts, items };
+		}
+		for (let b = 0; b < buckets; b++) counts[b + 1] = counts[b + 1]! + counts[b]!;
 	}
 	throw new Error('unreachable');
 }
@@ -2237,8 +2469,8 @@ function carveTributaries(
 	kx: number,
 	h0: number,
 	candidates: number,
-	first: number,
-	second: number,
+	shares: ArrayLike<number>,
+	depth: number,
 	roughness: number,
 	sideNoise: number,
 	floorNoise: number
@@ -2246,15 +2478,20 @@ function carveTributaries(
 	const scratch = prepared.scratch;
 	const spanList = scratch.tributarySpans;
 	for (let k = 0; k < candidates; k++) spanList[k] = scratch.candidates[k]!;
-	if (prepared.tributaries.size + candidates > TRIBUTARY_CACHE) prepared.tributaries.clear();
+	// Cleared before growing, never while: every candidate's set stays.
+	if (prepared.tributaryCurves >= TRIBUTARY_CACHE) {
+		prepared.tributaries.clear();
+		prepared.tributaryCurves = 0;
+	}
 	// Growing evaluates the skeleton elsewhere: the query's point is kept.
 	const p0 = point[0]!;
 	const p1 = point[1]!;
 	const p2 = point[2]!;
 	let grew = false;
 	for (let k = 0; k < candidates; k++) {
-		if (!prepared.tributaries.has(spanList[k]!)) {
-			tributariesOf(prepared, spanList[k]!);
+		const set = prepared.tributaries.get(spanList[k]!);
+		if (!set || set.depth < depth) {
+			growInCache(prepared, spanList[k]!, set, depth);
 			grew = true;
 		}
 	}
@@ -2267,8 +2504,8 @@ function carveTributaries(
 	let h = h0;
 	const rise = FLOOR_RISE + FLOOR_NOISE * floorNoise;
 	const sideWidening = 1 + 0.21 * Math.abs(sideNoise);
-	for (let generation = 1; generation <= 2; generation++) {
-		const share = generation === 1 ? first : second;
+	for (let generation = 1; generation <= depth; generation++) {
+		const share = shares[generation - 1]!;
 		if (share <= 0) continue;
 		const ground = h;
 		for (let k = 0; k < candidates; k++) {
@@ -2280,7 +2517,7 @@ function carveTributaries(
 			const i = Math.floor((qx - grid.minX) / grid.cellX);
 			const j = Math.floor((y - grid.minY) / grid.cellY);
 			if (i < 0 || j < 0 || i >= grid.columns || j >= grid.rows) continue;
-			const b = (j * grid.columns + i) * 2 + generation - 1;
+			const b = (j * grid.columns + i) * grid.generations + generation - 1;
 			for (let n = grid.starts[b]!; n < grid.starts[b + 1]!; n++) {
 				const q = grid.items[n]!;
 				// What it has to cut below to lower the ground below `h`, with
@@ -2309,6 +2546,19 @@ function carveTributaries(
 		}
 	}
 	return h;
+}
+
+/** `tributariesOf` without clearing the cache: see `carveTributaries`. */
+function growInCache(
+	prepared: PreparedSkeleton,
+	s: number,
+	cached: Tributaries | undefined,
+	depth: number
+): void {
+	let set = cached ?? firstGeneration(prepared, s);
+	while (set.depth < depth) set = nextGeneration(prepared, s, set);
+	prepared.tributaryCurves += set.count - (cached?.count ?? 0);
+	prepared.tributaries.set(s, set);
 }
 
 /** The ground a tributary leaves at the query: `ground` beyond its walls. */
