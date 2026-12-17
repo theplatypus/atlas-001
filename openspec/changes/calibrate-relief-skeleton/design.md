@@ -58,18 +58,18 @@ See proposal.md for the motivation. What the code does today, and what was measu
 
 ### 1. Reference values and bands
 
-Each band is a published range for real mountains, widened where generated worlds and the measuring method cannot match real ones exactly. The values below are recalled from the literature. Task 1.2 checks each one against its source, records the page or table, and adjusts a band before any tuning starts.
+Each band is a published range for real mountains, widened where generated worlds and the measuring method cannot match real ones exactly. Task 1.2 checked each against its source and changed three bands: relief within 5 km (1,000–2,000 m, not 1,200–2,500 m), floor width (exponent 0.25–0.45 and 0.2–2.5 km at 1,000 km², not 0.3–0.5 and 0.5–2.5 km), and the valley density's upper edge, now marked as a limit of resolution rather than of nature. `docs/relief-skeleton/calibration.md` records the sources, pages and what each was measured on.
 
 | Measure (spec scenario)                   | Reference                                                                                          | Band                         |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------- |
 | Hack exponent h, L ∝ A^h                  | Hack 1957, h ≈ 0.6; Rigon et al. 1996, 0.57 ± 0.03; Montgomery & Dietrich 1992, about 0.5 for large basins | 0.5–0.62                     |
 | Bifurcation ratio                         | Horton 1945; Strahler 1957: 3–5 in natural networks                                                 | median 3–5, each 2–7         |
 | Half-width / outlet spacing               | Hovius 1996: 1.91–2.23 over eleven linear belts; Talling et al. 1997 for fault blocks              | 1.6–2.6                      |
-| Relief within 5 km                        | Ahnert 1970; Montgomery & Brandon 2002: local relief in active ranges levels off at about 1–2 km  | 1,200–2,500 m                |
+| Relief within 5 km                        | Montgomery & Brandon 2002: mean local relief in a 10 km-diameter circle levels off at 1–2 km in active ranges; Ahnert 1970 for inactive ones | 1,000–2,000 m                |
 | (mean − min) / (max − min)                | Strahler 1952 hypsometric integral; Pike & Wilson 1971 show the ratio equals it                     | 0.35–0.6                     |
-| Floor width ∝ A^b                         | Leopold & Maddock 1953, channel width ∝ Q^0.5; valley floor studies (e.g. Clubb et al. 2022) find 0.3–0.5 | b 0.3–0.5; 0.5–2.5 km at 1,000 km² |
+| Floor width ∝ A^b                         | Clubb et al. 2022: 0.3 ± 0.06; Brocard & van der Beek 2006 (Alps): 0.3–0.4; Langston & Temme 2019: 0.10–0.42; W(1,000 km²) about 0.13–2.5 km | b 0.25–0.45; 0.2–2.5 km at 1,000 km² |
 | Mean slope at 90 m                        | Burbank et al. 1996; Montgomery 2001; Larsen & Montgomery 2012: threshold hillslopes, 25–35° in active ranges at 90 m | 22–35°, ≤ 10 % above 45°, ≤ 12 % below 5° |
-| Valley density at zoom 14                 | Montgomery & Dietrich 1988, 1989 (channel heads); Roering et al. 2007 (hillslope length 50–250 m): Dd ≈ 1 / (2 × hillslope length), 2–5 km⁻¹ | 1.2–5 km⁻¹                   |
+| Valley density at zoom 14                 | Perron et al. 2009: valley spacing 30–321 m at five sites; Roering et al. 2007: hillslopes about 50–250 m, so Dd ≈ 1 / (2 × hillslope length) reaches 2–10 km⁻¹ | 1.2–5 km⁻¹, the upper edge a resolution limit |
 | Spacing at which generations stop         | Twice a hillslope of about 200 m                                                                     | 0.4 km                       |
 
 Two kinds of measure are kept apart:

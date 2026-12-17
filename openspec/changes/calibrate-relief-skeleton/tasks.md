@@ -2,7 +2,7 @@
 
 ## 1. Baseline and references
 
-- [ ] 1.1 Record the baseline:
+- [x] 1.1 Record the baseline:
   - `npm run bench` medians for the three presets;
   - the e2e tile timings from `tests/e2e/terrain3d.spec.ts` (median relief, elevation and vector tile);
   - the counts of stored anchors on the calibration worlds;
@@ -10,35 +10,35 @@
 
   Verify that the numbers are written in `docs/relief-skeleton/calibration.md` under a new "Real ranges" section and that the images exist.
 
-- [ ] 1.2 Check every reference in design §1 against its source: value, units, page or table, and what it was measured on. Record them in the "Real ranges" section. Where a source disagrees with a band, change the band in the design and in the spec deltas before any tuning. Verify that each band in `specs/` has a cited source in the document and that `openspec validate calibrate-relief-skeleton --strict` still passes.
+- [x] 1.2 Check every reference in design §1 against its source: value, units, page or table, and what it was measured on. Record them in the "Real ranges" section. Where a source disagrees with a band, change the band in the design and in the spec deltas before any tuning. Verify that each band in `specs/` has a cited source in the document and that `openspec validate calibrate-relief-skeleton --strict` still passes.
 
 ## 2. Measuring code
 
-- [ ] 2.1 Create `src/lib/world/skeleton/geomorphometry.ts` with `calibrationWindows`, following the "Calibration worlds and windows" requirement. Verify with unit tests in `tests/unit/geomorphometry.test.ts` that:
+- [x] 2.1 Create `src/lib/world/skeleton/geomorphometry.ts` with `calibrationWindows`, following the "Calibration worlds and windows" requirement. Verify with unit tests in `tests/unit/geomorphometry.test.ts` that:
   - two runs give the same centres in the same order;
   - region `bench-1` gives at least four windows;
   - every centre lies where the skeleton share is 1.
-- [ ] 2.2 Add `hackFit`, with path lengths along the prepared polylines, and `bifurcationRatios`, from the curves' Strahler orders. Verify with unit tests on hand-built trees:
+- [x] 2.2 Add `hackFit`, with path lengths along the prepared polylines, and `bifurcationRatios`, from the curves' Strahler orders. Verify with unit tests on hand-built trees:
   - a binary tree of known lengths gives the expected exponent;
   - a tree with 27, 9, 3 and 1 valleys by order gives ratios of 3.
 
   Also print both measures for region `bench-1`.
-- [ ] 2.3 Add `outletSpacing`. On the `beltInput` fixture, it takes the crest latitude as the main divide and the skeleton domain's edge as the front, and keeps the valleys whose heads lie within a quarter of the half-width of the divide. Verify with a unit test on a synthetic set of evenly spaced outlets that the spacing is exact, and print the ratio for the fixture at strike alignment 0.5.
-- [ ] 2.4 Add `windowRelief`, `hypsometry` and `floorWidths`, sampling `skeletonElevation` every 100 m in windows and every 20 m across valleys. Verify with unit tests:
+- [x] 2.3 Add `outletSpacing`. On the `beltInput` fixture, it takes the crest latitude as the main divide and the skeleton domain's edge as the front, and keeps the valleys whose heads lie within a quarter of the half-width of the divide. Verify with a unit test on a synthetic set of evenly spaced outlets that the spacing is exact, and print the ratio for the fixture at strike alignment 0.5.
+- [x] 2.4 Add `windowRelief`, `hypsometry` and `floorWidths`, sampling `skeletonElevation` every 100 m in windows and every 20 m across valleys. Verify with unit tests:
   - on a plane tilted by 1,000 m over a window, relief is 1,000 m and the ratio is 0.5;
   - on a synthetic valley of known floor, the floor width is found within 20 m.
-- [ ] 2.5 Add `valleyDensity` (lines in four directions, low points at least 10 m deep, π/2 × crossings per km) and `slopeStats` (mean slope and the shares above 45° and below 5°, at a given sample step) on a `WorldDetail`. Verify with unit tests:
+- [x] 2.5 Add `valleyDensity` (lines in four directions, low points at least 10 m deep, π/2 × crossings per km) and `slopeStats` (mean slope and the shares above 45° and below 5°, at a given sample step) on a `WorldDetail`. Verify with unit tests:
   - on a synthetic surface of parallel valleys 1 km apart, the density is within 10 % of 1 km⁻¹;
   - on a 30° plane, the mean slope is 30°.
 
 ## 3. Calibration script
 
-- [ ] 3.1 Add `scripts/calibrate.ts` and an `npm run calibrate` script. It generates the six calibration worlds, runs every measure, and prints per preset a table of value per seed, median, band, source, and in or out. It then prints the lab panel from `scripts/calibrate-relief.ts`, and exits with code 1 when a gated median is out of band. Verify that:
+- [x] 3.1 Add `scripts/calibrate.ts` and an `npm run calibrate` script. It generates the six calibration worlds, runs every measure, and prints per preset a table of value per seed, median, band, source, and in or out. It then prints the lab panel from `scripts/calibrate-relief.ts`, and exits with code 1 when a gated median is out of band. Verify that:
   - it runs end to end and lists every scenario of both deltas;
   - two runs print the same tables apart from durations;
   - setting `FLOOR_EXPONENT` to 0.8 makes it fail and name "Floors widen with the area drained".
-- [ ] 3.2 Add the quick subset to `tests/unit/geomorphometry.test.ts`: region `bench-1` only, with Hack, bifurcation, relief, hypsometry and one slope square, plus the belt fixture's outlet spacing. Mark each band check `it.fails` until group 5 tunes it, so the tests show as expected failures. Verify that `npx vitest run tests/unit/geomorphometry.test.ts` runs in under 10 s.
-- [ ] 3.3 Run `npm run calibrate` on the unchanged code and record the full report as the "before" table in `calibration.md`. Verify that the table is in the document.
+- [x] 3.2 Add the quick subset to `tests/unit/geomorphometry.test.ts`: region `bench-1` only, with Hack, bifurcation, relief, hypsometry and one slope square, plus the belt fixture's outlet spacing. Mark each band check `it.fails` until group 5 tunes it, so the tests show as expected failures. Verify that `npx vitest run tests/unit/geomorphometry.test.ts` runs in under 10 s.
+- [x] 3.3 Run `npm run calibrate` on the unchanged code and record the full report as the "before" table in `calibration.md`. Verify that the table is in the document.
 
 ## 4. Finer tributaries by level
 

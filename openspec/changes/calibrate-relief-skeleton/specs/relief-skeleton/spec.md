@@ -49,14 +49,14 @@ The stored valley tree SHALL have the proportions of real mountain drainage, mea
 
 The skeleton's elevation SHALL have the relief, hypsometry and valley floors of real high mountain ranges, measured on the calibration worlds before finer tributaries and finishing erosion:
 
-- the relief within 5 km of a point in the high mountains SHALL be that of active ranges, about 1 to 2.5 km;
+- the relief within 5 km of a point in the high mountains SHALL be that of active ranges, about 1 to 2 km;
 - the ground SHALL be spread between valley floors and crests as in mature mountain catchments, its mean lying 35 to 60 % of the way from the lowest to the highest point;
-- a valley's floor SHALL widen with the area it drains as real valley floors do, roughly as the area to a power between 0.3 and 0.5.
+- a valley's floor SHALL widen with the area it drains as real valley floors do, roughly as the area to a power between 0.25 and 0.45.
 
 #### Scenario: Relief within a window
 
 - **WHEN** the skeleton's elevation is sampled every 100 m in every calibration window
-- **THEN** the median difference between the highest and the lowest sample of a window is between 1,200 and 2,500 m for each preset
+- **THEN** the median difference between the highest and the lowest sample of a window is between 1,000 and 2,000 m for each preset
 
 #### Scenario: Hypsometry
 
@@ -66,7 +66,7 @@ The skeleton's elevation SHALL have the relief, hypsometry and valley floors of 
 #### Scenario: Floors widen with the area drained
 
 - **WHEN** the skeleton's elevation is sampled across stored valleys of the calibration worlds draining 10 to 10,000 km², every 20 m along lines square to the valley, and each floor's width is taken as the width of ground within 5 % of the local relief of the bed
-- **THEN** the floor width fitted against the area drained as a power law has an exponent between 0.3 and 0.5, and a valley draining 1,000 km² has a floor between 0.5 and 2.5 km wide
+- **THEN** the floor width fitted against the area drained as a power law has an exponent between 0.25 and 0.45, and a valley draining 1,000 km² has a floor between 0.2 and 2.5 km wide
 
 ### Requirement: Calibration report
 
