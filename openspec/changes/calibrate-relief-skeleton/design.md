@@ -170,6 +170,7 @@ This settles relief-skeleton's second open question. The rule is in the `zoom-de
 - **Generation.** Only constants change in the skeleton and height stages. Wider walls or more stored anchors raise the cost of `carve` in the height stage. `npm run bench` is recorded before and after:
   - `tests/unit/budget.test.ts` must still pass for the region and the continent;
   - the planet, expected to keep failing, must not slow by more than 5 %.
+- **As measured.** The baseline already missed the region and continent budgets (1,323 and 2,561 ms). After the tuning they stay within run-to-run noise of it (1,321–1,429 and 2,168–2,342 ms), and the planet is 2.7 % faster. Bringing the region and the continent back under budget is deferred to the performance work planned after the larger changes, by decision of the change's owner; this change only must not make them slower.
 - **Tiles.**
   - Deeper generations show only from about zoom 12, where a 512 px tile covers about 10 km and touches few spans, and each span's growth is cached.
   - The e2e tile budget test (300 / 300 / 120 ms) must still pass, and the medians are recorded before and after.

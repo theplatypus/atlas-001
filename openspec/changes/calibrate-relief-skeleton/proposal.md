@@ -58,6 +58,6 @@ None.
 - **Tests:** `tests/unit/geomorphometry.test.ts` (new), and the finer-tributary tests in `tests/unit/zoomDetail.test.ts` for any number of generations.
 - **Docs:** `docs/relief-skeleton/calibration.md` gains a real-world section, with before and after screenshots and the reference values. The README describes the calibration.
 - **Budgets:**
-  - region 1 s and continent 2 s must still hold;
+  - region 1 s and continent 2 s must still hold where they held before (on the reference machine they already missed before this change; that is left to the later performance work);
   - the planet, over budget today, must not slow by more than 5 %;
   - the tile budget in `tests/e2e/terrain3d.spec.ts` (median 300 ms for relief and elevation tiles, 120 ms for vector tiles) must still hold with the extra generations.
