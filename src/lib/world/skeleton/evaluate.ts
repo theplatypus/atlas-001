@@ -126,7 +126,7 @@ export interface PreparedSkeleton {
 	terrain?: (x: number, y: number, out: Float64Array) => void;
 	/** Finer tributaries, by the span of valley they join: grown on first use. */
 	tributaries: Map<number, Tributaries>;
-	/** Curves held in `tributaries`, all generations. */
+	/** Curves held in `tributaries` and their families, all generations. */
 	tributaryCurves: number;
 	/** See `generationSpacings`: measured on first use, a generation at a time. */
 	spacing?: SpacingState;
@@ -1598,7 +1598,23 @@ const TRIBUTARY_GROUND_STRIDE = 3;
  * length: a short one only needs to rise as steeply as a long one.
  */
 const TRIBUTARY_MIN_RELIEF = 40;
-const TRIBUTARY_MIN_RISE = Infinity;
+const TRIBUTARY_MIN_RISE = 100;
+/**
+ * Generations from this one on are grown curve by curve, only where a
+ * query falls within reach of the curve's family: a span's whole tree that
+ * deep would cost far more than the ground anyone looks at.
+ */
+const LOCAL_FROM = 3;
+let localFrom = LOCAL_FROM;
+
+/**
+ * For tests: grow every generation span by span, whole, instead of the
+ * deeper ones curve by curve. The ground is the same either way.
+ */
+export function growWholeSpans(whole: boolean): void {
+	localFrom = whole ? Infinity : LOCAL_FROM;
+}
+
 /** Tributary curves kept, at most, per thread: about 40,000 spans of two generations. */
 const TRIBUTARY_CACHE = 500000;
 
@@ -1637,6 +1653,7 @@ export interface Tributaries {
 	reach: Float32Array;
 	/** Per curve, what its cross-section is bounded by: see `SpanBounds`. */
 	bounds: Float32Array;
+
 	/**
 	 * A grid over the curves' boxes widened by their reach: cell (i, j) of
 	 * generation g lists its curves in `items` from `starts[b]` to
@@ -1973,13 +1990,96 @@ function nextGeneration(prepared: PreparedSkeleton, s: number, set: Tributaries)
 	const budget = prepared.valleys.spans.reach[s]!;
 	for (let q = 0; q < set.count; q++) {
 		if (set.generation[q] !== set.depth) continue;
-		// The first generation's mouth on the span: the budget holds from there.
-		let root = q;
-		while (set.parent[root]! >= 0) root = set.parent[root]!;
-		const mouth = set.curveFirst[root]!;
-		spawnNext(prepared, set, q, set.x[mouth]!, set.y[mouth]!, budget, grown, generation);
+		const line = lineage(prepared, set, q);
+		spawnNext(prepared, line.chain, line.ox, line.oy, budget, grown, generation, q);
 	}
 	return packTributaries(grown, generation);
+}
+
+/** A curve tributaries grow from, and every curve it joins. */
+interface ChainLink {
+	lines: ValleyLines;
+	salt: number;
+}
+
+/**
+ * The deeper generations grown from each set's curves, by set. Kept apart
+ * from the prepared skeleton, which is posted to other threads: every set
+ * belongs to the thread that grew it.
+ */
+const families = new WeakMap<Tributaries, Family>();
+
+/** What is known of the deeper generations grown from a set's curves. */
+interface Family {
+	/** Per curve: its children, once grown. */
+	children?: (Tributaries | undefined)[];
+	/** For a set of children: their parent and the curves it joins, from the first generation down. */
+	chain?: ChainLink[];
+	/** The first generation's mouth on the span: the growth budget holds from there. */
+	ox: number;
+	oy: number;
+	/** Per curve, the reach of its descendants down to `marginDepth`, km: see `inFamily`. */
+	margins?: Float64Array;
+	marginDepth?: number;
+}
+
+/** Curve `q` of a set and every curve it joins, from the first generation down, with the mouth. */
+function lineage(
+	prepared: PreparedSkeleton,
+	set: Tributaries,
+	q: number
+): { chain: ChainLink[]; ox: number; oy: number } {
+	const family = families.get(set);
+	const link = (a: number): ChainLink => ({ lines: curveLines(set, a), salt: set.salt[a]! });
+	if (family?.chain) {
+		return { chain: [...family.chain, link(q)], ox: family.ox, oy: family.oy };
+	}
+	const chain: ChainLink[] = [];
+	let root = q;
+	for (let a = q; a >= 0; a = set.parent[a]!) {
+		chain.unshift(link(a));
+		root = a;
+	}
+	const mouth = set.curveFirst[root]!;
+	return { chain, ox: set.x[mouth]!, oy: set.y[mouth]! };
+}
+
+/**
+ * The children of curve `q` of `set`, the next generation, grown on first
+ * use: the same curves as the span's next generation grows from `q`.
+ */
+function childrenOf(
+	prepared: PreparedSkeleton,
+	s: number,
+	set: Tributaries,
+	q: number
+): Tributaries {
+	let family = families.get(set);
+	if (!family) {
+		family = { ox: 0, oy: 0 };
+		families.set(set, family);
+	}
+	family.children ??= new Array(set.count);
+	const known = family.children[q];
+	if (known) return known;
+	const line = lineage(prepared, set, q);
+	const grown = emptyGrown();
+	const generation = set.generation[q]! + 1;
+	spawnNext(
+		prepared,
+		line.chain,
+		line.ox,
+		line.oy,
+		prepared.valleys.spans.reach[s]!,
+		grown,
+		generation,
+		q
+	);
+	const children = packTributaries(grown, generation);
+	families.set(children, { chain: line.chain, ox: line.ox, oy: line.oy });
+	family.children[q] = children;
+	prepared.tributaryCurves += children.count;
+	return children;
 }
 
 /**
@@ -1989,15 +2089,15 @@ function nextGeneration(prepared: PreparedSkeleton, s: number, set: Tributaries)
  */
 function spawnNext(
 	prepared: PreparedSkeleton,
-	set: Tributaries,
-	q: number,
+	chain: readonly ChainLink[],
 	ox: number,
 	oy: number,
 	budget: number,
 	grown: Grown,
-	generation: number
+	generation: number,
+	parentIndex: number
 ): void {
-	const lines = curveLines(set, q);
+	const lines = chain[chain.length - 1]!.lines;
 	const n = lines.x.length;
 	const psi = new Float32Array(n);
 	for (let j = 1; j < n; j++) {
@@ -2007,19 +2107,14 @@ function spawnNext(
 			(step * (1 / lines.wall![j]! + 1 / lines.wall![j - 1]!)) / (2 * TRIBUTARY_SPACING);
 	}
 	const parent: Parent = { lines, first: 0, last: n - 1 };
-	// `q` and the curves it joins, from the first generation down.
-	const chain: number[] = [];
-	for (let a = q; a >= 0; a = set.parent[a]!) chain.unshift(a);
-	const chainLines = chain.map((a) => (a === q ? lines : curveLines(set, a)));
-	// Their basin shapes at full precision, as `growTributary` drew them: the
-	// set keeps them rounded, for carving.
-	const chainBasin = chain.map((a) => 0.5 + 0.5 * hashInts(set.salt[a]!, 2));
+	// The basin shapes of the parent and the curves it joins at full
+	// precision, as `growTributary` drew them: sets keep them rounded, for carving.
+	const chainBasin = chain.map((link) => 0.5 + 0.5 * hashInts(link.salt, 2));
 	const surface = (hx: number, hy: number, ground: number, kx: number): number => {
 		// The ground there as each of them cuts it in turn.
 		let h = ground;
 		for (let i = 0; i < chain.length; i++) {
-			const a = chain[i]!;
-			const al = chainLines[i]!;
+			const al = chain[i]!.lines;
 			const an = al.x.length;
 			let best = Infinity;
 			let bestJ = 0;
@@ -2053,7 +2148,7 @@ function spawnNext(
 				Math.sqrt(best),
 				1,
 				chainBasin[i]!,
-				set.salt[a]!,
+				chain[i]!.salt,
 				h,
 				1 + 0.22 * noiseAt(point, 15 / LAB_KM, seedWord),
 				noiseAt(point, 5 / LAB_KM, seedWord + 101),
@@ -2063,7 +2158,7 @@ function spawnNext(
 		}
 		return h;
 	};
-	const salt = set.salt[q]!;
+	const salt = chain[chain.length - 1]!.salt;
 	for (const bank of [1, -1]) {
 		const offset = bank > 0 ? 0.25 : 0.75;
 		for (let k = 0; k + offset < psi[n - 1]!; k++) {
@@ -2086,7 +2181,7 @@ function spawnNext(
 				budget,
 				grown,
 				generation,
-				q,
+				parentIndex,
 				surface
 			);
 		}
@@ -2317,6 +2412,28 @@ function wrapX(prepared: PreparedSkeleton, x: number): number {
 	return minX + ((((x - minX) % span) + span) % span);
 }
 
+/**
+ * How far beyond a curve of generation `generation`, with floors and walls
+ * at most `floor` and `wall` km wide, its descendants down to generation
+ * `depth` reach, km. Each child stays within its parent's floor and most of
+ * its wall of the parent (`farthest` in `growTributary`, with room for its
+ * chords), with a floor and walls no wider than `TRIBUTARY_FLOOR` and
+ * `TRIBUTARY_WALL` of its parent's, or the least widths.
+ */
+function familyMargin(floor: number, wall: number, generation: number, depth: number): number {
+	let margin = 0;
+	let widest = 0;
+	let f = floor;
+	let w = wall;
+	for (let g = generation + 1; g <= depth; g++) {
+		margin += 1.2 * (f + TRIBUTARY_REACH * w);
+		f = Math.max(0.01, TRIBUTARY_FLOOR * f);
+		w = Math.max(0.05, TRIBUTARY_WALL * w);
+		widest = Math.max(widest, 1.49 * f + 1.51 * w);
+	}
+	return margin + widest;
+}
+
 function packTributaries(grown: Grown, depth: number): Tributaries {
 	const count = grown.generation.length;
 	const curveFirst = Int32Array.from([...grown.curveFirst, grown.x.length]);
@@ -2488,10 +2605,11 @@ function carveTributaries(
 	const p1 = point[1]!;
 	const p2 = point[2]!;
 	let grew = false;
+	const spanDepth = Math.min(depth, localFrom - 1);
 	for (let k = 0; k < candidates; k++) {
 		const set = prepared.tributaries.get(spanList[k]!);
-		if (!set || set.depth < depth) {
-			growInCache(prepared, spanList[k]!, set, depth);
+		if (!set || set.depth < spanDepth) {
+			growInCache(prepared, spanList[k]!, set, spanDepth);
 			grew = true;
 		}
 	}
@@ -2504,7 +2622,7 @@ function carveTributaries(
 	let h = h0;
 	const rise = FLOOR_RISE + FLOOR_NOISE * floorNoise;
 	const sideWidening = 1 + 0.21 * Math.abs(sideNoise);
-	for (let generation = 1; generation <= depth; generation++) {
+	for (let generation = 1; generation <= spanDepth; generation++) {
 		const share = shares[generation - 1]!;
 		if (share <= 0) continue;
 		const ground = h;
@@ -2545,7 +2663,151 @@ function carveTributaries(
 			}
 		}
 	}
+	if (depth < localFrom) return h;
+
+	// The deeper generations: the families whose reach holds the query, a
+	// generation at a time, all grown before any is carved.
+	let parents = localParents;
+	let next = localNext;
+	parents.count = 0;
+	for (let k = 0; k < candidates; k++) {
+		const s = spanList[k]!;
+		const set = prepared.tributaries.get(s)!;
+		if (set.count === 0) continue;
+		const qx = frameX(prepared, prepared.valleys.spans, s, x);
+		const margins = familyMargins(prepared, set, depth);
+		// Packed breadth first: the generation the families grow from comes
+		// last, or before deeper ones where the whole span was grown deeper.
+		for (let q = set.count - 1; q >= 0; q--) {
+			const g = set.generation[q]!;
+			if (g < localFrom - 1) break;
+			if (g === localFrom - 1 && inFamily(set, margins, q, qx, y, kx)) {
+				pushParent(parents, s, set, q, qx);
+			}
+		}
+	}
+	for (let generation = localFrom; generation <= depth && parents.count > 0; generation++) {
+		grew = false;
+		for (let n = 0; n < parents.count; n++) {
+			const set = parents.set[n]!;
+			const q = parents.q[n]!;
+			if (!families.get(set)?.children?.[q]) {
+				childrenOf(prepared, parents.s[n]!, set, q);
+				grew = true;
+			}
+		}
+		if (grew) {
+			point[0] = p0;
+			point[1] = p1;
+			point[2] = p2;
+		}
+		const share = shares[generation - 1]!;
+		const ground = h;
+		next.count = 0;
+		for (let n = 0; n < parents.count; n++) {
+			const children = families.get(parents.set[n]!)!.children![parents.q[n]!]!;
+			if (children.count === 0) continue;
+			const qx = parents.qx[n]!;
+			const margins = generation < depth ? familyMargins(prepared, children, depth) : undefined;
+			for (let q = 0; q < children.count; q++) {
+				if (share > 0) {
+					const needed = Math.min(ground, ground + (h - ground) / share) + BOUND_MARGIN_M;
+					const value = tributaryValue(
+						prepared,
+						children,
+						q,
+						qx,
+						y,
+						kx,
+						ground,
+						needed,
+						roughness,
+						sideNoise,
+						floorNoise,
+						rise,
+						sideWidening
+					);
+					if (value < ground) {
+						const carved = ground + share * (value - ground);
+						if (carved < h) h = carved;
+					}
+				}
+				if (margins && inFamily(children, margins, q, qx, y, kx)) {
+					pushParent(next, parents.s[n]!, children, q, qx);
+				}
+			}
+		}
+		const swap = parents;
+		parents = next;
+		next = swap;
+	}
 	return h;
+}
+
+/** Curves whose families may reach a query: see `carveTributaries`. */
+interface LocalParents {
+	count: number;
+	s: number[];
+	set: Tributaries[];
+	q: number[];
+	qx: number[];
+}
+const localParents: LocalParents = { count: 0, s: [], set: [], q: [], qx: [] };
+const localNext: LocalParents = { count: 0, s: [], set: [], q: [], qx: [] };
+
+function pushParent(list: LocalParents, s: number, set: Tributaries, q: number, qx: number): void {
+	const n = list.count++;
+	list.s[n] = s;
+	list.set[n] = set;
+	list.q[n] = q;
+	list.qx[n] = qx;
+}
+
+/**
+ * Whether curve `q`'s descendants may reach (qx, y), its family's reach
+ * being `margins[q]` (see `familyMargins`): distances in km at the query's
+ * latitude, as `tributaryValue` measures them. The margins leave 2 % of
+ * room for the latitude changing within the family.
+ */
+function inFamily(
+	set: Tributaries,
+	margins: Float64Array,
+	q: number,
+	qx: number,
+	y: number,
+	kx: number
+): boolean {
+	const margin = margins[q]!;
+	const ey = Math.max(0, set.minY[q]! - y, y - set.maxY[q]!) * KM_PER_DEGREE;
+	if (ey > margin) return false;
+	const ex = Math.max(0, set.minX[q]! - qx, qx - set.maxX[q]!) * kx;
+	return ex * ex + ey * ey <= margin * margin;
+}
+
+/** Each curve's family reach down to generation `depth`, km, kept for the last depth asked. */
+function familyMargins(prepared: PreparedSkeleton, set: Tributaries, depth: number): Float64Array {
+	let family = families.get(set);
+	if (!family) {
+		family = { ox: 0, oy: 0 };
+		families.set(set, family);
+	}
+	if (family.margins && family.marginDepth === depth) return family.margins;
+	const margins = new Float64Array(set.count);
+	for (let q = 0; q < set.count; q++) {
+		const at = q * BOUND_FIELDS;
+		margins[q] =
+			1.02 *
+				familyMargin(
+					set.bounds[at + BOUND_FLOOR]!,
+					set.bounds[at + BOUND_WALL]!,
+					set.generation[q]!,
+					depth
+				) +
+			BOUND_MARGIN_KM;
+	}
+	family.margins = margins;
+	family.marginDepth = depth;
+	return margins;
 }
 
 /** `tributariesOf` without clearing the cache: see `carveTributaries`. */

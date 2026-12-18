@@ -95,7 +95,7 @@ Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus wh
 
 #### Scenario: Finer levels add less slope
 
-- **WHEN** the mean slope of what each level adds over the level before is measured over a mountain range, for levels deeper than the one finishing erosion starts at plus two
+- **WHEN** the mean slope of what each level adds over the level before is measured over a mountain range, for levels deeper than both the one finishing erosion starts at plus two and the one the last generation of finer tributaries starts at plus one (each generation adds about as much slope as the one before while they arrive)
 - **THEN** each such level adds less slope than the level before it, and on plains every level from 2 on adds less slope than the one before
 
 #### Scenario: Valleys cut but do not drown

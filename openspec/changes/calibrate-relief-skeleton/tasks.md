@@ -56,9 +56,9 @@
   - the result is identical on two `forThread` copies;
   - the sample is the same whatever spans were grown before;
   - the reported spacings fall with each generation.
-- [ ] 4.3 Replace the fixed `tributaryShare(level, 1 | 2)` in `detail/detail.ts` with per-generation start levels from the 40-pixel rule on those spacings, and pass a share per generation to `skeletonElevation`. Verify the "Generations follow the level" and "Finer valleys stop at the hillslope scale" scenarios with unit tests on region and continent `bench-1`. Record the start zoom of each generation, and how far the first one moved from today's zoom 10 (region) and 9 (continent).
-- [ ] 4.4 Update the finer-tributary tests in `tests/unit/zoomDetail.test.ts` for G generations: "shows them from where stored valleys lie 40 pixels apart" and "joins each to its parent". Every generation must join its parent at the parent's bed and rise upstream. Verify that `npx vitest run tests/unit/zoomDetail.test.ts` passes.
-- [ ] 4.5 Check the tile cost of the deeper generations with the e2e tile budget test. Verify that the medians stay within 300 ms (relief and elevation) and 120 ms (vector). If they do not, make deep growth cheaper as design §5 says, and record the medians in `calibration.md`.
+- [x] 4.3 Replace the fixed `tributaryShare(level, 1 | 2)` in `detail/detail.ts` with per-generation start levels from the 40-pixel rule on those spacings, and pass a share per generation to `skeletonElevation`. Verify the "Generations follow the level" and "Finer valleys stop at the hillslope scale" scenarios with unit tests on region and continent `bench-1`. Record the start zoom of each generation, and how far the first one moved from today's zoom 10 (region) and 9 (continent).
+- [x] 4.4 Update the finer-tributary tests in `tests/unit/zoomDetail.test.ts` for G generations: "shows them from where stored valleys lie 40 pixels apart" and "joins each to its parent". Every generation must join its parent at the parent's bed and rise upstream. Verify that `npx vitest run tests/unit/zoomDetail.test.ts` passes.
+- [x] 4.5 Check the tile cost of the deeper generations with the e2e tile budget test. Verify that the medians stay within 300 ms (relief and elevation) and 120 ms (vector). If they do not, make deep growth cheaper as design §5 says, and record the medians in `calibration.md`.
 
 ## 5. Tuning
 

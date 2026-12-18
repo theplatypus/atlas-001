@@ -164,6 +164,17 @@ The highest range of region `bench-1` (stored ground 4,023 m at 8.550° E, 30.90
 |   12 | ![](real/before/zoom12-2d.png) | ![](real/before/zoom12-3d.png) |
 |   14 | ![](real/before/zoom14-2d.png) | ![](real/before/zoom14-3d.png) |
 
+### Generations by level
+
+With finer tributaries grown generation by generation down to a spacing of 0.4 km, the deeper ones only around the ground drawn:
+
+| World             | Valley spacing with each generation (km)  | Shown from zoom       |
+| ----------------- | ----------------------------------------- | --------------------- |
+| region bench-1    | 9.72, 2.81, 1.40, 0.85, 0.64, 0.47        | 9, 11, 12, 13, 13     |
+| continent bench-1 | 17.46, 4.75, 2.37, 1.60, 1.05, 0.72, 0.50 | 8, 10, 11, 12, 12, 13 |
+
+Before, two generations showed from zoom 10 (region) and 9 (continent). Tiles from `tests/e2e/terrain3d.spec.ts` afterwards: relief median 252.7 ms, vector 73.8 ms, elevation 0.5 ms (budgets 300, 120 and 300 ms).
+
 ### Sources
 
 Each band, its source, and what the source measured. Where only an abstract or a secondary quote was read, the line says so.

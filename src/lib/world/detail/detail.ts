@@ -11,7 +11,12 @@ import { createValleys } from './valleys.js';
 import { latitudeSnowline } from '../generation/snowline.js';
 import type { Valleys, ValleySample } from './valleys.js';
 import type { DetailField, DetailSnapshot } from './snapshot.js';
-import { prepareSkeleton, skeletonElevation } from '../skeleton/evaluate.js';
+import {
+	generationSpacings,
+	MAX_GENERATIONS,
+	prepareSkeleton,
+	skeletonElevation
+} from '../skeleton/evaluate.js';
 import type { SkeletonFloor } from '../skeleton/evaluate.js';
 import { EROSION_CELL_KM, finishingErosion } from '../skeleton/finishing.js';
 import type { PreparedSkeleton } from '../skeleton/evaluate.js';
@@ -152,11 +157,24 @@ export interface WorldDetail {
 	/** Zoom from which the level of detail is above 0: where close-zoom drawing starts. */
 	readonly thresholdZoom: number;
 	/**
-	 * Level from which finer tributaries show in mountains, at half their
-	 * depth, fully a level later; the second generation one level on.
-	 * Infinity without a relief skeleton.
+	 * Level from which the first generation of finer tributaries shows in
+	 * mountains, at half its depth, fully a level later: the first of
+	 * `tributaryLevels()`. Infinity without a relief skeleton.
 	 */
 	readonly tributaryLevel: number;
+	/**
+	 * Per generation of finer tributaries, the level from which it shows:
+	 * where the valleys before it lie `TRIBUTARY_FROM_PX` screen pixels
+	 * apart. Generations stop before their spacing would fall below
+	 * `FINEST_SPACING_KM`. Empty without a relief skeleton. Measured on
+	 * first use.
+	 */
+	tributaryLevels(): readonly number[];
+	/**
+	 * The valleys' spacing on the mountain ground, km, with each generation:
+	 * see `generationSpacings`. Measures every generation.
+	 */
+	tributarySpacings(): readonly number[];
 	/**
 	 * Level from which finishing erosion shows in mountains, where a screen
 	 * pixel covers its lattice's cell: at half its depth, fully a level
@@ -359,30 +377,54 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 				out[1] = Math.max(0, Math.min(target, sampleBicubic(skeleton!.base, x, y)));
 			}
 		}));
-	// The level from which finer tributaries show: where the stored valleys,
-	// `spacingKm` apart, span TRIBUTARY_FROM_PX screen pixels. A stored cell
-	// spans DETAIL_THRESHOLD_PX pixels at level 1, twice as many each level on.
-	const tributaryLevel = skeleton
-		? 1 +
-			Math.max(
-				0,
-				Math.ceil(
-					Math.log2(
-						(TRIBUTARY_FROM_PX * heightCell * KM_PER_DEGREE) /
-							(DETAIL_THRESHOLD_PX * skeleton.curves.spacingKm)
-					)
+	// The valleys' spacing with each generation of finer tributaries, and
+	// the level each shows from: where the valleys before it span
+	// TRIBUTARY_FROM_PX screen pixels. A stored cell spans
+	// DETAIL_THRESHOLD_PX pixels at level 1, twice as many each level on.
+	// Measured a generation at a time, as the levels reached need them.
+	const levelFor = (spacing: number): number =>
+		1 +
+		Math.max(
+			0,
+			Math.ceil(
+				Math.log2(
+					(TRIBUTARY_FROM_PX * heightCell * KM_PER_DEGREE) / (DETAIL_THRESHOLD_PX * spacing)
 				)
 			)
-		: Infinity;
-	const tributaryShares = new Float64Array(2);
-	/** Both generations' shares at a level. */
-	const tributaryShare = (reliefLevel: number): Float64Array => {
-		for (let generation = 1; generation <= 2; generation++) {
-			tributaryShares[generation - 1] = ease(
-				(reliefLevel - (tributaryLevel + generation - 2)) / TRIBUTARY_FADE_LEVELS
-			);
+		);
+	const shareField = (x: number, y: number) => sampleBilinear(skeleton!.share, x, y);
+	const spacingsUpTo = (generations: number): readonly number[] =>
+		skeleton ? generationSpacings(prepareOnce(), shareField, generations) : [];
+	const tributaryLevels: number[] = [];
+	let levelsKnown = !skeleton;
+	/** The generations that show at a level, each with the level it shows from. */
+	const levelsUpTo = (reliefLevel: number): readonly number[] => {
+		while (!levelsKnown) {
+			const g = tributaryLevels.length + 1;
+			const before = spacingsUpTo(g - 1);
+			if (before.length < g) {
+				levelsKnown = true;
+				break;
+			}
+			const level = levelFor(before[g - 1]!);
+			// Not yet showing: whether it exists can wait.
+			if (reliefLevel <= level - 1) break;
+			if (spacingsUpTo(g).length <= g) {
+				levelsKnown = true;
+				break;
+			}
+			tributaryLevels.push(level);
 		}
-		return tributaryShares;
+		return tributaryLevels;
+	};
+	const shares = new Float64Array(MAX_GENERATIONS);
+	/** Each generation's share at a level. */
+	const tributaryShares = (reliefLevel: number): Float64Array => {
+		const levels = levelsUpTo(reliefLevel);
+		for (let g = 0; g < levels.length; g++) {
+			shares[g] = ease((reliefLevel - (levels[g]! - 1)) / TRIBUTARY_FADE_LEVELS);
+		}
+		return shares;
 	};
 	// The level from which finishing erosion shows: where a pixel covers a
 	// cell of its lattice.
@@ -444,7 +486,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			y,
 			target,
 			base,
-			tributaryShare(reliefLevel),
+			tributaryShares(reliefLevel),
 			// The finer octaves of the high ground's texture, one a level from
 			// where erosion shows: octave k half there at erosionLevel + k - 1.
 			Math.max(0, reliefLevel - erosionLevel + 2),
@@ -713,7 +755,11 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	const detail: WorldDetail = {
 		levelForZoom,
 		thresholdZoom,
-		tributaryLevel,
+		get tributaryLevel() {
+			return levelsUpTo(Infinity)[0] ?? Infinity;
+		},
+		tributaryLevels: () => levelsUpTo(Infinity),
+		tributarySpacings: () => [...spacingsUpTo(MAX_GENERATIONS)],
 		erosionLevel,
 		potential,
 		isLand: landAt,

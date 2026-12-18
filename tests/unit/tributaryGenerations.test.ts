@@ -1,12 +1,17 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { sampleBilinear } from '../../src/lib/world/detail/bicubic.js';
+import { sampleBicubic, sampleBilinear } from '../../src/lib/world/detail/bicubic.js';
 import {
 	FINEST_SPACING_KM,
 	forThread,
 	generationSpacings,
+	growWholeSpans,
+	skeletonElevation,
 	tributariesOf
 } from '../../src/lib/world/skeleton/evaluate.js';
 import { calibrationWorld } from '../../src/lib/world/skeleton/calibrationWorld.js';
+import { WORLD_PRESETS } from '../../src/lib/world/model/world.js';
+import { snapshotForDetail } from '../../src/lib/world/detail/index.js';
+import { KM_PER_DEGREE } from '../../src/lib/world/skeleton/domain.js';
 import type { CalibrationWorld } from '../../src/lib/world/skeleton/calibrationWorld.js';
 
 /**
@@ -84,7 +89,7 @@ describe('generation spacings', () => {
 	}, 120_000);
 
 	for (const preset of ['region', 'continent']) {
-		it(`fall with each generation, never below the finest spacing, on a ${preset}`, () => {
+		it(`fall with each generation and stop at the hillslope scale on a ${preset}`, () => {
 			const cw = worlds[preset]!;
 			const spacings = generationSpacings(forThread(cw.prepared), shareOf(cw));
 			console.log(
@@ -97,4 +102,78 @@ describe('generation spacings', () => {
 			expect(spacings[spacings.length - 1]!).toBeGreaterThanOrEqual(FINEST_SPACING_KM);
 		}, 120_000);
 	}
+});
+
+describe('deeper generations grown where they are needed', () => {
+	it('carve the same ground as grown span by span, whole', () => {
+		const cw = worlds.region!;
+		const shares = [1, 1, 0.7, 0.4];
+		const at = (prepared: ReturnType<typeof forThread>) => {
+			const out: number[] = [];
+			for (const w of cw.windows.slice(0, 3)) {
+				const kx = Math.cos((w.y * Math.PI) / 180);
+				for (let j = 0; j < 24; j++) {
+					for (let i = 0; i < 24; i++) {
+						const x = w.x + ((i - 12) * 0.15) / (111.32 * kx);
+						const y = w.y + ((j - 12) * 0.15) / 111.32;
+						const target = sampleBicubic(cw.skeleton.target, x, y);
+						const base = Math.max(0, Math.min(target, sampleBicubic(cw.skeleton.base, x, y)));
+						out.push(skeletonElevation(prepared, x, y, target, base, shares));
+					}
+				}
+			}
+			return out;
+		};
+		const local = at(forThread(cw.prepared));
+		growWholeSpans(true);
+		try {
+			// Curves are visited in another order, so the last bit may differ.
+			const whole = at(forThread(cw.prepared));
+			const worst = Math.max(...whole.map((v, k) => Math.abs(v - local[k]!)));
+			expect(worst).toBeLessThan(1e-9);
+		} finally {
+			growWholeSpans(false);
+		}
+	}, 300_000);
+});
+
+describe('generations by level', () => {
+	for (const preset of ['region', 'continent']) {
+		it(`each shows from where the valleys before it lie 40 pixels apart on a ${preset}`, () => {
+			const cw = worlds[preset]!;
+			const spacings = cw.detail.tributarySpacings();
+			const levels = cw.detail.tributaryLevels();
+			expect(levels.length).toBe(spacings.length - 1);
+			const extent = WORLD_PRESETS.find((p) => p.id === preset)!.extent;
+			// A stored cell spans 8 pixels at level 1, twice as many each level on.
+			const height = snapshotForDetail(cw.world).height!;
+			const cellKm =
+				Math.max(
+					(height.extent.maxX - height.extent.minX) / height.width,
+					(height.extent.maxY - height.extent.minY) / height.height
+				) * KM_PER_DEGREE;
+			const pixelsApart = (level: number, spacing: number) =>
+				(spacing / cellKm) * 8 * 2 ** (level - 1);
+			const zooms = levels.map((level) => {
+				let zoom = 0;
+				while (cw.detail.levelForZoom(zoom) < level) zoom++;
+				return zoom;
+			});
+			console.log(
+				`${preset} bench-1 (${extent.maxX - extent.minX}°): generations from levels ${levels.join(', ')}, zooms ${zooms.join(', ')}`
+			);
+			for (let g = 0; g < levels.length; g++) {
+				expect(pixelsApart(levels[g]!, spacings[g]!)).toBeGreaterThanOrEqual(40 - 1e-9);
+				if (levels[g]! > 1) expect(pixelsApart(levels[g]! - 1, spacings[g]!)).toBeLessThan(40);
+			}
+		}, 120_000);
+	}
+
+	it('add no generation that would bring the spacing below 0.4 km', () => {
+		const cw = worlds.region!;
+		const spacings = cw.detail.tributarySpacings();
+		// At the deepest level, every generation shows and none more.
+		expect(cw.detail.tributaryLevels().length).toBe(spacings.length - 1);
+		expect(spacings[spacings.length - 1]!).toBeGreaterThanOrEqual(FINEST_SPACING_KM);
+	});
 });

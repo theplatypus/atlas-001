@@ -681,9 +681,12 @@ describe('detailed elevation', () => {
 			}
 			return sum / places.length;
 		};
-		const from = detail.erosionLevel + 3;
+		// Each generation of finer tributaries adds about as much slope as
+		// the one before, a level or so on: past the last one's fade, less.
+		const levels = detail.tributaryLevels();
+		const from = Math.max(detail.erosionLevel + 3, levels[levels.length - 1]! + 2);
 		let before = addedSlope(from - 1);
-		for (let level = from; level <= 11; level++) {
+		for (let level = from; level <= Math.max(from + 1, 11); level++) {
 			const added = addedSlope(level);
 			console.log(`mountains, level ${level}: ${added.toFixed(0)} against ${before.toFixed(0)}`);
 			expect(added, `mountains, level ${level}`).toBeLessThan(before);
@@ -1618,7 +1621,7 @@ describe('mountains from the relief skeleton', () => {
 
 	it('shows the same valleys at every scale', () => {
 		expectSameValleys(sameValleys(detail, 41), 40);
-	});
+	}, 120_000);
 
 	it('shows the same valleys at every scale with finishing erosion, round the summit', () => {
 		// Erosion builds its blocks where it is first asked: round one place.
@@ -1730,20 +1733,30 @@ describe('finer tributaries', () => {
 		return best;
 	};
 
-	it('shows them from where stored valleys lie 40 pixels apart, in two generations', () => {
-		const snap = snapshotForDetail(world);
-		const level = detail.tributaryLevel;
+	it('shows each generation from where the valleys before it lie 40 pixels apart', () => {
+		const spacings = detail.tributarySpacings();
+		const levels = detail.tributaryLevels();
+		expect(levels.length).toBe(spacings.length - 1);
+		expect(levels.length).toBeGreaterThan(2);
 		// A stored cell spans 8 pixels at level 1, twice as many each level on.
-		const apart = (l: number) =>
-			(snap.skeleton!.curves.spacingKm / (heightCell() * 111.32)) * 8 * 2 ** (l - 1);
-		expect(apart(level)).toBeGreaterThanOrEqual(40);
-		expect(apart(level - 1)).toBeLessThan(40);
+		const apart = (l: number, spacing: number) =>
+			(spacing / (heightCell() * 111.32)) * 8 * 2 ** (l - 1);
+		for (let g = 0; g < levels.length; g++) {
+			expect(apart(levels[g]!, spacings[g]!)).toBeGreaterThanOrEqual(40);
+			expect(apart(levels[g]! - 1, spacings[g]!)).toBeLessThan(40);
+		}
+		// Until the next would bring the valleys closer than 0.4 km.
+		expect(spacings[spacings.length - 1]!).toBeGreaterThanOrEqual(0.4);
 		const prepared = preparedOf(world);
 		const generations = new Set<number>();
-		for (let s = 0; s < prepared.valleys.spans.count; s += 211) {
-			for (const g of tributariesOf(prepared, s).generation) generations.add(g);
+		for (
+			let s = 0;
+			s < prepared.valleys.spans.count && generations.size < levels.length;
+			s += 211
+		) {
+			for (const g of tributariesOf(prepared, s, levels.length).generation) generations.add(g);
 		}
-		expect([...generations].sort()).toEqual([1, 2]);
+		expect([...generations].sort((a, b) => a - b)).toEqual(levels.map((_, g) => g + 1));
 	});
 
 	it('joins each to its parent, at its bed, raises its bed upstream and stops short of the ridge', () => {
@@ -1752,13 +1765,16 @@ describe('finer tributaries', () => {
 		const lines = prepared.valleys;
 		const ridges = prepared.ridges;
 		const level = detail.tributaryLevel + 2;
+		const depth = detail.tributaryLevels().length;
 		let first = 0;
-		let second = 0;
+		let deeper = 0;
+		const seen = new Set<number>();
 		let followed = 0;
 		let rising = 0;
 		for (let s = 0; s < lines.spans.count && first < 200; s += 37) {
 			const c = lines.spans.curve[s]!;
-			const set = tributariesOf(prepared, s);
+			// Every generation, on a few spans: grown that deep, a span holds hundreds.
+			const set = tributariesOf(prepared, s, first < 40 ? depth : 2);
 			for (let q = 0; q < set.count; q++) {
 				const from = set.curveFirst[q]!;
 				const to = set.curveFirst[q + 1]! - 1;
@@ -1781,31 +1797,26 @@ describe('finer tributaries', () => {
 					parentWall = lines.wall![at.j]! + (lines.wall![at.j + 1]! - lines.wall![at.j]!) * at.t;
 					first++;
 				} else {
-					// On a first-generation tributary of the same span.
-					let found: { d: number; z: number; wall: number } | undefined;
-					for (let p = 0; p < set.count; p++) {
-						if (set.generation[p] !== 1) continue;
-						const at = nearestOn(
-							set.x,
-							set.y,
-							set.curveFirst[p]!,
-							set.curveFirst[p + 1]! - 1,
-							mx,
-							my
-						);
-						if (!found || at.d < found.d) {
-							found = {
-								d: at.d,
-								z: set.z[at.j]! + (set.z[at.j + 1]! - set.z[at.j]!) * at.t,
-								wall: set.wall[at.j]!
-							};
-						}
-					}
-					expect(found!.d).toBeLessThan(1e-6);
-					expect(set.z[from]).toBeCloseTo(found!.z, 2);
-					parentWall = found!.wall;
-					second++;
+					// On its parent, of the generation before.
+					const p = set.parent[q]!;
+					expect(set.generation[p]).toBe(set.generation[q]! - 1);
+					const at = nearestOn(
+						set.x,
+						set.y,
+						set.curveFirst[p]!,
+						set.curveFirst[p + 1]! - 1,
+						mx,
+						my
+					);
+					expect(at.d).toBeLessThan(1e-6);
+					expect(set.z[from]).toBeCloseTo(
+						set.z[at.j]! + (set.z[at.j + 1]! - set.z[at.j]!) * at.t,
+						2
+					);
+					parentWall = set.wall[at.j]!;
+					deeper++;
 				}
+				seen.add(set.generation[q]!);
 				// Its bed rises upstream.
 				for (let k = from + 1; k <= to; k++)
 					expect(set.z[k]!).toBeGreaterThanOrEqual(set.z[k - 1]!);
@@ -1845,7 +1856,8 @@ describe('finer tributaries', () => {
 			}
 		}
 		expect(first).toBeGreaterThan(100);
-		expect(second).toBeGreaterThan(100);
+		expect(deeper).toBeGreaterThan(100);
+		expect([...seen].sort((a, b) => a - b)).toEqual(Array.from({ length: depth }, (_, g) => g + 1));
 		expect(followed).toBeGreaterThan(20);
 		expect(rising / followed).toBeGreaterThan(0.9);
 	});

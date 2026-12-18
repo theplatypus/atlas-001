@@ -44,9 +44,12 @@ ridges. Mountains are not noise: inside the relief skeleton's domain (see
 skeleton's own elevation function by the third level, so the ridges, valleys,
 spurs and gullies seen up close are the ones the stored world was averaged
 from, and valley floors stay where it puts them. Once the stored valleys lie
-about 40 pixels apart, finer tributaries grow from their walls - two
-generations at most, each joining its parent at the parent's bed and stopping
-short of the ridge above - and from about 150 m a pixel a finishing erosion
+about 40 pixels apart, finer tributaries grow from their walls, and each
+further generation from the walls of the one before once the valleys so far
+lie 40 pixels apart, until they would lie closer than 0.4 km - five to seven
+generations, each joining its parent at the parent's bed and stopping short of
+the ridge above, the deeper ones grown only around the ground being drawn -
+and from about 150 m a pixel a finishing erosion
 runs as the mountain-lab experiment does: nine passes of drainage and
 stream-power wear with the valley floors held fixed, in overlapping blocks
 cross-faded where they meet. None of it is stored, and each addition fades in
