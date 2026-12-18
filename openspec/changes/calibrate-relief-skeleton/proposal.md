@@ -21,6 +21,7 @@ The relief skeleton was tuned against one picture: the mountain lab's 47 km squa
   - generations stop once they would lie less than about 0.4 km apart, about twice the length of a real hillslope. Finer drainage is left to the finishing erosion, whose 150 m grid holds gullies down to about that spacing.
 
   The number of generations then depends on the world's skeleton spacing and the zoom. The design estimates three to five at zoom 14 and beyond, with more on coarser skeletons. The harness measures the actual count.
+
 - **No new stored data.** The skeleton stage and the saved document keep their shape. Worlds regenerate with new mountain relief because the constants change.
 - **BREAKING:** every world gets different mountain relief, valleys and mountain rivers when regenerated. Anchor and valley ids are kept where `A_store` is unchanged.
 - **Not in this change:**

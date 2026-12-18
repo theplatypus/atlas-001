@@ -46,7 +46,7 @@ spurs and gullies seen up close are the ones the stored world was averaged
 from, and valley floors stay where it puts them. Once the stored valleys lie
 about 40 pixels apart, finer tributaries grow from their walls, and each
 further generation from the walls of the one before once the valleys so far
-lie 40 pixels apart, until they would lie closer than 0.4 km - five to seven
+lie 40 pixels apart, until they would lie closer than 0.4 km - four to six
 generations, each joining its parent at the parent's bed and stopping short of
 the ridge above, the deeper ones grown only around the ground being drawn -
 and from about 150 m a pixel a finishing erosion
@@ -167,6 +167,7 @@ npm test           # unit tests (vitest)
 npm run test:e2e   # end-to-end tests (playwright)
 npm run check      # svelte-check, TypeScript strict
 npm run lint       # eslint + prettier
+npm run calibrate  # the relief skeleton measured against real ranges
 ```
 
 ## Layout
@@ -195,7 +196,8 @@ src/routes/lab/         dev page rendering the mountain-lab reference patch
 static/glyphs/          the map's font glyphs (see below)
 scripts/                build-glyphs.mjs, which makes them; bench, hashes and
                         profile (generation time, stage output hashes, CPU
-                        profiles per stage), calibrate-relief, screenshots
+                        profiles per stage), calibrate (real-range bands),
+                        calibrate-relief (the lab), screenshots
 ```
 
 The map draws text only from signed distance field glyphs, served by the app
@@ -380,6 +382,17 @@ floor that widens with the area drained, two walls shaped independently with
 their own spurs and gullies, and a shallow inner channel wandering across the
 floor - the lowest valley winning, so the order they are taken in does not
 matter. Plains have no skeleton: there, grid routing and noise still decide.
+
+The skeleton's constants are calibrated against real mountain ranges, not
+against the lab. `npm run calibrate` generates a region and a continent on
+three seeds each, plus a straight test belt, and measures what geomorphology
+measures on real ranges: the Hack exponent and bifurcation ratios of the
+valley tree, the spacing of a belt's outlets against its width, relief within
+5 km, the hypsometric integral, how valley floors widen with the area drained,
+slopes at 90 m and how valley density grows from zoom 9 to 14. It prints each
+measure with its band and the source of the band, and fails when a median
+leaves it; `docs/relief-skeleton/calibration.md` records the sources, the
+results before and after the tuning and the constants that came out of it.
 
 `height` turns the mask into an elevation field, with micro-relief -
 low rises a few cells across and a few tens of metres high, strongest on plains -
@@ -638,11 +651,11 @@ would replace.
   fjords, and the coast does not move. A lake covers at least three stored
   cells, about 26 km each, so glacial lakes are great piedmont lakes, never
   cirque tarns.
-- The skeleton's constants - the drained area a stored valley needs, the
-  width exponents, the share of relief the valleys take and the high ground's
-  share - were calibrated against the mountain-lab render on region crops
-  (`docs/relief-skeleton/calibration.md`), not against real ranges, and two
-  generations of close-zoom tributaries may be too few from zoom 14 in.
+- The calibration bands are medians over a handful of windows on a few seeds:
+  a single seed can leave a band (one region seed has 2,033 m of relief
+  within 5 km against at most 2,000 m), the shares steeper than 45° and
+  flatter than 5° have no published source, and close-zoom tributaries stop at
+  a spacing of 0.4 km, where real first-order valleys are finer.
 - Outside the skeleton, elevation comes from a province mask (how calm
   or mountainous a place is), fBm blended towards ridged noise, a redistribution
   exponent and terracing, with a short coastal ramp that only takes elevation to

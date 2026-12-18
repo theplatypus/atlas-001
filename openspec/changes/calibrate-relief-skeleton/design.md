@@ -7,33 +7,34 @@ See proposal.md for the motivation. What the code does today, and what was measu
 - **Calibration so far.** `scripts/calibrate-relief.ts` renders the skeleton's elevation function `E` (`skeletonElevation` in `skeleton/evaluate.ts`) over 47 km crops centred on the eight highest stored anchors draining 1,000–4,000 km². It stretches each crop vertically, about 5×, until its relief matches the lab's, and then compares slope, flat ground and valley spacing with the lab. `docs/relief-skeleton/calibration.md` records the result. Its section "What still differs" leaves gullies to finishing erosion, finer valleys to the level-of-detail tributaries, and absolute relief uncompared.
 - **Constants now** (from that calibration):
 
-  | Constant                                 | Value               | Where                 |
-  | ---------------------------------------- | ------------------- | --------------------- |
-  | `FLOOR_EXPONENT`, `WALL_EXPONENT`        | 0.35, 0.2           | `skeleton/evaluate.ts` |
-  | Floor half-width and wall at 2,000 km²   | 1 km, 9 km          | `skeleton/evaluate.ts` |
-  | `HIGH_SHARE` (a), `CREST_KNEE`           | 0.4, 0.8            | `skeleton/evaluate.ts` |
-  | `STORE_POINTS` (`A_store` in finest points) | 1                | `skeleton/generate.ts` |
-  | `DEPTH_SHARE` (D)                        | 0.95                | `skeleton/relief.ts`   |
-  | Strike alignment default, `MAX_ANISOTROPY` | 0.5, 3            | `skeleton/types.ts`, `skeleton/solver.ts` |
-  | `TRIBUTARY_SPACING`, `TRIBUTARY_DEPTH`   | 0.5 of the wall, 0.15 | `skeleton/evaluate.ts` |
+  | Constant                                    | Value                 | Where                                     |
+  | ------------------------------------------- | --------------------- | ----------------------------------------- |
+  | `FLOOR_EXPONENT`, `WALL_EXPONENT`           | 0.35, 0.2             | `skeleton/evaluate.ts`                    |
+  | Floor half-width and wall at 2,000 km²      | 1 km, 9 km            | `skeleton/evaluate.ts`                    |
+  | `HIGH_SHARE` (a), `CREST_KNEE`              | 0.4, 0.8              | `skeleton/evaluate.ts`                    |
+  | `STORE_POINTS` (`A_store` in finest points) | 1                     | `skeleton/generate.ts`                    |
+  | `DEPTH_SHARE` (D)                           | 0.95                  | `skeleton/relief.ts`                      |
+  | Strike alignment default, `MAX_ANISOTROPY`  | 0.5, 3                | `skeleton/types.ts`, `skeleton/solver.ts` |
+  | `TRIBUTARY_SPACING`, `TRIBUTARY_DEPTH`      | 0.5 of the wall, 0.15 | `skeleton/evaluate.ts`                    |
 
 - **Finer tributaries now.** `tributariesOf(prepared, s)` grows both generations for span `s` at once and caches them, at most 40,000 spans per thread (`TRIBUTARY_CACHE`). `spawnSecond` grows the second generation from the walls of the first. The tributaries' bucket grid and the carving loop in `skeletonElevation` hard-code two generations: `b = (j * columns + i) * 2 + generation - 1`, and `for (generation = 1; generation <= 2; …)`. In `detail/detail.ts`, `tributaryLevel` is the first level at which `spacingKm`, the skeleton's finest point spacing, spans 40 pixels (`TRIBUTARY_FROM_PX`). The second generation starts one level later, and each fades in over 2 levels (`TRIBUTARY_FADE_LEVELS`).
 - **Measured on `bench-1` while drafting** (Node, scripts in a scratch folder, not committed):
 
-  | Measure                                                          | Region       | Continent    |
-  | ---------------------------------------------------------------- | ------------ | ------------ |
-  | Skeleton spacing (`spacingKm`)                                   | 4.5 km       | 9 km         |
-  | Stored valley anchors                                            | 36,664       | 30,911       |
-  | Zoom of the first and second tributary generations              | 10, 11       | 9, 10        |
-  | Hack exponent, anchors draining 1,000–100,000 km², along anchors | 0.63         | 0.69         |
-  | Valley length per km² of drained area: stored, + gen 1, + gen 2   | 0.054, 0.19, 0.34 | 0.026, 0.10, 0.17 |
-  | Mean length of a gen 1 and a gen 2 tributary                     | 5.9, 1.4 km  | 9.1, 2.2 km  |
-  | Mean slope of `E` at 131 m, unstretched, in the eight crops       | 19.4°        | 14.7°        |
-  | Ground flatter than 5°, same crops                               | 14 %         | 20 %         |
-  | Relief within 5 km of crop points (median)                       | 2,119 m      | 1,686 m      |
-  | (mean − min) / (max − min) in those circles (median)             | 0.41         | 0.52         |
+  | Measure                                                          | Region            | Continent         |
+  | ---------------------------------------------------------------- | ----------------- | ----------------- |
+  | Skeleton spacing (`spacingKm`)                                   | 4.5 km            | 9 km              |
+  | Stored valley anchors                                            | 36,664            | 30,911            |
+  | Zoom of the first and second tributary generations               | 10, 11            | 9, 10             |
+  | Hack exponent, anchors draining 1,000–100,000 km², along anchors | 0.63              | 0.69              |
+  | Valley length per km² of drained area: stored, + gen 1, + gen 2  | 0.054, 0.19, 0.34 | 0.026, 0.10, 0.17 |
+  | Mean length of a gen 1 and a gen 2 tributary                     | 5.9, 1.4 km       | 9.1, 2.2 km       |
+  | Mean slope of `E` at 131 m, unstretched, in the eight crops      | 19.4°             | 14.7°             |
+  | Ground flatter than 5°, same crops                               | 14 %              | 20 %              |
+  | Relief within 5 km of crop points (median)                       | 2,119 m           | 1,686 m           |
+  | (mean − min) / (max − min) in those circles (median)             | 0.41              | 0.52              |
 
   The valley densities are taken over the whole area the outlets drain, margins included, so the core's density is higher. The Hack fit uses straight lines between anchors, so the lengths are short by the curves' bends. Both are first readings, which the harness replaces.
+
 - **Budgets.**
   - Generation, from `generation-pipeline`: region 1 s, continent 2 s, planet 5 s, with the planet's relief stages 2 s. The planet fails today at about 9–10 s (`docs/relief-skeleton/performance.md`), and that is left to a later change.
   - Close-zoom tiles: `tests/e2e/terrain3d.spec.ts` checks median tile times from zoom 8 to 14 over the highest range. The budgets are 300 ms for relief and elevation tiles and 120 ms for vector tiles. Commit `b1b00a8` raised them from 50 ms, because the exact skeleton cannot be interpolated over a tile. Today's medians are about 210 ms and 70 ms.
@@ -60,17 +61,17 @@ See proposal.md for the motivation. What the code does today, and what was measu
 
 Each band is a published range for real mountains, widened where generated worlds and the measuring method cannot match real ones exactly. Task 1.2 checked each against its source and changed three bands: relief within 5 km (1,000–2,000 m, not 1,200–2,500 m), floor width (exponent 0.25–0.45 and 0.2–2.5 km at 1,000 km², not 0.3–0.5 and 0.5–2.5 km), and the valley density's upper edge, now marked as a limit of resolution rather than of nature. `docs/relief-skeleton/calibration.md` records the sources, pages and what each was measured on.
 
-| Measure (spec scenario)                   | Reference                                                                                          | Band                         |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------- |
-| Hack exponent h, L ∝ A^h                  | Hack 1957, h ≈ 0.6; Rigon et al. 1996, 0.57 ± 0.03; Montgomery & Dietrich 1992, about 0.5 for large basins | 0.5–0.62                     |
-| Bifurcation ratio                         | Horton 1945; Strahler 1957: 3–5 in natural networks                                                 | median 3–5, each 2–7         |
-| Half-width / outlet spacing               | Hovius 1996: 1.91–2.23 over eleven linear belts; Talling et al. 1997 for fault blocks              | 1.6–2.6                      |
-| Relief within 5 km                        | Montgomery & Brandon 2002: mean local relief in a 10 km-diameter circle levels off at 1–2 km in active ranges; Ahnert 1970 for inactive ones | 1,000–2,000 m                |
-| (mean − min) / (max − min)                | Strahler 1952 hypsometric integral; Pike & Wilson 1971 show the ratio equals it                     | 0.35–0.6                     |
-| Floor width ∝ A^b                         | Clubb et al. 2022: 0.3 ± 0.06; Brocard & van der Beek 2006 (Alps): 0.3–0.4; Langston & Temme 2019: 0.10–0.42; W(1,000 km²) about 0.13–2.5 km | b 0.25–0.45; 0.2–2.5 km at 1,000 km² |
-| Mean slope at 90 m                        | Burbank et al. 1996; Montgomery 2001; Larsen & Montgomery 2012: threshold hillslopes, 25–35° in active ranges at 90 m | 22–35°, ≤ 10 % above 45°, ≤ 12 % below 5° |
-| Valley density at zoom 14                 | Perron et al. 2009: valley spacing 30–321 m at five sites; Roering et al. 2007: hillslopes about 50–250 m, so Dd ≈ 1 / (2 × hillslope length) reaches 2–10 km⁻¹ | 1.2–5 km⁻¹, the upper edge a resolution limit |
-| Spacing at which generations stop         | Twice a hillslope of about 200 m                                                                     | 0.4 km                       |
+| Measure (spec scenario)           | Reference                                                                                                                                                       | Band                                          |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Hack exponent h, L ∝ A^h          | Hack 1957, h ≈ 0.6; Rigon et al. 1996, 0.57 ± 0.03; Montgomery & Dietrich 1992, about 0.5 for large basins                                                      | 0.5–0.62                                      |
+| Bifurcation ratio                 | Horton 1945; Strahler 1957: 3–5 in natural networks                                                                                                             | median 3–5, each 2–7                          |
+| Half-width / outlet spacing       | Hovius 1996: 1.91–2.23 over eleven linear belts; Talling et al. 1997 for fault blocks                                                                           | 1.6–2.6                                       |
+| Relief within 5 km                | Montgomery & Brandon 2002: mean local relief in a 10 km-diameter circle levels off at 1–2 km in active ranges; Ahnert 1970 for inactive ones                    | 1,000–2,000 m                                 |
+| (mean − min) / (max − min)        | Strahler 1952 hypsometric integral; Pike & Wilson 1971 show the ratio equals it                                                                                 | 0.35–0.6                                      |
+| Floor width ∝ A^b                 | Clubb et al. 2022: 0.3 ± 0.06; Brocard & van der Beek 2006 (Alps): 0.3–0.4; Langston & Temme 2019: 0.10–0.42; W(1,000 km²) about 0.13–2.5 km                    | b 0.25–0.45; 0.2–2.5 km at 1,000 km²          |
+| Mean slope at 90 m                | Burbank et al. 1996; Montgomery 2001; Larsen & Montgomery 2012: threshold hillslopes, 25–35° in active ranges at 90 m                                           | 22–35°, ≤ 10 % above 45°, ≤ 12 % below 5°     |
+| Valley density at zoom 14         | Perron et al. 2009: valley spacing 30–321 m at five sites; Roering et al. 2007: hillslopes about 50–250 m, so Dd ≈ 1 / (2 × hillslope length) reaches 2–10 km⁻¹ | 1.2–5 km⁻¹, the upper edge a resolution limit |
+| Spacing at which generations stop | Twice a hillslope of about 200 m                                                                                                                                | 0.4 km                                        |
 
 Two kinds of measure are kept apart:
 
@@ -92,6 +93,7 @@ _Alternative: calibrate against DEM tiles (SRTM 90 m) of the Alps or the Souther
   - `slopeStats(detail, windows, level, stepM)`.
 
   It lives in `src/` so the tests and the script import the same code. It is tree-shaken from the app.
+
 - **The script.**
   - `scripts/calibrate.ts`, run by `npm run calibrate` through `vite-node` like `bench` and `profile`, generates the six calibration worlds.
   - It prints one Markdown table per preset: measure, value per seed, median, band, source, and in or out.
@@ -115,6 +117,7 @@ The constants are tuned in dependency order, one lever at a time, with the scrip
    - floor widths move with `FLOOR_EXPONENT` and `FLOOR_HALF_WIDTH`.
 
    These settle relief-skeleton's open question on D, `a` and the width exponents.
+
 3. **Close zoom**:
    - slopes at 90 m move with `WALL_EXPONENT` and `WALL_WIDTH`, the tributary depth (`TRIBUTARY_DEPTH`, `TRIBUTARY_HEAD_DEPTH`), the fine texture (`FINE_GAIN`) and finishing erosion;
    - valley density moves with the generation rule (decision 4) and `TRIBUTARY_SPACING`.
@@ -132,6 +135,7 @@ This settles relief-skeleton's second open question. The rule is in the `zoom-de
   - each generation's added length from a fixed sample of spans, every k-th span by index, up to 256 spans, grown to that generation.
 
   Both are deterministic, so every thread derives the same levels. The stored spacing replaces `spacingKm` in `tributaryLevel`. That may move the first generation by a level; task 4.3 records it.
+
 - **Growing on demand.**
   - `tributariesOf(prepared, s, depth)` grows a span's generations up to `depth` and keeps them, adding deeper ones when asked.
   - A generation's curves depend only on the generation before, so asking for depth 2 then 4 gives the same curves as asking for 4 at once.

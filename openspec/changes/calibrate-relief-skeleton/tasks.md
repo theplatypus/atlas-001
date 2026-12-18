@@ -23,6 +23,7 @@
   - a tree with 27, 9, 3 and 1 valleys by order gives ratios of 3.
 
   Also print both measures for region `bench-1`.
+
 - [x] 2.3 Add `outletSpacing`. On the `beltInput` fixture, it takes the crest latitude as the main divide and the skeleton domain's edge as the front, and keeps the valleys whose heads lie within a quarter of the half-width of the divide. Verify with a unit test on a synthetic set of evenly spaced outlets that the spacing is exact, and print the ratio for the fixture at strike alignment 0.5.
 - [x] 2.4 Add `windowRelief`, `hypsometry` and `floorWidths`, sampling `skeletonElevation` every 100 m in windows and every 20 m across valleys. Verify with unit tests:
   - on a plane tilted by 1,000 m over a window, relief is 1,000 m and the ratio is 0.5;
@@ -52,6 +53,7 @@
   - with `depth = 2`, every span's curves are identical to today's;
   - asking for depth 2 then 4 gives the same curves as asking for 4 at once;
   - "grows the same tributaries whichever tile asks first" still passes.
+
 - [x] 4.2 Compute in `prepareSkeleton` the mountain ground's area, the stored valleys' spacing, and each generation's spacing from a fixed sample of up to 256 spans, stopping at the first generation that would fall below 0.4 km. Verify with unit tests that:
   - the result is identical on two `forThread` copies;
   - the sample is the same whatever spans were grown before;
@@ -70,16 +72,17 @@
 ## 6. Checks and budgets
 
 - [ ] 6.1 Run `npm run bench` and record the medians next to the baseline. Verify that `tests/unit/budget.test.ts` passes for the region and the continent, and that the planet total has not grown by more than 5 %.
-- [ ] 6.2 Run `npm run calibrate` with two other seeds, `calibration-2` and `calibration-3`, by argument, and record any measure out of band. Verify that the results are in `calibration.md`.
+- [x] 6.2 Run `npm run calibrate` with two other seeds, `calibration-2` and `calibration-3`, by argument, and record any measure out of band. Verify that the results are in `calibration.md`.
 - [ ] 6.3 Run the whole suite: `npm run check`, `npm run lint`, `npm test` and `npm run test:e2e`. Verify that all pass, including the lab hash test and the e2e tile budget.
 
 ## 7. Documentation
 
-- [ ] 7.1 Record "after" screenshots matching 1.1 under `docs/relief-skeleton/real/after/`. Rewrite `docs/relief-skeleton/calibration.md`:
+- [x] 7.1 Record "after" screenshots matching 1.1 under `docs/relief-skeleton/real/after/`. Rewrite `docs/relief-skeleton/calibration.md`:
   - the "Real ranges" section with bands, sources, the before and after tables and the constants table;
   - the number of generations and their start zooms per preset;
   - the lab section kept as a reference, with "What still differs" updated.
 
   Verify that the document links every image and that the images exist.
-- [ ] 7.2 Update the README's relief skeleton section: what is calibrated against what, `npm run calibrate`, and the variable number of finer tributary generations. Verify that the README mentions `npm run calibrate` and no longer says the generations are capped at two.
-- [ ] 7.3 Run `openspec validate calibrate-relief-skeleton --strict`. Verify that it reports the change as valid.
+
+- [x] 7.2 Update the README's relief skeleton section: what is calibrated against what, `npm run calibrate`, and the variable number of finer tributary generations. Verify that the README mentions `npm run calibrate` and no longer says the generations are capped at two.
+- [x] 7.3 Run `openspec validate calibrate-relief-skeleton --strict`. Verify that it reports the change as valid.

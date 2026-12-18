@@ -284,9 +284,16 @@ function valleysToClick(h: Handles, branched: boolean): Picked[] {
 		.sort((a, b) => h.orders[a]! - h.orders[b]! || (a < b ? -1 : 1));
 	for (const id of candidates) {
 		const line = h.valleys[id]!;
-		const tributaries = Object.keys(h.valleys).filter(
-			(other) => other !== id && distanceToLine(h.valleys[other]![0]!, line) <= 2
-		);
+		// Not those joining its parent where it does: they are its siblings.
+		const mouth = line[0]!;
+		const tributaries = Object.keys(h.valleys).filter((other) => {
+			const theirs = h.valleys[other]![0]!;
+			return (
+				other !== id &&
+				distanceToLine(theirs, line) <= 2 &&
+				Math.hypot(theirs[0] - mouth[0], theirs[1] - mouth[1]) > 2
+			);
+		});
 		if (branched && tributaries.length === 0) continue;
 		const vertex = line.find(
 			(p) =>
@@ -438,23 +445,42 @@ test('removing a valley takes its tributaries with it, raises the ground and log
 	const edits = await editCount(page);
 
 	// Up its line, away from the valley it joins: on its floor.
-	const [x, y] = valley.coords[Math.floor(valley.coords.length * 0.6)]!;
+	const k = Math.floor(valley.coords.length * 0.6);
+	const [x, y] = valley.coords[k]!;
+	// Across the valley there, both ways: up to 3 km, in degrees.
+	const [ax, ay] = valley.coords[Math.max(0, k - 1)]!;
+	const [bx, by] = valley.coords[Math.min(valley.coords.length - 1, k + 1)]!;
+	const kx = Math.cos((y * Math.PI) / 180);
+	const along = Math.hypot((bx - ax) * kx, by - ay) || 1;
+	const across = Array.from({ length: 12 }, (_, i) => {
+		const km = (i < 6 ? -1 : 1) * (0.5 + (i % 6) * 0.5);
+		const d = km / 111.32 / along;
+		return [x - ((by - ay) * d) / kx, y + (bx - ax) * kx * d] as [number, number];
+	});
 	await page.waitForFunction(() =>
 		Boolean((window as unknown as { __atlas001Detail: () => unknown }).__atlas001Detail())
 	);
-	const ground = () =>
+	const groundAt = (points: [number, number][]) =>
 		page.evaluate(
-			([x, y]) =>
-				(
-					window as unknown as {
-						__atlas001Detail: () => { elevation(x: number, y: number, level: number): number };
-					}
-				)
-					.__atlas001Detail()
-					.elevation(x!, y!, 6),
-			[x, y]
+			(points) =>
+				points.map(([x, y]) =>
+					(
+						window as unknown as {
+							__atlas001Detail: () => {
+								elevation(x: number, y: number, level: number): number;
+							};
+						}
+					)
+						.__atlas001Detail()
+						.elevation(x, y, 6)
+				),
+			points
 		);
+	const ground = async () => (await groundAt([[x, y]]))[0]!;
 	const floor = await ground();
+	// The high ground beside it: the valley was cut below it.
+	const top = Math.max(...(await groundAt(across)));
+	expect(top).toBeGreaterThan(floor + 30);
 
 	await page.getByTestId('remove-valley').click();
 	await expect(page.getByTestId('edit-count')).toHaveText(String(edits + 1));
@@ -471,6 +497,7 @@ test('removing a valley takes its tributaries with it, raises the ground and log
 			return [valley.id, ...valley.tributaries].filter((id) => id in after.valleys);
 		})
 		.toEqual([]);
-	// Where it ran, the ground stands well above its old floor.
-	await expect.poll(ground).toBeGreaterThan(floor + 100);
+	// Where it ran, the ground has risen at least half way back to the high
+	// ground beside it.
+	await expect.poll(ground).toBeGreaterThan(floor + 0.5 * (top - floor));
 });

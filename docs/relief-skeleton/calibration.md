@@ -1,123 +1,6 @@
-# Relief skeleton: calibration against the mountain lab
+# Relief skeleton: calibration
 
-This records task 5.3 of the `relief-skeleton` change: how the skeleton's relief was compared with the mountain lab, and which constants came out of it.
-
-![The lab, the lab before its erosion passes, and the world](calibration.png)
-
-From left to right:
-
-- the lab's default range (`docs/mountain-lab/example-relief.png`, re-rendered by the port);
-- the same range before its nine erosion passes;
-- a crop of the world `bench-1` (region), with the constants below.
-
-All three panels are drawn with the lab's own shading. The image before calibration is [calibration-before.png](calibration-before.png).
-
-## How to reproduce
-
-```bash
-npx vite-node --config scripts/vite.bench.config.ts scripts/calibrate-relief.ts
-```
-
-The script writes `calibration.png` and prints the measures below. Its optional arguments are:
-
-- an output path, a seed, a size preset and a centre;
-- `CAL_PARAMS` (JSON), which overrides the skeleton's parameters;
-- `OVERLAY=1`, which also draws the stored valleys (blue) and ridges (red) over the world.
-
-## Method
-
-- **What is drawn.** The world panel is the skeleton's elevation function `E` at full resolution, not a screenshot of the map at zoom 10.
-  - A region's stored grid has cells of about 22 km, so a 50 km crop of the map holds 2 × 2 cells.
-  - Until task 7.1 blends `E` into the detail sampler, zoom 10 draws those cells under the old detail noise, and shows nothing of the skeleton.
-  - `E` is what close zoom will draw once 7.1 lands. It comes before the level-of-detail tributaries (7.2) and the finishing erosion (7.3).
-- **Crop size.** The crop is the lab's own square, 47 km (`LAB_KM`), so both panels are at the same scale. That is close to the 50 km the task asks for.
-- **Where.** Crops are centred on stored valley anchors that drain 1,000–4,000 km², about as much as the lab's trunk (about 2,000 km²).
-  - The highest such anchor is drawn.
-  - The measures are averaged over the eight highest crops that lie at least one crop apart.
-- **Vertical stretch.** The lab's heights are in units of the square's side, so read as metres it is far steeper than real mountains: a 12 km spread over 47 km, with a mean slope of 62°.
-  - Each world crop is stretched so that its relief, from the 5th to the 95th percentile, equals the lab's.
-  - The stretch, about 5×, is reported.
-  - Slopes are measured as drawn, after the stretch.
-- **Valley spacing.** Rows and columns are scanned for minima that lie below the ground on both sides by a share of the relief. The ground is smoothed first, so the lab's gullies do not count.
-  - All valleys: smoothed over 1 km, at least 5 % of the relief deep.
-  - Main valleys: smoothed over 3 km, at least 25 % deep.
-  - The spacing is the length scanned divided by the minima found.
-  - Main-valley spacing above the crop size means fewer than one per row or column. It only compares like with like.
-- **Comparing like with like.** The lab's gullies come from its erosion passes, which the world gets in task 7.3. The fair comparison for the skeleton's structure is the lab before those passes. The eroded lab is the final look to aim for.
-
-## Measures
-
-`bench-1`, region, eight crops:
-
-| Measure                               |   Lab | Lab before erosion | World before | World after |
-| ------------------------------------- | ----: | -----------------: | -----------: | ----------: |
-| Relief, 5th to 95th percentile (m)    | 12445 |              12875 |         2740 |        2546 |
-| Vertical stretch                      |     1 |                  1 |         4.72 |        5.06 |
-| Mean slope as drawn (°)               |  62.4 |               47.9 |         52.6 |        53.3 |
-| Steeper than 30° as drawn             |  87 % |               80 % |         82 % |        83 % |
-| Flatter than 5° as drawn              |   1 % |                1 % |          6 % |         2 % |
-| High ground flatter than 15° as drawn |   1 % |                2 % |          5 % |         2 % |
-| Main valley spacing (km)              |  57.1 |               56.0 |         41.9 |        42.2 |
-| Valley spacing (km)                   |  18.8 |               22.3 |         16.2 |        16.5 |
-
-A second world, `calibration-2`, gives a valley spacing of 15.7 km and flat ground of 1 %, with the high ground flat on 3 %.
-
-The skeleton's valleys lie about 12 % closer than the eroded lab's, and its slopes and flat ground now match. The hierarchy reads as in the lab:
-
-- broad trunk floors;
-- side valleys whose floors narrow towards their heads;
-- walls that meet at the interfluves instead of leaving flat ground between them.
-
-## Constants
-
-| Constant                                       |        Before |     After | Where                                     |
-| ---------------------------------------------- | ------------: | --------: | ----------------------------------------- |
-| Valley floor exponent (`FLOOR_EXPONENT`)       |           0.5 |      0.35 | `skeleton/evaluate.ts`                    |
-| Valley wall exponent (`WALL_EXPONENT`)         |           0.3 |       0.2 | `skeleton/evaluate.ts`                    |
-| Floor half-width and wall at 2,000 km²         |    1 km, 9 km | unchanged | `skeleton/evaluate.ts`                    |
-| High-ground share `a` (`HIGH_SHARE`)           |          0.55 |       0.4 | `skeleton/evaluate.ts`                    |
-| Crest knee (`CREST_KNEE`), new                 | hard cap at 1 |       0.8 | `skeleton/evaluate.ts`                    |
-| `A_store` (`STORE_POINTS` × finest point area) |             1 | unchanged | `skeleton/generate.ts`                    |
-| Depth share D (`DEPTH_SHARE`)                  |          0.95 | unchanged | `skeleton/relief.ts`                      |
-| Strike alignment default, most anisotropy      |        0.5, 3 | unchanged | `skeleton/types.ts`, `skeleton/solver.ts` |
-
-### Floor and wall widths
-
-The lab's side valleys narrow more slowly than the square-root rule. For its default seed:
-
-- the three long ones keep 0.46–0.80 of the trunk's floor and 0.64–0.81 of its walls;
-- the two short ones keep 0.26–0.29 of the floor and about 0.40 of the walls.
-
-Their lengths suggest they drain a tenth to a hundredth of the trunk's area. Fitted to those ratios, the floor exponent is about 0.3–0.35 and the wall exponent about 0.15–0.25.
-
-With the old exponents the smallest stored valleys had 2.4 km walls. Their neighbours' walls did not meet, which left flat high ground between them. A valley draining 20 km² now has a 0.2 km floor half-width and 3.6 km walls, against 1 km and 9 km for the trunk.
-
-### High ground and crest cap
-
-In the lab, the ground far from any ridge stands at about 0.4 of a crest's height above the trunk's mouth (0.113 plus its tilt, against a crest of 0.303). The design's guess of 0.55 put the far ground too high, close to the crests.
-
-The high ground was also capped hard at the crest. Where the crest noise and the texture added up past it, this left flat tops with sharp edges, the grey patches in `calibration-before.png`. The share now eases towards the crest above 0.8 (`belowCrest`), so it never exceeds the crest and leaves no flat top.
-
-### What was tried and kept
-
-- **`A_store`.** Storing only valleys that drain at least 2 finest points' areas gives a spacing of 18.5 km, the eroded lab's 18.8 km. It also stores fewer anchors.
-  - It breaks the spec scenario "A region resolves alpine valleys": the median distance between first-order valleys becomes 9.1 km, against at most 8 km.
-  - The threshold therefore stays at 1. The level-of-detail tributaries (7.2) add the finer valleys at close zoom either way.
-- **Depth share D.** Trunks (1,000 km² or more) sit a median 0.86 of the way down from target to base, the middle half at 0.84–0.89. Side valleys sit at 0.79–0.83.
-  - In the lab the trunk sits 0.92–0.98 of the way down. The design's 0.5–0.7 was too shallow, and 0.95 already brings the world close.
-  - Deeper beds would also starve the glaciers, which feed on the ground halfway between bed and target.
-- **Strike alignment.** At 0, 0.25, 0.5 and 1, with the starting constants:
-  - valley spacing stayed between 15.4 and 16.7 km;
-  - main-valley spacing stayed between 42 and 48 km.
-
-  At 1 some crops show a single trunk along the belt with tributaries across it, much like the lab. Others show several parallel trunks. The default stays at 0.5, where the spec checks that tributaries cut across the belt.
-
-## What still differs
-
-- **Gullies.** The lab's dense gullies come from its erosion passes. The world gets them from the finishing erosion at close zoom (7.3).
-- **Finer tributaries.** The lab's shortest side valleys are about as fine as the skeleton's spacing. Finer ones come from the level-of-detail tributaries (7.2).
-- **The map at zoom 10.** Today it still draws the stored grid under the old detail noise. The calibrated relief appears there with 7.1.
-- **Absolute relief.** It is not compared: the lab's heights have no unit. A region's crops span about 2.5 km from the 5th to the 95th percentile, under crests of 4.5–4.8 km.
+The skeleton's constants are calibrated against real mountain ranges: the bands, their sources, the results before and after the tuning and the constants that came out of it are under "Real ranges". The earlier comparison with the mountain lab, which set the first constants, follows under "The mountain lab" as a reference.
 
 ## Real ranges
 
@@ -166,14 +49,16 @@ The highest range of region `bench-1` (stored ground 4,023 m at 8.550° E, 30.90
 
 ### Generations by level
 
-With finer tributaries grown generation by generation down to a spacing of 0.4 km, the deeper ones only around the ground drawn:
+With finer tributaries grown generation by generation down to a spacing of 0.4 km, the deeper ones only around the ground drawn. The first spacing is the stored valleys'; each generation shows from the level where the valleys before it lie 40 pixels apart.
 
 | World             | Valley spacing with each generation (km)  | Shown from zoom       |
 | ----------------- | ----------------------------------------- | --------------------- |
-| region bench-1    | 9.72, 2.81, 1.40, 0.85, 0.64, 0.47        | 9, 11, 12, 13, 13     |
-| continent bench-1 | 17.46, 4.75, 2.37, 1.60, 1.05, 0.72, 0.50 | 8, 10, 11, 12, 12, 13 |
+| region bench-1    | 9.76, 2.80, 1.22, 0.81, 0.51              | 9, 11, 12, 13         |
+| continent bench-1 | 17.69, 5.15, 2.51, 1.64, 1.09, 0.76, 0.54 | 8, 10, 11, 12, 12, 13 |
 
-Before, two generations showed from zoom 10 (region) and 9 (continent). Tiles from `tests/e2e/terrain3d.spec.ts` afterwards: relief median 252.7 ms, vector 73.8 ms, elevation 0.5 ms (budgets 300, 120 and 300 ms).
+Before the tree's tuning the region grew five generations, down to 0.47 km (9.72, 2.81, 1.40, 0.85, 0.64, 0.47, from zooms 9, 11, 12, 13, 13). After it, the second finer generation already lies 1.22 km apart rather than 1.40 km, so one fewer reaches the 0.4 km limit. Before the finer generations, two showed from zoom 10 (region) and 9 (continent).
+
+Tiles from `tests/e2e/terrain3d.spec.ts` with the generations, before the tuning: relief median 252.7 ms, vector 73.8 ms, elevation 0.5 ms (budgets 300, 120 and 300 ms).
 
 ### Sources
 
@@ -333,3 +218,198 @@ _continent: 52 s_
 - 20 outlets, spacing 175.9 km, half-width 324.5 km
 
 Every gated measure is in band.
+
+### Durations after the tuning
+
+Taken on 2026-12-18, with a load average of 5 to 7 from other programs (4.7 for the baseline). `npm run bench`, medians in ms over two full runs, and the planet once more alone:
+
+| Preset    | Baseline | Run 1 | Run 2 | Planet alone | Budget |
+| --------- | -------: | ----: | ----: | -----------: | -----: |
+| region    |    1,323 | 1,429 | 1,321 |              |  1,000 |
+| continent |    2,561 | 2,168 | 2,342 |              |  2,000 |
+| planet    |    8,175 | 7,953 | 7,742 |        8,905 |  5,000 |
+
+The planet's median over its three runs, 7,953 ms, is 2.7 % under the baseline. The region and the continent stay within the run-to-run noise of about 15 %, and both still miss their budgets as they did before the change: `tests/unit/budget.test.ts` fails for both, at 1,280 and 2,180 ms.
+
+Tiles, from `tests/e2e/terrain3d.spec.ts` after the tuning: elevation median 0.7 ms (61 tiles), relief 243.0 ms (223), vector 69.4 ms (48), all within their budgets of 300, 300 and 120 ms.
+
+### Other seeds
+
+`npm run calibrate -- --no-lab --seeds calibration-2,calibration-3`, two seeds the tuning never saw. Every gated median is in band. Two single values are out: region `calibration-3` has 2,033 m of relief within 5 km (at most 2,000 m), and continent `calibration-2` a highest bifurcation ratio of 7.33 (at most 7).
+
+#### region, other seeds
+
+| Measure                             | calibration-2 | calibration-3 | Median |      Band | Source                                                           |     |
+| ----------------------------------- | ------------: | ------------: | -----: | --------: | ---------------------------------------------------------------- | --- |
+| Hack exponent                       |          0.58 |          0.56 |   0.57 |  0.5–0.62 | Hack 1957; Rigon et al. 1996                                     | in  |
+| Bifurcation ratio, median           |          4.67 |          4.69 |   4.68 |       3–5 | Horton 1945; Strahler 1957                                       | in  |
+| Bifurcation ratio, lowest           |          4.18 |          3.65 |   3.91 |       ≥ 2 | Horton 1945; Strahler 1957                                       | in  |
+| Bifurcation ratio, highest          |          5.17 |          5.66 |   5.41 |       0–7 | Horton 1945; Strahler 1957                                       | in  |
+| Relief within 5 km (m)              |          1619 |          2033 |   1826 | 1000–2000 | Montgomery & Brandon 2002                                        | in  |
+| (mean - min) / (max - min)          |          0.44 |          0.45 |   0.44 |  0.35–0.6 | Strahler 1952; Pike & Wilson 1971                                | in  |
+| Floor width exponent                |          0.27 |          0.43 |   0.35 | 0.25–0.45 | Clubb et al. 2022; Brocard & van der Beek 2006                   | in  |
+| Floor width at 1,000 km² (km)       |          0.34 |          0.58 |   0.46 |   0.2–2.5 | Brocard & van der Beek 2006, via Clubb et al. 2022               | in  |
+| Mean slope at 90 m, zoom 13 (°)     |          25.2 |          28.5 |   26.8 |     22–35 | Montgomery & Brandon 2002; Burbank et al. 1996                   | in  |
+| Share steeper than 45°              |         5.3 % |         9.4 % |  7.4 % |     0–0.1 | heuristic, no direct source                                      | in  |
+| Share flatter than 5°               |         6.7 % |         4.3 % |  5.5 % |    0–0.12 | heuristic, no direct source                                      | in  |
+| Valley density at zoom 14 (km⁻¹)    |          2.12 |          2.18 |   2.15 |     1.2–5 | Perron et al. 2009; Roering et al. 2007 (upper edge: resolution) | in  |
+| Valley density, zoom 14 over zoom 9 |          5.39 |          6.19 |   5.79 |       ≥ 3 | follows from the density band                                    | in  |
+| Zooms where density falls           |          0.00 |          0.00 |   0.00 |         0 | follows from the density band                                    | in  |
+
+- calibration-2: hackCoefficient 0.84, hackAnchors 3592, streams 6592/1275/305/68/14/1, valleyAnchors 14706, ridgeAnchors 6924, windows 8, floors 213, densities 0.39 / 0.72 / 1.29 / 1.51 / 1.74 / 2.12, levels 5 / 6 / 7 / 8 / 9 / 10
+- calibration-3: hackCoefficient 1.05, hackAnchors 6469, streams 12882/2416/598/164/29/1, valleyAnchors 29085, ridgeAnchors 13872, windows 8, floors 213, densities 0.35 / 0.66 / 1.21 / 1.42 / 1.70 / 2.18, levels 5 / 6 / 7 / 8 / 9 / 10
+
+#### continent, other seeds
+
+| Measure                             | calibration-2 | calibration-3 | Median |      Band | Source                                                           |     |
+| ----------------------------------- | ------------: | ------------: | -----: | --------: | ---------------------------------------------------------------- | --- |
+| Hack exponent                       |          0.58 |          0.56 |   0.57 |  0.5–0.62 | Hack 1957; Rigon et al. 1996                                     | in  |
+| Bifurcation ratio, median           |          4.84 |          4.50 |   4.67 |       3–5 | Horton 1945; Strahler 1957                                       | in  |
+| Bifurcation ratio, lowest           |          3.98 |          3.94 |   3.96 |       ≥ 2 | Horton 1945; Strahler 1957                                       | in  |
+| Bifurcation ratio, highest          |          7.33 |          6.00 |   6.67 |       0–7 | Horton 1945; Strahler 1957                                       | in  |
+| Relief within 5 km (m)              |          1660 |          1723 |   1691 | 1000–2000 | Montgomery & Brandon 2002                                        | in  |
+| (mean - min) / (max - min)          |          0.47 |          0.39 |   0.43 |  0.35–0.6 | Strahler 1952; Pike & Wilson 1971                                | in  |
+| Floor width exponent                |          0.32 |          0.35 |   0.34 | 0.25–0.45 | Clubb et al. 2022; Brocard & van der Beek 2006                   | in  |
+| Floor width at 1,000 km² (km)       |          0.38 |          0.35 |   0.37 |   0.2–2.5 | Brocard & van der Beek 2006, via Clubb et al. 2022               | in  |
+| Mean slope at 90 m, zoom 13 (°)     |          26.3 |          23.8 |   25.1 |     22–35 | Montgomery & Brandon 2002; Burbank et al. 1996                   | in  |
+| Share steeper than 45°              |         4.9 % |         4.6 % |  4.7 % |     0–0.1 | heuristic, no direct source                                      | in  |
+| Share flatter than 5°               |         5.4 % |         8.2 % |  6.8 % |    0–0.12 | heuristic, no direct source                                      | in  |
+| Valley density at zoom 14 (km⁻¹)    |          1.88 |          2.03 |   1.95 |     1.2–5 | Perron et al. 2009; Roering et al. 2007 (upper edge: resolution) | in  |
+| Valley density, zoom 14 over zoom 9 |          4.63 |          5.60 |   5.12 |       ≥ 3 | follows from the density band                                    | in  |
+| Zooms where density falls           |          0.00 |          0.00 |   0.00 |         0 | follows from the density band                                    | in  |
+
+- calibration-2: hackCoefficient 0.70, hackAnchors 7196, streams 12288/2581/649/132/18, valleyAnchors 31771, ridgeAnchors 15239, windows 8, floors 163, densities 0.41 / 0.70 / 1.20 / 1.34 / 1.54 / 1.88, levels 5 / 6 / 7 / 8 / 9 / 10
+- calibration-3: hackCoefficient 0.82, hackAnchors 5015, streams 10033/2118/537/126/21/1, valleyAnchors 22666, ridgeAnchors 10931, windows 8, floors 167, densities 0.36 / 0.65 / 1.20 / 1.36 / 1.62 / 2.03, levels 5 / 6 / 7 / 8 / 9 / 10
+
+The straight belt does not depend on the seed list; it gives the same 1.84.
+
+### The highest range, before and after
+
+The same place as the baseline's screenshots (region `bench-1`, 8.550° E, 30.900° N; its stored ground now 4,043 m), taken by `node scripts/screenshots-range.mjs real/after`. Zoom 12 shows the change best: the plateau cut by a few valleys has become ridges and valleys all the way across. At zoom 14 the view now falls on a valley floor with a town at the foot of a slope.
+
+| Zoom | Before 2D                      | After 2D                      | Before 3D                      | After 3D                      |
+| ---: | ------------------------------ | ----------------------------- | ------------------------------ | ----------------------------- |
+|   10 | ![](real/before/zoom10-2d.png) | ![](real/after/zoom10-2d.png) | ![](real/before/zoom10-3d.png) | ![](real/after/zoom10-3d.png) |
+|   12 | ![](real/before/zoom12-2d.png) | ![](real/after/zoom12-2d.png) | ![](real/before/zoom12-3d.png) | ![](real/after/zoom12-3d.png) |
+|   14 | ![](real/before/zoom14-2d.png) | ![](real/after/zoom14-2d.png) | ![](real/before/zoom14-3d.png) | ![](real/after/zoom14-3d.png) |
+
+## The mountain lab
+
+Task 5.3 of the `relief-skeleton` change compared the skeleton's relief with the mountain lab and set its first constants. It is kept as a reference: the tuning against real ranges above has since changed most of these constants, and `npm run calibrate` still prints the lab panel unless given `--no-lab`.
+
+![The lab, the lab before its erosion passes, and the world](calibration.png)
+
+From left to right:
+
+- the lab's default range (`docs/mountain-lab/example-relief.png`, re-rendered by the port);
+- the same range before its nine erosion passes;
+- a crop of the world `bench-1` (region), with the constants below.
+
+All three panels are drawn with the lab's own shading. The image before calibration is [calibration-before.png](calibration-before.png).
+
+### How to reproduce
+
+```bash
+npx vite-node --config scripts/vite.bench.config.ts scripts/calibrate-relief.ts
+```
+
+The script writes `calibration.png` and prints the measures below. Its optional arguments are:
+
+- an output path, a seed, a size preset and a centre;
+- `CAL_PARAMS` (JSON), which overrides the skeleton's parameters;
+- `OVERLAY=1`, which also draws the stored valleys (blue) and ridges (red) over the world.
+
+### Method
+
+- **What is drawn.** The world panel is the skeleton's elevation function `E` at full resolution, not a screenshot of the map at zoom 10.
+  - A region's stored grid has cells of about 22 km, so a 50 km crop of the map holds 2 × 2 cells.
+  - Until task 7.1 blends `E` into the detail sampler, zoom 10 draws those cells under the old detail noise, and shows nothing of the skeleton.
+  - `E` is what close zoom will draw once 7.1 lands. It comes before the level-of-detail tributaries (7.2) and the finishing erosion (7.3).
+- **Crop size.** The crop is the lab's own square, 47 km (`LAB_KM`), so both panels are at the same scale. That is close to the 50 km the task asks for.
+- **Where.** Crops are centred on stored valley anchors that drain 1,000–4,000 km², about as much as the lab's trunk (about 2,000 km²).
+  - The highest such anchor is drawn.
+  - The measures are averaged over the eight highest crops that lie at least one crop apart.
+- **Vertical stretch.** The lab's heights are in units of the square's side, so read as metres it is far steeper than real mountains: a 12 km spread over 47 km, with a mean slope of 62°.
+  - Each world crop is stretched so that its relief, from the 5th to the 95th percentile, equals the lab's.
+  - The stretch, about 5×, is reported.
+  - Slopes are measured as drawn, after the stretch.
+- **Valley spacing.** Rows and columns are scanned for minima that lie below the ground on both sides by a share of the relief. The ground is smoothed first, so the lab's gullies do not count.
+  - All valleys: smoothed over 1 km, at least 5 % of the relief deep.
+  - Main valleys: smoothed over 3 km, at least 25 % deep.
+  - The spacing is the length scanned divided by the minima found.
+  - Main-valley spacing above the crop size means fewer than one per row or column. It only compares like with like.
+- **Comparing like with like.** The lab's gullies come from its erosion passes, which the world gets in task 7.3. The fair comparison for the skeleton's structure is the lab before those passes. The eroded lab is the final look to aim for.
+
+### Measures
+
+`bench-1`, region, eight crops:
+
+| Measure                               |   Lab | Lab before erosion | World before | World after |
+| ------------------------------------- | ----: | -----------------: | -----------: | ----------: |
+| Relief, 5th to 95th percentile (m)    | 12445 |              12875 |         2740 |        2546 |
+| Vertical stretch                      |     1 |                  1 |         4.72 |        5.06 |
+| Mean slope as drawn (°)               |  62.4 |               47.9 |         52.6 |        53.3 |
+| Steeper than 30° as drawn             |  87 % |               80 % |         82 % |        83 % |
+| Flatter than 5° as drawn              |   1 % |                1 % |          6 % |         2 % |
+| High ground flatter than 15° as drawn |   1 % |                2 % |          5 % |         2 % |
+| Main valley spacing (km)              |  57.1 |               56.0 |         41.9 |        42.2 |
+| Valley spacing (km)                   |  18.8 |               22.3 |         16.2 |        16.5 |
+
+A second world, `calibration-2`, gives a valley spacing of 15.7 km and flat ground of 1 %, with the high ground flat on 3 %.
+
+The skeleton's valleys lie about 12 % closer than the eroded lab's, and its slopes and flat ground now match. The hierarchy reads as in the lab:
+
+- broad trunk floors;
+- side valleys whose floors narrow towards their heads;
+- walls that meet at the interfluves instead of leaving flat ground between them.
+
+### Constants
+
+| Constant                                       |        Before |     After | Where                                     |
+| ---------------------------------------------- | ------------: | --------: | ----------------------------------------- |
+| Valley floor exponent (`FLOOR_EXPONENT`)       |           0.5 |      0.35 | `skeleton/evaluate.ts`                    |
+| Valley wall exponent (`WALL_EXPONENT`)         |           0.3 |       0.2 | `skeleton/evaluate.ts`                    |
+| Floor half-width and wall at 2,000 km²         |    1 km, 9 km | unchanged | `skeleton/evaluate.ts`                    |
+| High-ground share `a` (`HIGH_SHARE`)           |          0.55 |       0.4 | `skeleton/evaluate.ts`                    |
+| Crest knee (`CREST_KNEE`), new                 | hard cap at 1 |       0.8 | `skeleton/evaluate.ts`                    |
+| `A_store` (`STORE_POINTS` × finest point area) |             1 | unchanged | `skeleton/generate.ts`                    |
+| Depth share D (`DEPTH_SHARE`)                  |          0.95 | unchanged | `skeleton/relief.ts`                      |
+| Strike alignment default, most anisotropy      |        0.5, 3 | unchanged | `skeleton/types.ts`, `skeleton/solver.ts` |
+
+#### Floor and wall widths
+
+The lab's side valleys narrow more slowly than the square-root rule. For its default seed:
+
+- the three long ones keep 0.46–0.80 of the trunk's floor and 0.64–0.81 of its walls;
+- the two short ones keep 0.26–0.29 of the floor and about 0.40 of the walls.
+
+Their lengths suggest they drain a tenth to a hundredth of the trunk's area. Fitted to those ratios, the floor exponent is about 0.3–0.35 and the wall exponent about 0.15–0.25.
+
+With the old exponents the smallest stored valleys had 2.4 km walls. Their neighbours' walls did not meet, which left flat high ground between them. A valley draining 20 km² now has a 0.2 km floor half-width and 3.6 km walls, against 1 km and 9 km for the trunk.
+
+#### High ground and crest cap
+
+In the lab, the ground far from any ridge stands at about 0.4 of a crest's height above the trunk's mouth (0.113 plus its tilt, against a crest of 0.303). The design's guess of 0.55 put the far ground too high, close to the crests.
+
+The high ground was also capped hard at the crest. Where the crest noise and the texture added up past it, this left flat tops with sharp edges, the grey patches in `calibration-before.png`. The share now eases towards the crest above 0.8 (`belowCrest`), so it never exceeds the crest and leaves no flat top.
+
+#### What was tried and kept
+
+- **`A_store`.** Storing only valleys that drain at least 2 finest points' areas gives a spacing of 18.5 km, the eroded lab's 18.8 km. It also stores fewer anchors.
+  - It breaks the spec scenario "A region resolves alpine valleys": the median distance between first-order valleys becomes 9.1 km, against at most 8 km.
+  - The threshold therefore stays at 1. The level-of-detail tributaries (7.2) add the finer valleys at close zoom either way.
+- **Depth share D.** Trunks (1,000 km² or more) sit a median 0.86 of the way down from target to base, the middle half at 0.84–0.89. Side valleys sit at 0.79–0.83.
+  - In the lab the trunk sits 0.92–0.98 of the way down. The design's 0.5–0.7 was too shallow, and 0.95 already brings the world close.
+  - Deeper beds would also starve the glaciers, which feed on the ground halfway between bed and target.
+- **Strike alignment.** At 0, 0.25, 0.5 and 1, with the starting constants:
+  - valley spacing stayed between 15.4 and 16.7 km;
+  - main-valley spacing stayed between 42 and 48 km.
+
+  At 1 some crops show a single trunk along the belt with tributaries across it, much like the lab. Others show several parallel trunks. The default stays at 0.5, where the spec checks that tributaries cut across the belt.
+
+### What still differs
+
+- **Gullies.** The lab's dense gullies come from its erosion passes. The world gets them from the finishing erosion at close zoom, which now lets ground fail at 45°.
+- **Finer tributaries.** The lab's shortest side valleys are about as fine as the stored spacing. The world grows finer generations at close zoom, down to 0.4 km apart.
+- **Fuller walls.** After the tuning, the walls fill out sooner from the floor than the lab's square profile (`FLANK_POWER` 6), and the high ground keeps 0.65 of a crest's relief, not the lab's 0.4. Real ranges' hypsometry and slopes ask for both; glaciated valleys keep the lab's square.
+- **Absolute relief.** It is not compared: the lab's heights have no unit. Relief is now measured against real ranges instead (1,000–2,000 m within 5 km).
