@@ -7,7 +7,11 @@ export interface SkeletonParams extends Record<string, unknown> {
 	erosion: number;
 	/** How much ice carves; 0 leaves every valley as water made it. */
 	glaciation: number;
-	/** How strongly the belt's direction steers the valleys, 0 to 1. */
+	/**
+	 * How strongly the belt's direction steers the valleys, 0 to 1. At 0.2 a
+	 * straight belt's outlets lie about half its half-width apart, as
+	 * Hovius found; from about 0.35 its valleys all drain along it.
+	 */
 	strikeAlignment: number;
 	/** How far curves bend between their anchors, 0 to 1. */
 	variation: number;
@@ -18,7 +22,7 @@ export interface SkeletonParams extends Record<string, unknown> {
 export const DEFAULT_SKELETON_PARAMS: SkeletonParams = {
 	erosion: 1,
 	glaciation: 1,
-	strikeAlignment: 0.5,
+	strikeAlignment: 0.2,
 	variation: 0.75,
 	pointBudget: 120_000
 };

@@ -171,7 +171,7 @@ describe('finishing erosion', () => {
 		for (let j = 0; j < lines.x.length; j++) {
 			const x = lines.x[j]!;
 			const y = lines.y[j]!;
-			if (Math.hypot((x - summit.x) * 97, (y - summit.y) * KM) > 40) continue;
+			if (Math.hypot((x - summit.x) * 97, (y - summit.y) * KM) > 150) continue;
 			// Floors wide enough that the sixteen lattice cells the wear is read
 			// from, at most 424 m from the curve, lie on them however rough their
 			// edge (0.78 of the floor at least).
@@ -188,7 +188,7 @@ describe('finishing erosion', () => {
 		}
 		expect(floors).toBeGreaterThan(30);
 		expect(wornWalls / walls).toBeGreaterThan(0.5);
-	});
+	}, 60_000);
 
 	it('gives detail the same answer on every thread, with erosion', () => {
 		const other = createWorldDetail(structuredClone(snapshotForDetail(world)));

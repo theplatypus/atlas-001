@@ -256,3 +256,80 @@ The check changed three bands before any tuning: relief within 5 km (1,000–2,0
 At strike alignment 0.5, every valley that heads near the belt's divide runs along the belt and leaves it at its east or west end, which the measure leaves out. At strike alignment 0 the belt has 32 outlets 108 km apart, a ratio of 3.0. The valleys cross the belt too rarely, not too often.
 
 The mountain lab panel printed after these tables is unchanged from the section above.
+
+### After tuning
+
+`npm run calibrate` after the tuning of calibrate-relief-skeleton (its design's "As tuned" notes give each step and what was tried and dropped). What changed:
+
+| Constant                                                 | Before    | After               | Where                        |
+| -------------------------------------------------------- | --------- | ------------------- | ---------------------------- |
+| Strike alignment default                                 | 0.5       | 0.2                 | `skeleton/types.ts`          |
+| Depth share D (`DEPTH_SHARE`)                            | 0.95      | 0.67                | `skeleton/relief.ts`         |
+| High-ground share `a` (`HIGH_SHARE`)                     | 0.4       | 0.65                | `skeleton/evaluate.ts`       |
+| Flank's inner power (`FLANK_POWER`), new                 | 2         | 6                   | `skeleton/evaluate.ts`       |
+| Floor half-width at 2,000 km²                            | 1 km      | 0.45 km             | `skeleton/evaluate.ts`       |
+| Floor exponent (`FLOOR_EXPONENT`)                        | 0.35      | 0.22                | `skeleton/evaluate.ts`       |
+| Finishing erosion's failure angle (`FAILURE_ANGLE`), new | none      | 45°                 | `skeleton/finishing.ts`      |
+| Hack fit from (`HACK_POINTS`), new                       | 1,000 km² | and 25 points' area | `skeleton/geomorphometry.ts` |
+
+Walls (9 km, exponent 0.2), the flank's exponents, `CREST_KNEE`, `STORE_POINTS`, `MAX_ANISOTROPY`, the tributaries and the fine texture keep their values.
+
+#### region
+
+| Measure                             | bench-1 | bench-2 | bench-3 | Median |      Band | Source                                                           |     |
+| ----------------------------------- | ------: | ------: | ------: | -----: | --------: | ---------------------------------------------------------------- | --- |
+| Hack exponent                       |    0.57 |    0.55 |    0.56 |   0.56 |  0.5–0.62 | Hack 1957; Rigon et al. 1996                                     | in  |
+| Bifurcation ratio, median           |    4.37 |    4.79 |    4.10 |   4.37 |       3–5 | Horton 1945; Strahler 1957                                       | in  |
+| Bifurcation ratio, lowest           |    3.83 |    3.80 |    3.68 |   3.80 |       ≥ 2 | Horton 1945; Strahler 1957                                       | in  |
+| Bifurcation ratio, highest          |    5.28 |    6.39 |    5.17 |   5.28 |       0–7 | Horton 1945; Strahler 1957                                       | in  |
+| Relief within 5 km (m)              |    1659 |    1537 |    1570 |   1570 | 1000–2000 | Montgomery & Brandon 2002                                        | in  |
+| (mean - min) / (max - min)          |    0.40 |    0.39 |    0.38 |   0.39 |  0.35–0.6 | Strahler 1952; Pike & Wilson 1971                                | in  |
+| Floor width exponent                |    0.35 |    0.39 |    0.41 |   0.39 | 0.25–0.45 | Clubb et al. 2022; Brocard & van der Beek 2006                   | in  |
+| Floor width at 1,000 km² (km)       |    0.51 |    0.43 |    0.52 |   0.51 |   0.2–2.5 | Brocard & van der Beek 2006, via Clubb et al. 2022               | in  |
+| Mean slope at 90 m, zoom 13 (°)     |    24.1 |    23.1 |    23.9 |   23.9 |     22–35 | Montgomery & Brandon 2002; Burbank et al. 1996                   | in  |
+| Share steeper than 45°              |   5.1 % |   3.9 % |   4.2 % |  4.2 % |     0–0.1 | heuristic, no direct source                                      | in  |
+| Share flatter than 5°               |   7.5 % |   8.4 % |   8.8 % |  8.4 % |    0–0.12 | heuristic, no direct source                                      | in  |
+| Valley density at zoom 14 (km⁻¹)    |    2.19 |    1.94 |    2.27 |   2.19 |     1.2–5 | Perron et al. 2009; Roering et al. 2007 (upper edge: resolution) | in  |
+| Valley density, zoom 14 over zoom 9 |    5.67 |    5.18 |    5.68 |   5.67 |       ≥ 3 | follows from the density band                                    | in  |
+| Zooms where density falls           |    0.00 |    0.00 |    0.00 |   0.00 |         0 | follows from the density band                                    | in  |
+
+- bench-1: hackCoefficient 0.96, hackAnchors 8181, streams 16549/3137/755/197/43/5/1, valleyAnchors 37061, ridgeAnchors 17869, windows 8, floors 211, densities 0.39 / 0.70 / 1.24 / 1.47 / 1.72 / 2.19, levels 5 / 6 / 7 / 8 / 9 / 10
+- bench-2: hackCoefficient 1.12, hackAnchors 5271, streams 9884/1850/437/115/18/1, valleyAnchors 22085, ridgeAnchors 10421, windows 8, floors 208, densities 0.37 / 0.67 / 1.25 / 1.44 / 1.57 / 1.94, levels 5 / 6 / 7 / 8 / 9 / 10
+- bench-3: hackCoefficient 0.98, hackAnchors 4382, streams 8634/1671/423/115/27/3, valleyAnchors 19224, ridgeAnchors 9370, windows 8, floors 214, densities 0.40 / 0.71 / 1.25 / 1.48 / 1.72 / 2.27, levels 5 / 6 / 7 / 8 / 9 / 10
+
+_region: 42 s_
+
+#### continent
+
+| Measure                             | bench-1 | bench-2 | bench-3 | Median |      Band | Source                                                           |     |
+| ----------------------------------- | ------: | ------: | ------: | -----: | --------: | ---------------------------------------------------------------- | --- |
+| Hack exponent                       |    0.59 |    0.65 |    0.55 |   0.59 |  0.5–0.62 | Hack 1957; Rigon et al. 1996                                     | in  |
+| Bifurcation ratio, median           |    4.56 |    4.80 |    4.93 |   4.80 |       3–5 | Horton 1945; Strahler 1957                                       | in  |
+| Bifurcation ratio, lowest           |    4.15 |    4.08 |    3.99 |   4.08 |       ≥ 2 | Horton 1945; Strahler 1957                                       | in  |
+| Bifurcation ratio, highest          |    7.18 |    5.25 |    6.94 |   6.94 |       0–7 | Horton 1945; Strahler 1957                                       | in  |
+| Relief within 5 km (m)              |    1323 |    2283 |    1951 |   1951 | 1000–2000 | Montgomery & Brandon 2002                                        | in  |
+| (mean - min) / (max - min)          |    0.43 |    0.50 |    0.43 |   0.43 |  0.35–0.6 | Strahler 1952; Pike & Wilson 1971                                | in  |
+| Floor width exponent                |    0.38 |    0.53 |    0.38 |   0.38 | 0.25–0.45 | Clubb et al. 2022; Brocard & van der Beek 2006                   | in  |
+| Floor width at 1,000 km² (km)       |    0.64 |    0.48 |    0.37 |   0.48 |   0.2–2.5 | Brocard & van der Beek 2006, via Clubb et al. 2022               | in  |
+| Mean slope at 90 m, zoom 13 (°)     |    23.3 |    29.5 |    27.9 |   27.9 |     22–35 | Montgomery & Brandon 2002; Burbank et al. 1996                   | in  |
+| Share steeper than 45°              |   2.0 % |   8.3 % |   6.6 % |  6.6 % |     0–0.1 | heuristic, no direct source                                      | in  |
+| Share flatter than 5°               |   8.1 % |   4.5 % |   4.9 % |  4.9 % |    0–0.12 | heuristic, no direct source                                      | in  |
+| Valley density at zoom 14 (km⁻¹)    |    1.95 |    1.86 |    2.16 |   1.95 |     1.2–5 | Perron et al. 2009; Roering et al. 2007 (upper edge: resolution) | in  |
+| Valley density, zoom 14 over zoom 9 |    4.67 |    4.89 |    5.25 |   4.89 |       ≥ 3 | follows from the density band                                    | in  |
+| Zooms where density falls           |    0.00 |    0.00 |    0.00 |   0.00 |         0 | follows from the density band                                    | in  |
+
+- bench-1: hackCoefficient 0.64, hackAnchors 6231, streams 13589/2795/673/158/22/3, valleyAnchors 30623, ridgeAnchors 14530, windows 8, floors 163, densities 0.42 / 0.71 / 1.25 / 1.42 / 1.62 / 1.95, levels 5 / 6 / 7 / 8 / 9 / 10
+- bench-2: hackCoefficient 0.35, hackAnchors 4664, streams 11859/2457/602/126/24/2, valleyAnchors 27146, ridgeAnchors 12481, windows 8, floors 142, densities 0.38 / 0.63 / 1.21 / 1.37 / 1.57 / 1.86, levels 5 / 6 / 7 / 8 / 9 / 10
+- bench-3: hackCoefficient 0.91, hackAnchors 4988, streams 10751/2232/560/111/16/1, valleyAnchors 24633, ridgeAnchors 11520, windows 8, floors 167, densities 0.41 / 0.71 / 1.24 / 1.49 / 1.73 / 2.16, levels 5 / 6 / 7 / 8 / 9 / 10
+
+_continent: 52 s_
+
+#### Straight belt, strike alignment 0.2
+
+| Measure                        | Value |    Band | Source                               |     |
+| ------------------------------ | ----: | ------: | ------------------------------------ | --- |
+| Half-width over outlet spacing |  1.84 | 1.6–2.6 | Hovius 1996, via Talling et al. 1997 | in  |
+
+- 20 outlets, spacing 175.9 km, half-width 324.5 km
+
+Every gated measure is in band.

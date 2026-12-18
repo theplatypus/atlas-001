@@ -79,18 +79,10 @@ const EXTENT = { minX: -10, minY: -10, maxX: 10, maxY: 10 };
 let regionWorld: Promise<CalibrationWorld> | undefined;
 const regionBench = () => (regionWorld ??= calibrationWorld('region', 'bench-1'));
 
-/**
- * Measures still outside their band before the tuning of
- * calibrate-relief-skeleton: their checks are expected failures until it
- * brings them in.
- */
-const UNTUNED = new Set(['hypsometry', 'slope', 'flat', 'outletRatio']);
-
-/** A band check, an expected failure while the measure is untuned. */
+/** A band check. */
 function bandCheck(id: string, value: () => number | Promise<number>, timeout?: number) {
 	const measure = [...MEASURES, ...BELT_MEASURES].find((m) => m.id === id)!;
-	const test = UNTUNED.has(id) ? it.fails : it;
-	test(
+	it(
 		`${measure.label}: within ${measure.band[0]}–${measure.band[1]} (${measure.source})`,
 		async () => {
 			const v = await value();
@@ -276,25 +268,30 @@ describe('region bench-1 against real ranges', () => {
 	);
 	bandCheck('relief', () => median(windows().map(windowRelief)));
 	bandCheck('hypsometry', () => median(windows().map(hypsometry)));
-	let slopeSquare: ReturnType<typeof slopeStats> | undefined;
-	const slopes = () => (slopeSquare ??= squareSlopes());
+	// The median over the first three windows' squares: one square alone
+	// can be a gentle window of a range that is steep enough.
+	let slopeSquares: ReturnType<typeof slopeStats>[] | undefined;
+	const slopes = () => (slopeSquares ??= squareSlopes());
 	const squareSlopes = () => {
 		const level = region.detail.levelForZoom(SLOPE_ZOOM);
-		const w = region.windows[0]!;
-		return slopeStats(
-			(x, y) => region.detail.elevation(x, y, level),
-			w.x,
-			w.y,
-			SLOPE_SQUARE_KM,
-			SLOPE_STEP_KM
-		);
+		return region.windows
+			.slice(0, 3)
+			.map((w) =>
+				slopeStats(
+					(x, y) => region.detail.elevation(x, y, level),
+					w.x,
+					w.y,
+					SLOPE_SQUARE_KM,
+					SLOPE_STEP_KM
+				)
+			);
 	};
-	bandCheck('slope', () => slopes().mean);
-	bandCheck('flat', () => slopes().flat);
+	bandCheck('slope', () => median(slopes().map((s) => s.mean)), 30_000);
+	bandCheck('flat', () => median(slopes().map((s) => s.flat)));
 	bandCheck(
 		'outletRatio',
 		() => {
-			const { valleys } = generateSkeleton(beltInput({ params: { strikeAlignment: 0.5 } }));
+			const { valleys } = generateSkeleton(beltInput());
 			return outletSpacing(valleys, BELT_LATITUDE, BELT_EXTENT.minX, BELT_EXTENT.maxX).ratio;
 		},
 		60_000

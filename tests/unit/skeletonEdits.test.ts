@@ -394,18 +394,29 @@ describe('edited relief skeletons', () => {
 		const graph = valleys(world);
 		const before = prepared(world);
 		const rivers = world.graphs.require(GRAPH_RIVERS);
-		const carrying = new Set<string>();
+		// Each valley's river, as points.
+		const carrying = new Map<string, Position[]>();
 		rivers.forEachEdge((_edge, attributes) => {
-			if (attributes.valley) carrying.add(attributes.valley as string);
+			if (!attributes.valley) return;
+			const points = carrying.get(attributes.valley as string) ?? [];
+			const geometry = world.geometries.get(attributes.geometryId as string) as {
+				coordinates: Position[];
+			};
+			points.push(...geometry.coordinates);
+			carrying.set(attributes.valley as string, points);
 		});
 		const offsets = Array.from({ length: 89 }, (_v, k) => -6 + k * 0.25);
-		// An anchor along a valley that carries a river, not a confluence, whose
-		// floor lies at the anchor and whose ground 10 km across stands well above it.
+		// An anchor along a valley that carries a river past it, not a confluence,
+		// whose floor lies at the anchor and whose ground 10 km across stands well
+		// above it.
 		let chosen: { anchor: string; valley: string; across: [number, number] } | undefined;
 		for (const anchor of graph.nodes().sort()) {
 			if (graph.inDegree(anchor) !== 1 || graph.outDegree(anchor) !== 1) continue;
 			const valley = graph.getEdgeAttribute(graph.outEdges(anchor)[0]!, 'valleyId') as string;
-			if (!carrying.has(valley)) continue;
+			const river = carrying.get(valley);
+			if (!river) continue;
+			const at0 = positionOf(graph, anchor);
+			if (Math.min(...river.map((q) => distanceKm(at0, q))) > 1.5) continue;
 			const above = graph.inNeighbors(anchor)[0]!;
 			const below = graph.outNeighbors(anchor)[0]!;
 			const [ux, uy] = positionOf(graph, above);
@@ -502,13 +513,11 @@ describe('edited relief skeletons', () => {
 	}, 120_000);
 
 	it('keep the rivers down their valleys to where they join, after a valley is removed', async () => {
-		// The removal that first showed a river leaving its valley: the river
-		// network below changed, and the main river's junction moved to a side
-		// valley joining the trunk far upstream of its own.
-		const world = await generate('atlas-01');
-		const removed = 'vl_v0_3951_3042';
-		expect(valleyMembers(valleys(world)).has(removed)).toBe(true);
-		const junctionsDownstream = () => {
+		// A river once left its valley after a removal changed the network
+		// below: the main river's junction moved to a side valley joining the
+		// trunk far upstream of its own. Any side valley whose river joins a
+		// trunk's may do it, so a few are removed in turn.
+		const junctionsDownstream = (world: World) => {
 			const curves = skeletonCurves(valleys(world), world.graphs.require(GRAPH_SKELETON_RIDGES));
 			const skeleton = prepared(world);
 			const index = new Map(curves.valleys.ids!.map((id, c) => [id, c]));
@@ -537,32 +546,54 @@ describe('edited relief skeletons', () => {
 			});
 			return { checked, wrong };
 		};
-		const before = junctionsDownstream();
+		const base = await generate('atlas-01');
+		const before = junctionsDownstream(base);
 		expect(before.checked).toBeGreaterThan(5);
 		expect(before.wrong).toEqual([]);
-
-		editSkeleton(world, { kind: 'removeValley', target: ARTIFACT_SKELETON, valleyId: removed });
-		await runStale(world);
-		const after = junctionsDownstream();
-		expect(after.checked).toBeGreaterThan(5);
-		expect(after.wrong).toEqual([]);
-		// The main river there stays down its own valley's channel to the trunk.
-		const rivers = world.graphs.require(GRAPH_RIVERS);
-		const main = 'rvs_rv_r94c163__rv_r98c176';
-		expect(rivers.hasEdge(main)).toBe(true);
-		const line = (
-			world.geometries.get(rivers.getEdgeAttribute(main, 'geometryId') as string) as {
-				coordinates: Position[];
-			}
-		).coordinates;
-		const skeleton = prepared(world);
-		const curves = skeletonCurves(valleys(world), world.graphs.require(GRAPH_SKELETON_RIDGES));
-		const c = curves.valleys.ids!.indexOf(rivers.getEdgeAttribute(main, 'valley') as string);
-		const off = line.filter(([x, y]) => {
-			const place = valleyPlace(skeleton, c, x, y);
-			return place.distance > Math.max(place.floor, 5);
+		// Side valleys whose river joins another valley's, and that valley.
+		const sides = new Map<string, string>();
+		const network = base.graphs.require(GRAPH_RIVERS);
+		network.forEachEdge((_edge, attributes, _source, target) => {
+			const out = network.outEdges(target)[0];
+			if (!attributes.valley || !out) return;
+			const trunk = network.getEdgeAttribute(out, 'valley') as string | undefined;
+			if (trunk && trunk !== attributes.valley) sides.set(attributes.valley as string, trunk);
 		});
-		expect(off.length / line.length).toBeLessThan(0.1);
+		const chosen = [...sides].sort(([a], [b]) => (a < b ? -1 : 1)).filter((_s, k) => k % 7 === 0);
+		expect(chosen.length).toBeGreaterThanOrEqual(3);
+		for (const [removed, trunk] of chosen.slice(0, 3)) {
+			const world = await generate('atlas-01');
+			editSkeleton(world, {
+				kind: 'removeValley',
+				target: ARTIFACT_SKELETON,
+				valleyId: removed as ValleyId
+			});
+			await runStale(world);
+			const after = junctionsDownstream(world);
+			expect(after.checked, removed).toBeGreaterThan(5);
+			expect(after.wrong, removed).toEqual([]);
+			// The trunk's rivers stay down its channel.
+			const rivers = world.graphs.require(GRAPH_RIVERS);
+			const skeleton = prepared(world);
+			const curves = skeletonCurves(valleys(world), world.graphs.require(GRAPH_SKELETON_RIDGES));
+			const c = curves.valleys.ids!.indexOf(trunk);
+			expect(c, trunk).toBeGreaterThanOrEqual(0);
+			let points = 0;
+			let off = 0;
+			rivers.forEachEdge((_edge, attributes) => {
+				if (attributes.valley !== trunk) return;
+				const line = (
+					world.geometries.get(attributes.geometryId as string) as { coordinates: Position[] }
+				).coordinates;
+				for (const [x, y] of line) {
+					const place = valleyPlace(skeleton, c, x, y);
+					points++;
+					if (place.distance > Math.max(place.floor, 5)) off++;
+				}
+			});
+			expect(points, trunk).toBeGreaterThan(0);
+			expect(off / points, `${trunk} after removing ${removed}`).toBeLessThan(0.1);
+		}
 	}, 120_000);
 
 	it('do nothing where a regenerated skeleton no longer has their anchors', async () => {

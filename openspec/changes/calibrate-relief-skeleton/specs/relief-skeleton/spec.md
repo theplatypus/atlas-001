@@ -32,7 +32,7 @@ The stored valley tree SHALL have the proportions of real mountain drainage, mea
 
 #### Scenario: Hack's law
 
-- **WHEN**, on each calibration world, the length of the longest valley path upstream of every stored anchor draining 1,000 to 100,000 km² is measured along the valley curves, and fitted against the area drained as a power law
+- **WHEN**, on each calibration world, the length of the longest valley path upstream of every stored anchor draining 1,000 to 100,000 km², and at least 25 times the smallest area a stored anchor drains, is measured along the valley curves, and fitted against the area drained as a power law
 - **THEN** the median exponent of each preset is between 0.5 and 0.62
 
 #### Scenario: Bifurcation ratio

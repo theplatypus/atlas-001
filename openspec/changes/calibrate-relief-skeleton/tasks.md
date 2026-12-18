@@ -62,10 +62,10 @@
 
 ## 5. Tuning
 
-- [ ] 5.1 Tune the tree (design §3, step 1): strike alignment default, `MAX_ANISOTROPY` and `STORE_POINTS`, against Hack, the bifurcation ratio and outlet spacing. Verify with `npm run calibrate` that those three are in band or recorded as conflicting, and that `tests/unit/reliefSkeleton.test.ts` passes. It covers "Long valleys run along the belt", "Tributaries cut across", "A region resolves alpine valleys" and the 60,000-anchor cap.
-- [ ] 5.2 Tune the elevation function (step 2): D, `a`, `CREST_KNEE`, `FLOOR_EXPONENT` and `FLOOR_HALF_WIDTH`, against relief, hypsometry and floor widths. Verify with `npm run calibrate` that they are in band, and that `tests/unit/skeletonEvaluate.test.ts` and the terrain tests pass.
-- [ ] 5.3 Tune close zoom (step 3): `WALL_EXPONENT`, `WALL_WIDTH`, the tributary depth shares, `FINE_GAIN` and `TRIBUTARY_SPACING`, against slopes at 90 m and valley density. Verify with `npm run calibrate` that both are in band. Also verify that `tests/unit/zoomDetail.test.ts` passes, including "Finer levels add less slope", "Mountains have mountain slopes" and "Plains are unchanged".
-- [ ] 5.4 Remove the `it.fails` marks from 3.2 for every band now met. For any band left out, write the conflict and the reason in `calibration.md`, and update its band in the spec delta. Verify that `npx vitest run tests/unit/geomorphometry.test.ts` passes with no expected failures left, or only those documented.
+- [x] 5.1 Tune the tree (design §3, step 1): strike alignment default, `MAX_ANISOTROPY` and `STORE_POINTS`, against Hack, the bifurcation ratio and outlet spacing. Verify with `npm run calibrate` that those three are in band or recorded as conflicting, and that `tests/unit/reliefSkeleton.test.ts` passes. It covers "Long valleys run along the belt", "Tributaries cut across", "A region resolves alpine valleys" and the 60,000-anchor cap.
+- [x] 5.2 Tune the elevation function (step 2): D, `a`, `CREST_KNEE`, `FLOOR_EXPONENT` and `FLOOR_HALF_WIDTH`, against relief, hypsometry and floor widths. Verify with `npm run calibrate` that they are in band, and that `tests/unit/skeletonEvaluate.test.ts` and the terrain tests pass.
+- [x] 5.3 Tune close zoom (step 3): `WALL_EXPONENT`, `WALL_WIDTH`, the tributary depth shares, `FINE_GAIN` and `TRIBUTARY_SPACING`, against slopes at 90 m and valley density. Verify with `npm run calibrate` that both are in band. Also verify that `tests/unit/zoomDetail.test.ts` passes, including "Finer levels add less slope", "Mountains have mountain slopes" and "Plains are unchanged".
+- [x] 5.4 Remove the `it.fails` marks from 3.2 for every band now met. For any band left out, write the conflict and the reason in `calibration.md`, and update its band in the spec delta. Verify that `npx vitest run tests/unit/geomorphometry.test.ts` passes with no expected failures left, or only those documented.
 
 ## 6. Checks and budgets
 

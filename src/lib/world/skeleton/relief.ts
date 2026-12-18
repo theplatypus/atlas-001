@@ -4,8 +4,12 @@ import type { Drainage } from './solver.js';
 import { latitudeSnowline } from '../generation/snowline.js';
 import { smoothstep } from '../generation/noise.js';
 
-/** Share of the mountains' height a valley bed at the outlet end is cut down by, at erosion 1. */
-export const DEPTH_SHARE = 0.95;
+/**
+ * Share of the mountains' height a valley bed at the outlet end is cut down
+ * by, at erosion 1: tuned so the relief within 5 km of a trunk valley is
+ * 1,000–2,000 m, as in real ranges (it was 0.95).
+ */
+export const DEPTH_SHARE = 0.67;
 /**
  * Share of that cut a valley's head, at the top of its local relief, is
  * spared: heads stand about a third of the way up, under the high ground

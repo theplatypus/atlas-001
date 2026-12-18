@@ -1342,19 +1342,21 @@ function measureValleyCalm(
 	const d = createWorldDetail({ ...snap, rivers: [] });
 	const prepared = preparedOf(w);
 	const share = snap.skeleton!.share;
+	// 200 m, wider where the skeleton is coarser and its ridges broader.
+	const stencilKm = 0.2 * (prepared.labKm / LAB_KM);
+	const h = stencilKm / 111.32;
 	const pick = (lines: PreparedSkeleton['valleys'], stride: number, floors: boolean) => {
 		const out: Position[] = [];
 		for (let j = 0; j < lines.x.length && out.length < 400; j += stride) {
 			const x = lines.x[j]!;
 			const y = lines.y[j]!;
 			if (sampleBicubic(share, x, y) < 0.95) continue;
-			if (floors && lines.floor![j]! < 1.2) continue;
+			// Floors whose half-width holds the stencil three times over.
+			if (floors && lines.floor![j]! < 3 * stencilKm) continue;
 			out.push([x, y]);
 		}
 		return out;
 	};
-	// 200 m, wider where the skeleton is coarser and its ridges broader.
-	const h = (0.2 * (prepared.labKm / LAB_KM)) / 111.32;
 	const rms = (points: Position[]) => {
 		let sum = 0;
 		for (const [x, y] of points) {
@@ -1369,7 +1371,7 @@ function measureValleyCalm(
 		}
 		return Math.sqrt(sum / points.length);
 	};
-	const floors = pick(prepared.valleys, 97, true);
+	const floors = pick(prepared.valleys, 2, true);
 	const crests = pick(prepared.ridges, 53, false);
 	expect(floors.length).toBeGreaterThan(100);
 	expect(crests.length).toBeGreaterThan(100);

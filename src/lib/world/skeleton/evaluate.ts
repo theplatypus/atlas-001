@@ -30,9 +30,14 @@ const smoothstep = sharedSmoothstep;
 export const LAB_KM = 47;
 const EARTH_RADIUS_KM = 6371;
 
-/** Hydraulic geometry: floor half-width and wall width of a valley draining `TRUNK_AREA`. */
+/**
+ * Hydraulic geometry: floor half-width and wall width of a valley draining
+ * `TRUNK_AREA`, km. Floors any wider leave too much ground flatter than 5°
+ * (it was 1 km). Walls stay wide enough to meet at the crests, which keeps
+ * the crests sharp. See docs/relief-skeleton/calibration.md.
+ */
 const TRUNK_AREA = 2000;
-const FLOOR_HALF_WIDTH = 1;
+const FLOOR_HALF_WIDTH = 0.45;
 const WALL_WIDTH = 9;
 const MAX_FLOOR_HALF_WIDTH = 6;
 const MAX_WALL_WIDTH = 30;
@@ -40,9 +45,12 @@ const MAX_WALL_WIDTH = 30;
  * How floors and walls narrow up the tree, as powers of the area drained. The
  * lab's side valleys keep 0.26–0.8 of its trunk's floor and 0.4–0.8 of its
  * walls while draining a tenth or less of its area: they narrow more slowly
- * than a river's channel would. See docs/relief-skeleton/calibration.md.
+ * than a river's channel would. The floors' exponent is set lower than the
+ * lab's 0.35 so the floors measured across the valleys, which the fuller
+ * flanks widen at the foot, widen as real floors do: as the area to about
+ * 0.4. See docs/relief-skeleton/calibration.md.
  */
-const FLOOR_EXPONENT = 0.35;
+const FLOOR_EXPONENT = 0.22;
 const WALL_EXPONENT = 0.2;
 /**
  * Valleys are sampled at an eighth of the floor's half-width, or this,
@@ -52,8 +60,8 @@ const MIN_STEP_KM = 0.5;
 /** Ridges only shape the broad high ground round them: they are sampled more coarsely. */
 const RIDGE_STEP_KM = 2;
 
-/** The share of a crest's relief the ground keeps far from any ridge: the lab's 0.4. */
-export const HIGH_SHARE = 0.4;
+/** The share of a crest's relief the ground keeps far from any ridge (the lab's was 0.4). */
+export const HIGH_SHARE = 0.65;
 /** From this share of a crest's relief, the high ground eases towards the crest. */
 const CREST_KNEE = 0.8;
 /** The spread of the high ground round a ridge and the farthest a ridge is looked for, in lab units. */
@@ -71,6 +79,17 @@ const CHANNEL_DEPTH = 22;
 const GLACIAL_WIDENING = 0.8;
 const GLACIAL_WALL_WIDENING = 0.5;
 const GLACIAL_EXPONENT = 3;
+/**
+ * The flank rises as 1 - (1 - a)^FLANK_POWER, to the power of its exponent,
+ * a share a of the way up the wall. The lab's square (2) left a trunk
+ * valley's surroundings low: a hypsometry of 0.32 against real ranges'
+ * 0.35–0.6, and a fifth of the ground flatter than 5°. A higher power fills
+ * the middle of the wall, rising sooner and easing towards the crest, and
+ * keeps the lab's exponents at the foot. Glaciers take it back to the
+ * square, for troughs whose ground a third of the way out has barely risen.
+ * See docs/relief-skeleton/calibration.md.
+ */
+const FLANK_POWER = 6;
 
 /**
  * A query's place along a valley is the mean of its places on the segments
@@ -1299,7 +1318,9 @@ function lowestCut(
 	// The flank at its steepest, and the spurs between gullies at their lowest.
 	const shape = 0.63 + 0.65 * basin + 0.18 * head;
 	const open = 1 - across;
-	const flank = (1 - open * open) ** (shape + (0.7 - shape) * trunk + GLACIAL_EXPONENT * glacial);
+	const flank =
+		(1 - open ** (FLANK_POWER + (2 - FLANK_POWER) * glacial)) **
+		(shape + (0.7 - shape) * trunk + GLACIAL_EXPONENT * glacial);
 	const share = flank * (1 - 0.52 * open ** 0.7);
 	boundShare = share;
 	// And the bed at its highest.
@@ -1427,7 +1448,9 @@ function valleyValue(
 	const trunk = trunkness(order);
 	const exponent =
 		0.63 + 0.65 * basin + 0.18 * up + (0.7 - (0.63 + 0.65 * basin + 0.18 * up)) * trunk;
-	const flank = (1 - (1 - across) ** 2) ** (exponent + GLACIAL_EXPONENT * ice);
+	const flank =
+		(1 - (1 - across) ** (FLANK_POWER + (2 - FLANK_POWER) * ice)) **
+		(exponent + GLACIAL_EXPONENT * ice);
 	const f = flank * (1 - (1 - spur) * (1 - across) ** 0.7);
 	const floorEdge = Math.min(1, d / w);
 	const innerOffset = 0.38 * w * valueNoise2(along * 26, 2, prepared.seedWord + salt * 51);

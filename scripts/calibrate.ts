@@ -33,6 +33,7 @@ import {
 import { median, outletSpacing } from '../src/lib/world/skeleton/geomorphometry.js';
 import { generateSkeleton } from '../src/lib/world/skeleton/generate.js';
 import { BELT_EXTENT, BELT_LATITUDE, beltInput } from '../tests/unit/helpers/skeletonFixtures.js';
+import { DEFAULT_SKELETON_PARAMS } from '../src/lib/world/skeleton/types.js';
 
 const argv = process.argv.slice(2);
 const option = (name: string): string | undefined => {
@@ -90,7 +91,7 @@ for (const preset of presets) {
 
 // The straight belt: Hovius's outlet spacing.
 {
-	const strikeAlignment = Number(params.strikeAlignment ?? 0.5);
+	const strikeAlignment = Number(params.strikeAlignment ?? DEFAULT_SKELETON_PARAMS.strikeAlignment);
 	const { valleys } = generateSkeleton(beltInput({ params: { ...params, strikeAlignment } }));
 	const spacing = outletSpacing(valleys, BELT_LATITUDE, BELT_EXTENT.minX, BELT_EXTENT.maxX);
 	const m = BELT_MEASURES[0]!;

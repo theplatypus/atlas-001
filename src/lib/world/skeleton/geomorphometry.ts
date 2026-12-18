@@ -152,6 +152,19 @@ export function fitPowerLaw(xs: ArrayLike<number>, ys: ArrayLike<number>): Power
 
 /** Hack's law is fitted on anchors draining this much, km². */
 export const HACK_AREA: readonly [number, number] = [1000, 100_000];
+/**
+ * ... and at least this many of the smallest areas stored: a basin of a few
+ * points has a length that grows with its area almost one for one, whatever
+ * the relief, as a DEM's would a few pixels across.
+ */
+export const HACK_POINTS = 25;
+
+/** The range Hack's law is fitted on for a tree: `HACK_AREA`, from `HACK_POINTS` points up. */
+export function hackRange(curves: SkeletonCurves): [number, number] {
+	let least = Infinity;
+	for (const area of curves.valleys.area) if (area > 0) least = Math.min(least, area);
+	return [Math.max(HACK_AREA[0], HACK_POINTS * least), HACK_AREA[1]];
+}
 
 /**
  * Hack's law on the stored valley tree: for every anchor draining `range`
@@ -164,7 +177,7 @@ export const HACK_AREA: readonly [number, number] = [1000, 100_000];
 export function hackFit(
 	curves: SkeletonCurves,
 	prepared: PreparedSkeleton,
-	range: readonly [number, number] = HACK_AREA
+	range: readonly [number, number] = hackRange(curves)
 ): PowerFit {
 	const v = curves.valleys;
 	const curveCount = v.offsets.length - 1;

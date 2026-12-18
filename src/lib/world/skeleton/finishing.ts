@@ -27,6 +27,16 @@ export const EROSION_BLOCK = EROSION_CORE + 2 * EROSION_MARGIN;
 const SIZE = EROSION_BLOCK;
 const COUNT = SIZE * SIZE;
 const PASSES = 9;
+/**
+ * Threshold hillslope angle, degrees: ground the passes leave steeper than
+ * this towards its receiver fails down to it, as real hillslopes do past
+ * their threshold (Burbank et al. 1996; Montgomery & Brandon 2002). Without
+ * it the channels cut cliffs a cell wide: a third of a high range's ground
+ * read steeper than 45° at 90 m. See docs/relief-skeleton/calibration.md.
+ */
+const FAILURE_ANGLE = 45;
+/** The most a cell stands above its receiver a cell away, m. */
+const FAILURE_RISE = Math.tan((FAILURE_ANGLE * Math.PI) / 180) * EROSION_CELL_KM * 1000;
 /** Blocks kept per thread: about 16 MB. */
 const CACHE_BLOCKS = 64;
 const KM_PER_DEGREE = 111.32;
@@ -338,7 +348,9 @@ export function finishingPasses(
 			if (fixed[i]) continue;
 			const p = parent[i]!;
 			const rate = (0.26 * Math.sqrt(area[i]!)) / length[i]!;
-			h[i] = (Math.max(h[i]!, h[p]!) + uplift[i]! + rate * h[p]!) / (1 + rate);
+			const worn = (Math.max(h[i]!, h[p]!) + uplift[i]! + rate * h[p]!) / (1 + rate);
+			// Ground steeper than the threshold slope fails down to it.
+			h[i] = Math.min(worn, h[p]! + FAILURE_RISE * length[i]!);
 		}
 	}
 }
