@@ -13,6 +13,7 @@ Two of the README's "Known simplifications" are infrastructure that has stopped 
   - geometry coordinates are a Float64 column, so they come back bit for bit, `-0` included.
 
   On the planet this is about 42 MB instead of 188 MB. It sits behind the existing `WorldSerializer` seam, which becomes asynchronous because browser compression (`CompressionStream`) is.
+
 - **Exact round trip.** A world loaded from a version 2 file has the same hash for every artifact as the world that was saved, and nothing needs regenerating.
 - **Old saves keep loading.** A version 1 JSON document still loads through today's reader, with all its parameter migrations. The editor no longer writes JSON.
 - **Recipe saves.** "Export recipe" writes the same container without any artifact chunk: seed, extent, parameters, edits and the provenance hashes, a few kilobytes. Loading one regenerates the world, about 10 s for a planet. It then compares every artifact hash with the saved ones and says which stages came out differently, which happens when the generator has changed since the save. The full save stays the default because only it is exact across builds.

@@ -19,16 +19,16 @@ See proposal.md for the motivation. This is what the code does today, read from 
 
 **Who assumes a lon/lat raster.** Grepping for `ScalarField`, `gridGeometry`, `cellWidth`, `wrapX`, `wrapColumn`, `row * width` and `mercator` gives this list.
 
-- *Geometry helpers:*
+- _Geometry helpers:_
   - `generation/gridGeometry.ts`: `fieldDimensions`, and `gridGeometry` with its per-row `cellWidth` from `lonScale`;
   - `model/types.ts`: `lonScale`, clamped at 1e-3 near the poles, `wrapLongitude` and `clampInsideExtent`.
-- *Raster kernels:*
+- _Raster kernels:_
   - `distanceField.ts`: `chamferDistance`, `chamferNearest` and `signedCoastDistance`, two-pass sweeps with `cellWidth` per row and `wrapX`;
   - `vector/smooth.ts`: `gaussianBlur`, separable by rows and columns with `wrapX`;
   - `skeleton/blur.ts`: `boxBlur`;
   - `resample.ts`: `resampleNearest` and `resampleBilinear`;
   - `regionRaster.ts`: `rasterizeRegions` scans lon/lat rings row by row, and `warpedSourceRows` offsets cells by noise in degrees.
-- *Stages over the raster:*
+- _Stages over the raster:_
   - `landMask.ts`: `landMaskRows`, `edgeRegions` and `createContinentSampler`;
   - `land.ts`: `landMaskWithIslands` and `signedLandWithIslands`;
   - `tectonics.ts`: three Gaussian blurs at σ ≈ 8.7 cells plus `chamferNearest`;
@@ -38,33 +38,33 @@ See proposal.md for the motivation. This is what the code does today, read from 
   - `water/computeWater.ts`;
   - `climate/computeClimate.ts`: `climateAir` walks each row along the zonal wind, `blurRows` mixes across latitudes, and latitude is read from the row;
   - `biomes.ts` and `biomeMap.ts`.
-- *Vector tracing:*
+- _Vector tracing:_
   - `vector/contour.ts`: `traceLattice` (marching squares on the cell-centre lattice), `assemble` and `ringIndex` by latitude band;
   - `coastline.ts` (`signedLandField`), `relief.ts`, `biomeMap.ts` and `rendering/contours.ts`.
-- *Ids:*
+- _Ids:_
   - `rivers.ts` names river nodes `rv_r<row>c<col>`, and `water.ts` names lakes `lk_r<row>c<col>`;
   - `rivers.ts` has `unwrapPath` for the antimeridian, and converts "min catchment" from square degrees to cells using the mean cell area.
-- *The skeleton:*
+- _The skeleton:_
   - `points.ts`: a lattice in degrees scaled by cos(latitude), with ids `sk_v<level>_<i>_<j>`;
   - `domain.ts`: `cellAt` and `sampleGrid` on a lon/lat grid;
   - `fields.ts`: `targetGrid` and `strikeField`;
   - `burn.ts`: supercover rasterisation of valleys;
   - `graph.ts` and `extract.ts`;
   - `evaluate.ts`: a bucket index in degrees scaled by cos(latitude).
-- *The regions:*
+- _The regions:_
   - `steps/regions.ts` builds the Voronoi diagram with `d3-delaunay` in a plane of longitude and `mercatorY(latitude)`, clamped at ±89.5°;
   - it replicates the sites three times across the antimeridian, keeps the middle copy, and curves the borders in that plane (`curveBorders`, `wiggle`).
-- *Sampling:* `sampling.ts` `sampleSpacedPoints` draws planet latitudes by their sine, inside the extent less a margin.
-- *Detail and tiles:*
+- _Sampling:_ `sampling.ts` `sampleSpacedPoints` draws planet latitudes by their sine, inside the extent less a margin.
+- _Detail and tiles:_
   - `detail/bicubic.ts`: `sampleBilinear` and `sampleBSplines` wrap columns and clamp rows;
   - `detail/snapshot.ts`: `DetailField` is `{width, height, extent, data}`;
   - `detail/detail.ts` and `detail/valleys.ts`;
   - `rendering/tiles/tileGrid.ts`: the Web Mercator lattice, `latticeLat`;
   - `demTile.ts`, `reliefTile.ts` and `vectorTile.ts`.
-- *Rendering:*
+- _Rendering:_
   - `rendering/fieldImage.ts` resamples each Mercator row from the lon/lat raster for an `image` source;
   - `MapView.svelte` switches `setProjection('globe' | 'mercator')`.
-- *Edits:* `model/applyEdit.ts` clamps positions with `clampInsideExtent`.
+- _Edits:_ `model/applyEdit.ts` clamps positions with `clampInsideExtent`.
 
 **Already spherical:**
 
@@ -99,16 +99,16 @@ See proposal.md for the motivation. This is what the code does today, read from 
 
 Four grids were compared on what the stages need. The figures are for the default planet, at a nominal 0.234° cell.
 
-| Criterion | Lon/lat today | Equiangular cube-sphere | HEALPix | Icosahedral hex | Fibonacci + spherical Voronoi |
-| --- | --- | --- | --- | --- | --- |
-| Area, largest / smallest cell | 11.5 (to 85°) | 1.41 | 1.00 | about 1.2 | about 1.0 |
-| Neighbours | 8, wrap in x, none past the edge rows | 8 everywhere; 7 for the 24 cells at the 8 cube corners | 8; 7 at 8 points per base pixel boundary | 6; 5 at 12 pentagons | 5 to 7, irregular |
-| D8-like flow and blurs | as today | D8 per face; edges line up cell for cell; separable blurs per face | diamond cells; no row structure | D6; graph blurs only | graph only |
-| Point → cell | 2 divisions | pick face from the largest axis, 2 `atan` | closed form, fiddly at polar caps | face, then hex rounding | spatial index search |
-| Raster for MapLibre tiles | direct | bilinear within a face, with a halo | awkward: no 2D layout | triangle interpolation | nearest site, or a mesh |
-| Reuse of existing row kernels | — | yes, per face with a halo | little | none | none |
-| Cells at default resolution | 1,113,600 | 884,736 (N = 384) | 786,432 (N_side = 256) | about 885 k | any |
-| Memory per Float32 field | 4.45 MB | 3.54 MB | 3.15 MB | 3.54 MB | — |
+| Criterion                     | Lon/lat today                         | Equiangular cube-sphere                                            | HEALPix                                  | Icosahedral hex         | Fibonacci + spherical Voronoi |
+| ----------------------------- | ------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------- | ----------------------- | ----------------------------- |
+| Area, largest / smallest cell | 11.5 (to 85°)                         | 1.41                                                               | 1.00                                     | about 1.2               | about 1.0                     |
+| Neighbours                    | 8, wrap in x, none past the edge rows | 8 everywhere; 7 for the 24 cells at the 8 cube corners             | 8; 7 at 8 points per base pixel boundary | 6; 5 at 12 pentagons    | 5 to 7, irregular             |
+| D8-like flow and blurs        | as today                              | D8 per face; edges line up cell for cell; separable blurs per face | diamond cells; no row structure          | D6; graph blurs only    | graph only                    |
+| Point → cell                  | 2 divisions                           | pick face from the largest axis, 2 `atan`                          | closed form, fiddly at polar caps        | face, then hex rounding | spatial index search          |
+| Raster for MapLibre tiles     | direct                                | bilinear within a face, with a halo                                | awkward: no 2D layout                    | triangle interpolation  | nearest site, or a mesh       |
+| Reuse of existing row kernels | —                                     | yes, per face with a halo                                          | little                                   | none                    | none                          |
+| Cells at default resolution   | 1,113,600                             | 884,736 (N = 384)                                                  | 786,432 (N_side = 256)                   | about 885 k             | any                           |
+| Memory per Float32 field      | 4.45 MB                               | 3.54 MB                                                            | 3.15 MB                                  | 3.54 MB                 | —                             |
 
 **Chosen: the equiangular gnomonic cube-sphere**, the same projection as S2's "tan" mapping.
 
@@ -122,10 +122,10 @@ Four grids were compared on what the stages need. The figures are for the defaul
 
 **Alternatives:**
 
-- *HEALPix.* It is exactly equal-area, but its pixels are diamonds whose shape changes with latitude. Neighbour finding and bilinear interpolation need ring or nested index arithmetic. No existing kernel carries over.
-- *Icosahedral hex.* It is the most regular, but D6 flow, hex blurs, hex marching and hex tiles mean rewriting every kernel.
-- *Fibonacci points with a spherical Voronoi.* Its cells are nearly equal-area, but it has no raster structure, and every lookup needs a spatial index. Too slow for tiles.
-- *Equal-area cube mappings* (the COBE quadrilateralised cube, Rančić's): they bring the area ratio to about 1, at the cost of skewed cells along the diagonals and a costly inverse. A ratio of 1.41 is good enough, because flow and accumulation are weighted by each cell's true area (§5).
+- _HEALPix._ It is exactly equal-area, but its pixels are diamonds whose shape changes with latitude. Neighbour finding and bilinear interpolation need ring or nested index arithmetic. No existing kernel carries over.
+- _Icosahedral hex._ It is the most regular, but D6 flow, hex blurs, hex marching and hex tiles mean rewriting every kernel.
+- _Fibonacci points with a spherical Voronoi._ Its cells are nearly equal-area, but it has no raster structure, and every lookup needs a spatial index. Too slow for tiles.
+- _Equal-area cube mappings_ (the COBE quadrilateralised cube, Rančić's): they bring the area ratio to about 1, at the cost of skewed cells along the diagonals and a costly inverse. A ratio of 1.41 is good enough, because flow and accumulation are weighted by each cell's true area (§5).
 
 ### 2. Two field kinds behind one interface
 
@@ -148,7 +148,7 @@ Four grids were compared on what the stages need. The figures are for the defaul
 - `sample(x, y)` and `sampleNormalized` dispatch through `grid.locate`. The lon/lat `sample` gains wrapping in longitude on a planet, because today it clamps at the antimeridian.
 - `extent` stays on the field for the lon/lat grid. A cube-sphere field's extent is the planet's.
 - **Ids keep their format.** River nodes stay `rv_r<row>c<col>` and lakes `lk_r<row>c<col>`, with `row` running over the stacked faces (0 to 6N − 1). The world-model rule "river nodes from their grid cell" holds unchanged.
-- *Alternative: a separate `CubeField` class.* It was rejected: every consumer would branch on the type, and `FieldStore`, the serializer and digests would need two code paths. One class whose geometry lives in its grid keeps them uniform.
+- _Alternative: a separate `CubeField` class._ It was rejected: every consumer would branch on the type, and `FieldStore`, the serializer and digests would need two code paths. One class whose geometry lives in its grid keeps them uniform.
 - **Bounded worlds keep the lon/lat raster.** They lie within ±85°, where the distortion is a known and accepted property of a regional map. Changing them would change every region's output for no gain the user asked for.
 
 ### 3. Padded faces for neighbourhood kernels
@@ -158,7 +158,7 @@ Four grids were compared on what the stages need. The figures are for the defaul
 - Blurs (`gaussianBlur`, `boxBlur`), chamfer sweeps, gradients (the skeleton's `strikeField`, hillshading) and bicubic reads run on padded faces with today's row code. Only the interior is written back.
 - Step lengths in a padded face come from a table of N per-column `tan α` values, the same for every face. Ground distances follow from the face geometry, without trigonometry per cell.
 - **D8 flow uses exact neighbours, not padded faces.** A neighbour table of 8 × Int32 per cell (28 MB at N = 384), or computed on the fly, maps each D8 step to the cell across an edge. At a corner the missing diagonal is −1.
-- *Alternative: a neighbour graph (CSR) for every kernel.* It is general, but blurs and chamfers would lose their separable row form and be 3–5 times slower. That is kept only for flow, where exactness matters.
+- _Alternative: a neighbour graph (CSR) for every kernel._ It is general, but blurs and chamfers would lose their separable row form and be 3–5 times slower. That is kept only for flow, where exactness matters.
 - **Chamfer across faces.** A two-pass sweep per padded face is repeated until no distance changes, at most 3 rounds, because distances can enter a face from any side. Each round reads the neighbours' current values into the halo.
 
 ### 4. The regions: a spherical Voronoi from `d3-delaunay`
@@ -175,8 +175,8 @@ Four grids were compared on what the stages need. The figures are for the defaul
   - `area`, the planar area in square degrees, is reported for that stored ring as before;
   - `surfaceArea` is computed on the sphere and is the value to use.
 - **Rasterising regions** onto the cube-sphere (`regionRaster.ts`) projects each ring gnomonically onto each face it touches. The scanline runs in that plane, and the crossings become columns through `atan`. `warpedSourceRows` offsets cells by noise in km along the local east and north directions, not in degrees.
-- *Alternative: keep the Mercator plane and add polar patches.* The borders would still sit off the bisector, and the poles would need special cases.
-- *Alternative: the `d3-geo-voronoi` package.* It does the same stereographic construction, but it brings a new dependency and GeoJSON output that we would convert back.
+- _Alternative: keep the Mercator plane and add polar patches._ The borders would still sit off the bisector, and the poles would need special cases.
+- _Alternative: the `d3-geo-voronoi` package._ It does the same stereographic construction, but it brings a new dependency and GeoJSON output that we would convert back.
 
 ### 5. Flow and rivers
 
@@ -206,7 +206,7 @@ Four grids were compared on what the stages need. The figures are for the defaul
   - it reads the results back onto the cube-sphere bilinearly, through `adapters.ts`.
 - Rows within 2° of a pole have their along-row advection replaced by the mean over the whole row. At that point a row's 1536 cells span a few kilometres, and the walk would amount to averaging anyway.
 - Cost: two resamplings of about 1.1 M samples, about 0.1 s.
-- *Alternative: semi-Lagrangian advection along wind directions on the cube.* It is truer, but it is a new climate model whose rain shadows would have to be recalibrated. That is left for a later change.
+- _Alternative: semi-Lagrangian advection along wind directions on the cube._ It is truer, but it is a new climate model whose rain shadows would have to be recalibrated. That is left for a later change.
 
 ### 8. Vector tracing: marching triangles over the cell centres
 
@@ -220,8 +220,8 @@ Four grids were compared on what the stages need. The figures are for the defaul
   - a ring circling a pole is closed along latitude ±90 (vector-map spec);
   - a "Land and water tile the world" check sums surface areas.
 - The coastline, relief bands, biome shapes and `rendering/contours.ts` call it on a planet, and `traceLattice` on a bounded world.
-- *Alternative: resample the planet to a lon/lat raster and trace as today.* It is cheap, but the coast would no longer agree cell for cell with the land, and the poles would stay unmapped.
-- *Alternative: marching squares per face with seam stitching.* The 8 corners need special cases anyway, and the mesh handles them uniformly.
+- _Alternative: resample the planet to a lon/lat raster and trace as today._ It is cheap, but the coast would no longer agree cell for cell with the land, and the poles would stay unmapped.
+- _Alternative: marching squares per face with seam stitching._ The 8 corners need special cases anyway, and the mesh handles them uniformly.
 
 ### 9. Detail, tiles and the view
 
@@ -238,7 +238,7 @@ Four grids were compared on what the stages need. The figures are for the defaul
   - it draws two spherical caps from 85.05° to 90° as a mesh of about 2,000 triangles each;
   - it is textured from an azimuthal raster rendered from the fields with the same ramp and hillshade as `fieldImage`, and the same raster also covers the overlays;
   - on the flat map nothing changes, and the Mercator view stops at 85.05°.
-- *Fallback, if the custom layer cannot be placed under the globe's tiles:* caps in the flat mean colour of the ring at 85°.
+- _Fallback, if the custom layer cannot be placed under the globe's tiles:_ caps in the flat mean colour of the ring at 85°.
 
 ### 10. The planet-grid switch and adapters
 
@@ -250,7 +250,7 @@ Four grids were compared on what the stages need. The figures are for the defaul
   - `toLonLat(field, extent, w, h)` and `toCube(field, N)`, bilinear for continuous fields and nearest for categories (biome, region index);
   - so every phase runs end to end, with some loss at the poles and seams until its stages are ported.
 - With the switch off, nothing changes: `npm run hashes` matches for all three presets.
-- *Alternative: a long-lived branch.* It was rejected: the work spans many weeks, and a branch would drift from `main` and the parallel changes.
+- _Alternative: a long-lived branch._ It was rejected: the work spans many weeks, and a branch would drift from `main` and the parallel changes.
 
 ### 11. Saved planets
 
@@ -262,17 +262,17 @@ Four grids were compared on what the stages need. The figures are for the defaul
 - After the regeneration, the world counts the edits that `applyEditToWorld` could not apply, and the editor shows one notice: "N edits no longer apply to this planet".
 - What changes for a saved planet:
 
-  | Kept                                                                    | Changes                                                                       |
-  | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-  | seed, parameters, edit log                                              | extent ±85 → ±90                                                              |
-  | control point positions and ids (`cp_g`, `cp_m`)                        | region borders, on the true bisector; regions next to the poles grow over them |
-  | region ids (`rg_*`), plate ids, plate motion edits, land overrides       | coast, elevation, flow and climate in detail; new land or sea at the poles     |
-  | hand-added and moved hotspots                                           | generated hotspots, redrawn over the whole sphere                              |
-  |                                                                         | river node, lake and skeleton anchor ids, so those edits are dropped           |
+  | Kept                                                               | Changes                                                                        |
+  | ------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+  | seed, parameters, edit log                                         | extent ±85 → ±90                                                               |
+  | control point positions and ids (`cp_g`, `cp_m`)                   | region borders, on the true bisector; regions next to the poles grow over them |
+  | region ids (`rg_*`), plate ids, plate motion edits, land overrides | coast, elevation, flow and climate in detail; new land or sea at the poles     |
+  | hand-added and moved hotspots                                      | generated hotspots, redrawn over the whole sphere                              |
+  |                                                                    | river node, lake and skeleton anchor ids, so those edits are dropped           |
 
 - A generated control point redrawn later, for example after its count changes, is drawn over the whole sphere.
-- *Alternative: refuse old planets.* That would break the spec rule that older worlds load.
-- *Alternative: keep old planets on lon/lat forever.* That would keep two planet pipelines.
+- _Alternative: refuse old planets._ That would break the spec rule that older worlds load.
+- _Alternative: keep old planets on lon/lat forever._ That would keep two planet pipelines.
 
 ### 12. Expected cost
 

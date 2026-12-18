@@ -105,12 +105,14 @@ None. Every process extends an existing capability.
   - `flowDiffuse`, in the flow-direction artifact: which cells split their water.
 
   On a planet, the three new full-resolution float fields add about 13 MB of JSON. `binary-world-format` would shrink that.
+
 - **Time**, estimated in `design.md` and measured per group:
   - about +45 to +80 ms on a region;
   - about +110 to +195 ms on a continent;
   - about +1.0 to +1.5 s on a planet.
 
   Region and continent sit at their budgets today, so the deferred performance change has to absorb this.
+
 - **Tests:**
   - water-budget closure, recycling and lake feedback in the climate;
   - seasonal evaporation;

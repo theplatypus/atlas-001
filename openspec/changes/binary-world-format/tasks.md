@@ -23,6 +23,7 @@
   - shuffle then unshuffle gives back the bytes;
   - the JSON codec keeps `-0`, `NaN` and `Infinity`;
   - a chunk cut short or with a byte in the middle changed fails with an error naming the chunk.
+
 - [ ] 2.2 Encode geometries as a JSON outline (ids, types, ring and line lengths) plus a little-endian Float64 coordinate column, and decode them back. Verify with a unit test that the planet's geometries from seed `bench-1` decode equal to the originals under `Object.is` for every coordinate, the four `-0` in `biomeMap/*` included.
 
 ## 3. Binary serializer and the seam
@@ -36,6 +37,7 @@
   - "not a world file" for anything else, and "Unsupported world format version" for other versions.
 
   Point `worldSerializer` to it. Verify with `npm run check` that it type-checks.
+
 - [ ] 3.3 Write the round-trip test for the "Every artifact hash survives a round trip" scenario: the region, continent and planet presets from seeds `bench-1` to `bench-3`, encoded and decoded, comparing `hashArtifact` for every artifact and checking every artifact is `valid`. Verify that it passes, including the planet's biome map, which fails through version 1 JSON. Mark the planet runs as slow tests (60 s timeout).
 - [ ] 3.4 Write the "A planet file is a quarter of its JSON" test: the planet from `bench-1` encodes to at most 50 MB. Record the actual size, and the encode and decode times in Node, in `docs/binary-world-format/measurements.md`. Verify that encode plus decode takes less time than today's 3.6 s plus 0.6 s for `stringify` and `parse`.
 - [ ] 3.5 Write the "A version 1 document still loads" and "A damaged file" tests with the fixture from 1.1: topology, geometries, fields, parameters and edit log equal to the fixture's, and every artifact `valid`. Also add the format-version test: the same file with its version set to 3 fails with "Unsupported world format version". Verify that they pass.
@@ -57,6 +59,7 @@
   Verify with `controlPoints.test.ts` that:
   - with `sampler: 'dart'`, the `controlPoints` graph on seeds `bench-1` to `bench-3` for all three presets equals `tests/fixtures/control-points-dart.json` from 1.2;
   - the Poisson-disc sampler respects the spacing on the plane and, by arc distance, on the sphere.
+
 - [ ] 4.2 Derive the default spacing from the sphere's area on a planet, and calibrate `k_p` so the filled set is 2% to 10% over `count` on every preset and bench seed. Then keep exactly `count` points with a seeded partial Fisher–Yates shuffle, in placement order, with ids `cp_g####` in that order. Record `k_p` and the overshoot per preset in `docs/binary-world-format/measurements.md`. Verify the "The count asked for" scenario (180, 720 and 4,000) and the "No large gaps" scenario: every point of a 0.25° lattice over the extent, less the margin, lies within twice the spacing of a control point.
 - [ ] 4.3 Add the `sampler` parameter to `controlPoints.ts` (`defaultParams.sampler: 'poisson'`, a choice spec with "Poisson disc" and "Dart throwing"), and the `sampler: 'dart'` default for saved worlds that lack it to `migrateLoaded`. Verify the scenarios with unit tests:
   - "Even over the sphere": six equal-area latitude bands each hold 15% to 18.5% of a planet's points on each bench seed;
@@ -76,12 +79,14 @@
   - after loading a recipe, run the pipeline and report "Loaded recipe" with any stages that differ.
 
   Verify with `npm run check` and the existing store tests.
+
 - [ ] 6.2 In `WorldPanel.svelte`:
   - Export downloads `<world id>.world` as `application/octet-stream`;
   - a new "Export recipe" button (`data-testid="export-recipe"`) downloads `<world id>.recipe.world`;
   - the file input accepts `.world,.json,application/json` and reads `file.arrayBuffer()`.
 
   Verify in the browser preview that both downloads have those names and that both files import back.
+
 - [ ] 6.3 Adapt the e2e tests:
   - `milestone-a.spec.ts` and `size.spec.ts` keep their export/import round trips;
   - `milestone-c.spec.ts` reads geometries by decoding the downloaded `.world` file in the test process with `BinaryWorldSerializer`, or through the page, instead of `JSON.parse`.
@@ -96,5 +101,6 @@
   - say in the control points description that the sampler is Poisson disc, with dart throwing kept for older worlds.
 
   Verify that `npm run lint` passes and that the README no longer mentions base64 field encoding.
+
 - [ ] 7.2 Run `npm test`, `npm run test:e2e`, `npm run check` and `npm run lint`, and go through every scenario in the delta specs, naming its test. Verify that all pass, apart from the planet budget test already expected to fail.
 - [ ] 7.3 Run `openspec validate binary-world-format --strict`. Verify that it reports the change as valid.

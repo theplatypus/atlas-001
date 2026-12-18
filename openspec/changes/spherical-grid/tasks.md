@@ -11,6 +11,7 @@ Groups follow the phases in design.md's migration plan, with group n + 1 for pha
   - 75° N at zoom 5 (coast, rivers, region borders).
 
   Verify that the files exist and show the unmapped caps on the globe.
+
 - [ ] 1.2 Record the baseline: `npm run hashes` for the three presets, and `npm run bench` with the inline planet time (about 7.7 s expected) and the threaded time. Save the numbers in `docs/spherical-grid/baseline.md`. Also record the e2e tile medians from `tests/e2e/terrain3d.spec.ts`. Verify that the file lists every stage's hash, its time and the three tile medians.
 - [ ] 1.3 Spike the polar-cap layer on a scratch route: a MapLibre custom layer drawing a coloured cap from 85.05° to 90° on the globe, with terrain and fog on. Record in `docs/spherical-grid/baseline.md` what MapLibre 6.17 draws above 85.05° without it, and whether the layer sits seamlessly under the tiles. Verify by a screenshot of each pole with and without the layer, and choose the custom layer or the flat-colour fallback (design §9) accordingly.
 
@@ -44,6 +45,7 @@ Groups follow the phases in design.md's migration plan, with group n + 1 for pha
   - every orthogonal neighbour relation is symmetric, across edges too;
   - exactly 24 cells have 7 neighbours;
   - `locate(centre(i))` returns i for every cell.
+
 - [ ] 3.2 Implement `padFace(field, f, h)` with halos read from the neighbouring faces (design §3). Verify with unit tests that padding a field equal to a smooth function of position (the z coordinate) reproduces that function in the halo to within 1e-3 of its range, including at the corners, for h up to 30.
 - [ ] 3.3 Add `fields/adapters.ts`: `toLonLat` and `toCube`, bilinear for continuous fields and nearest for categories. Verify with unit tests that a field converted to cube and back differs from the original by at most 1% of its range below 80° of latitude.
 - [ ] 3.4 Add the switch `setPlanetGrid('lonlat' | 'cube')`, with `--grid` in `scripts/bench.ts`, `scripts/hashes.ts` and `scripts/profile.ts`, and `?grid=cube` in the editor. With it on, a new planet's extent is ±90°, and every stage still on lon/lat gets its inputs through the adapters. Verify that with the switch on, a planet generates end to end in the editor with no error, and that with it off the hashes match the baseline.
@@ -98,6 +100,7 @@ Groups follow the phases in design.md's migration plan, with group n + 1 for pha
   - count the edits that no longer apply after the regeneration, and show the notice in the editor.
 
   Verify the world-model scenario "A planet saved on the longitude-latitude grid" with a fixture saved before this change, in `serialization.test.ts`.
+
 - [ ] 10.2 Flip `setPlanetGrid` to `cube` by default, and set `GLOBE_EXTENT` to ±90. Verify that `npm test` and `npm run test:e2e` pass, and that `npm run hashes` matches the baseline for the region and continent presets.
 - [ ] 10.3 Run `npm run bench`. Verify that the region and continent times are within 5% of the baseline, and that the planet is at most 7.7 s × 1.05 inline and no slower than its baseline threaded time. Record the per-stage times in `docs/spherical-grid/baseline.md` beside the baseline.
 - [ ] 10.4 Record "after" screenshots matching task 1.1 under `docs/spherical-grid/after/`: the flat map, both poles on the globe, the antimeridian at 60° N, and 75° N. Verify that the poles show land, sea and relief instead of a flat cap, and that no seam or comb shows at the antimeridian or the face edges.
@@ -112,4 +115,5 @@ Groups follow the phases in design.md's migration plan, with group n + 1 for pha
   - "Known simplifications" where it mentions the poles.
 
   Verify that the README no longer says that nothing is modelled above 85°, or that flow treats the poles as a boundary.
+
 - [ ] 11.3 Run `openspec validate spherical-grid --strict`. Verify that it reports the change as valid.

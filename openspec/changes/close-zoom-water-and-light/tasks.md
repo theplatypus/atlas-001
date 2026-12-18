@@ -10,6 +10,7 @@
   - the highest range in 3D relief at bearings 0° and 135°.
 
   Verify that the files exist.
+
 - [ ] 1.2 Run the tile budget test ("relief, vector and elevation tiles build within budget over the highest range" in `tests/e2e/terrain3d.spec.ts`) three times. Record its median DEM, relief and vector times in `docs/close-zoom-water/performance.md`. Verify that the file holds the three medians.
 
 ## 2. Detailed rivers
@@ -23,6 +24,7 @@
   - all of it weighted by `1 − share`.
 
   Pass each reach's edge id, stem neighbours and skeleton flag through `snapshotForDetail`. Verify with unit tests in `zoomDetail.test.ts`: the scenarios "Level 0 is the stored line", "No corners up close", "Reaches keep to their nodes", "Neighbouring tiles see the same river", "No crossings" and "Mountain rivers stay on their channel".
+
 - [ ] 2.2 Cut or lengthen mouths (design §3): bisection on `potential` for sea mouths; cut at the first crossing into the sea; at most one stored cell of extension. Verify with a unit test that every sea mouth of a continent at level 8 has every point but its last on land, and a potential within 1e-6 of zero at its last.
 
 ## 3. Valleys along the detailed rivers
@@ -33,6 +35,7 @@
   - a 16 × 16 bucket grid over the bounds instead of measuring every gathered segment.
 
   Verify that the existing test "answers the same from a view gathered for an area, inside it and out" still passes at levels 3, 6 and 9, and that `npm run bench` is unchanged (generation does not use detail).
+
 - [ ] 3.2 Cut the inner channel along the detailed line: half-width `max(30 m, 10 m · order)`, depth deeper than the floor relief left beside it, under the 70% cap and the 1 m floor. Verify with unit tests for "The river is the valley's lowest ground" and "The valley follows the detailed river". Verify also that "runs rivers in valleys at close zoom" and "cuts valleys without drowning the ground" still pass.
 
 ## 4. Detailed lakes and sea ice
@@ -44,6 +47,7 @@
   - applied only within the lakes' grown bboxes.
 
   Verify with a unit test for "No step at the shore". Verify that "is above the sea on land and below it at sea, at every level" and the determinism test still pass.
+
 - [ ] 4.3 Add the ice cover field to `DetailSnapshot`, made with the biome map stage's own `blur` (design §5), and a `seaIceValue(x, y, level)` on the detail. Verify with unit tests that, at level 0, its sign at water cell centres matches the stored sea ice, and that it is never positive on land at levels 3 and 8.
 - [ ] 4.4 Lengthen or cut river ends at lakes, as at the sea, with `lakePotential`. Verify with a unit test for the `rivers` scenario "Rivers meet the detailed lake shore" at level 6.
 
@@ -55,11 +59,13 @@
   - faces away from the light stay readable.
 
   Verify that the user picks this approach or the per-sector fallback in design.md decision 8. If the fallback is picked, update the `terrain-3d` scenario "Turning builds nothing" as decision 8 says before going on.
+
 - [ ] 5.2 Make the chosen approach permanent in `MapView.svelte`:
   - in 3D relief, the hillshade layer below the region tint, unshaded relief tiles, and no `renderShadeImage` overlay for other maps;
   - with 3D relief off, everything exactly as today.
 
   Verify the `terrain-3d` scenarios "A turned map is lit from the top-left", "Turning builds nothing" and "Back to the flat map's shading" in e2e tests in `terrain3d.spec.ts`.
+
 - [ ] 5.3 Replace `facing` with `aspect` on contour stretches in `facing.ts`, `contours.ts` and `vectorTile.ts` (16 classes of 22.5°). Compute the illuminated paint from `aspect` and the bearing in `contourPaint`, reset on `rotateend`. Verify with:
   - the updated `tiles.test.ts` test "mark each stretch of contour with how its slope faces the light";
   - the existing illuminated-contour e2e check on the flat map;
@@ -93,6 +99,7 @@
   - the turned 3D map is lit from the top-left.
 
   Tune the constants in design.md decisions 1, 2 and 4 within the spec's bounds if needed.
+
 - [ ] 7.2 Run the tile budget test three times and add the medians to `docs/close-zoom-water/performance.md`. Verify that each median passes the test's budget and is at most 10% above its median from 1.2.
 - [ ] 7.3 Update `README.md`:
   - the close-zoom paragraph says rivers, lakes and sea ice are detailed, and valleys follow the detailed river with an inner channel;
@@ -101,4 +108,5 @@
   - the bullet on 3D relief drops the lake step and the north-west light, and states the shading difference between the flat map and 3D if it remains.
 
   Verify that `npm run check`, ESLint and Prettier (excluding `.claude/worktrees`), `npx vitest run` and the full e2e suite (`CI=1`) all pass.
+
 - [ ] 7.4 Run `openspec validate close-zoom-water-and-light --strict`. Verify that it passes.

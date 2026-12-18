@@ -114,6 +114,7 @@ The skeleton step gains `paramInputs: [heightStep.id, climateStep.id]`. A climat
   - melt = `DDF · Σ max(0, T_m) · 30.4 days`, with `DDF` about 6 mm w.e. per °C per day.
 
   `glaciate` takes `gain = clamp((acc − melt) / 1000 mm, −1, 1)` in place of the snowline term. With "Latitude", the old term is kept verbatim. Check at 45° with Earth's defaults: warmest month at sea level about 20 °C, and the balance crosses 0 at about 2.8–3.2 km with 1000 mm, matching the latitude snowline's 3.3 km.
+
 - **Erosion.** In `solveStreamPower`, `area` accumulates `pointArea · w` with `w = clamp((runoff / meanRunoff)^r, 0.1, 3)`, where `r` is "Rain-driven erosion". `grain` keeps using plain area, so strike alignment is unchanged. The factor `√area` therefore becomes `√discharge`. With `r = 0`, `w = 1` exactly, so the output is bit-identical.
 
 ### 7. Deposition: transport-limited, on the stored grid, two rounds
@@ -129,6 +130,7 @@ The skeleton step gains `paramInputs: [heightStep.id, climateStep.id]`. A climat
    - downstream first, heights: each cell is raised towards `h_receiver + S_g · Δx`, by no more than its incoming flux spread over its area.
 
    A filled basin traps all the sediment that enters it, filling its lowest cells up to at most its spill elevation, and passes on the rest.
+
 6. **Lobes.** The flux reaching each sea outlet is spread over sea cells no deeper than 120 m, shallowest then nearest first, within 6 cells, raising each to `LOBE_TOP` (about 3 m). This happens only if it covers two cells or more; otherwise it is counted as exported. Lobe cells go to `deltaLand`.
 7. **Bookkeeping.** Supplied = settled + lobes + exported, kept in Float64 and checked by the test.
 
@@ -162,16 +164,16 @@ Strictly lower neighbours on the filled surface always left the flood earlier, s
 
 ### 10. Parameters and their homes
 
-| Parameter           | Stage    | New world | Saved world | Range                        |
-| ------------------- | -------- | --------- | ----------- | ---------------------------- |
-| Conserve moisture   | climate  | on        | off         | boolean                      |
-| Recycling           | climate  | 0.5       | 0.5         | 0–1 (used only when on)      |
-| Evaporation model   | climate  | Seasonal  | Mean        | Seasonal, Mean temperature   |
-| Snowline            | skeleton | Climate   | Latitude    | Climate, Latitude            |
-| Rain-driven erosion | skeleton | 1         | 0           | 0–1                          |
-| Deposition          | height   | 1         | 0           | 0–3                          |
-| Diffuse flow        | flow     | 1         | 0           | 0–1                          |
-| Channel area (deg²) | flow     | 0.3       | 0.3         | 0.05–5 (used only when on)   |
+| Parameter           | Stage    | New world | Saved world | Range                      |
+| ------------------- | -------- | --------- | ----------- | -------------------------- |
+| Conserve moisture   | climate  | on        | off         | boolean                    |
+| Recycling           | climate  | 0.5       | 0.5         | 0–1 (used only when on)    |
+| Evaporation model   | climate  | Seasonal  | Mean        | Seasonal, Mean temperature |
+| Snowline            | skeleton | Climate   | Latitude    | Climate, Latitude          |
+| Rain-driven erosion | skeleton | 1         | 0           | 0–1                        |
+| Deposition          | height   | 1         | 0           | 0–3                        |
+| Diffuse flow        | flow     | 1         | 0           | 0–1                        |
+| Channel area (deg²) | flow     | 0.3       | 0.3         | 0.05–5 (used only when on) |
 
 `serializer.ts` fills in the saved-world column when a key is absent, as it does for `hotspotIslands`.
 
@@ -179,16 +181,16 @@ Strictly lower neighbours on the filled surface always left the flood earlier, s
 
 Estimated from the per-stage profiles above. Each group's task measures it and records the result here.
 
-| Group                | Stage    | Region (ms) | Continent (ms) | Planet (s) |
-| -------------------- | -------- | ----------: | -------------: | ---------: |
-| 1 Water balance      | climate  |      +12–20 |         +25–40 | +0.25–0.35 |
-|                      | water    |        +1–3 |          +3–6 | +0.03–0.05 |
-| 2 Climate → relief   | skeleton |       +8–15 |         +20–35 | +0.15–0.25 |
-| 3 Sediment, deltas   | height   |      +15–25 |         +40–70 |  +0.35–0.5 |
-|                      | rivers   |        +0–3 |          +2–6 |   +0.0–0.05 |
-| 4 Diffuse flow       | flow     |       +5–10 |         +15–25 | +0.12–0.20 |
-|                      | water    |        +3–5 |          +8–12 | +0.06–0.10 |
-| **All**              |          |  **+45–80** |   **+110–195** | **+1.0–1.5** |
+| Group              | Stage    | Region (ms) | Continent (ms) |   Planet (s) |
+| ------------------ | -------- | ----------: | -------------: | -----------: |
+| 1 Water balance    | climate  |      +12–20 |         +25–40 |   +0.25–0.35 |
+|                    | water    |        +1–3 |           +3–6 |   +0.03–0.05 |
+| 2 Climate → relief | skeleton |       +8–15 |         +20–35 |   +0.15–0.25 |
+| 3 Sediment, deltas | height   |      +15–25 |         +40–70 |    +0.35–0.5 |
+|                    | rivers   |        +0–3 |           +2–6 |    +0.0–0.05 |
+| 4 Diffuse flow     | flow     |       +5–10 |         +15–25 |   +0.12–0.20 |
+|                    | water    |        +3–5 |          +8–12 |   +0.06–0.10 |
+| **All**            |          |  **+45–80** |   **+110–195** | **+1.0–1.5** |
 
 Group 2 adds to the planet's relief stages (skeleton, height, flow, rivers), whose own 2 s budget already fails, and so do groups 3 and 4.
 

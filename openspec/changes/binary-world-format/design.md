@@ -14,11 +14,11 @@ See proposal.md for the motivation. What the code does today, and what it sets:
 
 Node 24, this worktree at `fb12b66`, seed `bench-1`, measured with a throwaway script run with `vite-node` (not committed):
 
-| Preset    | JSON v1 (pretty) | Gzipped | Fields base64 | Fields raw | Graphs JSON | Geometries JSON | Write  | Read   | Generate |
+| Preset    | JSON v1 (pretty) | Gzipped | Fields base64 | Fields raw | Graphs JSON | Geometries JSON |  Write |   Read | Generate |
 | --------- | ---------------: | ------: | ------------: | ---------: | ----------: | --------------: | -----: | -----: | -------: |
-| Region    |         28.4 MB  |  5.1 MB |        4.9 MB |     3.7 MB |     15.5 MB |          0.7 MB | 0.21 s | 0.14 s |   2.3 s  |
-| Continent |         46.0 MB  | 11.3 MB |       19.5 MB |    14.7 MB |     14.0 MB |          2.8 MB | 0.49 s | 0.17 s |   2.4 s  |
-| Planet    |        187.9 MB  | 54.8 MB |      124.6 MB |    93.5 MB |     24.5 MB |         12.9 MB | 3.64 s | 0.59 s |   9.1 s  |
+| Region    |          28.4 MB |  5.1 MB |        4.9 MB |     3.7 MB |     15.5 MB |          0.7 MB | 0.21 s | 0.14 s |    2.3 s |
+| Continent |          46.0 MB | 11.3 MB |       19.5 MB |    14.7 MB |     14.0 MB |          2.8 MB | 0.49 s | 0.17 s |    2.4 s |
+| Planet    |         187.9 MB | 54.8 MB |      124.6 MB |    93.5 MB |     24.5 MB |         12.9 MB | 3.64 s | 0.59 s |    9.1 s |
 
 - **Graphs.** The skeleton's two graphs are most of them. On the planet, valleys are 10.0 MB (39 k nodes) and ridges 4.8 MB, rivers 6.2 MB and regions 3.1 MB.
 - **Field compression.** The planet's 93.5 MB of fields deflate to 40.9 MB as they are. Shuffling each float's four bytes into four planes first brings that to 32.3 MB (21% less). The region's fields go from 1.68 MB to 1.41 MB. Through `CompressionStream`, the planet's shuffled fields take 1.6 s to compress and 0.3 s to decompress.
@@ -66,6 +66,7 @@ chunks    gzip(bytes) one after another, in header table order
   - `chunks`, a table of `{ name, kind, offset, length, filter, ... }`, where offsets are from the end of the header.
 
   Field chunks also carry `width`, `height` and `extent`.
+
 - **Chunks:**
   - **`field:<id>`**, one per field, sorted by id. It is the field's Float32 bytes, little-endian, with filter `shuffle4`: byte k of every value goes to plane k.
   - **`graphs`**: the graph store's `export()` as JSON.
