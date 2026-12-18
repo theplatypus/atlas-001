@@ -61,7 +61,7 @@ Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus wh
 
 **Mountains.** Inside the relief skeleton's domain, detailed elevation SHALL move from the interpolated stored elevation towards the skeleton's own elevation as the level rises, reaching it fully by level 3. So valleys, ridges, spurs and gullies are those of the skeleton at every level, and valley floors stay where the stored world puts them.
 
-**Finer valleys.** From the level at which a stored valley's spacing exceeds about 40 screen pixels, finer tributaries SHALL be added. They are grown from the stored valleys' walls with the seed, carved the same way, and SHALL NOT be stored. Each SHALL join its parent at the parent's bed, rise upstream, and stop short of the ridge above it. At most two such generations SHALL be added.
+**Finer valleys.** Finer tributaries SHALL be added in generations. The spacing of a set of valleys is the area of the mountain ground they cross divided by their total length. The first generation SHALL be added from the level at which the stored valleys' spacing spans about 40 screen pixels, and each further generation from the level at which the spacing of the stored valleys and every coarser generation together spans about 40 screen pixels. Each generation is grown from the walls of the one before (the first from the stored valleys) with the seed, carved the same way, and SHALL NOT be stored. Each tributary SHALL join its parent at the parent's bed, rise upstream, and stop short of the ridge above it. No generation SHALL be added that would bring the spacing of all the valleys below 0.4 km, about twice the length of a real hillslope: finer drainage comes from finishing erosion alone. The number of generations therefore depends on the level and on the skeleton's spacing, not on a fixed count.
 
 **Finishing erosion.** From the level where a screen pixel covers about 150 m, water SHALL wear the skeleton's elevation as the mountain-lab experiment does: nine passes of drainage and stream-power wear, with valley floors held at their elevation. It SHALL be computed on a fixed grid, in overlapping blocks that are cross-faded where they meet, each block a deterministic function of the world and its position. It SHALL only lower ground.
 
@@ -109,6 +109,26 @@ Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus wh
 - **WHEN** elevation is sampled across a mountain river of stream order 2 or more at level 4 or deeper
 - **THEN** the ground at the river line is lower than the ground a valley's width away on either side
 
+#### Scenario: Generations follow the level
+
+- **WHEN** finer tributaries are listed at every level from the one where they first show to the deepest, on a region and on a continent
+- **THEN** each generation first shows at the first level at which the spacing of the stored valleys and every coarser generation spans at least 40 screen pixels, and not before
+
+#### Scenario: Finer valleys stop at the hillslope scale
+
+- **WHEN** the spacing of the stored valleys and every generation of finer tributaries shown at the level of zoom 18 is measured over the mountain ground of a region and of a continent
+- **THEN** it is at least 0.4 km, and the next generation the same rule would grow would bring it below 0.4 km
+
+#### Scenario: Valley density grows with zoom
+
+- **WHEN** detailed elevation is sampled every 4 screen pixels along straight lines in four directions through the calibration windows of the relief skeleton, at the levels of zooms 9 to 14, each low point at least 10 m below the ground on both sides is counted as a valley, and valley density is taken as π/2 times the valleys crossed per km
+- **THEN** for each preset the median density never falls from one zoom to the next, at zoom 14 it is at least three times that at zoom 9, and at zoom 14 it is between 1.2 and 5 km per km²
+
+#### Scenario: Mountain slopes like real ranges
+
+- **WHEN** detailed elevation is sampled every 90 m at the level of zoom 13 over 10 km squares centred on the calibration windows of the relief skeleton, and slopes are taken from neighbouring samples
+- **THEN** for each preset the median over the squares of the mean slope is between 22 and 35 degrees, at most 10 % of samples are steeper than 45 degrees, and at most 12 % are flatter than 5 degrees
+
 #### Scenario: Finer tributaries join their parent
 
 - **WHEN** a tributary added by detail is followed downstream at a level where it shows
@@ -126,7 +146,7 @@ Detailed elevation SHALL be the stored elevation, smoothly interpolated, plus wh
 
 #### Scenario: Finer levels add less slope
 
-- **WHEN** the mean slope of what each level adds over the level before is measured over a mountain range, for levels deeper than the one finishing erosion starts at plus two
+- **WHEN** the mean slope of what each level adds over the level before is measured over a mountain range, for levels deeper than both the one finishing erosion starts at plus two and the one the last generation of finer tributaries starts at plus one (each generation adds about as much slope as the one before while they arrive)
 - **THEN** each such level adds less slope than the level before it, and on plains every level from 2 on adds less slope than the one before
 
 #### Scenario: Valleys cut but do not drown
