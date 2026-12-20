@@ -13,8 +13,13 @@ import {
 	GRAPH_COASTLINE,
 	GRAPH_LAKES,
 	GRAPH_PLATES,
-	GRAPH_REGIONS
+	GRAPH_REGIONS,
+	ISLAND_ARC,
+	ISLAND_COASTAL,
+	ISLAND_HOTSPOT
 } from '$world/model/types.js';
+import type { IslandOrigin } from '$world/model/types.js';
+import { islandAt, islandOriginAt } from '$world/generation/land.js';
 import { pointInRing } from '$world/geometry/geometry.js';
 import type { PolygonGeometry, Position } from '$world/geometry/geometry.js';
 import type { RegionAttributes } from '$world/generation/steps/regions.js';
@@ -50,6 +55,8 @@ export interface PlaceDetails {
 		/** Months of the year warm enough to grow. */
 		growingMonths?: number;
 		biome?: string;
+		/** What raised the island the point is on, when it is on one. */
+		island?: IslandOrigin;
 	};
 	/** The region the point falls in, and its averages. */
 	region?: {
@@ -167,6 +174,8 @@ export function describePlace(
 		};
 	});
 
+	details.here.island = islandHere(world, lon, lat, details);
+
 	const plateId = details.region
 		? (regions?.getNodeAttribute(details.region.id, 'plate') as string | undefined)
 		: undefined;
@@ -239,4 +248,26 @@ export function describePlace(
 	}
 
 	return details;
+}
+
+/**
+ * The origin of the island under a point. The islands are stored on the
+ * height grid, and close-zoom detail can draw a shore a cell out from it, so a
+ * point drawn as land beside an island cell, off the mainland, is on that
+ * island too. A point drawn as sea is on none.
+ */
+function islandHere(
+	world: World,
+	lon: number,
+	lat: number,
+	details: PlaceDetails
+): IslandOrigin | undefined {
+	if (details.here.surface === 'sea') return undefined;
+	const origin = islandOriginAt(world, lon, lat);
+	if (origin !== undefined || details.here.surface !== 'land' || details.region?.land) {
+		return origin;
+	}
+	return ([ISLAND_COASTAL, ISLAND_ARC, ISLAND_HOTSPOT] as const).find((o) =>
+		islandAt(world, lon, lat, o)
+	);
 }

@@ -1,4 +1,15 @@
 import type { PlaceDetails } from './describe.js';
+import { ISLAND_ARC, ISLAND_HOTSPOT } from '$world/model/types.js';
+import type { IslandOrigin } from '$world/model/types.js';
+
+/** What raised an island, as the details say it. */
+export function islandOriginLabel(origin: IslandOrigin): string {
+	return origin === ISLAND_HOTSPOT
+		? 'Hotspot volcano'
+		: origin === ISLAND_ARC
+			? 'Island-arc volcano'
+			: 'Drowned coastal relief';
+}
 
 /**
  * The right-click details as DOM, for a map popup.
@@ -37,6 +48,7 @@ export function renderPlaceDetails(details: PlaceDetails): HTMLElement {
 	const { here } = details;
 	rows([
 		['Surface', here.surface === undefined ? undefined : here.surface === 'land' ? 'Land' : 'Sea'],
+		['Island', here.island === undefined ? undefined : islandOriginLabel(here.island)],
 		['Elevation', n(here.elevation, 'm')],
 		['Biome', here.biome],
 		['Temperature', n(here.temperature, '°C', 1)],
