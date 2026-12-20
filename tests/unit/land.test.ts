@@ -3,12 +3,16 @@ import { createWorld } from '../../src/lib/world/model/world.js';
 import {
 	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
-	FIELD_LAND_POTENTIAL
+	FIELD_LAND_POTENTIAL,
+	ISLAND_ARC,
+	ISLAND_COASTAL,
+	ISLAND_HOTSPOT
 } from '../../src/lib/world/model/types.js';
-import type { World } from '../../src/lib/world/model/types.js';
+import type { IslandOrigin, World } from '../../src/lib/world/model/types.js';
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
 import {
 	islandAt,
+	islandOriginAt,
 	landMaskWithIslands,
 	signedLandWithIslands
 } from '../../src/lib/world/generation/land.js';
@@ -22,7 +26,11 @@ const MASK_H = 8;
  * potential, and islands at twice the mask's resolution, as the height grid
  * may be.
  */
-function worldWith(islandCells: [number, number][], islandScale = 2): World {
+function worldWith(
+	islandCells: [number, number][],
+	islandScale = 2,
+	origin: number = ISLAND_HOTSPOT
+): World {
 	const world = createWorld({ seed: 'land-helper' });
 	const extent = world.metadata.extent;
 	const mask = new Float32Array(MASK_W * MASK_H);
@@ -45,7 +53,7 @@ function worldWith(islandCells: [number, number][], islandScale = 2): World {
 	const width = MASK_W * islandScale;
 	const height = MASK_H * islandScale;
 	const islands = new Float32Array(width * height);
-	for (const [row, col] of islandCells) islands[row * width + col] = 1;
+	for (const [row, col] of islandCells) islands[row * width + col] = origin;
 	world.fields.set(FIELD_ISLANDS, new ScalarField({ width, height, extent, data: islands }));
 	return world;
 }
@@ -110,5 +118,26 @@ describe('land with islands', () => {
 		expect(islandAt(world, ...at(4, 17))).toBe(false);
 		expect(islandAt(world, ...at(7, 21))).toBe(false);
 		expect(islandAt(worldWith([]), ...at(7, 17))).toBe(false);
+	});
+
+	it('keeps each island’s origin and treats every origin as land', () => {
+		const { extent } = createWorld({ seed: 'land-helper' }).metadata;
+		const at = (row: number, col: number): [number, number] => [
+			extent.minX + ((col + 0.5) / (MASK_W * 2)) * (extent.maxX - extent.minX),
+			extent.minY + ((row + 0.5) / (MASK_H * 2)) * (extent.maxY - extent.minY)
+		];
+		for (const origin of [ISLAND_HOTSPOT, ISLAND_ARC, ISLAND_COASTAL] as IslandOrigin[]) {
+			const world = worldWith(ISLAND, 2, origin);
+			expect(islandOriginAt(world, ...at(7, 17))).toBe(origin);
+			expect(islandOriginAt(world, ...at(4, 17))).toBeUndefined();
+			expect(islandAt(world, ...at(7, 17))).toBe(true);
+			expect(islandAt(world, ...at(5, 15), origin)).toBe(true);
+			for (const other of [ISLAND_HOTSPOT, ISLAND_ARC, ISLAND_COASTAL] as IslandOrigin[]) {
+				if (other !== origin) expect(islandAt(world, ...at(7, 17), other)).toBe(false);
+			}
+			const land = landMaskWithIslands(world, MASK_W, MASK_H);
+			expect(land[3 * MASK_W + 8]).toBe(1);
+			expect(signedLandWithIslands(world)[3 * MASK_W + 8]!).toBeGreaterThan(0);
+		}
 	});
 });

@@ -559,7 +559,7 @@ describe('edited relief skeletons', () => {
 			const trunk = network.getEdgeAttribute(out, 'valley') as string | undefined;
 			if (trunk && trunk !== attributes.valley) sides.set(attributes.valley as string, trunk);
 		});
-		const chosen = [...sides].sort(([a], [b]) => (a < b ? -1 : 1)).filter((_s, k) => k % 7 === 0);
+		const chosen = [...sides].sort(([a], [b]) => (a < b ? -1 : 1)).filter((_s, k) => k % 5 === 0);
 		expect(chosen.length).toBeGreaterThanOrEqual(3);
 		for (const [removed, trunk] of chosen.slice(0, 3)) {
 			const world = await generate('atlas-01');

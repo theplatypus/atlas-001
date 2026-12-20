@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createWorld, recordEdit } from '../../src/lib/world/model/world.js';
+import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
 import {
 	orderedSteps,
 	runStale,
@@ -19,6 +19,7 @@ import {
 import { nextManualHotspotId } from '../../src/lib/world/model/ids.js';
 import type { HotspotAttributes } from '../../src/lib/world/generation/steps/hotspots.js';
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
+import type { World } from '../../src/lib/world/model/types.js';
 
 describe('world serialization', () => {
 	it('round-trips topology, geometry, pipeline state and edits', async () => {
@@ -137,6 +138,9 @@ describe('world serialization', () => {
 		expect(world.pipeline.stepParams.intraplate).toBeUndefined();
 		expect(world.pipeline.artifacts[ARTIFACT_INTRAPLATE]).toBeUndefined();
 		const saved = Array.from(world.fields.require(FIELD_HEIGHT).data);
+		// Saved worlds take the defaults of arc volcanoes and coastal islands,
+		// which raise parts of the sea floor: off, to compare the rest.
+		withoutNewIslands(world);
 
 		// Loading runs the new stages, which dirty the height below them. The
 		// relief skeleton has since remade the mountains, so only the sea
@@ -169,6 +173,7 @@ describe('world serialization', () => {
 		expect(world.pipeline.artifacts[ARTIFACT_HOTSPOTS]).toBeUndefined();
 		const savedHeight = Array.from(world.fields.require(FIELD_HEIGHT).data);
 		const savedHotspots = world.graphs.require(GRAPH_HOTSPOTS);
+		withoutNewIslands(world);
 		const positions = new Map(
 			savedHotspots.mapNodes((id, a) => [id, (a as unknown as HotspotAttributes).position] as const)
 		);
@@ -242,6 +247,15 @@ describe('world serialization', () => {
 		);
 	});
 });
+
+/**
+ * Turns off the islands added after these worlds were saved, which take their
+ * defaults on loading, as every new parameter does.
+ */
+function withoutNewIslands(world: World): void {
+	setStepParameter(world, 'height', 'arcVolcanoes', 0);
+	setStepParameter(world, 'height', 'coastalIslands', 0);
+}
 
 /** Every cell saved below sea level is loaded exactly as it was saved. */
 function expectSeaFloorKept(loaded: number[], saved: number[]): void {

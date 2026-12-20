@@ -13,6 +13,29 @@ import { resampleBilinear, resampleNearest } from '../resample.js';
 /** Uplift at which a belt reaches the highest peaks: about what the hardest collisions make. */
 export const FULL_UPLIFT = 0.6;
 
+/**
+ * Share of the drowned relief's range that rises into coastal islands with
+ * "Coastal islands" at 1, in the calmest and the roughest provinces: the
+ * peaks above `1 - mix(0.55, 1, amount) · mix(PEAK_CALM, PEAK_ROUGH, province)`
+ * emerge. The relief is roughly normal about 0.5, so the share of it above
+ * the threshold grows quickly as the threshold falls: the amount only moves
+ * the threshold over the upper part of its range, which keeps the number of
+ * islands roughly in step with it.
+ */
+export const PEAK_CALM = 0.25;
+export const PEAK_ROUGH = 0.55;
+
+/** The most the drowned relief adds, as a multiple of the base relief. */
+export const ISLAND_HEIGHT = 3;
+
+/**
+ * Octaves of the relief the drowned relief leaves out, from the coarsest:
+ * its peaks are then the hills of the coast, a few cells across, scattered
+ * over the band, rather than broad swells as wide as the band that would
+ * only emerge in a strip along the shore.
+ */
+export const DROWNED_SKIP = 2;
+
 /** What the terrain is at a land point, before any valley is cut. */
 export interface LandSample {
 	/** Elevation in metres: uplands, micro-relief, intra-plate relief and ranges or rifts. */
@@ -48,8 +71,16 @@ export interface Terrain {
 	readonly rangeShare: number;
 	readonly baseRelief: number;
 	readonly hotspotHeight: number;
+	/** Height of the arc volcanoes, m; 0 for none. */
+	readonly arcHeight: number;
 	readonly ancientHeight: number;
 	readonly islandsOn: boolean;
+	/** "Coastal islands", 0 to 1; 0 for none. */
+	readonly coastalAmount: number;
+	/** Width of the island band off the coast, world units: the inner half of the shelf. */
+	readonly islandBand: number;
+	/** The most the drowned relief adds, m: at a peak's top, at the shore. */
+	readonly islandHeight: number;
 	readonly basinNoise: SurfaceNoise;
 	/**
 	 * The most mountains can add at a point, without noise: what `land`
@@ -88,6 +119,19 @@ export interface Terrain {
 	): LandSample;
 	/** The micro-relief `land` adds at a point, given the province there. */
 	micro(x: number, y: number, distance: number, province: number): number;
+	/** How rough the province is at a point, 0 (calm) to 1, as `landCore` gives it. */
+	provinceAt(x: number, y: number, tectonic: number): number;
+	/**
+	 * The most `drowned` can add `offshore` world units out from the shore:
+	 * 0 beyond the island band, and with coastal islands off.
+	 */
+	drownedReach(offshore: number): number;
+	/**
+	 * The drowned relief at a sea point `offshore` world units out from the
+	 * shore, m: the peaks of the terrain's own relief, by "Coastal islands"
+	 * and the province, fading to nothing at the outer edge of the band.
+	 */
+	drowned(x: number, y: number, province: number, offshore: number): number;
 }
 
 export function createTerrain(
@@ -153,6 +197,18 @@ export function createTerrain(
 	// Whether a seamount tall enough breaks the surface. Absent is off, as in
 	// worlds saved before the switch existed.
 	const islandsOn = params.hotspotIslands === true;
+	// Arc volcanoes are scaled by tectonic influence as the ranges are.
+	const arcHeight = tectonicWeight > 0 ? Math.max(0, params.arcVolcanoes ?? 0) : 0;
+	// Coastal islands: the peaks of the relief, drowned off the coast.
+	const coastalAmount = clamp(params.coastalIslands ?? 0, 0, 1);
+	const islandBand = Math.max(params.shelfWidth, 1e-6) / 2;
+	const islandHeight = ISLAND_HEIGHT * baseRelief;
+	const skip = Math.max(0, Math.min(DROWNED_SKIP, fbmParams.octaves - 1));
+	const drownedParams = {
+		...fbmParams,
+		octaves: fbmParams.octaves - skip,
+		frequency: fbmParams.frequency * Math.pow(fbmParams.lacunarity, skip)
+	};
 	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
 	const warpStrength = Math.max(0, params.warpStrength);
 
@@ -173,8 +229,12 @@ export function createTerrain(
 		rangeShare,
 		baseRelief,
 		hotspotHeight,
+		arcHeight,
 		ancientHeight,
 		islandsOn,
+		coastalAmount,
+		islandBand,
+		islandHeight,
 		basinNoise,
 		warp,
 		mountainBound(tectonic, hot, suture) {
@@ -196,8 +256,52 @@ export function createTerrain(
 			const rise = toUnit(microNoise.fbm(x, y, microParams));
 			const shore = smoothstep(0, cellSize * 1.5, distance);
 			return microRelief * (1 - 0.7 * province) * shore * rise;
+		},
+		provinceAt(x, y, tectonic) {
+			const [wx, wy] = warp(x, y, warped);
+			return provinceOf(wx, wy, Math.max(tectonic, 0));
+		},
+		drownedReach(offshore) {
+			if (coastalAmount <= 0 || offshore >= islandBand) return 0;
+			// Whole over the inner half of the band, where the floor's own
+			// depth decides what emerges, fading to nothing at its outer edge.
+			return islandHeight * (1 - smoothstep(0.5 * islandBand, islandBand, offshore));
+		},
+		drowned(x, y, province, offshore) {
+			const reach = this.drownedReach(offshore);
+			if (reach <= 0) return 0;
+			const [wx, wy] = warp(x, y, warped);
+			// The relief as on land, with no coastal ramp, terracing,
+			// micro-relief or mountains: only its peaks emerge. Its amplitude
+			// is left whole, unlike on land, where a calm province keeps little
+			// of it: the province chooses how much emerges through the
+			// threshold, and how fine the detail is through the persistence.
+			const roughness = mix(1 - params.reliefVariation, 1, province);
+			drownedParams.persistence = params.persistence * roughness;
+			const rolling = toUnit(reliefNoise.fbm(wx, wy, drownedParams));
+			const crests = crestNoise.ridged(wx, wy, drownedParams);
+			const relief = mix(rolling, crests, params.ridgeWeight * province);
+			const threshold = 1 - mix(0.55, 1, coastalAmount) * mix(PEAK_CALM, PEAK_ROUGH, province);
+			const peak = Math.max(0, (relief - threshold) / (1 - threshold));
+			return reach * peak;
 		}
 	};
+
+	/** The province from the warped position and the uplift raised there. */
+	function provinceOf(wx: number, wy: number, raised: number): number {
+		// Raw fBm clusters around its midpoint, so a straight mask would make
+		// every province mildly average and none of them genuinely calm.
+		// Stretching the middle of the range apart gives distinct provinces.
+		//
+		// With plates, the noise decides less and the boundaries more: a
+		// belt of uplift is rough ground whatever the noise says, and away
+		// from belts the noise provinces are damped towards plains.
+		const noiseProvince = smoothstep(0.32, 0.68, toUnit(provinceNoise.fbm(wx, wy, provinceParams)));
+		return Math.max(
+			noiseProvince * (1 - 0.4 * tectonicWeight),
+			tectonicWeight * smoothstep(0, 0.6, raised)
+		);
+	}
 
 	function compute(
 		x: number,
@@ -211,18 +315,7 @@ export function createTerrain(
 	): LandSample {
 		const [wx, wy] = warp(x, y, warped);
 		const raised = Math.max(tectonic, 0);
-		// Raw fBm clusters around its midpoint, so a straight mask would make
-		// every province mildly average and none of them genuinely calm.
-		// Stretching the middle of the range apart gives distinct provinces.
-		//
-		// With plates, the noise decides less and the boundaries more: a
-		// belt of uplift is rough ground whatever the noise says, and away
-		// from belts the noise provinces are damped towards plains.
-		const noiseProvince = smoothstep(0.32, 0.68, toUnit(provinceNoise.fbm(wx, wy, provinceParams)));
-		const province = Math.max(
-			noiseProvince * (1 - 0.4 * tectonicWeight),
-			tectonicWeight * smoothstep(0, 0.6, raised)
-		);
+		const province = provinceOf(wx, wy, raised);
 		// A calm province keeps little of the relief amplitude.
 		const roughness = mix(1 - params.reliefVariation, 1, province);
 		// Mountainous coasts rise quickly, plains coasts run inland flat.
@@ -315,6 +408,8 @@ export interface TerrainGridInput {
 	sutureRelief?: Float32Array;
 	intraplateWidth?: number;
 	intraplateHeight?: number;
+	/** Arc volcanoes, 0 to 1, on the tectonics grid. */
+	arcRelief?: Float32Array;
 }
 
 /** The inputs of the terrain, brought onto the height grid, and the terrain itself. */
@@ -333,6 +428,8 @@ export interface TerrainGrid {
 	/** Hotspot and old-range shapes, bilinear; absent where they add nothing. */
 	hotspot?: Float32Array;
 	suture?: Float32Array;
+	/** Arc volcanoes, bilinear; absent where they add nothing. */
+	arc?: Float32Array;
 	terrain: Terrain;
 }
 
@@ -413,6 +510,21 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 					height
 				)
 			: undefined;
+	// Arc volcanoes, from the tectonics stage, on the same grid as the uplift.
+	const arc =
+		input.arcRelief &&
+		input.tectonicsWidth &&
+		input.tectonicsHeight &&
+		terrain.arcHeight > 0 &&
+		terrain.rangeShare > 0
+			? resampleBilinear(
+					input.arcRelief,
+					input.tectonicsWidth,
+					input.tectonicsHeight,
+					width,
+					height
+				)
+			: undefined;
 	return {
 		width,
 		height,
@@ -423,6 +535,7 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 		...(tectonics ? { tectonics } : {}),
 		...(hotspot ? { hotspot } : {}),
 		...(suture ? { suture } : {}),
+		...(arc ? { arc } : {}),
 		terrain
 	};
 }

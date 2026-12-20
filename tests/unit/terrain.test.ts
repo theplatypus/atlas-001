@@ -5,6 +5,7 @@ import {
 	ARTIFACT_HEIGHT,
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
+	FIELD_ARC_RELIEF,
 	FIELD_HEIGHT,
 	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
@@ -14,7 +15,10 @@ import {
 	FIELD_SUTURE_RELIEF,
 	GRAPH_REGIONS,
 	GRAPH_SKELETON_RIDGES,
-	GRAPH_SKELETON_VALLEYS
+	GRAPH_SKELETON_VALLEYS,
+	ISLAND_ARC,
+	ISLAND_COASTAL,
+	ISLAND_HOTSPOT
 } from '../../src/lib/world/model/types.js';
 import { computeHeight } from '../../src/lib/world/generation/height/computeHeight.js';
 import type {
@@ -39,7 +43,11 @@ import {
 } from '../../src/lib/world/skeleton/evaluate.js';
 
 const KM_PER_DEGREE = 111.32;
-import { prepareTerrainGrid } from '../../src/lib/world/generation/height/landTerrain.js';
+import {
+	createTerrain,
+	prepareTerrainGrid
+} from '../../src/lib/world/generation/height/landTerrain.js';
+import { heightStep } from '../../src/lib/world/generation/steps/height.js';
 
 async function buildWorld(
 	seed = 'terrain',
@@ -392,6 +400,7 @@ function heightInputFor(world: World, withSkeleton = true): HeightInput {
 	const ridges = world.graphs.get(GRAPH_SKELETON_RIDGES);
 	const landMask = world.fields.require(FIELD_LAND_MASK);
 	const tectonics = world.fields.get(FIELD_TECTONICS);
+	const arcs = world.fields.get(FIELD_ARC_RELIEF);
 	const hotspots = world.fields.get(FIELD_HOTSPOT_RELIEF);
 	const sutures = world.fields.get(FIELD_SUTURE_RELIEF);
 	const regions = world.graphs.require(GRAPH_REGIONS);
@@ -425,7 +434,8 @@ function heightInputFor(world: World, withSkeleton = true): HeightInput {
 			? {
 					tectonics: tectonics.data as Float32Array,
 					tectonicsWidth: tectonics.width,
-					tectonicsHeight: tectonics.height
+					tectonicsHeight: tectonics.height,
+					...(arcs ? { arcRelief: arcs.data as Float32Array } : {})
 				}
 			: {}),
 		...(hotspots && sutures
@@ -682,7 +692,11 @@ function intraplateInput(
 ): HeightInput {
 	const input = heightInputFor(world, withSkeleton);
 	expect(input.hotspotRelief).toBeDefined();
-	const result: HeightInput = { ...input, params: { ...input.params, ...params } };
+	// Hotspots alone: no arc volcanoes or coastal islands unless a test asks.
+	const result: HeightInput = {
+		...input,
+		params: { ...input.params, arcVolcanoes: 0, coastalIslands: 0, ...params }
+	};
 	if (!withShapes) {
 		delete result.hotspotRelief;
 		delete result.sutureRelief;
@@ -980,5 +994,327 @@ describe('volcanic islands', () => {
 			}
 		}
 		expect(islandCells).toBeGreaterThan(0);
+	});
+});
+
+describe('arc volcanoes', () => {
+	let world: World;
+	beforeAll(async () => {
+		world = createWorld({ seed: 'bench-1' });
+		await runStale(world);
+	});
+
+	/** The height input of the world, with arcs alone among the islands' sources. */
+	function arcInput(params: Partial<HeightParams> = {}): HeightInput {
+		const input = heightInputFor(world, false);
+		expect(input.arcRelief).toBeDefined();
+		return {
+			...input,
+			params: { ...input.params, hotspotRelief: 0, coastalIslands: 0, ...params }
+		};
+	}
+
+	function arcsOn(output: HeightOutput): Float32Array {
+		const f = world.fields.require(FIELD_ARC_RELIEF);
+		return resampleBilinear(f.data as Float32Array, f.width, f.height, output.width, output.height);
+	}
+
+	it('is the terrain without arcs at 0', () => {
+		const without = arcInput();
+		delete without.arcRelief;
+		expect(computeHeight(arcInput({ arcVolcanoes: 0 })).data).toEqual(computeHeight(without).data);
+	});
+
+	it('shallows the sea over arc volcanoes with volcanic islands off, keeping every sea cell under it', () => {
+		const flat = computeHeight(arcInput({ arcVolcanoes: 0, hotspotIslands: false }));
+		const raised = computeHeight(arcInput({ hotspotIslands: false }));
+		const arcs = arcsOn(raised);
+		const mask = maskOn(world, raised);
+		let shallower = 0;
+		for (let i = 0; i < raised.data.length; i++) {
+			if (mask[i]! >= 0.5) continue;
+			expect(raised.data[i]!, `cell ${i}`).toBeLessThan(0);
+			expect(raised.data[i]!).toBeGreaterThanOrEqual(flat.data[i]!);
+			if (arcs[i]! > 0.3 && raised.data[i]! > flat.data[i]!) shallower += 1;
+		}
+		expect(shallower).toBeGreaterThan(0);
+		expect(raised.islands.every((v) => v === 0)).toBe(true);
+	});
+
+	it('rises over a shallow floor into separate islands of arc origin, only where the arcs stand', () => {
+		const on = computeHeight(arcInput({ maxDepth: 2000 }));
+		const arcs = arcsOn(on);
+		let cells = 0;
+		const arcIslands = new Uint8Array(on.islands.length);
+		for (let i = 0; i < on.islands.length; i++) {
+			if (!on.islands[i]) continue;
+			expect(on.islands[i], `cell ${i}`).toBe(ISLAND_ARC);
+			expect(arcs[i]!, `cell ${i}`).toBeGreaterThan(0);
+			expect(on.data[i]!).toBeGreaterThan(0);
+			arcIslands[i] = 1;
+			cells += 1;
+		}
+		expect(cells).toBeGreaterThan(0);
+		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
+		expect(components(arcIslands, on.width, on.height, grid.wrapX).length).toBeGreaterThan(1);
+	});
+});
+
+describe('drowned relief', () => {
+	const extent = { minX: -30, minY: 10, maxX: 30, maxY: 50 };
+	const terrainWith = (coastalIslands: number) =>
+		createTerrain(
+			'drowned',
+			extent,
+			{ ...heightStep.defaultParams, coastalIslands } as HeightParams,
+			0.12,
+			true,
+			false
+		);
+	const points = Array.from({ length: 3000 }, (_, k) => [
+		-30 + 60 * ((k * 0.6180339887) % 1),
+		10 + 40 * ((k * 0.7548776662) % 1)
+	]);
+
+	it('is 0 at amount 0 and beyond the island band', () => {
+		const off = terrainWith(0);
+		const on = terrainWith(1);
+		for (const [x, y] of points) {
+			expect(off.drowned(x!, y!, 1, 0.1)).toBe(0);
+			expect(on.drowned(x!, y!, 1, on.islandBand)).toBe(0);
+			expect(on.drowned(x!, y!, 1, on.islandBand * 1.5)).toBe(0);
+		}
+	});
+
+	it('only raises, more in rough provinces than calm ones', () => {
+		const on = terrainWith(1);
+		let rough = 0;
+		let calm = 0;
+		for (const [x, y] of points) {
+			const r = on.drowned(x!, y!, 1, 0.1);
+			const c = on.drowned(x!, y!, 0, 0.1);
+			expect(r).toBeGreaterThanOrEqual(0);
+			expect(c).toBeGreaterThanOrEqual(0);
+			expect(r).toBeLessThanOrEqual(on.islandHeight);
+			rough += r;
+			calm += c;
+		}
+		expect(rough).toBeGreaterThan(calm);
+		expect(rough).toBeGreaterThan(0);
+	});
+});
+
+describe('coastal islands', () => {
+	let world: World;
+	beforeAll(async () => {
+		world = createWorld({ seed: 'bench-2' });
+		await runStale(world);
+	});
+
+	/** The height input of the world at a resolution, with coastal islands alone among the islands' sources. */
+	function coastalInput(params: Partial<HeightParams> = {}): HeightInput {
+		const input = heightInputFor(world, false);
+		return {
+			...input,
+			params: {
+				...input.params,
+				resolution: 512,
+				hotspotRelief: 0,
+				arcVolcanoes: 0,
+				coastalIslands: 0.5,
+				...params
+			}
+		};
+	}
+
+	/** The sea cells next to the land mask's land: the coast, one cell out. */
+	function coastCells(mask: Float32Array, width: number, height: number): number[] {
+		const found: number[] = [];
+		for (let row = 0; row < height; row++) {
+			for (let col = 0; col < width; col++) {
+				const i = row * width + col;
+				if (mask[i]! >= 0.5) continue;
+				const neighbours = [
+					col > 0 ? i - 1 : -1,
+					col < width - 1 ? i + 1 : -1,
+					row > 0 ? i - width : -1,
+					row < height - 1 ? i + width : -1
+				];
+				if (neighbours.some((j) => j >= 0 && mask[j]! >= 0.5)) found.push(i);
+			}
+		}
+		return found;
+	}
+
+	it('at 0 is the terrain without them, with no coastal island', () => {
+		const off = computeHeight(coastalInput({ coastalIslands: 0 }));
+		const absent = coastalInput();
+		delete absent.params.coastalIslands;
+		expect(computeHeight(absent).data).toEqual(off.data);
+		expect(off.islands.every((v) => v !== ISLAND_COASTAL)).toBe(true);
+	});
+
+	it('keeps a channel to the mainland, and the mask’s land as land', () => {
+		const off = computeHeight(coastalInput({ coastalIslands: 0 }));
+		const on = computeHeight(coastalInput({ coastalIslands: 1 }));
+		const mask = maskOn(world, on);
+		const { width, height } = on;
+		let islandCells = 0;
+		for (let i = 0; i < on.data.length; i++) {
+			if (mask[i]! >= 0.5) {
+				expect(on.data[i]!, `cell ${i}`).toBe(off.data[i]!);
+				continue;
+			}
+			// Drowned relief only raises the sea floor.
+			expect(on.data[i]!).toBeGreaterThanOrEqual(off.data[i]!);
+			if (on.islands[i] !== ISLAND_COASTAL) {
+				expect(on.data[i]!, `cell ${i}`).toBeLessThan(0);
+				continue;
+			}
+			islandCells += 1;
+			expect(on.data[i]!).toBeGreaterThan(0);
+			const row = Math.floor(i / width);
+			const col = i - row * width;
+			for (let dr = -1; dr <= 1; dr++) {
+				for (let dc = -1; dc <= 1; dc++) {
+					const r = row + dr;
+					const c = col + dc;
+					if (r < 0 || r >= height || c < 0 || c >= width) continue;
+					expect(mask[r * width + c]!, `cell ${i}`).toBeLessThan(0.5);
+				}
+			}
+		}
+		expect(islandCells).toBeGreaterThan(0);
+	});
+
+	it('stays within the island band, leaving the sea floor beyond it as it was', () => {
+		const off = computeHeight(coastalInput({ coastalIslands: 0 }));
+		const input = coastalInput({ coastalIslands: 1 });
+		const on = computeHeight(input);
+		const prepared = prepareTerrainGrid(input);
+		const band = prepared.terrain.islandBand;
+		for (let i = 0; i < on.data.length; i++) {
+			const offshore = -prepared.coast[i]!;
+			if (on.islands[i] === ISLAND_COASTAL) expect(offshore, `cell ${i}`).toBeLessThan(band);
+			if (offshore >= band) expect(on.data[i]!, `cell ${i}`).toBe(off.data[i]!);
+		}
+	});
+
+	it('breaks up rugged coasts more than calm ones', () => {
+		const input = coastalInput({ coastalIslands: 1 });
+		const on = computeHeight(input);
+		const prepared = prepareTerrainGrid(input);
+		const { width, height } = on;
+		const { extent } = world.metadata;
+		const provinceAt = (i: number) => {
+			const row = Math.floor(i / width);
+			const col = i - row * width;
+			const x = extent.minX + ((col + 0.5) / width) * (extent.maxX - extent.minX);
+			const y = extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY);
+			return prepared.terrain.provinceAt(x, y, prepared.tectonics ? prepared.tectonics[i]! : 0);
+		};
+		const coast = coastCells(prepared.mask, width, height).map(provinceAt);
+		const sorted = coast.slice().sort((a, b) => a - b);
+		const calmTop = sorted[Math.floor(sorted.length / 3)]!;
+		const roughFrom = sorted[Math.floor((2 * sorted.length) / 3)]!;
+		const coastIn = (p: (v: number) => boolean) => coast.filter(p).length;
+		let calmIslands = 0;
+		let roughIslands = 0;
+		for (let i = 0; i < on.islands.length; i++) {
+			if (on.islands[i] !== ISLAND_COASTAL) continue;
+			const province = provinceAt(i);
+			if (province <= calmTop) calmIslands += 1;
+			if (province >= roughFrom) roughIslands += 1;
+		}
+		const calmRate = calmIslands / coastIn((v) => v <= calmTop);
+		const roughRate = roughIslands / coastIn((v) => v >= roughFrom);
+		expect(roughIslands).toBeGreaterThan(0);
+		expect(roughRate).toBeGreaterThan(calmRate);
+	});
+
+	it('grows in number with the amount', () => {
+		const count = (amount: number) =>
+			computeHeight(coastalInput({ coastalIslands: amount })).islands.filter(
+				(v) => v === ISLAND_COASTAL
+			).length;
+		const quarter = count(0.25);
+		const whole = count(1);
+		expect(whole).toBeGreaterThan(quarter);
+		expect(whole).toBeGreaterThan(0);
+	});
+
+	it('draws the same islands at a finer resolution', () => {
+		const coarse = computeHeight(coastalInput({ coastalIslands: 1, resolution: 256 }));
+		const fine = computeHeight(coastalInput({ coastalIslands: 1, resolution: 512 }));
+		const scaleX = fine.width / coarse.width;
+		const scaleY = fine.height / coarse.height;
+		let cells = 0;
+		let kept = 0;
+		for (let i = 0; i < coarse.islands.length; i++) {
+			if (coarse.islands[i] !== ISLAND_COASTAL) continue;
+			cells += 1;
+			const row = Math.floor(i / coarse.width);
+			const col = i - row * coarse.width;
+			// The finer cells under the coarse one.
+			let over = false;
+			for (let r = Math.floor(row * scaleY); r < Math.ceil((row + 1) * scaleY) && !over; r++) {
+				for (let c = Math.floor(col * scaleX); c < Math.ceil((col + 1) * scaleX); c++) {
+					if (
+						r < fine.height &&
+						c < fine.width &&
+						fine.islands[r * fine.width + c] === ISLAND_COASTAL
+					) {
+						over = true;
+						break;
+					}
+				}
+			}
+			if (over) kept += 1;
+		}
+		expect(cells).toBeGreaterThan(0);
+		expect(kept / cells).toBeGreaterThanOrEqual(2 / 3);
+	});
+});
+
+describe('island origins', () => {
+	let world: World;
+	beforeAll(async () => {
+		world = createWorld({ seed: 'bench-1' });
+		await runStale(world);
+	});
+
+	it('marks every island with one origin, above the sea, coastal where only drowned relief raised it', () => {
+		const input = heightInputFor(world, false);
+		const all = computeHeight({
+			...input,
+			params: { ...input.params, resolution: 512, coastalIslands: 1, maxDepth: 2000 }
+		});
+		const { hot, arcs } = (() => {
+			const on = (id: string) => {
+				const f = world.fields.require(id);
+				return resampleBilinear(f.data as Float32Array, f.width, f.height, all.width, all.height);
+			};
+			return { hot: on(FIELD_HOTSPOT_RELIEF), arcs: on(FIELD_ARC_RELIEF) };
+		})();
+		const mask = maskOn(world, all);
+		const seen = new Set<number>();
+		let coastalOnly = 0;
+		for (let i = 0; i < all.islands.length; i++) {
+			const origin = all.islands[i]!;
+			if (origin === 0) {
+				if (mask[i]! < 0.5) expect(all.data[i]!, `cell ${i}`).toBeLessThanOrEqual(0);
+				continue;
+			}
+			seen.add(origin);
+			expect([ISLAND_HOTSPOT, ISLAND_ARC, ISLAND_COASTAL]).toContain(origin);
+			expect(all.data[i]!, `cell ${i}`).toBeGreaterThan(0);
+			expect(mask[i]!).toBeLessThan(0.5);
+			if (hot[i] === 0 && arcs[i] === 0) {
+				expect(origin, `cell ${i}`).toBe(ISLAND_COASTAL);
+				coastalOnly += 1;
+			}
+		}
+		expect(seen.size).toBe(3);
+		expect(coastalOnly).toBeGreaterThan(0);
 	});
 });

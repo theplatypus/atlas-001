@@ -7,6 +7,7 @@ import {
 	ARTIFACT_PLATES,
 	ARTIFACT_REGIONS,
 	ARTIFACT_TECTONICS,
+	FIELD_ARC_RELIEF,
 	FIELD_REGION_CELLS,
 	FIELD_TECTONICS,
 	GRAPH_PLATE_BOUNDARIES,
@@ -25,6 +26,8 @@ import { gridGeometry } from '../gridGeometry.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { smoothstep } from '../noise.js';
+import { Lattice } from '../lattice.js';
+import type { Rng } from '../rng.js';
 import { arc, plateVelocity, round } from './plates.js';
 import type { PlateAttributes } from './plates.js';
 
@@ -60,6 +63,20 @@ const FULL_RATE = 6;
 const HEAD_ON = 0.35;
 /** Smoothing of the uplift field, in cells, to round off where belts meet. */
 const UPLIFT_SMOOTHING = 1.5;
+/** How far behind an ocean-ocean boundary the arc stands, in belt widths: where the uplift raises it. */
+const ARC_SETBACK = 0.6;
+/** Least closing, as a share of a full one, for a boundary to raise arc volcanoes. */
+const ARC_MIN = 0.15;
+/** Radius of an arc volcano, in region spacings, and at least this many cells. */
+const ARC_CONE_RADIUS = 0.25;
+const ARC_CONE_MIN_CELLS = 1.5;
+/**
+ * Gaps between arc volcanoes, in cone radii: wide enough that the saddle
+ * between two cones falls well below their peaks, so an arc breaks the
+ * surface as separate islands, not as one ridge.
+ */
+const ARC_GAP_MIN = 2;
+const ARC_GAP_MAX = 3.5;
 
 /**
  * Plate tectonics, part two: what happens where plates meet.
@@ -87,7 +104,7 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 	outputs: [ARTIFACT_TECTONICS],
 	contents: {
 		[ARTIFACT_TECTONICS]: {
-			fields: [FIELD_TECTONICS],
+			fields: [FIELD_TECTONICS, FIELD_ARC_RELIEF],
 			graphs: [GRAPH_PLATE_BOUNDARIES],
 			geometryPrefixes: [PLATES_GEOMETRY_PREFIX]
 		}
@@ -121,7 +138,10 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 			return {
 				graphChanges: [{ kind: 'removeGraph', graphId: GRAPH_PLATE_BOUNDARIES }],
 				geometryChanges: [removeAll],
-				fieldChanges: [{ kind: 'removeField', fieldId: FIELD_TECTONICS }],
+				fieldChanges: [
+					{ kind: 'removeField', fieldId: FIELD_TECTONICS },
+					{ kind: 'removeField', fieldId: FIELD_ARC_RELIEF }
+				],
 				counts: { boundaries: 0 }
 			};
 		}
@@ -249,8 +269,12 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		}
 
 		const uplift = new Float32Array(cells);
+		// Where arc volcanoes may stand: behind ocean-ocean boundaries, on the
+		// plate that does not sink, where the uplift raises the arc.
+		const arcAxis: ArcAxisCell[] = [];
 		for (let row = 0; row < height; row++) {
 			const y = extent.minY + ((row + 0.5) / height) * extentHeight(extent);
+			const axisTolerance = 0.6 * Math.max(grid.cellWidth[row]!, grid.cellHeight);
 			for (let col = 0; col < width; col++) {
 				const i = row * width + col;
 				const s = source[i]!;
@@ -270,12 +294,19 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 					own = otherRegion;
 					other = seedRegion;
 				} else continue;
+				const ownDenser = plates[plateOf[own]!]!.density > plates[plateOf[other]!]!.density;
+				if (!continental[own] && !continental[other] && !ownDenser) {
+					const converging = smoothstep(0, FULL_RATE, closingAt[s]!);
+					if (converging > ARC_MIN && Math.abs(d - ARC_SETBACK * belt) <= axisTolerance) {
+						arcAxis.push({ cell: i, strength: converging });
+					}
+				}
 				const shape = boundaryProfile(
 					closingAt[s]!,
 					shearAt[s]!,
 					continental[own]!,
 					continental[other]!,
-					plates[plateOf[own]!]!.density > plates[plateOf[other]!]!.density,
+					ownDenser,
 					d,
 					belt
 				);
@@ -285,6 +316,30 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 			}
 		}
 		const smoothed = gaussianBlur(uplift, width, height, UPLIFT_SMOOTHING, wrapX);
+		const lattice = new Lattice(extent, width, height);
+		const coneRadius = Math.max(
+			ARC_CONE_RADIUS * spacing,
+			ARC_CONE_MIN_CELLS * Math.max(grid.cellHeight, extentWidth(extent) / width)
+		);
+		const arcVolcanoes = placeArcVolcanoes(
+			arcAxis,
+			lattice,
+			coneRadius,
+			context.rng.forStep(`${STEP_ID}::arcs`)
+		);
+		// Each cone stays on its own plate: none spills over the trench onto
+		// the plate that sinks.
+		const arcRelief = new Float32Array(cells);
+		for (const volcano of arcVolcanoes) {
+			const plate = plateAt[volcano.cell]!;
+			lattice.splat(
+				arcRelief,
+				volcano.position,
+				coneRadius,
+				volcano.height,
+				(i) => plateAt[i] === plate
+			);
+		}
 
 		// --- graph and boundary lines ---
 		const graph = new Graph();
@@ -377,15 +432,83 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 			],
 			geometryChanges,
 			fieldChanges: [
-				{ kind: 'setField', fieldId: FIELD_TECTONICS, width, height, extent, data: smoothed }
+				{ kind: 'setField', fieldId: FIELD_TECTONICS, width, height, extent, data: smoothed },
+				{ kind: 'setField', fieldId: FIELD_ARC_RELIEF, width, height, extent, data: arcRelief }
 			],
-			counts: { boundaries: graph.order },
+			counts: { boundaries: graph.order, arcVolcanoes: arcVolcanoes.length },
 			notes: [
 				`boundaries: ${Math.round(convergent)}° converging, ${Math.round(divergent)}° parting, ${Math.round(transform)}° sliding`
 			]
 		};
 	}
 };
+
+/** A cell on the axis of an island arc, and how hard its boundary closes there, 0 to 1. */
+export interface ArcAxisCell {
+	cell: number;
+	strength: number;
+}
+
+/**
+ * Arc volcanoes along the axis cells: visited in an order shuffled by
+ * `random`, each kept when it lies farther from every kept volcano than that
+ * volcano's gap (2 to 3.5 cone radii), so they stand apart at irregular
+ * spacings rather than as a wall. Each is as tall as its boundary closes
+ * hard, with some scatter.
+ */
+export function placeArcVolcanoes(
+	axis: ArcAxisCell[],
+	lattice: Lattice,
+	coneRadius: number,
+	random: Rng
+): { cell: number; position: Position; height: number }[] {
+	const order = axis.slice();
+	for (let k = order.length - 1; k > 0; k--) {
+		const j = random.int(k + 1);
+		[order[k], order[j]] = [order[j]!, order[k]!];
+	}
+	// Kept volcanoes by bucket of the largest gap, in degrees of latitude.
+	const reach = ARC_GAP_MAX * coneRadius;
+	const buckets = new Map<string, { position: Position; gap: number }[]>();
+	// Columns of buckets go round the globe, so volcanoes either side of the
+	// antimeridian still see each other; a bounded world never spans them all.
+	const columns = Math.ceil(360 / reach);
+	const column = (k: number) => ((k % columns) + columns) % columns;
+	const bucketOf = (lon: number, lat: number): [number, number] => [
+		Math.floor((lon + 180) / reach),
+		Math.floor(lat / reach)
+	];
+	const volcanoes: { cell: number; position: Position; height: number }[] = [];
+	for (const { cell, strength } of order) {
+		const position = lattice.centre(cell);
+		const [bx, by] = bucketOf(position[0], position[1]);
+		// A degree of longitude shrinks towards the poles: look as many
+		// buckets east and west as the gap spans there.
+		const span = Math.min(
+			Math.ceil(1 / Math.max(Math.cos((position[1] * Math.PI) / 180), 0.02)),
+			Math.floor(columns / 2)
+		);
+		let clear = true;
+		for (let dy = -1; dy <= 1 && clear; dy++) {
+			for (let dx = -span; dx <= span && clear; dx++) {
+				for (const kept of buckets.get(`${column(bx + dx)}|${by + dy}`) ?? []) {
+					if (arc(position[0], position[1], kept.position[0], kept.position[1]) < kept.gap) {
+						clear = false;
+						break;
+					}
+				}
+			}
+		}
+		if (!clear) continue;
+		const gap = random.range(ARC_GAP_MIN, ARC_GAP_MAX) * coneRadius;
+		const key = `${column(bx)}|${by}`;
+		const list = buckets.get(key) ?? [];
+		list.push({ position, gap });
+		buckets.set(key, list);
+		volcanoes.push({ cell, position, height: strength * random.range(0.7, 1) });
+	}
+	return volcanoes;
+}
 
 /** How two regions on either side of a plate boundary move against each other. */
 interface PairMotion {

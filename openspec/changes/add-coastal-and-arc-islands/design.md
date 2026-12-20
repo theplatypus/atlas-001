@@ -31,13 +31,17 @@ See `proposal.md` for the motivation and `specs/` for the behaviour. The current
 
 Continuing the land relief under the sea as it is would make every cell next to the shore emerge. The shore would get a continuous fringe that the channel rule then cuts into a strip parallel to the coast. Only the **peaks** of the relief emerge instead:
 
-- `r`, the relief at the cell as on land: rolling fBm blended towards ridged crests by the province, with the province's roughness. There is no coastal ramp, terracing, micro-relief or mountains.
-- `θ = 1 − amount · mix(PEAK_CALM, PEAK_ROUGH, province)`, a threshold that falls as the amount and the province's roughness rise.
+- `r`, the relief at the cell as on land: rolling fBm blended towards ridged crests by the province, with the persistence the province gives it. There is no coastal ramp, terracing, micro-relief or mountains. Two differences from the land:
+  - Its amplitude is left whole. On land a calm province keeps little of it (`× roughness`), which would leave `r` below 0.3 on calm coasts and below about 0.7 on the roughest, where no threshold could pick peaks out. The province still acts, through the threshold and through the persistence, which strips fine detail from calm coasts.
+  - Its two coarsest octaves are left out (`DROWNED_SKIP = 2`). With them, the peaks are swells several degrees across, wider than the depth of water an island can beat. Only the strip of them next to the shore then emerges, and the islands come out as slivers along the coast. Without them, the peaks are the coast's hills, a few cells across, scattered over the band. They are still the same noise channels, so the islands continue the hills on the shore.
+- `θ = 1 − mix(0.55, 1, amount) · mix(PEAK_CALM, PEAK_ROUGH, province)`, a threshold that falls as the amount and the province's roughness rise. `r` is roughly normal about 0.5, so the share above `θ` doubles about every 0.06 that `θ` falls. The amount therefore only moves `θ` over the upper part of its range, so that the number of islands grows roughly in step with it rather than by a factor of fifty from 0.5 to 1.
 - `peak = max(0, (r − θ) / (1 − θ))`, from 0 to 1, and non-zero only on the highest part of the relief.
-- `fade = 1 − smoothstep(0, band, offshore distance)`, with `band = shelfWidth / 2`.
-- Drowned relief added to the sea floor: `ISLAND_HEIGHT · peak · fade`.
+- `fade = 1 − smoothstep(band / 2, band, offshore distance)`, with `band = shelfWidth / 2`. It is whole over the inner half of the band, where the floor's own deepening decides how far out islands reach, and falls to nothing at its outer edge.
+- Drowned relief added to the sea floor: `ISLAND_HEIGHT · baseRelief · peak · fade`.
 
-The cell is a coastal island where the floor plus this rises above 0. On rough coasts the ridged crests dominate `r`, so islands come out long and narrow, as on the Dalmatian coast. On calm coasts `θ` stays near 1 and almost nothing rises. Since `r` is the terrain's own noise, the island hills continue the hills on the shore. `PEAK_CALM`, `PEAK_ROUGH` and `ISLAND_HEIGHT` are constants, tuned by the comparison script in the tasks. The starting values are 0.25, 0.6 and `baseRelief`.
+The cell is a coastal island where the floor plus this rises above 0. On rough coasts the ridged crests weigh more in `r`, so islands come out longer and narrower. On calm coasts `θ` stays near 0.8 and few cells rise.
+
+The constants were tuned with `scripts/islands.ts` on the bench seeds (images in `docs/islands/`): `PEAK_CALM = 0.25`, `PEAK_ROUGH = 0.55`, `ISLAND_HEIGHT = 3`. The starting values (`θ = 1 − amount · mix(0.25, 0.6, province)`, `ISLAND_HEIGHT = 1`, every octave, a fade from the shore) gave no coastal island at all at the default of 0.5, and slivers along the shore at 1. With the tuned values, a continent at height resolution 512 has about 500 to 800 coastal island cells at the default, and none on long calm coasts.
 
 _Alternatives:_
 
@@ -48,7 +52,7 @@ _Alternatives:_
 
 - **The province** comes from the half-resolution grid. `halfLandRows` reads blocks within the island band, as well as those within a cell of land, when "Coastal islands" is above 0. It records the province there, and the value field stays 0 at sea.
 - **The relief `r`** is evaluated per cell at full resolution, inside the band only. Islands two cells across need the finest octaves, which bilinear reading from half resolution would blur away.
-- **An early exit skips most of the band.** `peak ≤ 1`, so a cell where `ISLAND_HEIGHT · fade` is below the floor's depth cannot emerge and is skipped before any relief noise is taken. Only the inner part of the band, and only where the floor is shallow, pays for the noise.
+- **An early exit skips most of the band.** `peak ≤ 1`, so a cell where `ISLAND_HEIGHT · baseRelief · fade` is below the floor's depth cannot emerge and is skipped before any relief noise is taken. Only the inner part of the band, and only where the floor is shallow, pays for the noise.
 
 This logic lives in `landTerrain.ts` as a `drowned(x, y, province, offshore)` function next to `compute`, so it shares the noise channels and the warp.
 
@@ -58,17 +62,17 @@ In `finishHeight`, any island candidate of coastal origin that is one of the eig
 
 _Alternative:_ dropping a whole component that touches the mask. Rejected: it would delete the largest islands, which are the ones nearest the coast. A one-cell channel matches the spec and keeps them.
 
-The channel needs neighbours, which the row kernel cannot see. That is why the cut happens in `finishHeight`, which has the whole grid and the mask (`prepared.mask`). On a bounded world with closed edges, candidates on the frame rows and columns are set back in the same pass, so no island draws the frame as coast.
+The channel needs neighbours, which the row kernel cannot see. That is why the cut happens in `finishHeight`, which has the whole grid and the mask (`prepared.mask`). On a bounded world, candidates on the frame rows and columns are set back in the same pass, so no island draws the frame as coast. The height stage does not know the land mask's "Closed edges" switch, so this applies to every bounded world: where edges are open the land runs off the frame anyway, and losing islands on it changes nothing.
 
 ### 4. Arc volcanoes are placed by the tectonics stage
 
 The tectonics stage already knows, at every cell near a boundary, the regions on each side, their crust, which plate is denser, the distance to the boundary and the smoothed closing rate. Arc placement adds this:
 
 1. **Axis cells:** both sides are oceanic, this side is not the denser one, `converging > ARC_MIN` (from the same smoothstep of the closing rate), and the distance to the boundary is within half a cell of `0.6 · belt`. Each axis cell keeps its `converging`.
-2. **Volcanoes:** the axis cells are visited in an order shuffled by `context.rng.forStep('tectonics::arcs')`. A cell is accepted when it lies farther from every accepted volcano than a gap drawn from 0.8 to 1.6 cone radii. A spatial hash keyed by cone radius makes the check O(1). The result is irregular spacing along the axis with no wall.
-3. **Cones:** each volcano is splatted as a cone of radius `max(CONE_RADIUS · spacing, 1.5 cells)` and peak `converging · random(0.7, 1)` into `FIELD_ARC_RELIEF`, max-combined.
+2. **Volcanoes:** the axis cells are visited in an order shuffled by `context.rng.forStep('tectonics::arcs')`. A cell is accepted when it lies farther from every accepted volcano than that volcano's gap, drawn from 2 to 3.5 cone radii. A spatial hash in degrees, wrapping round the antimeridian, makes the check O(1). The result is irregular spacing along the axis with no wall. Gaps of at least 2 radii put the saddle between two cones at no more than `e^-1` of the higher one, so the saddle stays under the sea when the cones break it. The 0.8 to 1.6 radii of hotspot tracks would merge them into a ridge.
+3. **Cones:** each volcano is splatted as a cone of radius `max(0.25 · spacing, 1.5 cells)` and peak `converging · random(0.7, 1)` into `FIELD_ARC_RELIEF`, max-combined. `Lattice.splat` gains a `keep` predicate so that a cone only raises cells of its own plate and never spills over the trench onto the sinking one.
 
-`Lattice` and `arc()` move from `intraplate.ts` to a shared `generation/lattice.ts`, so both stages splat the same cones. `FIELD_ARC_RELIEF` joins the tectonics artifact's contents and is stored at the uplift field's resolution.
+`Lattice` moves from `intraplate.ts` to a shared `generation/lattice.ts`, so both stages splat the same cones. `arc()` already lives in `plates.ts`, which both stages import. `FIELD_ARC_RELIEF` joins the tectonics artifact's contents and is stored at the uplift field's resolution.
 
 _Alternatives:_
 
@@ -103,6 +107,7 @@ Each gets help text. The tectonics stage gets no new parameter: arcs follow "Bel
 ## Risks / Trade-offs
 
 - **[A fringe of islets still hugs some coasts.]** On rough coasts with a shallow inner shelf, peaks next to the shore are common. → The channel cut and the two-cell minimum remove the worst of it. The comparison script renders rough, calm and arc coasts at two resolutions, and the tasks tune `PEAK_*` against it.
+- **[Islands take rain from the coast behind them.]** Climate carries moisture along the wind, and an island raises the air like any range: it rains out, and the narrow channel behind it gives the air back only part of what it lost. Off a rugged coast with many islands upwind, the continent gets drier. On `atlas-01`, the default coastal islands take its moisture down by 3.5% and its river discharge by 10%, with 190 river edges instead of 216. This is a real rain shadow, which the hotspot islands already cast. → Left as it is. If it reads too strongly on the map, lower `ISLAND_HEIGHT`, which sets how high the islands stand, before touching the climate.
 - **[Generation time.]** Relief noise in the band is the costliest addition. → Province from the half grid, full noise only inside the band, and the early exit on `ISLAND_HEIGHT · fade` versus the floor's depth. The budget test (`tests/unit/budget.test.ts`) stays green. Stage timings before and after are recorded in the tasks.
 - **[Islands are resolution-dependent at the margin.]** Drowned relief is defined in world units, but the octaves the grid cannot hold are dropped, and the two-cell minimum depends on the cell size. → The spec only asks that most islands at 256 are still there at 512, and the test checks exactly that.
 - **[Arcs where a region border zigzags.]** The axis comes from a chamfer distance to boundary cells. A jagged boundary gives a jagged axis. → Cones are about 0.35 region spacings across, wider than the jaggedness, and the closing rate is already smoothed along the boundary.

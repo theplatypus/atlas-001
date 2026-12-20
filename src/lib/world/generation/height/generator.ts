@@ -56,6 +56,7 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 					? new Float32Array(input.hotspotRelief)
 					: undefined;
 				const sutureRelief = input.sutureRelief ? new Float32Array(input.sutureRelief) : undefined;
+				const arcRelief = input.arcRelief ? new Float32Array(input.arcRelief) : undefined;
 				worker.postMessage(
 					{
 						id,
@@ -65,7 +66,8 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 							sites,
 							...(tectonics ? { tectonics } : {}),
 							...(hotspotRelief ? { hotspotRelief } : {}),
-							...(sutureRelief ? { sutureRelief } : {})
+							...(sutureRelief ? { sutureRelief } : {}),
+							...(arcRelief ? { arcRelief } : {})
 						}
 					},
 					[
@@ -74,6 +76,7 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 						...(tectonics ? [tectonics.buffer] : []),
 						...(hotspotRelief ? [hotspotRelief.buffer] : []),
 						...(sutureRelief ? [sutureRelief.buffer] : []),
+						...(arcRelief ? [arcRelief.buffer] : []),
 						// Made for this run alone: sent without a copy.
 						...(input.skeleton ? curveTransfers(input.skeleton.curves) : [])
 					]

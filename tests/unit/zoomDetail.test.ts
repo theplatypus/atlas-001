@@ -422,7 +422,7 @@ describe('detailed land and sea', () => {
 describe('volcanic islands in detail', () => {
 	let islandWorld: World;
 	let islandDetail: WorldDetail;
-	/** Islands on the mask's grid that stand apart from the continents, as their cells. */
+	/** Islands on the mask's grid that stand apart from the continents and other islands, as their cells. */
 	let islands: number[][];
 	let land: Float32Array;
 	let width: number;
@@ -464,6 +464,9 @@ describe('volcanic islands in detail', () => {
 					}
 				}
 			}
+			// Islands of an archipelago or an arc can stand within a few cells
+			// of each other: only those with sea all round are kept.
+			const own = new Set(cells);
 			const nearMask = cells.some((i) => {
 				const r = Math.floor(i / width);
 				const c = i % width;
@@ -472,7 +475,9 @@ describe('volcanic islands in detail', () => {
 						const rr = r + dr;
 						const cc = c + dc;
 						if (rr < 0 || rr >= height || cc < 0 || cc >= width) return true;
-						if (mask.data[rr * width + cc]! >= 0.5) return true;
+						const j = rr * width + cc;
+						if (mask.data[j]! >= 0.5) return true;
+						if (land[j]! >= 0.5 && !own.has(j)) return true;
 					}
 				}
 				return false;
@@ -1393,8 +1398,10 @@ describe('calm stored valleys', () => {
 		ranged = createWorld({ seed: 'zoom-detail-range' });
 		await runStale(ranged);
 		// The plains fixture (scripts/record-plains-detail.ts) was recorded
-		// without intra-plate heights, which raise some of its plains: they are
-		// turned off so the test still compares the detail alone.
+		// without intra-plate heights, which raise some of its plains, and
+		// without arc volcanoes or coastal islands, which change the sea floor
+		// its coastal plains are read with: they are turned off so the test
+		// still compares the detail alone.
 		plainRegion = createWorld({ seed: 'zoom-detail' });
 		planet = createWorld({
 			seed: 'erosion-noise-planet',
@@ -1403,6 +1410,8 @@ describe('calm stored valleys', () => {
 		for (const w of [plainRegion, planet]) {
 			setStepParameter(w, 'height', 'hotspotRelief', 0);
 			setStepParameter(w, 'height', 'ancientRelief', 0);
+			setStepParameter(w, 'height', 'arcVolcanoes', 0);
+			setStepParameter(w, 'height', 'coastalIslands', 0);
 			await runStale(w);
 		}
 	}, 120_000);

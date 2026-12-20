@@ -6,7 +6,8 @@
 		GRAPH_HOTSPOTS,
 		GRAPH_PLATES,
 		GRAPH_REGIONS,
-		GRAPH_RIVERS
+		GRAPH_RIVERS,
+		ISLAND_HOTSPOT
 	} from '$world/model/types.js';
 	import type { HotspotAttributes } from '$world/generation/steps/hotspots.js';
 	import type { HotspotTrackAttributes } from '$world/generation/steps/intraplate.js';
@@ -143,7 +144,7 @@
 			id,
 			attributes,
 			track,
-			island: track && !track.land ? islandAt(editor.world, x, y) : false
+			island: track && !track.land ? islandAt(editor.world, x, y, ISLAND_HOTSPOT) : false
 		};
 	});
 

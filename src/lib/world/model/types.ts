@@ -221,17 +221,31 @@ export const FIELD_TECTONICS = 'tectonics';
  */
 export const FIELD_HOTSPOT_RELIEF = 'hotspotRelief';
 /**
+ * Relief of arc volcanoes, 0 to 1, at the uplift field's resolution: separate
+ * cones behind ocean-ocean trenches, on the plate that does not sink, taller
+ * the faster the plates close. Zero everywhere else.
+ */
+export const FIELD_ARC_RELIEF = 'arcRelief';
+/**
  * Relief of old ranges along sutures, 0 to 1: highest on a suture between
  * plates of an earlier cycle, on land only, fading out in active belts.
  */
 export const FIELD_SUTURE_RELIEF = 'sutureRelief';
 export const FIELD_HEIGHT = 'height';
 /**
- * Volcanic islands, at the height resolution: 1 where a hotspot volcano rose
- * above the sea outside the land mask, 0 elsewhere. Every stage after the
- * height treats these cells as land.
+ * Islands, at the height resolution: sea cells of the land mask that rose
+ * above the sea, each marked with its origin (`ISLAND_HOTSPOT`, `ISLAND_ARC`
+ * or `ISLAND_COASTAL`), 0 elsewhere. Every stage after the height treats
+ * these cells as land, whatever their origin: test them with `>= 0.5`.
  */
 export const FIELD_ISLANDS = 'islands';
+/** A hotspot volcano that rose above the sea. */
+export const ISLAND_HOTSPOT = 1;
+/** An arc volcano that rose above the sea. */
+export const ISLAND_ARC = 2;
+/** A peak of the drowned relief near a coast that rose above the sea. */
+export const ISLAND_COASTAL = 3;
+export type IslandOrigin = typeof ISLAND_HOTSPOT | typeof ISLAND_ARC | typeof ISLAND_COASTAL;
 /**
  * What the relief skeleton shaped each height cell from, at the height
  * resolution: the elevation the ranges rise to (target), the uplands below

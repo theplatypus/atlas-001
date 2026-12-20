@@ -121,6 +121,31 @@ describe('land drawn from the regions', () => {
 		const b = await generate('regions-land');
 		expect(differing(mask(a), mask(b))).toBe(0);
 	});
+
+	it('is the same whatever the islands', async () => {
+		const landOf = (world: World) =>
+			new Map(
+				world.graphs
+					.require(GRAPH_REGIONS)
+					.mapNodes((id, a) => [id, (a as unknown as RegionAttributes).land] as const)
+			);
+		const base = await generate('regions-land', (w) => {
+			setStepParameter(w, 'height', 'coastalIslands', 0);
+			setStepParameter(w, 'height', 'hotspotIslands', false);
+		});
+		for (const [coastal, volcanic] of [
+			[1, false],
+			[0, true],
+			[1, true]
+		] as const) {
+			const world = await generate('regions-land', (w) => {
+				setStepParameter(w, 'height', 'coastalIslands', coastal);
+				setStepParameter(w, 'height', 'hotspotIslands', volcanic);
+			});
+			expect(mask(world)).toEqual(mask(base));
+			expect(landOf(world)).toEqual(landOf(base));
+		}
+	});
 });
 
 describe('region biomes', () => {

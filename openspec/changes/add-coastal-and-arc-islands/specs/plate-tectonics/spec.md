@@ -2,7 +2,7 @@
 
 ### Requirement: Arc volcanoes
 
-The tectonics stage SHALL output an arc relief field, from 0 to 1, at the uplift field's resolution. Along each stretch of plate boundary where two oceanic regions converge, it SHALL raise separate volcanoes on the side of the plate that does not sink (the less dense one), set back from the boundary by about the distance at which the uplift field raises its arc. The volcanoes SHALL be spaced irregularly along the boundary, with gaps between them, and each SHALL be taller the faster the plates close there. The field SHALL be zero on every boundary where either side is continental, where the plates do not converge, on the sinking side, and away from boundaries. It SHALL depend only on the world's seed, the regions, the land mask, the plates and their motions as edited, and the belt width.
+The tectonics stage SHALL output an arc relief field, from 0 to 1, at the uplift field's resolution. Along each stretch of plate boundary where two oceanic regions converge, it SHALL raise separate volcanoes on the side of the plate that does not sink (the less dense one), set back from the boundary by about the distance at which the uplift field raises its arc. The volcanoes SHALL be spaced irregularly along the boundary, far enough apart that the relief halfway between two neighbours is below half the higher of them, and each SHALL be taller the faster the plates close there. A volcano's relief SHALL lie only on its own plate. The field SHALL be zero on every boundary where either side is continental, where the plates do not converge, on the sinking side, and away from boundaries. It SHALL depend only on the world's seed, the regions, the land mask, the plates and their motions as edited, and the belt width.
 
 #### Scenario: Arcs stand behind ocean-ocean trenches
 
@@ -17,7 +17,7 @@ The tectonics stage SHALL output an arc relief field, from 0 to 1, at the uplift
 #### Scenario: Separate volcanoes, not a wall
 
 - **WHEN** the arc relief is sampled along a long stretch of an ocean-ocean convergent boundary
-- **THEN** it has separate peaks with stretches near 0 between them
+- **THEN** it has separate peaks, and halfway between two neighbouring peaks it is below half the higher of them
 
 #### Scenario: Faster closing, taller volcanoes
 

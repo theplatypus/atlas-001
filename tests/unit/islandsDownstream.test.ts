@@ -9,7 +9,10 @@ import {
 	FIELD_TEMPERATURE_SUMMER,
 	GRAPH_COASTLINE,
 	GRAPH_REGIONS,
-	GRAPH_RIVERS
+	GRAPH_RIVERS,
+	ISLAND_ARC,
+	ISLAND_COASTAL,
+	ISLAND_HOTSPOT
 } from '../../src/lib/world/model/types.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
@@ -107,7 +110,14 @@ beforeAll(async () => {
 	);
 }, 300_000);
 
-describe('volcanic islands downstream', () => {
+describe('islands downstream', () => {
+	it('has islands of every origin: hotspot, arc and coastal', () => {
+		const origins = new Set(Array.from(world.fields.require(FIELD_ISLANDS).data, Math.round));
+		for (const origin of [ISLAND_HOTSPOT, ISLAND_ARC, ISLAND_COASTAL]) {
+			expect(origins.has(origin), `origin ${origin}`).toBe(true);
+		}
+	});
+
 	it('has islands standing apart from the continents', () => {
 		expect(islands.length).toBeGreaterThan(0);
 		// The land mask and the height grid are the same grid in a new world.
@@ -248,6 +258,12 @@ describe('volcanic islands downstream', () => {
 		const regions = world.graphs.require(GRAPH_REGIONS);
 		const landOf = new Map(regions.mapNodes((id, a) => [id, a.land] as const));
 		setStepParameter(world, 'height', 'hotspotIslands', false);
+		await runStale(world);
+		// Coastal islands do not hang on the switch: only they are left.
+		expect(
+			world.fields.require(FIELD_ISLANDS).data.every((v) => v === 0 || v === ISLAND_COASTAL)
+		).toBe(true);
+		setStepParameter(world, 'height', 'coastalIslands', 0);
 		await runStale(world);
 		expect(world.fields.require(FIELD_ISLANDS).data.every((v) => v === 0)).toBe(true);
 		expect(world.fields.require(FIELD_LAND_MASK).data).toEqual(landMask);

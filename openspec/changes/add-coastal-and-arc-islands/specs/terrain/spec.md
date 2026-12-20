@@ -73,7 +73,7 @@ Sea depth SHALL rise from the shore over a continental shelf to basins. Ridges, 
 
 ### Requirement: Volcanic islands
 
-With "Volcanic islands" on (the default for a new world), a hotspot volcano or an arc volcano at sea SHALL rise above sea level wherever the sea floor plus its relief is above it, and those cells SHALL be volcanic islands, standing above sea level, whose height comes from that same relief. "Arc volcanoes" (default 2500 m) SHALL set the height of the arc volcanoes, scaled by tectonic influence as the ranges are; at 0 there SHALL be none. An island covering fewer than two height cells SHALL stay a shoal just below sea level. Erosion and glaciation SHALL treat islands as land. With it off, every hotspot and arc volcano at sea SHALL stay below sea level. A world saved without the switch SHALL treat it as off.
+With "Volcanic islands" on (the default for a new world), a hotspot volcano or an arc volcano at sea SHALL rise above sea level wherever the sea floor plus its relief is above it, and those cells SHALL be volcanic islands, standing above sea level, whose height comes from that same relief. "Arc volcanoes" (default 4000 m) SHALL set the height of the arc volcanoes, scaled by tectonic influence as the ranges are; at 0 there SHALL be none. An island covering fewer than two height cells SHALL stay a shoal just below sea level. Erosion and glaciation SHALL treat islands as land. With it off, every hotspot and arc volcano at sea SHALL stay below sea level. A world saved without the switch SHALL treat it as off.
 
 #### Scenario: Shallow seas get islands, deep oceans seamounts
 

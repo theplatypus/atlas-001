@@ -13,7 +13,7 @@ import type { WorldExtent } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
 import type { Rng } from '../rng.js';
 import { arc } from './plates.js';
-import { Lattice } from './intraplate.js';
+import { Lattice } from '../lattice.js';
 
 const STEP_ID = 'hotspots';
 /**

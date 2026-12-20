@@ -11,6 +11,7 @@ import {
 	GRAPH_SKELETON_RIDGES,
 	GRAPH_SKELETON_VALLEYS,
 	FIELD_HEIGHT,
+	FIELD_ARC_RELIEF,
 	FIELD_HOTSPOT_RELIEF,
 	FIELD_ISLANDS,
 	FIELD_SKELETON_BASE,
@@ -93,6 +94,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 		microScale: 1,
 		hotspotRelief: 3000,
 		hotspotIslands: true,
+		arcVolcanoes: 4000,
+		coastalIslands: 0.5,
 		ancientRelief: 1500
 	},
 
@@ -244,7 +247,25 @@ export const heightStep: GenerationStep<HeightParams> = {
 			key: 'hotspotIslands',
 			label: 'Volcanic islands',
 			kind: 'boolean',
-			help: 'Lets a hotspot volcano at sea rise above the sea where its cone, set on the sea floor, is taller than the water is deep: over shallow basins and at the young end of a chain. Older or deeper ones stay seamounts. Off, seamounts never break the surface.'
+			help: 'Lets a hotspot or arc volcano at sea rise above the sea where its cone, set on the sea floor, is taller than the water is deep: over shallow basins and at the young end of a chain. Older or deeper ones stay seamounts. Off, seamounts never break the surface.'
+		},
+		{
+			key: 'coastalIslands',
+			label: 'Coastal islands',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'How much of the relief drowned off a coast rises into islands: the peaks of the ground continued under the sea, within the inner half of the shelf, cut off from the mainland by a channel. Rugged coasts and active belts break up into archipelagos, calm plains coasts keep few. 0 for none.'
+		},
+		{
+			key: 'arcVolcanoes',
+			label: 'Arc volcanoes (m)',
+			kind: 'number',
+			min: 0,
+			max: 6000,
+			step: 100,
+			help: 'Height of the volcanoes raised behind a trench where two oceanic plates meet, on the plate that does not sink. With volcanic islands on, those taller than the water is deep rise into a broken chain of islands. Scaled by tectonic influence; 0 for none.'
 		},
 		{
 			key: 'ancientRelief',
@@ -283,6 +304,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		});
 
 		const tectonics = world.fields.get(FIELD_TECTONICS);
+		const arcRelief = world.fields.get(FIELD_ARC_RELIEF);
 		const hotspotRelief = world.fields.get(FIELD_HOTSPOT_RELIEF);
 		const sutureRelief = world.fields.get(FIELD_SUTURE_RELIEF);
 		const intraplate =
@@ -325,14 +347,19 @@ export const heightStep: GenerationStep<HeightParams> = {
 				? {
 						tectonics: tectonics.data,
 						tectonicsWidth: tectonics.width,
-						tectonicsHeight: tectonics.height
+						tectonicsHeight: tectonics.height,
+						...(arcRelief &&
+						arcRelief.width === tectonics.width &&
+						arcRelief.height === tectonics.height
+							? { arcRelief: arcRelief.data }
+							: {})
 					}
 				: {}),
 			...intraplate
 		});
 
 		let islandCells = 0;
-		for (let i = 0; i < output.islands.length; i++) islandCells += output.islands[i]!;
+		for (let i = 0; i < output.islands.length; i++) if (output.islands[i]) islandCells++;
 
 		const graphChanges: GraphPatch[] = regionIds.map((regionId, index) => ({
 			kind: 'setNodeAttributes' as const,

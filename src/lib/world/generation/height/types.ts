@@ -73,6 +73,18 @@ export interface HeightParams extends Record<string, unknown> {
 	 */
 	hotspotIslands?: boolean;
 	/**
+	 * Height of the arc volcanoes behind ocean-ocean trenches, in metres, set
+	 * on the sea floor: those taller than the water is deep rise into islands
+	 * with "Volcanic islands" on. Absent is none.
+	 */
+	arcVolcanoes?: number;
+	/**
+	 * How much of the drowned relief near a coast rises into coastal islands,
+	 * 0 to 1: the peaks of the terrain's own relief, more of them on rough
+	 * coasts. Absent is none.
+	 */
+	coastalIslands?: number;
+	/**
 	 * Height of the worn-down old ranges along sutures, in metres. Optional
 	 * so worlds saved before it existed still load; absent is none.
 	 */
@@ -101,6 +113,11 @@ export interface HeightInput {
 	tectonics?: Float32Array;
 	tectonicsWidth?: number;
 	tectonicsHeight?: number;
+	/**
+	 * Arc volcanoes, 0 to 1, on the tectonics grid: where they stand behind
+	 * ocean-ocean trenches. Absent before the tectonics stage outputs them.
+	 */
+	arcRelief?: Float32Array;
 	/**
 	 * Hotspot and suture relief, 0 to 1, on their own grid (both on the same
 	 * one): where volcanoes, seamounts and old ranges stand. Absent before the
@@ -137,8 +154,9 @@ export interface HeightOutput {
 	regionMean: Float32Array;
 	regionMax: Float32Array;
 	/**
-	 * Volcanic islands: 1 where a hotspot volcano rose above the sea, outside
-	 * the land mask, 0 elsewhere. All zero with volcanic islands off.
+	 * Islands: sea cells of the land mask that rose above the sea, each marked
+	 * with its origin (`ISLAND_HOTSPOT`, `ISLAND_ARC` or `ISLAND_COASTAL`), 0
+	 * elsewhere.
 	 */
 	islands: Uint8Array;
 	/**

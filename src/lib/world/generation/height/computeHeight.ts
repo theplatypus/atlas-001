@@ -8,6 +8,7 @@ import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
 import { computeDomain } from '../../skeleton/domain.js';
 import { forThread, prepareSkeleton, skeletonElevation } from '../../skeleton/evaluate.js';
 import type { PreparedSkeleton } from '../../skeleton/evaluate.js';
+import { ISLAND_ARC, ISLAND_COASTAL, ISLAND_HOTSPOT } from '../../model/types.js';
 
 /**
  * Phase 5 terrain, as a pure function.
@@ -80,6 +81,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		...(prepared.tectonics ? { tectonics: prepared.tectonics } : {}),
 		...(prepared.hotspot ? { hotspot: prepared.hotspot } : {})
 	};
+	const arcOptional = prepared.arc ? { arc: prepared.arc } : {};
 	const halfWidth = Math.ceil(prepared.width / 2);
 	const halfHeight = Math.ceil(prepared.height / 2);
 	const memo = (): Map<string, unknown> => new Map([['terrain', prepared.terrain]]);
@@ -117,6 +119,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		height: prepared.height,
 		coast: prepared.coast,
 		...optional,
+		...arcOptional,
 		half,
 		...(skeleton ? { skeleton, weight } : {}),
 		sites: input.sites
@@ -167,6 +170,7 @@ export interface HeightRowsShared {
 	coast: Float32Array;
 	tectonics?: Float32Array;
 	hotspot?: Float32Array;
+	arc?: Float32Array;
 	half: HalfLandGrid;
 	skeleton?: PreparedSkeleton;
 	weight?: Float32Array;
@@ -212,7 +216,8 @@ export function heightRows(
 	const worldHeight = extent.maxY - extent.minY;
 	const tectonics = shared.tectonics;
 	const hotspotField = shared.hotspot;
-	const { tectonicWeight, rangeShare, hotspotHeight, islandsOn, fbmParams } = terrain;
+	const arcField = shared.arc;
+	const { tectonicWeight, rangeShare, hotspotHeight, arcHeight, islandsOn, fbmParams } = terrain;
 	const basinNoise = terrain.basinNoise;
 	const warped: [number, number] = [0, 0];
 	const quarterX = worldWidth / gridWidth / 4;
@@ -228,7 +233,8 @@ export function heightRows(
 				share: new Float32Array(cells)
 			}
 		: undefined;
-	// Sea cells a volcano raised above the sea, kept once they form islands.
+	// Sea cells raised above the sea, kept once they form islands, each
+	// marked with the origin of what raised it most.
 	const islands = new Uint8Array(cells);
 
 	// Each cell belongs to the region whose site is nearest, which is the
@@ -246,6 +252,11 @@ export function heightRows(
 			const distance = coast[i]!;
 			const tectonic = tectonics ? tectonics[i]! : 0;
 			let value: number;
+			// What each kind of volcano adds to the sea floor here.
+			let hotAdded = 0;
+			let arcAdded = 0;
+			// What the drowned relief adds near a coast.
+			let coastAdded = 0;
 			if (distance >= 0) {
 				value = half.value(col, row) + terrain.micro(x, y, distance, half.province(col, row));
 				if (skeleton && weight && weight[i]! > 0) {
@@ -281,18 +292,30 @@ export function heightRows(
 						const deep = smoothstep(0, Math.max(params.shelfWidth, 1e-6) * 0.5, -distance);
 						value += params.trenchDepth * tectonicWeight * tectonic * deep;
 					}
+					if (hotspotField) hotAdded = hotspotHeight * rangeShare * hotspotField[i]! * offshore;
+					// Arc volcanoes behind ocean-ocean trenches, set on the floor
+					// as hotspot volcanoes are.
+					if (arcField) arcAdded = arcHeight * rangeShare * arcField[i]! * offshore;
 					if (islandsOn) {
 						// The sea floor first, held under the sea as ever; then the
-						// volcano set on it, which breaks the surface where its cone
+						// volcanoes set on it, which break the surface where a cone
 						// is taller than the water is deep.
 						value = Math.min(value, -5 * offshore);
-						if (hotspotField) value += hotspotHeight * rangeShare * hotspotField[i]! * offshore;
+						value += hotAdded + arcAdded;
 					} else {
-						// Seamounts along hotspot tracks: they shallow the sea, but
-						// the cap below keeps every one of them under it.
-						if (hotspotField) value += hotspotHeight * rangeShare * hotspotField[i]! * offshore;
+						// Seamounts: they shallow the sea, but the cap below keeps
+						// every one of them under it.
+						value += hotAdded + arcAdded;
 						value = Math.min(value, -5 * offshore);
 					}
+				}
+				// Coastal islands: the peaks of the relief, drowned off the coast.
+				// Skipped, before any noise, where even the highest peak could not
+				// reach the surface.
+				const reach = terrain.drownedReach(-distance);
+				if (reach > 0 && value + reach > 0) {
+					coastAdded = terrain.drowned(x, y, half.province(col, row), -distance);
+					value += coastAdded;
 				}
 			}
 			if (value > params.maxElevation) value = params.maxElevation;
@@ -302,7 +325,14 @@ export function heightRows(
 				shaped.target[o] = value;
 				shaped.base[o] = value;
 			}
-			if (islandsOn && distance < 0 && value > 0) islands[o] = 1;
+			if (distance < 0 && value > 0) {
+				// Marked with what raised it most. With volcanic islands off,
+				// the volcanoes are held under the sea: only the drowned relief
+				// can have raised it.
+				if (!islandsOn) islands[o] = ISLAND_COASTAL;
+				else if (coastAdded >= hotAdded && coastAdded >= arcAdded) islands[o] = ISLAND_COASTAL;
+				else islands[o] = arcAdded > hotAdded ? ISLAND_ARC : ISLAND_HOTSPOT;
+			}
 
 			if (delaunay) {
 				hint = delaunay.find(x, y, hint);
@@ -329,6 +359,11 @@ function finishHeight(job: HeightJob, rows: RowOutput, started: number): HeightO
 		: undefined;
 	const siteCount = shared.sites.length / 2;
 
+	// A channel to the mainland: coastal islands never touch the land mask's
+	// land, nor, on a bounded world, the frame.
+	if (prepared.terrain.coastalAmount > 0) {
+		cutChannels(data, islands, prepared.mask, gridWidth, gridHeight, grid.wrapX);
+	}
 	// Islands too small to read stay shoals just below the surface.
 	keepIslands(data, islands, gridWidth, gridHeight, grid.wrapX);
 
@@ -410,6 +445,47 @@ interface HalfResolutionLand {
 	province(col: number, row: number): number;
 }
 
+/**
+ * Sets back below the sea every coastal island candidate that is one of the
+ * eight neighbours of a land mask cell, and, on a bounded world, every one
+ * on the frame, so each coastal island is cut off from the mainland by sea.
+ */
+function cutChannels(
+	data: Float32Array,
+	islands: Uint8Array,
+	mask: Float32Array,
+	width: number,
+	height: number,
+	wrapX: boolean
+): void {
+	for (let row = 0; row < height; row++) {
+		for (let col = 0; col < width; col++) {
+			const i = row * width + col;
+			if (islands[i] !== ISLAND_COASTAL) continue;
+			let cut = !wrapX && (col === 0 || col === width - 1 || row === 0 || row === height - 1);
+			for (let dr = -1; dr <= 1 && !cut; dr++) {
+				const r = row + dr;
+				if (r < 0 || r >= height) continue;
+				for (let dc = -1; dc <= 1; dc++) {
+					let c = col + dc;
+					if (c < 0 || c >= width) {
+						if (!wrapX) continue;
+						c = (c + width) % width;
+					}
+					if (mask[r * width + c]! >= 0.5) {
+						cut = true;
+						break;
+					}
+				}
+			}
+			if (cut) {
+				islands[i] = 0;
+				data[i] = SHOAL_DEPTH;
+			}
+		}
+	}
+}
+
 /** What the half-resolution land is computed from. */
 export interface HalfLandShared {
 	terrain: TerrainSpec;
@@ -445,6 +521,12 @@ export function halfLandRows(
 	const worldWidth = extent.maxX - extent.minX;
 	const worldHeight = extent.maxY - extent.minY;
 	const sample: LandSample = { value: 0, mountain: 0 };
+	// With coastal islands, the province is also wanted over the island band,
+	// a block's width beyond it so that reading it back bilinearly holds.
+	const bandReach =
+		terrain.coastalAmount > 0
+			? terrain.islandBand + 2 * Math.max(worldWidth / width, worldHeight / height)
+			: -1;
 	const cell = (c: number, r: number): number => {
 		if (r < 0 || r >= height) return -1;
 		if (c < 0 || c >= width) {
@@ -466,7 +548,7 @@ export function halfLandRows(
 					}
 				}
 			}
-			if (!near) continue;
+			if (!near && bandReach < 0) continue;
 			let distance = 0;
 			let tectonic = 0;
 			let hot = 0;
@@ -485,8 +567,13 @@ export function halfLandRows(
 			}
 			const x = extent.minX + (Math.min(2 * hc + 1, width - 0.5) / width) * worldWidth;
 			const y = extent.minY + (Math.min(2 * hr + 1, height - 0.5) / height) * worldHeight;
-			terrain.landCore(x, y, Math.max(0, distance / n), tectonic / n, hot / n, suture / n, sample);
 			const k = (hr - from) * halfWidth + hc;
+			if (!near) {
+				// At sea in the island band: its province alone, the land 0.
+				if (-distance / n <= bandReach) province[k] = terrain.provinceAt(x, y, tectonic / n);
+				continue;
+			}
+			terrain.landCore(x, y, Math.max(0, distance / n), tectonic / n, hot / n, suture / n, sample);
 			value[k] = sample.value;
 			mountain[k] = sample.mountain;
 			province[k] = sample.province ?? 0;
