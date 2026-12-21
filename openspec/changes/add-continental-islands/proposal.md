@@ -11,7 +11,7 @@ Continents come out as single blocks. A continental island is a piece of contine
   - **The cut:** for a share of the candidates, the stage opens a strait along the border the group shares with the rest of its landmass, before the coast is smoothed and roughened. The strait's shores are bent and detailed like any other coast, and the island is always separated from its mainland by sea in the mask.
   - **Parameters:**
     - "Continental islands", from 0 to 1, default 0.5: the share of candidates cut off. Raising it only adds cuts.
-    - "Strait width", in world units, default 0.6: how wide a strait is, so its width does not depend on the grid's resolution. It is never narrower than the mask can draw.
+    - "Strait width", in world units, default 1.2: how wide a strait is, so its width does not depend on the grid's resolution. It is never narrower than the mask can draw.
   - **Regions stay land:** both sides of a strait remain land regions. The plates and tectonics therefore still treat the island as continental crust, as a real continental island is. The coastline, terrain and zoom detail follow the mask as they do today.
 - **New defaults apply to every world.** Backward compatibility is not a goal: a saved world takes the new defaults when it regenerates, so its land mask may change. No parameter backfill is added.
 - **Not in this change**, deliberately:

@@ -2,9 +2,9 @@
 
 ### Requirement: Continental islands
 
-The land mask stage SHALL find candidate groups of one to three connected land regions at the end of a landmass: groups whose border with the rest of their landmass is at most a third of their outline, and whose landmass, without them, still holds more regions than they do. Candidates SHALL NOT overlap, and SHALL be chosen from the regions, their land states and the world's seed alone.
+The land mask stage SHALL find candidate groups of one to three connected land regions at the end of a landmass: groups whose border with the rest of their landmass is at most a third of their outline, on a landmass of more than three regions that, without them, is still in one piece and holds more regions than they do. Candidates SHALL NOT overlap, and SHALL be chosen from the regions, their land states and the world's seed alone.
 
-"Continental islands" (from 0 to 1, default 0.5) SHALL set the share of candidates that are cut off. Each candidate SHALL be cut when a number drawn for it from the seed is below that share, so raising the share only adds cuts. A cut SHALL open a strait of sea along the border between the group and the rest of its landmass, "Strait width" wide (in world units, default 0.6, and never less than two mask cells), whose shores are bent and roughened like the rest of the coast. In the mask, no land cell of a cut group SHALL be joined to the rest of its landmass through land cells, counting diagonal neighbours. Every region of a cut group SHALL keep its land state, and so SHALL its neighbours.
+"Continental islands" (from 0 to 1, default 0.5) SHALL set the share of candidates that are cut off. Each candidate SHALL be cut when a number drawn for it from the seed is below that share, so raising the share only adds cuts. A cut SHALL open a strait of sea along the border between the group and the rest of its landmass, "Strait width" wide (in world units, default 1.2, and never less than two mask cells), whose shores are bent and roughened like the rest of the coast. In the mask, no land cell of a cut group SHALL be joined to the rest of its landmass through land cells, counting diagonal neighbours. Every region of a cut group SHALL keep its land state, and so SHALL its neighbours. A land override stamped on a region SHALL narrow a strait at most, never close it. When "Region influence" is 0 the coast comes from the noise alone, and no group SHALL be cut.
 
 #### Scenario: None at zero
 
@@ -29,7 +29,22 @@ The land mask stage SHALL find candidate groups of one to three connected land r
 #### Scenario: Only the ends of landmasses
 
 - **WHEN** a group is cut
-- **THEN** its border with the rest of its landmass is at most a third of its outline, and the rest of its landmass holds more regions than it does
+- **THEN** its border with the rest of its landmass is at most a third of its outline, and the rest of its landmass is in one piece and holds more regions than it does
+
+#### Scenario: A small landmass keeps its ends
+
+- **WHEN** a landmass holds three land regions or fewer
+- **THEN** no group of it is a candidate
+
+#### Scenario: An override narrows a strait
+
+- **WHEN** a cut island's regions are made land by hand
+- **THEN** no path of land cells, diagonals included, joins the island to the rest of its landmass
+
+#### Scenario: No islands without region influence
+
+- **WHEN** "Region influence" is 0
+- **THEN** no group is cut, whatever "Continental islands" is
 
 #### Scenario: Strait width in world units
 

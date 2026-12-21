@@ -19,6 +19,7 @@ import { quantize } from '../geometry/simplify.js';
 import type { RegionId } from './ids.js';
 import { isRidgeAnchorId, isValleyAnchorId } from './ids.js';
 import { plateMotion } from '../generation/steps/plates.js';
+import { keepContinentalIslandsApart } from '../generation/steps/landMask.js';
 import type { PlateAttributes } from '../generation/steps/plates.js';
 
 /**
@@ -102,6 +103,9 @@ export function applyEditToWorld(world: World, edit: WorldEdit): boolean {
 			// The raster has to agree with the region, otherwise the terrain built
 			// from the mask would contradict the override.
 			stampLandMask(world, edit.regionId, edit.land);
+			// A region's own polygon can reach across a continental island's
+			// strait: keep the island apart.
+			if (edit.land) keepContinentalIslandsApart(world);
 			return true;
 		}
 		case 'moveRiverNode':

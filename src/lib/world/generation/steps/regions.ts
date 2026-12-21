@@ -72,6 +72,11 @@ export interface RegionAttributes {
 	/** Set by the land mask stage. */
 	land?: boolean;
 	landOverridden?: boolean;
+	/**
+	 * Set by the land mask stage on the regions of a continental island: the
+	 * number of the group cut off with this region. Absent elsewhere.
+	 */
+	continentalIsland?: number;
 	/** Set by the plates stage: the plate this region rides on. */
 	plate?: string;
 	/** Set by the height stage. */

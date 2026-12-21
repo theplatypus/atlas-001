@@ -8,7 +8,7 @@ import {
 	FIELD_REGION_CELLS,
 	GRAPH_REGIONS
 } from '../../model/types.js';
-import type { WorldExtent } from '../../model/types.js';
+import type { World, WorldExtent } from '../../model/types.js';
 import { extentHeight, extentWidth, spansGlobe } from '../../model/types.js';
 import type { RegionAttributes } from './regions.js';
 import { smoothstep, toUnit } from '../noise.js';
@@ -19,6 +19,17 @@ import { gaussianBlur } from '../vector/smooth.js';
 import { rasterizeRegions, regionOrder, warpedSourceRows } from '../regionRaster.js';
 import { rngFromString } from '../rng.js';
 import { onePass, runRows } from '../../parallel/rows.js';
+import {
+	countEdges,
+	cutsFor,
+	drawCuts,
+	landmasses,
+	islandCandidates,
+	openStraits,
+	separateIslands,
+	straitDistance,
+	straitReach
+} from '../continentalIslands.js';
 import type { RowKernel } from '../../parallel/rows.js';
 
 const STEP_ID = 'landMask';
@@ -63,6 +74,14 @@ export interface LandMaskParams extends Record<string, unknown> {
 	 * before it existed load as they were.
 	 */
 	closedEdges?: boolean;
+	/**
+	 * The share of candidate groups - one to three land regions at the end of
+	 * a landmass, on a short neck - cut off from it by a strait, from 0 to 1.
+	 * Optional so worlds saved before it existed load; they take the default.
+	 */
+	continentalIslands?: number;
+	/** How wide a continental island's strait is, in world units; never under two mask cells. */
+	straitWidth?: number;
 }
 
 export interface ContinentSampler {
@@ -150,7 +169,9 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		resolution: 256,
 		regionInfluence: 0.85,
 		coastRoughness: 0.5,
-		closedEdges: true
+		closedEdges: true,
+		continentalIslands: 0.5,
+		straitWidth: 1.2
 	},
 
 	paramSpecs: [
@@ -199,6 +220,24 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			label: 'Closed edges',
 			kind: 'boolean',
 			help: 'Make the regions along the edge of the world sea, so every continent ends on its own coast instead of being cut off by the frame. No effect on a planet.'
+		},
+		{
+			key: 'continentalIslands',
+			label: 'Continental islands',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05,
+			help: 'The share of the ends of landmasses - a peninsula tip, a lobe on a short neck, one to three regions - cut off from the mainland by a strait, like Britain or Tasmania. Their regions stay land. Raising it only adds islands; 0 for none, and none when region influence is 0.'
+		},
+		{
+			key: 'straitWidth',
+			label: 'Strait width',
+			kind: 'number',
+			min: 0.1,
+			max: 5,
+			step: 0.1,
+			help: 'How wide the strait between a continental island and its mainland is, in world units, so it does not depend on the mask resolution. Never narrower than two mask cells.'
 		},
 		{
 			key: 'resolution',
@@ -258,6 +297,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		let land = 0;
 		let ocean = 0;
 		const landOf = new Map<string, boolean>();
+		const regionChanges = new Map<string, Record<string, unknown>>();
 		regions.forEachNode((regionId, rawAttributes) => {
 			const attributes = rawAttributes as unknown as RegionAttributes;
 			const [x, y] = attributes.site ?? attributes.centroid;
@@ -265,13 +305,20 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			landOf.set(regionId, isLand);
 			if (isLand) land += 1;
 			else ocean += 1;
+			// landOverridden is cleared here; a manual override is replayed on
+			// top of this by the pipeline. continentalIsland is set below, for
+			// the regions cut off.
+			const changes: Record<string, unknown> = {
+				land: isLand,
+				landOverridden: false,
+				continentalIsland: undefined
+			};
+			regionChanges.set(regionId, changes);
 			graphChanges.push({
 				kind: 'setNodeAttributes',
 				graphId: GRAPH_REGIONS,
 				nodeId: regionId,
-				// landOverridden is cleared here; a manual override is replayed on
-				// top of this by the pipeline.
-				attributes: { land: isLand, landOverridden: false }
+				attributes: changes
 			});
 		});
 
@@ -326,15 +373,54 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		// regions, so a mountain belt along a coast follows that coast.
 		const sources = rows.sources as Int32Array;
 		const regionCells = new Float32Array(cells);
+		const regionIndex = new Int32Array(cells);
 		const regionLand = new Float32Array(cells);
 		for (let i = 0; i < cells; i++) {
 			const source = sources[i]!;
 			const index = owner[source]!;
 			regionCells[i] = index;
+			regionIndex[i] = index;
 			// Outside every region - a clip margin - the noise decides, unless
 			// the edges are closed.
 			regionLand[i] =
 				index < 0 ? (!closed && relief[source]! > 0 ? 1 : 0) : landOf.get(order[index]!) ? 1 : 0;
+		}
+
+		// Continental islands: the ends of landmasses chosen from the bent
+		// regions, a number drawn for each, and a strait opened in the region
+		// land field before the blur, so the blur, the warp and the coast
+		// detail shape its shores as they shape every other coast.
+		// With no region influence the coast is the noise's alone, and the
+		// regions - continental islands included - shape none of it.
+		const amount =
+			params.regionInfluence > 0 ? Math.min(Math.max(params.continentalIslands ?? 0, 0), 1) : 0;
+		const raster = { cells: regionIndex, width: dims.width, height: dims.height, wrapX };
+		const cellWidth = width / dims.width;
+		const cellHeight = height / dims.height;
+		let candidateCount = 0;
+		let strait:
+			{ cuts: ReturnType<typeof cutsFor>; distance: Float32Array; halfWidth: number } | undefined;
+		if (amount > 0) {
+			const { candidates, landmassOf } = islandCandidates(
+				raster,
+				order.map((id) => landOf.get(id) === true)
+			);
+			candidateCount = candidates.length;
+			const cut = drawCuts(candidates, order, amount, context.rng);
+			if (cut.length > 0) {
+				const cuts = cutsFor(cut, landmassOf);
+				const distance = straitDistance(raster, cuts, cellWidth, cellHeight);
+				const halfWidth = straitReach(params.straitWidth ?? 0, cellSize);
+				openStraits(regionLand, raster, cuts, distance, halfWidth);
+				strait = { cuts, distance, halfWidth };
+				// Kept on the regions, so an override stamped later can keep
+				// each island apart without the stage running again.
+				cut.forEach((candidate, group) => {
+					for (const r of candidate.regions) {
+						regionChanges.get(order[r]!)!.continentalIsland = group;
+					}
+				});
+			}
 		}
 		const shaped = gaussianBlur(regionLand, dims.width, dims.height, REGION_SMOOTHING, wrapX);
 
@@ -350,6 +436,28 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 				roughness * COAST_DETAIL_AMPLITUDE * detail[i]!;
 			potential[i] = value;
 			data[i] = value > 0 ? 1 : 0;
+		}
+		// The noise and the coast detail can bridge a narrow strait: close
+		// every bridge, so each island is apart from its mainland.
+		if (strait) {
+			separateIslands(
+				data,
+				potential,
+				raster,
+				strait.cuts,
+				strait.distance,
+				strait.halfWidth,
+				cellSize
+			);
+		}
+		const notes =
+			octaves < params.octaves
+				? [`${octaves} of ${params.octaves} octaves used; the rest are finer than a cell`]
+				: [];
+		if (amount > 0) {
+			notes.push(
+				`${strait?.cuts.groupLandmass.length ?? 0} of ${candidateCount} candidate ends of landmasses cut off as continental islands`
+			);
 		}
 
 		return {
@@ -380,11 +488,11 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 					data: potential
 				}
 			],
-			counts: { land, ocean },
-			notes:
-				octaves < params.octaves
-					? [`${octaves} of ${params.octaves} octaves used; the rest are finer than a cell`]
-					: []
+			counts:
+				amount > 0
+					? { land, ocean, continentalIslands: strait?.cuts.groupLandmass.length ?? 0 }
+					: { land, ocean },
+			notes
 		};
 	}
 };
@@ -502,4 +610,64 @@ function edgeRegions(
 		walk(r * width + width - 1, -1, width);
 	}
 	return found;
+}
+
+/**
+ * Keeps every continental island apart from its mainland after the land mask
+ * was changed by hand: a land override stamps its region's own polygon, which
+ * can reach across a strait. Runs the stage's separation pass again on the
+ * stored mask and potential, for the groups the stage recorded on the regions,
+ * so the strait is narrowed but never closed. Does nothing in a world without
+ * continental islands.
+ */
+export function keepContinentalIslandsApart(world: World): void {
+	const regions = world.graphs.get(GRAPH_REGIONS);
+	const mask = world.fields.get(FIELD_LAND_MASK);
+	const potential = world.fields.get(FIELD_LAND_POTENTIAL);
+	const regionCells = world.fields.get(FIELD_REGION_CELLS);
+	if (!regions || !mask || !potential || !regionCells) return;
+	const order = regionOrder(regions);
+	const land = order.map((id) => regions.getNodeAttribute(id, 'land') === true);
+	const groupOf = new Int32Array(order.length).fill(-1);
+	let groups = 0;
+	order.forEach((id, r) => {
+		const group = regions.getNodeAttribute(id, 'continentalIsland') as unknown;
+		if (typeof group !== 'number' || !land[r]) return;
+		groupOf[r] = group;
+		groups = Math.max(groups, group + 1);
+	});
+	if (groups === 0) return;
+
+	const { extent } = mask;
+	const raster = {
+		cells: Int32Array.from(regionCells.data),
+		width: regionCells.width,
+		height: regionCells.height,
+		wrapX: spansGlobe(extent)
+	};
+	const landmassOf = landmasses(countEdges(raster, land), land);
+	// A group whose regions were all made sea since has nothing left to keep
+	// apart: its landmass matches no region.
+	const groupLandmass = Array.from({ length: groups }, () => -2);
+	for (let r = 0; r < order.length; r++) {
+		if (groupOf[r]! >= 0) groupLandmass[groupOf[r]!] = landmassOf[r]!;
+	}
+	const cuts = { groupOf, landmassOf, groupLandmass };
+	const cellWidth = extentWidth(extent) / raster.width;
+	const cellHeight = extentHeight(extent) / raster.height;
+	const cellSize = Math.max(cellWidth, cellHeight);
+	const params = {
+		...landMaskStep.defaultParams,
+		...(world.pipeline.stepParams[STEP_ID] as Partial<LandMaskParams> | undefined)
+	};
+	const halfWidth = straitReach(params.straitWidth ?? 0, cellSize);
+	separateIslands(
+		mask.data,
+		potential.data,
+		raster,
+		cuts,
+		straitDistance(raster, cuts, cellWidth, cellHeight),
+		halfWidth,
+		cellSize
+	);
 }

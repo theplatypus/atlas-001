@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
-import { invalidateDownstream, runStale } from '../../src/lib/world/pipeline/pipeline.js';
+import { invalidateDownstream, runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
 	ARTIFACT_LAND_MASK,
 	FIELD_BIOME,
 	FIELD_LAND_MASK,
+	FIELD_REGION_CELLS,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
@@ -15,6 +16,7 @@ import type { RegionAttributes } from '../../src/lib/world/generation/steps/regi
 import { BIOMES, BIOME_INDEX } from '../../src/lib/world/biome/biomes.js';
 import { rasterizeRegions, regionOrder } from '../../src/lib/world/generation/regionRaster.js';
 import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+import { countEdges, landmasses } from '../../src/lib/world/generation/continentalIslands.js';
 
 function regionOwners(world: World, width: number, height: number): Int32Array {
 	const extent = world.metadata.extent;
@@ -290,5 +292,84 @@ describe('closed edges', () => {
 		});
 		expect(world.graphs.get(GRAPH_REGIONS)!.getNodeAttribute(edgeRegion, 'land')).toBe(true);
 		expect(landOnFrame(world)).toBeGreaterThan(0);
+	});
+});
+
+describe('continental islands and overrides', () => {
+	it('narrows a strait without closing it when its island is made land by hand', async () => {
+		const world = createWorld({ seed: 'straits-overridden' });
+		setStepParameter(world, 'landMask', 'continentalIslands', 1);
+		for (const step of ['controlPoints', 'regions', 'landMask']) await runStep(world, step);
+		const regions = world.graphs.get(GRAPH_REGIONS)!;
+		const order = regionOrder(regions);
+		const field = world.fields.get(FIELD_REGION_CELLS)!;
+		const cells = Int32Array.from(field.data);
+		const { width, height } = field;
+		const land = order.map((id) => regions.getNodeAttribute(id, 'land') === true);
+		const landmassOf = landmasses(countEdges({ cells, width, height, wrapX: false }, land), land);
+		const groupOf = order.map((id) => regions.getNodeAttribute(id, 'continentalIsland'));
+		const groups = new Set(groupOf.filter((g) => typeof g === 'number'));
+		expect(groups.size).toBeGreaterThan(0);
+
+		let narrowed = 0;
+		for (const group of groups) {
+			const island = order.flatMap((_, r) => (groupOf[r] === group ? [r] : []));
+			const mass = landmassOf[island[0]!]!;
+			const inIsland = (i: number) => cells[i]! >= 0 && groupOf[cells[i]!] === group;
+			const inRest = (i: number) => {
+				const r = cells[i]!;
+				return r >= 0 && landmassOf[r] === mass && groupOf[r] !== group;
+			};
+			const mask = () => world.fields.get(FIELD_LAND_MASK)!.data;
+			/** Sea cells of the island's own regions: its side of the strait, and its bays. */
+			const seaOnIsland = () => mask().reduce((n, v, i) => n + (v < 0.5 && inIsland(i) ? 1 : 0), 0);
+			/** Whether a path of land cells, diagonals included, joins the island to its mainland. */
+			const joined = () => {
+				const m = mask();
+				const seen = new Uint8Array(m.length);
+				const stack: number[] = [];
+				for (let i = 0; i < m.length; i++) {
+					if (inIsland(i) && m[i]! > 0.5) {
+						seen[i] = 1;
+						stack.push(i);
+					}
+				}
+				while (stack.length > 0) {
+					const i = stack.pop()!;
+					if (inRest(i)) return true;
+					const row = Math.floor(i / width);
+					const col = i - row * width;
+					for (let dr = -1; dr <= 1; dr++) {
+						for (let dc = -1; dc <= 1; dc++) {
+							const r = row + dr;
+							const c = col + dc;
+							if (r < 0 || r >= height || c < 0 || c >= width) continue;
+							const j = r * width + c;
+							if (!seen[j] && m[j]! > 0.5) {
+								seen[j] = 1;
+								stack.push(j);
+							}
+						}
+					}
+				}
+				return false;
+			};
+
+			expect(joined()).toBe(false);
+			const before = seaOnIsland();
+			for (const r of island) {
+				recordEdit(world, {
+					kind: 'overrideRegionLandState',
+					target: ARTIFACT_LAND_MASK,
+					regionId: order[r] as `rg_${string}`,
+					land: true
+				});
+			}
+			expect(seaOnIsland()).toBeLessThanOrEqual(before);
+			if (seaOnIsland() < before) narrowed += 1;
+			expect(joined()).toBe(false);
+		}
+		// The stamp fills the island's side of most straits.
+		expect(narrowed).toBeGreaterThan(groups.size / 2);
 	});
 });

@@ -138,8 +138,9 @@ describe('world serialization', () => {
 		expect(world.pipeline.stepParams.intraplate).toBeUndefined();
 		expect(world.pipeline.artifacts[ARTIFACT_INTRAPLATE]).toBeUndefined();
 		const saved = Array.from(world.fields.require(FIELD_HEIGHT).data);
-		// Saved worlds take the defaults of arc volcanoes and coastal islands,
-		// which raise parts of the sea floor: off, to compare the rest.
+		// Saved worlds take the defaults of arc volcanoes, coastal islands and
+		// continental islands, which raise parts of the sea floor or cut
+		// straits: off, to compare the rest.
 		withoutNewIslands(world);
 
 		// Loading runs the new stages, which dirty the height below them. The
@@ -255,6 +256,7 @@ describe('world serialization', () => {
 function withoutNewIslands(world: World): void {
 	setStepParameter(world, 'height', 'arcVolcanoes', 0);
 	setStepParameter(world, 'height', 'coastalIslands', 0);
+	setStepParameter(world, 'landMask', 'continentalIslands', 0);
 }
 
 /** Every cell saved below sea level is loaded exactly as it was saved. */

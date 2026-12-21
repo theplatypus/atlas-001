@@ -506,7 +506,8 @@ describe('hotspots stage', () => {
 		const world = await generate('saved-before', undefined, (w) => {
 			const p = w.pipeline.stepParams;
 			p.controlPoints = { ...p.controlPoints, count: 40 };
-			p.landMask = { ...p.landMask, resolution: 32 };
+			// Saved before continental islands, which would cut straits.
+			p.landMask = { ...p.landMask, resolution: 32, continentalIslands: 0 };
 			p.height = { ...p.height, resolution: 32 };
 		});
 		const now = hotspots(world);
