@@ -74,7 +74,7 @@ Ridge curves SHALL follow the divides between the catchments of the skeleton's l
 
 ### Requirement: Valleys follow the grain of the range
 
-Across a collision belt, trunk valleys SHALL tend to run along the belt and their tributaries across it, as in folded ranges. "Strike alignment" (default 0.5, range 0-1) SHALL set how strongly the belt's direction steers the valleys; at 0 the drainage SHALL ignore the belt's direction.
+Across a collision belt, trunk valleys SHALL tend to run along the belt and their tributaries across it, as in folded ranges. "Strike alignment" (default 0.2, range 0-1) SHALL set how strongly the belt's direction steers the valleys; at 0 the drainage SHALL ignore the belt's direction.
 
 #### Scenario: Long valleys run along the belt
 
