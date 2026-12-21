@@ -29,6 +29,12 @@ fix(rivers): fix the zigzag streams on flat plains
 docs(openspec): archive erosion-noise
 ```
 
+### Branches, worktrees and tags
+
+- Work happens on feature branches, never directly on `main`. A finished feature branch is merged into `main` as described below.
+- `main` is checked out in its own plain worktree, `../world_builder_claude-main` (beside the main checkout), not in a feature worktree. Merge and tag from there: `git -C ../world_builder_claude-main merge --ff-only <branch>`. If that worktree is missing, recreate it with `git worktree add ../world_builder_claude-main main`.
+- After a merge that completes a feature (typically an archived OpenSpec change), tag `main` with a lightweight tag: the next minor version, `git tag v0.<N+1>.0` after the latest `v0.<N>.0`. Push the tag only when asked.
+
 ### Merging branches into `main`
 
 - Prefer a fast-forward (`git merge --ff-only <branch>`) when the branch is ahead of `main`; its commits must then already follow the format above.
