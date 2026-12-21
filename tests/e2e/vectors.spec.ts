@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { showParam } from './params.js';
 import { openLayers, chooseMap, closeLayers, showRegionsAndPoints } from './layers.js';
 
 declare global {
@@ -162,9 +163,8 @@ test('biomes follow the climate by default, or the regions when the stage says s
 	await expect.poll(() => visibility('region-biome')).toBe('none');
 	await expect(page.getByTestId('biome-borders-note')).toContainText('cell by cell');
 
-	const header = page.getByTestId('stage-biomes');
-	if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
-	await page.getByTestId('param-biomes-shapes').selectOption('regions');
+	const shapes = await showParam(page, 'biomes', 'biomes', 'shapes');
+	await shapes.selectOption('regions');
 	await expect(page.getByTestId('stage-biomes')).toHaveAttribute('data-state', 'valid', {
 		timeout: 20_000
 	});

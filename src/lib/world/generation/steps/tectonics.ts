@@ -118,6 +118,7 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		{
 			key: 'beltWidth',
 			label: 'Belt width',
+			summary: 'Width of mountain belts, trenches and ridges, in region spacings.',
 			kind: 'number',
 			min: 0.3,
 			max: 3,

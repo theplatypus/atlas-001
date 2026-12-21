@@ -1,9 +1,14 @@
 <script lang="ts">
 	import { editor, STEPS } from '../stores/editorStore.svelte.js';
+	import { topicsOfStep } from '../paramLayout.js';
 	import type { ArtifactState } from '$world/model/types.js';
 
-	let openStep = $state<string | null>(STEPS[0]?.id ?? null);
-
+	/**
+	 * The pipeline at a glance: every stage by name, with its state. Opening
+	 * one shows what the stage does and produced, regenerates it, and points at
+	 * the topics holding its parameters - the parameters themselves live in the
+	 * parameter panel.
+	 */
 	const STATE_GLYPH: Record<ArtifactState, string> = {
 		valid: '✓',
 		dirty: '○',
@@ -24,7 +29,7 @@
 	}
 </script>
 
-<section class="panel">
+<section class="strip">
 	<header>
 		<h2>Pipeline</h2>
 		<button onclick={() => editor.runAll()} disabled={editor.busy} data-testid="run-all">
@@ -32,34 +37,31 @@
 		</button>
 	</header>
 
-	<ul class="stages">
-		{#each STEPS as step (step.id)}
+	<ol class="stages" aria-label="Stages">
+		{#each STEPS as step, index (step.id)}
 			{@const state = stepState(step.id)}
+			{@const open = editor.selectedStage === step.id}
 			<li>
 				<button
 					class="stage {state}"
-					aria-expanded={openStep === step.id}
+					class:selected={open}
+					aria-expanded={open}
+					title={`${step.label}: ${state}`}
 					data-testid={`stage-${step.id}`}
 					data-state={state}
-					onclick={() => {
-						openStep = openStep === step.id ? null : step.id;
-						// Opening a stage shows what it is about; closing it goes back
-						// to the view from before.
-						if (openStep) editor.focusStep(step.id);
-						else editor.leaveStep();
-					}}
+					onclick={() => editor.selectStage(open ? null : step.id)}
 				>
-					<span class="glyph">{STATE_GLYPH[state]}</span>
-					<span class="label">{step.label}</span>
-					<span class="state">{state}</span>
+					<span class="glyph" aria-hidden="true">{STATE_GLYPH[state]}</span>
+					<span class="index">{index + 1}</span>
+					<span class="name">{step.label}</span>
+					{#if state !== 'valid'}<span class="state">{state}</span>{/if}
+					<span class="chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
 				</button>
-
-				{#if openStep === step.id}
+				{#if open}
 					{@const provenance = editor.provenanceOf(step.id)}
-					{@const params = editor.paramsOf(step.id)}
-					<div class="details">
+					{@const topics = topicsOfStep(step.id)}
+					<div class="details" data-testid={`stage-details-${step.id}`}>
 						<p class="description">{step.description}</p>
-
 						<dl>
 							<dt>Inputs</dt>
 							<dd>{step.inputs.length ? step.inputs.join(', ') : '—'}</dd>
@@ -85,52 +87,22 @@
 									<dd data-testid={`notes-${step.id}`}>{provenance.notes.join('; ')}</dd>
 								{/if}
 							{/if}
-						</dl>
-
-						<div class="params">
-							{#each step.paramSpecs as spec (spec.key)}
-								<label>
-									<span>{spec.label}</span>
-									{#if spec.kind === 'number'}
-										<input
-											type="number"
-											min={spec.min}
-											max={spec.max}
-											step={spec.step}
-											value={params[spec.key] as number}
-											data-testid={`param-${step.id}-${spec.key}`}
-											onchange={(e) =>
-												editor.setParam(step.id, spec.key, Number(e.currentTarget.value))}
-										/>
-									{:else if spec.kind === 'boolean'}
-										<input
-											type="checkbox"
-											checked={params[spec.key] === true}
-											data-testid={`param-${step.id}-${spec.key}`}
-											onchange={(e) => editor.setParam(step.id, spec.key, e.currentTarget.checked)}
-										/>
-									{:else if spec.kind === 'choice'}
-										<select
-											value={String(params[spec.key])}
-											data-testid={`param-${step.id}-${spec.key}`}
-											onchange={(e) => editor.setParam(step.id, spec.key, e.currentTarget.value)}
+							{#if topics.length}
+								<dt>Parameters</dt>
+								<dd class="links">
+									{#each topics as topic (topic.id)}
+										<button
+											class="link"
+											data-testid={`stage-topic-${topic.id}`}
+											onclick={() => {
+												editor.paramQuery = '';
+												editor.showTopic(topic.id);
+											}}>{topic.label}</button
 										>
-											{#each spec.options as option (option.value)}
-												<option value={option.value}>{option.label}</option>
-											{/each}
-										</select>
-									{:else}
-										<input
-											type="text"
-											value={String(params[spec.key] ?? '')}
-											onchange={(e) => editor.setParam(step.id, spec.key, e.currentTarget.value)}
-										/>
-									{/if}
-								</label>
-								{#if spec.help}<p class="help">{spec.help}</p>{/if}
-							{/each}
-						</div>
-
+									{/each}
+								</dd>
+							{/if}
+						</dl>
 						<div class="actions">
 							<button
 								onclick={() => editor.run(step.id)}
@@ -140,31 +112,27 @@
 							<button onclick={() => editor.runDownstream(step.id)} disabled={editor.busy}>
 								+ downstream
 							</button>
-							<button onclick={() => editor.resetParams(step.id)} disabled={editor.busy}>
-								Reset params
-							</button>
 						</div>
 					</div>
 				{/if}
 			</li>
 		{/each}
-	</ul>
+	</ol>
 
-	<label class="live">
+	<label
+		class="live"
+		title="When off, an edit only marks the stages after it dirty; the map keeps the previous result until you regenerate."
+	>
 		<input type="checkbox" bind:checked={editor.liveUpdate} data-testid="live-update" />
 		Auto-regenerate after edits
 	</label>
-	<p class="live-help">
-		When off, an edit only marks the downstream stages dirty; the map keeps showing the previous
-		result until you regenerate.
-	</p>
 </section>
 
 <style>
-	.panel {
+	.strip {
 		display: flex;
 		flex-direction: column;
-		gap: 0.6rem;
+		gap: 0.45rem;
 	}
 	header {
 		display: flex;
@@ -184,27 +152,50 @@
 		padding: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
+		gap: 1px;
 	}
 	.stage {
-		width: 100%;
 		display: grid;
-		grid-template-columns: 1.2rem 1fr auto;
-		gap: 0.5rem;
+		grid-template-columns: 1rem 1.2rem 1fr auto auto;
 		align-items: center;
+		gap: 0.3rem;
+		width: 100%;
+		padding: 0.2rem 0.4rem;
 		text-align: left;
-		background: var(--surface);
+		font-size: 0.75rem;
+		background: transparent;
 		border: 1px solid transparent;
+		border-radius: 3px;
 		color: var(--text);
-		padding: 0.45rem 0.55rem;
-		border-radius: 4px;
-		cursor: pointer;
 	}
-	.stage:hover {
-		border-color: var(--border);
+	.stage:hover:not(:disabled) {
+		background: rgba(255, 255, 255, 0.04);
 	}
-	.stage .state {
-		font-size: 0.7rem;
+	.stage.selected {
+		background: #1b2740;
+		border-color: #2c3e63;
+	}
+	.glyph {
+		text-align: center;
+		font-size: 0.72rem;
+	}
+	.index {
+		font-size: 0.64rem;
+		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+	}
+	.name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.state {
+		font-size: 0.64rem;
+		color: var(--muted);
+	}
+	.chevron {
+		font-size: 0.6rem;
 		color: var(--muted);
 	}
 	.stage.valid .glyph {
@@ -218,11 +209,17 @@
 	.stage.error .state {
 		color: #ef6d6d;
 	}
+	.stage.missing .glyph,
+	.stage.computing .glyph {
+		color: var(--muted);
+	}
 	.details {
-		padding: 0.5rem 0.55rem 0.7rem;
+		margin: 2px 0 0.3rem 1.3rem;
+		padding: 0.5rem 0.55rem 0.6rem;
 		background: rgba(255, 255, 255, 0.02);
-		border-radius: 0 0 4px 4px;
-		font-size: 0.78rem;
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		font-size: 0.75rem;
 	}
 	.description {
 		margin: 0 0 0.5rem;
@@ -232,7 +229,7 @@
 		display: grid;
 		grid-template-columns: auto 1fr;
 		gap: 0.15rem 0.6rem;
-		margin: 0 0 0.6rem;
+		margin: 0 0 0.5rem;
 	}
 	dt {
 		color: var(--muted);
@@ -243,37 +240,34 @@
 	}
 	.mono {
 		font-family: ui-monospace, monospace;
-		font-size: 0.72rem;
-	}
-	.params label {
-		display: grid;
-		grid-template-columns: 1fr 5.5rem;
-		align-items: center;
-		gap: 0.4rem;
-		margin-bottom: 0.3rem;
-	}
-	.help {
-		margin: -0.15rem 0 0.4rem;
-		color: var(--muted);
 		font-size: 0.7rem;
+	}
+	.links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.2rem 0.5rem;
+	}
+	.link {
+		background: transparent;
+		border: none;
+		padding: 0;
+		color: #6ea8fe;
+		font-size: 0.75rem;
+	}
+	.link:hover:not(:disabled) {
+		background: transparent;
+		text-decoration: underline;
 	}
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.3rem;
-		margin-top: 0.5rem;
 	}
 	.live {
 		display: flex;
 		align-items: center;
 		gap: 0.4rem;
-		font-size: 0.78rem;
+		font-size: 0.75rem;
 		color: var(--muted);
-	}
-	.live-help {
-		margin: 0;
-		font-size: 0.7rem;
-		color: var(--muted);
-		opacity: 0.8;
 	}
 </style>

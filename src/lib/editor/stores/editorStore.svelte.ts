@@ -11,6 +11,10 @@ import type { WorldDetail } from '$world/detail/index.js';
 import { DEFAULT_CONTOURS } from '$rendering/contours.js';
 import type { MapViewSettings } from '../views.js';
 import { GEOMETRY_DETAIL, matchingDetail } from '../geometryDetail.js';
+import { paramsOfTopic, topicById } from '../paramLayout.js';
+import type { TopicId } from '../paramLayout.js';
+import { sameParamValue } from '../paramValues.js';
+import type { ParamSpec } from '$world/pipeline/step.js';
 import type { GeometryDetail } from '../geometryDetail.js';
 import { describePlace } from '../describe.js';
 import type { PlaceDetails } from '../describe.js';
@@ -148,6 +152,19 @@ class EditorStore {
 	customSize = $state<WorldFootprint>(footprintOf(WORLD_PRESETS[0]!.extent));
 	/** Regenerate stale stages automatically after an edit (on drag end, not during). */
 	liveUpdate = $state(true);
+	/**
+	 * The parameter topic open in the panel, if any. Kept when a new world is
+	 * generated, so a world can be retuned topic by topic.
+	 */
+	openTopic = $state<TopicId | null>(null);
+	/** The stage whose details the pipeline strip shows, if any. */
+	selectedStage = $state<StepId | null>(null);
+	/** What the parameter search holds; it filters from two characters on. */
+	paramQuery = $state('');
+	/** The one parameter, as `stage.key`, whose long help is shown. */
+	openHelp = $state<string | null>(null);
+	/** A regeneration was asked for while one was running: run once more after it. */
+	#rerun = false;
 
 	get world(): World {
 		return this.#world;
@@ -188,6 +205,27 @@ class EditorStore {
 	paramsOf(stepId: StepId): Record<string, unknown> {
 		this.#track();
 		return { ...getStep(stepId).defaultParams, ...(this.#world.pipeline.stepParams[stepId] ?? {}) };
+	}
+
+	/** The specification of one stage parameter. */
+	specOf(stepId: StepId, key: string): ParamSpec | undefined {
+		return getStep(stepId).paramSpecs.find((spec) => spec.key === key);
+	}
+
+	/** A parameter's default, as its stage declares it. */
+	defaultOf(stepId: StepId, key: string): unknown {
+		return getStep(stepId).defaultParams[key];
+	}
+
+	/** Whether a parameter differs from its stage's default. */
+	isChanged(stepId: StepId, key: string): boolean {
+		const value = this.paramsOf(stepId)[key];
+		return !sameParamValue(this.specOf(stepId, key), value, getStep(stepId).defaultParams[key]);
+	}
+
+	/** How many of a topic's parameters differ from their defaults. */
+	changedCount(topicId: TopicId): number {
+		return paramsOfTopic(topicById(topicId)).filter((p) => this.isChanged(p.step, p.key)).length;
 	}
 
 	provenanceOf(stepId: StepId) {
@@ -283,6 +321,32 @@ class EditorStore {
 		this.#viewBeforeStep = null;
 	}
 
+	/**
+	 * Opens a parameter topic, or closes the open one with `null`. Opening shows
+	 * the view of the topic's stage, as opening a stage does; closing goes back
+	 * to the selected stage's view if one is still selected, else to the view
+	 * from before.
+	 */
+	showTopic(id: TopicId | null): void {
+		this.openTopic = id;
+		if (id) this.focusStep(topicById(id).focusStep);
+		else this.#refocus();
+	}
+
+	/** Selects a stage in the pipeline strip, or deselects with `null`; views as for topics. */
+	selectStage(stepId: StepId | null): void {
+		this.selectedStage = stepId;
+		if (stepId) this.focusStep(stepId);
+		else this.#refocus();
+	}
+
+	/** After something closed: the view of whatever is still open, or the view from before. */
+	#refocus(): void {
+		if (this.selectedStage) this.focusStep(this.selectedStage);
+		else if (this.openTopic) this.focusStep(topicById(this.openTopic).focusStep);
+		else this.leaveStep();
+	}
+
 	/** The extent the next world will be built at: the preset's, or the custom footprint's. */
 	get presetExtent(): WorldExtent {
 		if (this.worldPreset === 'custom') return customExtent(this.customSize);
@@ -333,7 +397,15 @@ class EditorStore {
 		});
 	}
 
+	/**
+	 * Runs every stale stage. Asked while a run is going, it runs once more
+	 * after that run instead of being dropped, however often it was asked.
+	 */
 	async runAll(): Promise<void> {
+		if (this.busy) {
+			this.#rerun = true;
+			return;
+		}
 		await this.#guard(async () => {
 			const results = await runStale(this.#world);
 			if (results.length === 0) {
@@ -373,12 +445,21 @@ class EditorStore {
 		if (this.liveUpdate) void this.runAll();
 	}
 
-	resetParams(stepId: StepId): void {
-		const step = getStep(stepId);
-		for (const [key, value] of Object.entries(step.defaultParams)) {
-			setStepParameter(this.#world, stepId, key, value);
+	/** Puts one parameter back to its stage's default. */
+	resetParam(stepId: StepId, key: string): void {
+		this.setParam(stepId, key, getStep(stepId).defaultParams[key]);
+	}
+
+	/** Puts every changed parameter of a topic back to its default, then regenerates once. */
+	resetTopic(topicId: TopicId): void {
+		const topic = topicById(topicId);
+		const changed = paramsOfTopic(topic).filter((p) => this.isChanged(p.step, p.key));
+		if (changed.length === 0) return;
+		for (const { step, key } of changed) {
+			setStepParameter(this.#world, step, key, getStep(step).defaultParams[key]);
 		}
-		this.bump(`${step.label}: parameters reset.`);
+		this.bump(`${topic.label}: ${changed.length} parameter(s) reset.`);
+		if (this.liveUpdate) void this.runAll();
 	}
 
 	async #guard(fn: () => Promise<void>): Promise<void> {
@@ -391,6 +472,10 @@ class EditorStore {
 		} finally {
 			this.busy = false;
 			this.version += 1;
+		}
+		if (this.#rerun) {
+			this.#rerun = false;
+			await this.runAll();
 		}
 	}
 

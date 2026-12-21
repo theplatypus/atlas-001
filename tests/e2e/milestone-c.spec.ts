@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { showParam } from './params.js';
 import { expect, test, type Page } from '@playwright/test';
 import { openLayers, showRegionsAndPoints } from './layers.js';
 
@@ -173,9 +174,9 @@ test('retuning rivers does not redo the flow routing', async ({ page }) => {
 
 	// The river counts live in the river view of the inspector.
 	await page.getByTestId('mode-rivers').click();
-	await openStage(page, 'rivers');
-	await page.getByTestId('param-rivers-minCatchment').fill('8');
-	await page.getByTestId('param-rivers-minCatchment').blur();
+	const minCatchment = await showParam(page, 'rivers', 'rivers', 'minCatchment');
+	await minCatchment.fill('8');
+	await minCatchment.blur();
 
 	// Flow routing is the expensive stage; only the extraction is stale.
 	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid');

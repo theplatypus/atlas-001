@@ -63,7 +63,9 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 	paramSpecs: [
 		{
 			key: 'moistureBias',
-			label: 'Moisture bias (mm)',
+			label: 'Biome rainfall shift',
+			summary: 'Added to rainfall for choosing biomes only; the climate is unchanged.',
+			unit: 'mm',
 			kind: 'number',
 			min: -1000,
 			max: 1000,
@@ -72,7 +74,9 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		},
 		{
 			key: 'temperatureBias',
-			label: 'Temperature bias (°C)',
+			label: 'Biome temperature shift',
+			summary: 'Added to temperature for choosing biomes only; the climate is unchanged.',
+			unit: '°C',
 			kind: 'number',
 			min: -15,
 			max: 15,
@@ -81,6 +85,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		{
 			key: 'shapes',
 			label: 'Biome borders',
+			summary: 'Biomes cell by cell, or one per region so they meet at region borders.',
 			kind: 'choice',
 			options: [
 				{ value: 'cells', label: 'Cell by cell' },

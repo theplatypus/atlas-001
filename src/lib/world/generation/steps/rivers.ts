@@ -180,17 +180,30 @@ export const riversStep: GenerationStep<RiverParams> = {
 	paramSpecs: [
 		{
 			key: 'minCatchment',
-			label: 'Min catchment (deg²)',
+			label: 'Min catchment',
+			summary: 'Catchment needed to start a river; lower gives denser networks.',
+			unit: 'deg²',
+			scale: 'log',
 			kind: 'number',
 			min: 0.05,
 			max: 50,
 			step: 0.05,
 			help: 'Catchment needed to start a river. Lower means denser networks. Independent of world size and resolution.'
 		},
-		{ key: 'smoothing', label: 'Smoothing passes', kind: 'number', min: 0, max: 4, step: 1 },
+		{
+			key: 'smoothing',
+			label: 'River smoothing passes',
+			summary: "Rounding passes on each river's traced path; more gives smoother curves.",
+			kind: 'number',
+			min: 0,
+			max: 4,
+			step: 1
+		},
 		{
 			key: 'meander',
-			label: 'Meander (cells)',
+			label: 'Meander',
+			summary: 'How far rivers swing to either side as they meander.',
+			unit: 'cells',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -199,7 +212,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 		},
 		{
 			key: 'simplify',
-			label: 'Simplify (cells)',
+			label: 'River simplification',
+			summary: 'How far a river may stray from its smoothed line to drop a vertex.',
+			unit: 'cells',
 			kind: 'number',
 			min: 0,
 			max: 0.5,
@@ -208,7 +223,10 @@ export const riversStep: GenerationStep<RiverParams> = {
 		},
 		{
 			key: 'deltaCatchment',
-			label: 'Delta catchment (deg²)',
+			label: 'Delta catchment',
+			summary: 'River size at the sea needed to split into a delta; 0 gives none.',
+			unit: 'deg²',
+			scale: 'log',
 			kind: 'number',
 			min: 0,
 			max: 500,

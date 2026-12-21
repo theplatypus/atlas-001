@@ -62,7 +62,9 @@ export const reliefStep: GenerationStep<ReliefParams> = {
 	paramSpecs: [
 		{
 			key: 'simplify',
-			label: 'Simplify (cells)',
+			label: 'Relief band simplification',
+			summary: 'How far relief band outlines may move to drop a vertex.',
+			unit: 'cells',
 			kind: 'number',
 			min: 0,
 			max: 2,

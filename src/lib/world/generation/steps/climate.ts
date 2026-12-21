@@ -74,7 +74,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 	paramSpecs: [
 		{
 			key: 'meanTemperature',
-			label: 'Mean temperature (°C)',
+			label: 'Mean temperature',
+			summary: 'Whole-planet average temperature: the level, not the contrast.',
+			unit: '°C',
 			kind: 'number',
 			min: -30,
 			max: 50,
@@ -83,7 +85,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'axialTilt',
-			label: 'Axial tilt (°)',
+			label: 'Axial tilt',
+			summary: 'Obliquity, which sets the equator-to-pole gradient. Earth is 23.4.',
+			unit: '°',
 			kind: 'number',
 			min: 0,
 			max: 90,
@@ -93,6 +97,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		{
 			key: 'heatTransport',
 			label: 'Heat transport',
+			summary: 'How far air and oceans even out the gradient between latitudes.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -101,7 +106,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'lapseRate',
-			label: 'Lapse rate (°C/km)',
+			label: 'Lapse rate',
+			summary: 'How fast it cools with altitude, which puts ice on mountains.',
+			unit: '°C/km',
 			kind: 'number',
 			min: 0,
 			max: 15,
@@ -111,6 +118,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		{
 			key: 'microclimate',
 			label: 'Microclimate',
+			summary: 'Roughens biome boundaries on slopes, beyond what a cell can show.',
 			kind: 'number',
 			min: 0,
 			max: 2,
@@ -119,7 +127,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'temperatureNoise',
-			label: 'Temp noise (°C)',
+			label: 'Temperature noise',
+			summary: 'Breaks the latitude bands up so isotherms are not straight lines.',
+			unit: '°C',
 			kind: 'number',
 			min: 0,
 			max: 10,
@@ -128,7 +138,10 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'temperatureNoiseScale',
-			label: 'Temp noise scale (°)',
+			label: 'Temperature noise scale',
+			summary: 'Size of those breaks, in degrees.',
+			unit: '°',
+			scale: 'log',
 			kind: 'number',
 			min: 2,
 			max: 200,
@@ -136,7 +149,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'baseRainfall',
-			label: 'Base rainfall (mm/yr)',
+			label: 'Base rainfall',
+			summary: 'What saturated air drops over flat land in a year.',
+			unit: 'mm/yr',
 			kind: 'number',
 			min: 100,
 			max: 4000,
@@ -146,6 +161,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		{
 			key: 'circulationStrength',
 			label: 'Overturning strength',
+			summary: "How hard the atmosphere's cells overturn, making rain and desert belts.",
 			kind: 'number',
 			min: 0,
 			max: 2,
@@ -154,7 +170,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'orographicRainfall',
-			label: 'Orographic rainfall (mm/km)',
+			label: 'Orographic rainfall',
+			summary: 'Extra rain per kilometre the air climbs, soaking windward slopes.',
+			unit: 'mm/km',
 			kind: 'number',
 			min: 0,
 			max: 4000,
@@ -164,6 +182,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		{
 			key: 'dryingPerDegree',
 			label: 'Drying per degree',
+			summary: 'Share of moisture air loses per degree over land; higher dries interiors.',
 			kind: 'number',
 			min: 0,
 			max: 0.3,
@@ -172,7 +191,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'orographicDrying',
-			label: 'Orographic drying (/km)',
+			label: 'Orographic drying',
+			summary: 'Extra moisture lost per kilometre of climb: the rain shadow.',
+			unit: '/km',
 			kind: 'number',
 			min: 0,
 			max: 2,
@@ -182,6 +203,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		{
 			key: 'evaporationPerDegree',
 			label: 'Evaporation per degree',
+			summary: 'How quickly air picks moisture back up crossing water.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -190,7 +212,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'moistureMixing',
-			label: 'Moisture mixing (°)',
+			label: 'Moisture mixing',
+			summary: 'How far eddies mix air across latitudes, against east-west streaks.',
+			unit: '°',
 			kind: 'number',
 			min: 0,
 			max: 10,
@@ -200,6 +224,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		{
 			key: 'eccentricity',
 			label: 'Eccentricity',
+			summary: 'How stretched the orbit is: harsher seasons in one hemisphere. Earth is 0.0167.',
 			kind: 'number',
 			min: 0,
 			max: 0.5,
@@ -208,7 +233,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'perihelion',
-			label: 'Perihelion (°)',
+			label: 'Perihelion',
+			summary: 'When in the year the planet passes closest to its star.',
+			unit: '°',
 			kind: 'number',
 			min: 0,
 			max: 360,
@@ -217,7 +244,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'seasonalDamping',
-			label: 'Seasonal damping (W/m²/K)',
+			label: 'Seasonal damping',
+			summary: 'How hard the planet resists seasonal swings; lower gives wilder seasons.',
+			unit: 'W/m²/K',
 			kind: 'number',
 			min: 2,
 			max: 40,
@@ -226,7 +255,10 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'oceanHeatDepth',
-			label: 'Ocean mixed layer (m)',
+			label: 'Ocean mixed layer',
+			summary: 'Depth of water in the seasonal cycle; deeper water swings less.',
+			unit: 'm',
+			scale: 'log',
 			kind: 'number',
 			min: 1,
 			max: 200,
@@ -235,7 +267,10 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'landHeatDepth',
-			label: 'Land heat depth (m)',
+			label: 'Land heat depth',
+			summary: 'Heat capacity of land as a depth of water; small gives brutal winters.',
+			unit: 'm',
+			scale: 'log',
 			kind: 'number',
 			min: 0.1,
 			max: 30,
@@ -244,7 +279,10 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		},
 		{
 			key: 'maritimeReach',
-			label: 'Maritime reach (°)',
+			label: 'Maritime reach',
+			summary: 'How far inland the sea keeps seasons mild, along the wind.',
+			unit: '°',
+			scale: 'log',
 			kind: 'number',
 			min: 0.5,
 			max: 60,

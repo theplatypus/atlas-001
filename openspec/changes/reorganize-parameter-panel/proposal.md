@@ -16,9 +16,9 @@ Number inputs also make every parameter a typed value with no sense of its range
 - **Sliders.** Every number parameter gets a slider beside a number field. Wide ranges use a logarithmic slider. The slider marks the default. A changed parameter is flagged and can be reset on its own, and each topic shows how many of its parameters differ from their defaults. Dragging regenerates once, on release.
 - **A one-line summary.** Each parameter declares a summary of at most 90 characters, shown under it. Its current long help text stays available on demand, until the planned parameter wiki replaces it.
 - **Search.** A search field filters every parameter across topics by label, summary, key or alias, and lists the matches with their topics.
-- **The pipeline as a status strip.** The stage accordion becomes a compact strip with one state marker per stage, "Run stale" and auto-regeneration. Selecting a stage shows its description, inputs, outputs, provenance and regenerate actions, as the accordion does today, without its parameters.
+- **The pipeline as a stage list.** The stage accordion becomes a compact list below the topics, one row per stage with its name and state, "Run stale" and auto-regeneration. Selecting a stage shows its description, inputs, outputs, provenance and regenerate actions, as the accordion does today, without its parameters.
 - **Unique labels.** No two parameters share a label: the duplicated noise, simplification and smoothing labels name what they apply to. **BREAKING** for anyone who knows the old labels, though keys, values and saved worlds are unchanged. In particular:
-  - the land mask's "Sea level" becomes "Land share";
+  - the land mask's "Sea level" becomes "Sea share" (raising it gives more sea, as before);
   - the land mask's noise becomes "Continent noise …" and the elevation's "Terrain noise …";
   - the biome stage's biases become "Biome temperature shift" and "Biome rainfall shift".
 - **Not in this change**, deliberately:

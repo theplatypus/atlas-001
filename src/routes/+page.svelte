@@ -2,7 +2,8 @@
 	import MapLayers from '$editor/components/MapLayers.svelte';
 	import MapView from '$editor/components/MapView.svelte';
 	import Welcome from '$editor/components/Welcome.svelte';
-	import PipelinePanel from '$editor/components/PipelinePanel.svelte';
+	import ParameterPanel from '$editor/components/ParameterPanel.svelte';
+	import PipelineStrip from '$editor/components/PipelineStrip.svelte';
 	import GraphInspector from '$editor/components/GraphInspector.svelte';
 	import WorldPanel from '$editor/components/WorldPanel.svelte';
 	import { editor } from '$editor/stores/editorStore.svelte.js';
@@ -29,7 +30,9 @@
 	<aside class="left" aria-hidden={!leftOpen}>
 		<WorldPanel />
 		<hr />
-		<PipelinePanel />
+		<ParameterPanel />
+		<hr />
+		<PipelineStrip />
 	</aside>
 
 	<main>

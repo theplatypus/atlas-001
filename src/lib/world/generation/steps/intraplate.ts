@@ -141,7 +141,9 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 	paramSpecs: [
 		{
 			key: 'trackAge',
-			label: 'Track age (Myr)',
+			label: 'Track age',
+			summary: 'How far back hotspot tracks reach; older tracks are longer.',
+			unit: 'Myr',
 			kind: 'number',
 			min: 0,
 			max: 200,
@@ -151,6 +153,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 		{
 			key: 'olderPlateCount',
 			label: 'Older plates',
+			summary: 'Plates of an earlier cycle, whose collisions left worn-down ranges.',
 			kind: 'number',
 			min: 1,
 			max: 30,
@@ -160,6 +163,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 		{
 			key: 'sutureWidth',
 			label: 'Suture width',
+			summary: 'How far old ranges spread either side of a suture, in region spacings.',
 			kind: 'number',
 			min: 0.3,
 			max: 4,

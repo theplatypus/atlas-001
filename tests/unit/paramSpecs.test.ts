@@ -46,6 +46,63 @@ describe('parameter specs', () => {
 	}
 });
 
+const ALL_SPECS = STEPS.flatMap((step) => step.paramSpecs.map((spec) => ({ step: step.id, spec })));
+
+function labelOf(step: string, key: string): string | undefined {
+	return STEPS.find((s) => s.id === step)?.paramSpecs.find((spec) => spec.key === key)?.label;
+}
+
+/**
+ * Search lists parameters out of their topic, so a label must say on its own
+ * what it changes: no two may be the same, and units sit beside the value.
+ */
+describe('parameter labels and summaries', () => {
+	it('never repeats a label across stages', () => {
+		const seen = new Map<string, string>();
+		for (const { step, spec } of ALL_SPECS) {
+			const where = `${step}.${spec.key}`;
+			expect(seen.get(spec.label), `${where} repeats "${spec.label}"`).toBeUndefined();
+			seen.set(spec.label, where);
+		}
+	});
+
+	it('summarises every parameter in one short line', () => {
+		for (const { step, spec } of ALL_SPECS) {
+			const where = `${step}.${spec.key}`;
+			expect(spec.summary.trim().length, where).toBeGreaterThan(0);
+			expect(spec.summary.length, where).toBeLessThanOrEqual(90);
+			expect(spec.summary, where).not.toContain('\n');
+		}
+	});
+
+	it('keeps units out of the labels', () => {
+		for (const { step, spec } of ALL_SPECS) {
+			if (spec.kind !== 'number' || !spec.unit) continue;
+			expect(spec.label, `${step}.${spec.key}`).not.toMatch(/\(.*\)/);
+		}
+	});
+
+	it('lays out a logarithmic range above zero', () => {
+		for (const { step, spec } of ALL_SPECS) {
+			if (spec.kind !== 'number' || spec.scale !== 'log') continue;
+			expect(spec.min + spec.step, `${step}.${spec.key}`).toBeGreaterThan(0);
+		}
+	});
+
+	it('names the two noise stacks apart', () => {
+		for (const key of ['noiseScale', 'octaves', 'persistence', 'lacunarity']) {
+			expect(labelOf('landMask', key)).toMatch(/^Continent noise /);
+			expect(labelOf('height', key)).toMatch(/^Terrain noise /);
+		}
+	});
+
+	it('says what the threshold and the biome biases change', () => {
+		expect(labelOf('landMask', 'seaLevel')).toBe('Sea share');
+		expect(labelOf('biomes', 'temperatureBias')).toBe('Biome temperature shift');
+		expect(labelOf('biomes', 'moistureBias')).toBe('Biome rainfall shift');
+	});
+});
+
 describe('volcanic islands', () => {
 	it('is a switch on the elevation stage, on in a new world', () => {
 		const height = STEPS.find((step) => step.id === 'height')!;
@@ -72,6 +129,7 @@ export const staleControl: ParamSpec<ClimateParams> = {
 	// @ts-expect-error - 'equatorTemperature' was renamed away; no control may name it
 	key: 'equatorTemperature',
 	label: 'Equator',
+	summary: 'A control for a parameter that no longer exists.',
 	kind: 'boolean'
 };
 
@@ -79,6 +137,7 @@ export const staleControl: ParamSpec<ClimateParams> = {
 export const liveControl: ParamSpec<ClimateParams> = {
 	key: 'axialTilt',
 	label: 'Axial tilt',
+	summary: 'Obliquity, which sets the equator-to-pole gradient.',
 	kind: 'number',
 	min: 0,
 	max: 90,

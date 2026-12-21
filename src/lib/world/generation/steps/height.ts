@@ -103,7 +103,10 @@ export const heightStep: GenerationStep<HeightParams> = {
 	paramSpecs: [
 		{
 			key: 'resolution',
-			label: 'Resolution',
+			label: 'Grid resolution',
+			summary: 'Cells along the longer side of the world, for the land mask and elevation alike.',
+			unit: 'cells',
+			scale: 'log',
 			kind: 'number',
 			min: 32,
 			max: 2048,
@@ -112,7 +115,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 		},
 		{
 			key: 'maxElevation',
-			label: 'Max elevation (m)',
+			label: 'Max elevation',
+			summary: 'Height of the highest peaks, where plates collide hardest.',
+			unit: 'm',
 			kind: 'number',
 			min: 100,
 			max: 12000,
@@ -121,21 +126,66 @@ export const heightStep: GenerationStep<HeightParams> = {
 		},
 		{
 			key: 'baseRelief',
-			label: 'Upland relief (m)',
+			label: 'Upland relief',
+			summary: 'Height of hills and plateaus away from plate boundaries.',
+			unit: 'm',
 			kind: 'number',
 			min: 0,
 			max: 5000,
 			step: 50,
 			help: 'Height of hills and plateaus away from plate boundaries. Calm provinces stay low plains whatever it is.'
 		},
-		{ key: 'maxDepth', label: 'Max depth (m)', kind: 'number', min: 100, max: 11000, step: 100 },
-		{ key: 'noiseScale', label: 'Noise scale', kind: 'number', min: 1, max: 100, step: 1 },
-		{ key: 'octaves', label: 'Octaves', kind: 'number', min: 1, max: 10, step: 1 },
-		{ key: 'persistence', label: 'Persistence', kind: 'number', min: 0.1, max: 0.9, step: 0.05 },
-		{ key: 'lacunarity', label: 'Lacunarity', kind: 'number', min: 1.2, max: 4, step: 0.1 },
+		{
+			key: 'maxDepth',
+			label: 'Max depth',
+			summary: 'Depth of the deepest ocean floor.',
+			unit: 'm',
+			kind: 'number',
+			min: 100,
+			max: 11000,
+			step: 100
+		},
+		{
+			key: 'noiseScale',
+			label: 'Terrain noise scale',
+			summary: 'Size of the noise features in the relief; larger gives broader hills.',
+			scale: 'log',
+			kind: 'number',
+			min: 1,
+			max: 100,
+			step: 1
+		},
+		{
+			key: 'octaves',
+			label: 'Terrain noise octaves',
+			summary: 'Layers of finer detail in the terrain noise.',
+			kind: 'number',
+			min: 1,
+			max: 10,
+			step: 1
+		},
+		{
+			key: 'persistence',
+			label: 'Terrain noise persistence',
+			summary: 'How much each finer layer of terrain noise counts against the one before.',
+			kind: 'number',
+			min: 0.1,
+			max: 0.9,
+			step: 0.05
+		},
+		{
+			key: 'lacunarity',
+			label: 'Terrain noise lacunarity',
+			summary: 'How much finer each layer of terrain noise is than the one before.',
+			kind: 'number',
+			min: 1.2,
+			max: 4,
+			step: 0.1
+		},
 		{
 			key: 'ridgeWeight',
 			label: 'Ridge weight',
+			summary: 'Blends rolling hills towards sharp ridged crests.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -145,16 +195,26 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'coastFalloff',
 			label: 'Coast falloff',
+			summary: 'Distance over which land rises from the shore, in world units.',
 			kind: 'number',
 			min: 0.5,
 			max: 30,
 			step: 0.5,
 			help: 'World units over which land rises from the shore.'
 		},
-		{ key: 'shelfWidth', label: 'Shelf width', kind: 'number', min: 0.5, max: 30, step: 0.5 },
+		{
+			key: 'shelfWidth',
+			label: 'Shelf width',
+			summary: 'Width of the shallow shelf before the sea floor drops, in world units.',
+			kind: 'number',
+			min: 0.5,
+			max: 30,
+			step: 0.5
+		},
 		{
 			key: 'reliefVariation',
 			label: 'Relief variation',
+			summary: 'Contrast between calm and rugged provinces; 0 makes terrain uniform.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -164,6 +224,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'reliefScale',
 			label: 'Province scale',
+			summary: 'Size of the calm and rugged provinces, in world units.',
+			scale: 'log',
 			kind: 'number',
 			min: 2,
 			max: 120,
@@ -173,6 +235,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'redistribution',
 			label: 'Redistribution',
+			summary: 'Exponent on land height; above 1 broadens plains and makes peaks rarer.',
 			kind: 'number',
 			min: 0.4,
 			max: 3,
@@ -182,26 +245,46 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'terraceStrength',
 			label: 'Terracing',
+			summary: 'Steps calm provinces into flat-topped plateaus.',
 			kind: 'number',
 			min: 0,
 			max: 1,
 			step: 0.05,
 			help: 'Quantises calm provinces into plateaus with flat tops.'
 		},
-		{ key: 'terraceSteps', label: 'Terrace steps', kind: 'number', min: 2, max: 20, step: 1 },
+		{
+			key: 'terraceSteps',
+			label: 'Terrace steps',
+			summary: 'How many plateau levels terracing makes.',
+			kind: 'number',
+			min: 2,
+			max: 20,
+			step: 1
+		},
 		{
 			key: 'warpStrength',
 			label: 'Domain warp',
+			summary: 'Bends the noise so ranges stop looking like plain noise.',
 			kind: 'number',
 			min: 0,
 			max: 15,
 			step: 0.5,
 			help: 'Displaces the sampling position so ranges stop looking like plain noise.'
 		},
-		{ key: 'warpScale', label: 'Warp scale', kind: 'number', min: 2, max: 120, step: 1 },
+		{
+			key: 'warpScale',
+			label: 'Warp scale',
+			summary: 'Size of the bends domain warp makes, in world units.',
+			scale: 'log',
+			kind: 'number',
+			min: 2,
+			max: 120,
+			step: 1
+		},
 		{
 			key: 'tectonicInfluence',
 			label: 'Tectonic influence',
+			summary: 'How strongly the plates raise ranges and decide where ground is rough.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -210,7 +293,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 		},
 		{
 			key: 'trenchDepth',
-			label: 'Trench depth (m)',
+			label: 'Trench depth',
+			summary: 'Depth a full-strength subduction trench adds.',
+			unit: 'm',
 			kind: 'number',
 			min: 0,
 			max: 8000,
@@ -219,7 +304,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 		},
 		{
 			key: 'microRelief',
-			label: 'Micro-relief (m)',
+			label: 'Micro-relief',
+			summary: "Low rises and hollows that gather a plain's water into valleys.",
+			unit: 'm',
 			kind: 'number',
 			min: 0,
 			max: 200,
@@ -229,6 +316,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'microScale',
 			label: 'Micro-relief size',
+			summary: 'Width of those rises and hollows, in world units.',
 			kind: 'number',
 			min: 0.2,
 			max: 5,
@@ -237,7 +325,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 		},
 		{
 			key: 'hotspotRelief',
-			label: 'Hotspot relief (m)',
+			label: 'Hotspot relief',
+			summary: 'Height of a hotspot volcano on land; at sea, of its seamount.',
+			unit: 'm',
 			kind: 'number',
 			min: 0,
 			max: 6000,
@@ -247,12 +337,14 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'hotspotIslands',
 			label: 'Volcanic islands',
+			summary: 'Lets hotspot and arc volcanoes rise from the sea where they outgrow the water.',
 			kind: 'boolean',
 			help: 'Lets a hotspot or arc volcano at sea rise above the sea where its cone, set on the sea floor, is taller than the water is deep: over shallow basins and at the young end of a chain. Older or deeper ones stay seamounts. Off, seamounts never break the surface.'
 		},
 		{
 			key: 'coastalIslands',
 			label: 'Coastal islands',
+			summary: 'How much of the drowned relief off a coast rises into islands.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -261,7 +353,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 		},
 		{
 			key: 'arcVolcanoes',
-			label: 'Arc volcanoes (m)',
+			label: 'Arc volcanoes',
+			summary: 'Height of the volcanoes behind a trench where two oceanic plates meet.',
+			unit: 'm',
 			kind: 'number',
 			min: 0,
 			max: 6000,
@@ -270,7 +364,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 		},
 		{
 			key: 'ancientRelief',
-			label: 'Ancient ranges (m)',
+			label: 'Ancient range height',
+			summary: 'Height of the worn-down old ranges along sutures of an earlier cycle.',
+			unit: 'm',
 			kind: 'number',
 			min: 0,
 			max: 4000,

@@ -90,6 +90,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		{
 			key: 'climateInfluence',
 			label: 'Climate influence',
+			summary: 'How much rainfall and heat decide where water runs and evaporates.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -99,6 +100,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		{
 			key: 'channelLoss',
 			label: 'Channel loss',
+			summary: 'How fast rivers lose water to dry ground; higher dries more rivers.',
 			kind: 'number',
 			min: 0,
 			max: 2,
@@ -107,7 +109,9 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		},
 		{
 			key: 'sillErosion',
-			label: 'Sill erosion (m)',
+			label: 'Sill erosion',
+			summary: "How deep overflow cuts a basin's rim; lower keeps more and larger lakes.",
+			unit: 'm',
 			kind: 'number',
 			min: 0,
 			max: 300,

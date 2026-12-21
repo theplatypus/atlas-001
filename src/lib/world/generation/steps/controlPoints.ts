@@ -47,20 +47,39 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 	},
 
 	paramSpecs: [
-		{ key: 'count', label: 'Point count', kind: 'number', min: 4, max: 2000, step: 1 },
+		{
+			key: 'count',
+			label: 'Control point count',
+			summary: 'Seeds of the regions; fewer points make bigger regions and chunkier land.',
+			scale: 'log',
+			kind: 'number',
+			min: 4,
+			max: 2000,
+			step: 1
+		},
 		{
 			key: 'minSpacing',
 			label: 'Min spacing',
+			summary: 'Closest two control points may lie, in world units; 0 picks it from the count.',
 			kind: 'number',
 			min: 0,
 			max: 10,
 			step: 0.1,
 			help: '0 derives the spacing from the extent and the point count.'
 		},
-		{ key: 'margin', label: 'Border margin', kind: 'number', min: 0, max: 10, step: 0.1 },
+		{
+			key: 'margin',
+			label: 'Border margin',
+			summary: 'Gap kept free of control points along the edge of the world, in world units.',
+			kind: 'number',
+			min: 0,
+			max: 10,
+			step: 0.1
+		},
 		{
 			key: 'attemptsPerPoint',
 			label: 'Attempts / point',
+			summary: 'Tries to place each point before giving up; more packs points more evenly.',
 			kind: 'number',
 			min: 1,
 			max: 200,

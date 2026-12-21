@@ -12,24 +12,33 @@ import type { RngSource } from '../generation/rng.js';
  * control, not an error.
  */
 export type ParamSpec<P extends Record<string, unknown> = Record<string, unknown>> =
-	| {
-			key: ParamKey<P>;
-			label: string;
+	| (ParamText<P> & {
 			kind: 'number';
 			min: number;
 			max: number;
 			step: number;
-			help?: string;
-	  }
-	| { key: ParamKey<P>; label: string; kind: 'boolean'; help?: string }
-	| {
-			key: ParamKey<P>;
-			label: string;
-			kind: 'choice';
-			options: readonly { value: string; label: string }[];
-			help?: string;
-	  }
-	| { key: ParamKey<P>; label: string; kind: 'string'; help?: string };
+			/** Shown beside the value, never inside the label: `m`, `°C`, `mm/yr`. */
+			unit?: string;
+			/**
+			 * How the slider moves over the range. A logarithmic range is laid
+			 * out over `value + step`, so it may start at 0.
+			 */
+			scale?: 'linear' | 'log';
+	  })
+	| (ParamText<P> & { kind: 'boolean' })
+	| (ParamText<P> & { kind: 'choice'; options: readonly { value: string; label: string }[] })
+	| (ParamText<P> & { kind: 'string' });
+
+/** What every parameter declares about itself, whatever its kind. */
+interface ParamText<P> {
+	key: ParamKey<P>;
+	/** Unique across all stages: search lists parameters out of their topic. */
+	label: string;
+	/** One line, at most 90 characters, shown under the control. */
+	summary: string;
+	/** The longer explanation, shown on request. */
+	help?: string;
+}
 
 /**
  * The keys a parameter type declares, without its index signature.

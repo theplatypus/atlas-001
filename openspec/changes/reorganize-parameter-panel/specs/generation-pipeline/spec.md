@@ -24,7 +24,7 @@ Each stage SHALL declare its parameters with defaults and specifications (number
 #### Scenario: Labels that say what they change
 
 - **WHEN** the land mask's threshold and the biome stage's biases are listed
-- **THEN** they are labelled "Land share", "Biome temperature shift" and "Biome rainfall shift"
+- **THEN** they are labelled "Sea share", "Biome temperature shift" and "Biome rainfall shift"
 
 #### Scenario: Every parameter summarised
 

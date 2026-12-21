@@ -96,7 +96,9 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 	paramSpecs: [
 		{
 			key: 'simplify',
-			label: 'Simplify (cells)',
+			label: 'Coast simplification',
+			summary: 'How far the coast may move to drop a vertex; 0 keeps every crossing.',
+			unit: 'cells',
 			kind: 'number',
 			min: 0,
 			max: 2,

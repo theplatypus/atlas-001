@@ -98,6 +98,7 @@ export const platesStep: GenerationStep<PlatesParams> = {
 		{
 			key: 'plateCount',
 			label: 'Plates',
+			summary: 'Plates the regions are grouped into; more give more ranges, trenches and rifts.',
 			kind: 'number',
 			min: 2,
 			max: 60,
@@ -107,6 +108,7 @@ export const platesStep: GenerationStep<PlatesParams> = {
 		{
 			key: 'coastAffinity',
 			label: 'Coast affinity',
+			summary: 'How strongly plate boundaries follow coasts rather than splitting continents.',
 			kind: 'number',
 			min: 0,
 			max: 1,

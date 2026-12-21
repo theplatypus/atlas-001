@@ -83,7 +83,9 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 	paramSpecs: [
 		{
 			key: 'smoothing',
-			label: 'Smoothing (cells)',
+			label: 'Biome shape smoothing',
+			summary: 'How far biome outlines are rounded; smaller patches drop off the map.',
+			unit: 'cells',
 			kind: 'number',
 			min: 0,
 			max: 3,
@@ -92,7 +94,9 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		},
 		{
 			key: 'simplify',
-			label: 'Simplify (cells)',
+			label: 'Biome shape simplification',
+			summary: 'How far a biome outline may move to drop a vertex.',
+			unit: 'cells',
 			kind: 'number',
 			min: 0,
 			max: 2,

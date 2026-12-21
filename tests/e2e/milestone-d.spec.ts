@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { showParam } from './params.js';
 import { openLayers, chooseMap, showRegionsAndPoints } from './layers.js';
 
 declare global {
@@ -153,10 +154,9 @@ test('retuning biomes does not recompute the climate', async ({ page }) => {
 	await generateWorld(page);
 	await page.getByTestId('live-update').uncheck();
 
-	const header = page.getByTestId('stage-biomes');
-	if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
-	await page.getByTestId('param-biomes-moistureBias').fill('600');
-	await page.getByTestId('param-biomes-moistureBias').blur();
+	const moistureBias = await showParam(page, 'biomes', 'biomes', 'moistureBias');
+	await moistureBias.fill('600');
+	await moistureBias.blur();
 
 	// Climate is the expensive stage; only the classification is stale.
 	await expect(page.getByTestId('stage-climate')).toHaveAttribute('data-state', 'valid');

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { showParam } from './params.js';
 import { openLayers, chooseMap, closeLayers, showRegionsAndPoints } from './layers.js';
 
 declare global {
@@ -111,9 +112,9 @@ test('a terrain parameter change recomputes only what depends on it', async ({ p
 	// Manual mode so the dirty states are observable.
 	await page.getByTestId('live-update').uncheck();
 
-	await openStage(page, 'height');
-	await page.getByTestId('param-height-ridgeWeight').fill('0.1');
-	await page.getByTestId('param-height-ridgeWeight').blur();
+	const ridgeWeight = await showParam(page, 'terrain', 'height', 'ridgeWeight');
+	await ridgeWeight.fill('0.1');
+	await ridgeWeight.blur();
 
 	// Upstream stays valid; only the elevation is stale.
 	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
@@ -131,9 +132,9 @@ test('a sea level change dirties the land mask and everything below it', async (
 	await generateWorld(page);
 	await page.getByTestId('live-update').uncheck();
 
-	await openStage(page, 'landMask');
-	await page.getByTestId('param-landMask-seaLevel').fill('0.7');
-	await page.getByTestId('param-landMask-seaLevel').blur();
+	const seaShare = await showParam(page, 'land', 'landMask', 'seaLevel');
+	await seaShare.fill('0.7');
+	await seaShare.blur();
 
 	await expect(page.getByTestId('stage-regions')).toHaveAttribute('data-state', 'valid');
 	await expect(page.getByTestId('stage-landMask')).toHaveAttribute('data-state', 'dirty');

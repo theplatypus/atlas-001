@@ -32,7 +32,7 @@ The parameter panel SHALL group every stage parameter into these topics, in this
 
 ### Requirement: Main parameters and a More fold
 
-Each topic SHALL show its main parameters directly and SHALL keep the others behind a "More" fold that shows how many parameters it holds. Opening the fold SHALL show the remaining parameters under their group headings. Each topic SHALL have at least one main parameter.
+Each topic SHALL show its main parameters directly and SHALL keep the others behind a "More" fold that shows how many parameters it holds. Opening the fold SHALL show the remaining parameters under their group headings. Each topic SHALL show at least one control before its fold: a main parameter, or for Map drawing the Detail setting.
 
 #### Scenario: A short topic at first sight
 
@@ -133,18 +133,18 @@ A search field SHALL filter every parameter, across all topics, by its label, su
 - **WHEN** a matching parameter is changed from the search results
 - **THEN** it changes exactly as it would from its topic
 
-### Requirement: Pipeline status strip
+### Requirement: Pipeline stage list
 
-The stages SHALL be shown as a compact strip with one marker per stage, in pipeline order, each showing the stage's state and named by the stage. Selecting a marker SHALL show the stage's description, inputs, outputs, seed namespace and provenance, a way to regenerate the stage alone or with everything after it, and the topics that hold the stage's parameters, each opening its topic. The strip SHALL keep "Run stale" and the auto-regeneration toggle. The stage details SHALL NOT show parameter controls.
+The stages SHALL be listed below the parameter topics, one row per stage in pipeline order, each showing the stage's name and state. Selecting a row SHALL show the stage's description, inputs, outputs, seed namespace and provenance, a way to regenerate the stage alone or with everything after it, and the topics that hold the stage's parameters, each opening its topic. The list SHALL keep "Run stale" and the auto-regeneration toggle. The stage details SHALL NOT show parameter controls.
 
 #### Scenario: A stage's state at a glance
 
 - **WHEN** auto-regeneration is off and a rivers parameter is changed
-- **THEN** the rivers marker shows dirty while the flow routing marker shows valid
+- **THEN** the Rivers row shows dirty while the Flow routing row shows valid
 
 #### Scenario: Where a stage's parameters went
 
-- **WHEN** the Elevation marker is selected
+- **WHEN** the Elevation row is selected
 - **THEN** its details list Plates & mountains, Volcanoes & islands, Terrain texture and Quality, and choosing one opens that topic
 
 ### Requirement: Detail in Map drawing

@@ -175,22 +175,57 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 	},
 
 	paramSpecs: [
-		{ key: 'seaLevel', label: 'Sea level', kind: 'number', min: 0, max: 1, step: 0.01 },
+		{
+			key: 'seaLevel',
+			label: 'Sea share',
+			summary: 'Noise threshold for sea: higher gives more sea and less land. Not a height.',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.01
+		},
 		{
 			key: 'noiseScale',
-			label: 'Noise scale',
+			label: 'Continent noise scale',
+			summary: 'Size of the noise features that shape land; larger gives bigger continents.',
+			scale: 'log',
 			kind: 'number',
 			min: 1,
 			max: 200,
 			step: 1,
 			help: 'World units per noise feature; larger means bigger continents.'
 		},
-		{ key: 'octaves', label: 'Octaves', kind: 'number', min: 1, max: 10, step: 1 },
-		{ key: 'persistence', label: 'Persistence', kind: 'number', min: 0.1, max: 0.9, step: 0.05 },
-		{ key: 'lacunarity', label: 'Lacunarity', kind: 'number', min: 1.2, max: 4, step: 0.1 },
+		{
+			key: 'octaves',
+			label: 'Continent noise octaves',
+			summary: 'Layers of finer detail in the continent noise.',
+			kind: 'number',
+			min: 1,
+			max: 10,
+			step: 1
+		},
+		{
+			key: 'persistence',
+			label: 'Continent noise persistence',
+			summary: 'How much each finer layer of continent noise counts against the one before.',
+			kind: 'number',
+			min: 0.1,
+			max: 0.9,
+			step: 0.05
+		},
+		{
+			key: 'lacunarity',
+			label: 'Continent noise lacunarity',
+			summary: 'How much finer each layer of continent noise is than the one before.',
+			kind: 'number',
+			min: 1.2,
+			max: 4,
+			step: 0.1
+		},
 		{
 			key: 'continentBias',
 			label: 'Continent bias',
+			summary: 'Pushes the edges of the world towards sea; no effect on a planet.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -200,6 +235,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		{
 			key: 'regionInfluence',
 			label: 'Region influence',
+			summary: 'How closely the coast follows region borders rather than the noise alone.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -209,6 +245,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		{
 			key: 'coastRoughness',
 			label: 'Coast roughness',
+			summary: 'Bends the coast into headlands, inlets, capes and bays.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -218,12 +255,14 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		{
 			key: 'closedEdges',
 			label: 'Closed edges',
+			summary: 'Makes the regions on the world edge sea, so continents end on their own coast.',
 			kind: 'boolean',
 			help: 'Make the regions along the edge of the world sea, so every continent ends on its own coast instead of being cut off by the frame. No effect on a planet.'
 		},
 		{
 			key: 'continentalIslands',
 			label: 'Continental islands',
+			summary: 'Share of landmass ends cut off by a strait, like Britain or Tasmania.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -233,6 +272,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		{
 			key: 'straitWidth',
 			label: 'Strait width',
+			summary: 'Width of the strait between a continental island and its mainland, in world units.',
 			kind: 'number',
 			min: 0.1,
 			max: 5,

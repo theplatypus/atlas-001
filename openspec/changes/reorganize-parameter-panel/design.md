@@ -15,7 +15,7 @@ See `proposal.md` for the motivation and `specs/` for the behaviour. Facts about
 **Goals:**
 
 - One place, checked by a test, that says where every parameter appears, so a new parameter cannot be forgotten and a renamed one cannot leave a dead control.
-- Keep the world layer unaware of the presentation: stages declare what a parameter *is*, the editor decides where it *goes*.
+- Keep the world layer unaware of the presentation: stages declare what a parameter _is_, the editor decides where it _goes_.
 - Keep keys, values and saved worlds untouched.
 
 **Non-Goals:**
@@ -38,12 +38,34 @@ See `proposal.md` for the motivation and `specs/` for the behaviour. Facts about
 A new `editor/paramLayout.ts` holds the presentation:
 
 ```ts
-type TopicId = 'land' | 'plates' | 'volcanoes' | 'terrain' | 'valleys'
-             | 'rivers' | 'climate' | 'biomes' | 'drawing' | 'quality';
+type TopicId =
+	| 'land'
+	| 'plates'
+	| 'volcanoes'
+	| 'terrain'
+	| 'valleys'
+	| 'rivers'
+	| 'climate'
+	| 'biomes'
+	| 'drawing'
+	| 'quality';
 
-interface Topic { id: TopicId; label: string; focusStep: StepId; groups: Group[] }
-interface Group { label?: string; params: Placement[] }   // label-less = the topic's head
-interface Placement { step: StepId; key: string; main?: boolean; aliases?: string[] }
+interface Topic {
+	id: TopicId;
+	label: string;
+	focusStep: StepId;
+	groups: Group[];
+}
+interface Group {
+	label?: string;
+	params: Placement[];
+} // label-less = the topic's head
+interface Placement {
+	step: StepId;
+	key: string;
+	main?: boolean;
+	aliases?: string[];
+}
 ```
 
 Topic order, group order and parameter order are the order written. A unit test walks `STEPS` and the layout and fails if a declared parameter appears zero times or more than once, or if the layout names a parameter that no stage declares.
@@ -57,18 +79,18 @@ _Alternatives:_
 
 Main parameters are in **bold**. The rest sit under the topic's "More" fold, and groups show as sub-headings inside it. Labels are the new ones (section 6).
 
-| Topic (focus stage) | Head | Groups |
-|---|---|---|
-| Land & sea (landMask) | **Land share**, **Region influence**, **Coast roughness**, **Control point count**, **Closed edges**, **Continent bias** | Continent noise: scale, octaves, persistence, lacunarity · Regions: min spacing, border margin, attempts / point, Lloyd relaxation, clip margin, border curvature, border noise |
-| Plates & mountains (tectonics) | **Plates**, **Coast affinity**, **Tectonic influence**, **Max elevation**, belt width, trench depth | Ancient ranges: older plates, suture width, ancient ranges height |
-| Volcanoes & islands (intraplate) | **Hotspots**, **Hotspot relief**, **Volcanic islands**, **Arc volcanoes**, **Coastal islands**, **Continental islands**, track age, strait width | |
-| Terrain texture (height) | **Upland relief**, **Relief variation**, **Redistribution**, **Micro-relief**, province scale, ridge weight, terracing, terrace steps, domain warp, warp scale, micro-relief size | Coasts & sea floor: coast falloff, shelf width, max depth · Terrain noise: scale, octaves, persistence, lacunarity |
-| Valleys & erosion (skeleton) | **Erosion**, **Glaciation**, strike alignment, variation, wander, sill erosion, fill epsilon, drain at world edge | |
-| Rivers & lakes (rivers) | **Min catchment**, **Meander**, delta catchment, climate influence, channel loss | |
-| Climate (climate) | | Planet: **Mean temperature**, **Axial tilt**, eccentricity, perihelion · Temperature: heat transport, lapse rate, microclimate, temperature noise, temperature noise scale · Rain: **Base rainfall**, **Overturning strength**, orographic rainfall, drying per degree, orographic drying, evaporation per degree, moisture mixing · Seasons: seasonal damping, ocean mixed layer, land heat depth, maritime reach |
-| Biomes (biomes) | **Biome temperature shift**, **Biome rainfall shift**, **Biome borders** | |
-| Map drawing (coastline) | Detail preset, then coast, relief band, river and biome shape simplification, river smoothing passes, biome shape smoothing, border points | |
-| Quality (height) | **Grid resolution**, **Point budget** | |
+| Topic (focus stage)              | Head                                                                                                                                                                              | Groups                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Land & sea (landMask)            | **Sea share**, **Region influence**, **Coast roughness**, **Control point count**, **Closed edges**, **Continent bias**                                                           | Continent noise: scale, octaves, persistence, lacunarity · Regions: min spacing, border margin, attempts / point, Lloyd relaxation, clip margin, border curvature, border noise                                                                                                                                                                                                                                    |
+| Plates & mountains (tectonics)   | **Plates**, **Coast affinity**, **Tectonic influence**, **Max elevation**, belt width, trench depth                                                                               | Ancient ranges: older plates, suture width, ancient ranges height                                                                                                                                                                                                                                                                                                                                                  |
+| Volcanoes & islands (intraplate) | **Hotspots**, **Hotspot relief**, **Volcanic islands**, **Arc volcanoes**, **Coastal islands**, **Continental islands**, track age, strait width                                  |                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Terrain texture (height)         | **Upland relief**, **Relief variation**, **Redistribution**, **Micro-relief**, province scale, ridge weight, terracing, terrace steps, domain warp, warp scale, micro-relief size | Coasts & sea floor: coast falloff, shelf width, max depth · Terrain noise: scale, octaves, persistence, lacunarity                                                                                                                                                                                                                                                                                                 |
+| Valleys & erosion (skeleton)     | **Erosion**, **Glaciation**, strike alignment, variation, wander, sill erosion, fill epsilon, drain at world edge                                                                 |                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Rivers & lakes (rivers)          | **Min catchment**, **Meander**, delta catchment, climate influence, channel loss                                                                                                  |                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Climate (climate)                |                                                                                                                                                                                   | Planet: **Mean temperature**, **Axial tilt**, eccentricity, perihelion · Temperature: heat transport, lapse rate, microclimate, temperature noise, temperature noise scale · Rain: **Base rainfall**, **Overturning strength**, orographic rainfall, drying per degree, orographic drying, evaporation per degree, moisture mixing · Seasons: seasonal damping, ocean mixed layer, land heat depth, maritime reach |
+| Biomes (biomes)                  | **Biome temperature shift**, **Biome rainfall shift**, **Biome borders**                                                                                                          |                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Map drawing (coastline)          | Detail preset, then coast, relief band, river and biome shape simplification, river smoothing passes, biome shape smoothing, border points                                        |                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Quality (height)                 | **Grid resolution**, **Point budget**                                                                                                                                             |                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 That is 97 placements. In Climate the groups are always shown and only their non-bold rows fold, so the four groups stay readable. The main/More split is a presentation choice that the specs do not pin parameter by parameter. It can be tuned after use without a spec change.
 
@@ -96,30 +118,30 @@ _Alternative:_ disabling every control while busy. Rejected: it freezes the pane
 
 - A parameter is **changed** when its value differs from its stage's default. Numbers count as different when they are further apart than half a step, so a float round-trip never reads as a change.
 - Each control shows a changed marker and a reset button that only appears when changed.
-- A topic chip shows the number of its changed parameters, and its header offers "Reset topic", which sets them all to defaults and regenerates once, like `setGeometryDetail`.
+- A topic header shows the number of its changed parameters, and its header offers "Reset topic", which sets them all to defaults and regenerates once, like `setGeometryDetail`.
 - The stage-level "Reset params" goes away: it reset parameters spread over several topics, which this layout no longer shows together.
 
 ### 6. Unique labels, and the renames
 
 Labels must be unique across stages (a unit test), because search results list parameters out of their topic. Units move to `unit`. The renames:
 
-| Stage.key | Old | New |
-|---|---|---|
-| landMask.seaLevel | Sea level | Land share |
-| landMask.noiseScale / octaves / persistence / lacunarity | Noise scale … | Continent noise scale / octaves / persistence / lacunarity |
-| height.noiseScale / octaves / persistence / lacunarity | Noise scale … | Terrain noise scale / octaves / persistence / lacunarity |
-| height.resolution | Resolution | Grid resolution |
-| coastline.simplify | Simplify (cells) | Coast simplification |
-| relief.simplify | Simplify (cells) | Relief band simplification |
-| rivers.simplify | Simplify (cells) | River simplification |
-| biomeMap.simplify | Simplify (cells) | Biome shape simplification |
-| rivers.smoothing | Smoothing passes | River smoothing passes |
-| biomeMap.smoothing | Smoothing (cells) | Biome shape smoothing |
-| biomes.temperatureBias | Temperature bias (°C) | Biome temperature shift |
-| biomes.moistureBias | Moisture bias (mm) | Biome rainfall shift |
-| controlPoints.count | Point count | Control point count |
+| Stage.key                                                | Old                   | New                                                        |
+| -------------------------------------------------------- | --------------------- | ---------------------------------------------------------- |
+| landMask.seaLevel                                        | Sea level             | Sea share                                                  |
+| landMask.noiseScale / octaves / persistence / lacunarity | Noise scale …         | Continent noise scale / octaves / persistence / lacunarity |
+| height.noiseScale / octaves / persistence / lacunarity   | Noise scale …         | Terrain noise scale / octaves / persistence / lacunarity   |
+| height.resolution                                        | Resolution            | Grid resolution                                            |
+| coastline.simplify                                       | Simplify (cells)      | Coast simplification                                       |
+| relief.simplify                                          | Simplify (cells)      | Relief band simplification                                 |
+| rivers.simplify                                          | Simplify (cells)      | River simplification                                       |
+| biomeMap.simplify                                        | Simplify (cells)      | Biome shape simplification                                 |
+| rivers.smoothing                                         | Smoothing passes      | River smoothing passes                                     |
+| biomeMap.smoothing                                       | Smoothing (cells)     | Biome shape smoothing                                      |
+| biomes.temperatureBias                                   | Temperature bias (°C) | Biome temperature shift                                    |
+| biomes.moistureBias                                      | Moisture bias (mm)    | Biome rainfall shift                                       |
+| controlPoints.count                                      | Point count           | Control point count                                        |
 
-The help texts of the renamed parameters are reworded to match, so that "Land share" is not explained as a sea level.
+It is "Sea share", not "Land share": land is where the noise exceeds the threshold, so raising it gives more sea, and keeping values unchanged rules out inverting it. The help texts of the renamed parameters are reworded to match, so that "Sea share" is not explained as a sea level.
 
 ### 7. Summary inline, long help on demand
 
@@ -129,19 +151,19 @@ _Alternative:_ hover tooltips. Rejected: they don't work on touch, can't be sele
 
 ### 8. Search
 
-A search field sits above the topic strip.
+A search field sits above the topic menus.
 
 - **Matching.** A query of at least two characters matches, case- and accent-insensitively, as a substring of the label, summary, key, aliases, group label or topic label. Aliases carry the words people search for that a label lacks: `hotspots.count` gets "volcano, plume", `climate.baseRainfall` gets "precipitation, rain, moisture".
-- **Results.** While a query is active, the topic content is replaced by the matching controls, in layout order, each with a chip naming its topic (and group). The controls are fully live, and a chip opens that topic and clears the query.
+- **Results.** While a query is active, the topic content is replaced by the matching controls, in layout order, each with a link naming its topic (and group). The controls are fully live, and a chip opens that topic and clears the query.
 - **Keyboard.** Escape clears the query, and `/` focuses the field when focus is not in an input.
 
-### 9. Topics in the left panel, the pipeline as a strip
+### 9. Topics in the left panel, the pipeline below them
 
-The left panel becomes: World panel, then the parameter panel (search, a wrapping strip of topic chips, the open topic's controls), then the pipeline strip at the bottom.
+The left panel becomes: World panel, then the parameter panel (search, then the topic menus), then the pipeline. Parameters come first because they are what a person reaches for; the pipeline is for checking what ran. (A first build put the pipeline above as a row of state markers: without the stage names it said little, so it moved below and lists the stages by name.)
 
-- **Topic chips** behave like today's accordion headers. Selecting one opens it and applies its `focusStep` view through `editor.focusStep`. Selecting the open one closes it and calls `editor.leaveStep`. At most one topic is open, and the last one is remembered across worlds.
-- **The pipeline strip** shows one marker per stage, in `STEPS` order, with the state glyph and colour. Each marker keeps the test id `stage-<id>` and `data-state`, and has the stage label as its accessible name. Selecting a marker opens the stage details under the strip: description, inputs, outputs, seed namespace, provenance (with `notes-<id>`), "Regenerate stage" (`run-<id>`) and "+ downstream". It also lists the topics holding that stage's parameters, as links, which answers "where did that parameter go". "Run stale" (`run-all`) and the auto-regeneration toggle (`live-update`) stay in the strip.
-- **Test ids.** Controls keep `param-<stage>-<key>` on the field a test fills: the number field for numbers, the checkbox, the select. The range input gets `param-<stage>-<key>-slider`. Topic chips get `topic-<id>`.
+- **Topic menus.** Each topic is a full-width header with its label, its changed count and a chevron, and its controls drop down directly under it, like a dropdown menu rather than a row of keywords. Selecting one opens it and applies its `focusStep` view through `editor.focusStep`. Selecting the open one closes it and calls `editor.leaveStep`. At most one topic is open, and the last one is remembered across worlds.
+- **The pipeline** lists the stages in `STEPS` order, one row each: the state glyph and colour, the stage number, the stage's name, its state in words when it is not valid, and a chevron. Each row keeps the test id `stage-<id>` and `data-state`. Selecting a row opens the stage details under that row: description, inputs, outputs, seed namespace, provenance (with `notes-<id>`), "Regenerate stage" (`run-<id>`) and "+ downstream". It also lists the topics holding that stage's parameters, as links, which answers "where did that parameter go". "Run stale" (`run-all`) and the auto-regeneration toggle (`live-update`) stay with the pipeline.
+- **Test ids.** Controls keep `param-<stage>-<key>` on the field a test fills: the number field for numbers, the checkbox, the select. The range input gets `param-<stage>-<key>-slider`. Topic headers get `topic-<id>`, More folds `more-<topic>`, and the Detail select in Map drawing `topic-geometry-detail` (the layers panel's keeps `geometry-detail`).
 
 ### 10. The Detail preset in Map drawing
 
@@ -150,7 +172,7 @@ Map drawing starts with the same Detail select as the layers panel, bound to `ed
 ## Risks / Trade-offs
 
 - **97 summaries to write, and some help texts to reword** → Summaries are written stage by stage with the help text beside them. A test enforces their presence and length. The labels and summaries of renamed parameters are reviewed together.
-- **The narrow left panel (15–20 rem)** → The label sits above the slider row, the number field is about 5 rem, and topic chips wrap onto two or three rows. The layout is checked at 15 rem in the e2e run.
+- **The narrow left panel (15–20 rem)** → The label sits above the slider row, the number field is about 5 rem, and topic headers are one per row, so long labels never wrap into a cloud of chips. The layout is checked at 15 rem in the e2e run.
 - **Log sliders can't hit every round value** → The number field takes exact values, and the slider snaps to `step`.
 - **Coalesced reruns hide a stage reading a parameter changed mid-run** → The stage is marked dirty and rerun, the same rule as an edit during a run. A test covers two releases during one run.
 - **E2E churn** → Tests change only in how they reach a control (open a topic instead of a stage). The test ids they assert on are kept.

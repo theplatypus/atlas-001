@@ -68,6 +68,7 @@ export const hotspotsStep: GenerationStep<HotspotsParams> = {
 		{
 			key: 'count',
 			label: 'Hotspots',
+			summary: 'Volcanic hotspots under the plates, each leaving a track of older volcanoes.',
 			kind: 'number',
 			min: 0,
 			max: 40,

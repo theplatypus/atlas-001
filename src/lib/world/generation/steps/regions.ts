@@ -131,16 +131,26 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		{
 			key: 'relaxation',
 			label: 'Lloyd relaxation',
+			summary: 'Passes that even out region sizes; 0 keeps the raw random cells.',
 			kind: 'number',
 			min: 0,
 			max: 8,
 			step: 1,
 			help: 'Iterations of centroidal relaxation; higher values give more even cells.'
 		},
-		{ key: 'clipMargin', label: 'Clip margin', kind: 'number', min: 0, max: 5, step: 0.1 },
+		{
+			key: 'clipMargin',
+			label: 'Clip margin',
+			summary: 'Room around the world kept when cutting the region cells, in world units.',
+			kind: 'number',
+			min: 0,
+			max: 5,
+			step: 0.1
+		},
 		{
 			key: 'curvature',
 			label: 'Border curvature',
+			summary: 'How far region borders bow away from straight lines.',
 			kind: 'number',
 			min: 0,
 			max: 0.9,
@@ -150,6 +160,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		{
 			key: 'borderNoise',
 			label: 'Border noise',
+			summary: 'Small irregular wiggle along region borders, so they look less ruled.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -159,6 +170,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		{
 			key: 'borderPoints',
 			label: 'Border points',
+			summary: 'Points drawn along each curved border; more is smoother but heavier.',
 			kind: 'number',
 			min: 2,
 			max: 16,

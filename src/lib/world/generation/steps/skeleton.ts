@@ -77,6 +77,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		{
 			key: 'erosion',
 			label: 'Erosion',
+			summary: 'How deeply running water cuts valleys below the mountain crests.',
 			kind: 'number',
 			min: 0,
 			max: 3,
@@ -86,6 +87,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		{
 			key: 'glaciation',
 			label: 'Glaciation',
+			summary: 'How much glaciers carve valleys above the snowline into broad troughs.',
 			kind: 'number',
 			min: 0,
 			max: 3,
@@ -95,6 +97,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		{
 			key: 'strikeAlignment',
 			label: 'Strike alignment',
+			summary: "How strongly a range's direction steers its valleys along it.",
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -104,6 +107,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		{
 			key: 'variation',
 			label: 'Variation',
+			summary: 'How far valleys and ridges bend between their anchors.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -113,6 +117,8 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		{
 			key: 'pointBudget',
 			label: 'Point budget',
+			summary: 'Most points the skeleton is worked out on; more is finer and slower.',
+			scale: 'log',
 			kind: 'number',
 			min: 10_000,
 			max: 400_000,
