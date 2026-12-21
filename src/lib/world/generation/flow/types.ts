@@ -7,7 +7,10 @@ import type { WorldExtent } from '../../model/types.js';
  * TypedArrays only, so it runs in a worker today and could be Rust tomorrow.
  */
 export interface FlowParams extends Record<string, unknown> {
-	/** Raise filled cells by this much per step so filled basins still drain. */
+	/**
+	 * Raise filled cells by this much per step so filled basins still drain.
+	 * They always rise by at least the least a height can, so 0 drains too.
+	 */
 	fillEpsilon: number;
 	/** Treat the world border as an outlet, so water can leave the map. */
 	drainAtBorder: boolean;

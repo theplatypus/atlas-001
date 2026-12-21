@@ -52,6 +52,11 @@ describe('parameter layout', () => {
 		}
 	});
 
+	it('keeps border points with the region borders they shape, not with the drawing', () => {
+		expect(topicOfParam('regions', 'borderPoints')?.id).toBe('land');
+		expect(topicOfParam('regions', 'curvature')?.id).toBe('land');
+	});
+
 	it('focuses each topic on a stage that exists', () => {
 		const steps = STEPS.map((s) => s.id);
 		for (const topic of TOPICS) expect(steps).toContain(topic.focusStep);

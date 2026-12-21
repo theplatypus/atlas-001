@@ -102,8 +102,8 @@ const BOREAL_WINTER = -3;
  * put the arid boundary on a line rising about 20 mm per degree rather than at
  * a constant. Using a constant here counted the whole dry Arctic as desert.
  *
- * The slope is set so this meets the fixed 200 mm used above freezing exactly
- * at the tree line, leaving no step in the map where the two rules meet.
+ * It reaches 200 mm at the tree line. Places with mild winters use fixed
+ * limits instead, with desert below 250 mm (see `classifyBiome`).
  */
 function aridityThreshold(warmest: number): number {
 	return Math.max(30, 20 * warmest);

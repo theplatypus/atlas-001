@@ -142,8 +142,8 @@
 									</select>
 								</label>
 								<p class="summary">
-									Sets the line simplifications and river smoothing at once; changing one shows
-									Custom.
+									Sets the line simplifications, river smoothing and region border points at once;
+									changing one shows Custom.
 								</p>
 							{/if}
 

@@ -89,7 +89,9 @@ export const TOPICS: readonly Topic[] = [
 					p('regions', 'relaxation', { aliases: ['lloyd', 'voronoi'] }),
 					p('regions', 'clipMargin', { aliases: ['voronoi'] }),
 					p('regions', 'curvature', { aliases: ['voronoi'] }),
-					p('regions', 'borderNoise')
+					p('regions', 'borderNoise'),
+					// Set by Detail, but it changes the regions and not just their drawing.
+					p('regions', 'borderPoints', { aliases: ['detail', 'voronoi'] })
 				]
 			}
 		]
@@ -185,7 +187,7 @@ export const TOPICS: readonly Topic[] = [
 			{
 				params: [
 					main('skeleton', 'erosion', ['valleys', 'canyon']),
-					main('skeleton', 'glaciation', ['glacier', 'ice', 'fjord']),
+					main('skeleton', 'glaciation', ['glacier', 'ice', 'trough']),
 					p('skeleton', 'strikeAlignment', { aliases: ['folded'] }),
 					p('skeleton', 'variation', { aliases: ['ridges'] }),
 					p('flow', 'wander', { aliases: ['streams', 'drainage'] }),
@@ -285,8 +287,7 @@ export const TOPICS: readonly Topic[] = [
 					p('rivers', 'simplify', { aliases: ['detail', 'vertices'] }),
 					p('biomeMap', 'simplify', { aliases: ['detail', 'vertices'] }),
 					p('rivers', 'smoothing', { aliases: ['detail', 'chaikin'] }),
-					p('biomeMap', 'smoothing', { aliases: ['detail'] }),
-					p('regions', 'borderPoints', { aliases: ['detail'] })
+					p('biomeMap', 'smoothing', { aliases: ['detail'] })
 				]
 			}
 		]

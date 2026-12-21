@@ -28,7 +28,7 @@ Lines on a generated map start as values on a grid, and [marching squares](https
 
 ## How the generator does it
 
-The world is computed on a grid. The map is drawn from vector shapes made by five stages, each with its own detail settings, all gathered on this page.
+The world is computed on a grid. The map is drawn from vector shapes made by five stages, each with its own detail settings. They are gathered on this page, except those of the region borders, which shape the regions themselves and are under [Land & sea](#topic:land).
 
 **The stages, in pipeline order.**
 
@@ -78,7 +78,3 @@ How many rounds of Chaikin corner cutting each river gets. Before the first, the
 ### biomeMap.smoothing
 
 How far biome outlines are rounded, in grid cells: the width of the blur that turns each biome into a score before its outline is traced. At 0 there is no blur and the outlines follow the cells, with corners cut at forty-five degrees. Higher values give rounder, simpler shapes, and patches smaller than about three times this disappear from the map, though not from the biome field, so the place details still report them. It is not part of the Detail preset. With [Biome borders](#biomes.shapes) following regions, the patches are whole regions and lose little to it.
-
-### regions.borderPoints
-
-Roughly how many points are drawn along each curved region border; a few more are added when [Border noise](#regions.borderNoise) is on, so the wiggle has points to show in. More points give smoother borders and heavier geometry. It only matters when [Border curvature](#regions.curvature) or border noise is above zero, and very short borders stay straight whatever it is. Unlike the other parameters here it changes the regions themselves: the land mask and the biomes are rasterised from the region polygons, so changing it reruns nearly the whole pipeline and can move a few cells from one region to its neighbour.

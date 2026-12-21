@@ -240,7 +240,8 @@ export function accumulate(
  *
  * Ocean cells - and optionally the world border - are outlets. Everything else
  * is raised to the lowest elevation at which it can still reach one, plus an
- * epsilon per step so filled basins retain a drainable gradient. The order
+ * epsilon per step so filled basins retain a drainable gradient - the least a
+ * height can rise by, when the epsilon is less than that. The order
  * cells leave the heap in is non-decreasing filled elevation, which doubles
  * as the accumulation order.
  *
@@ -298,6 +299,9 @@ export function priorityFlood(
 			if (visited[j]) continue;
 			visited[j] = 1;
 			filled[j] = Math.max(elevation[j]!, level + epsilon);
+			// Water always drains, whatever the epsilon: at 0, or where it is
+			// too small for a 32-bit height to hold, take the next height up.
+			if (filled[j]! <= level) filled[j] = nextHeightUp(level);
 			heap.push(j, filled[j]!);
 		}
 	}
@@ -307,6 +311,17 @@ export function priorityFlood(
 		if (!Number.isFinite(filled[i]!)) filled[i] = elevation[i]!;
 	}
 	return { filled, order, reached };
+}
+
+const heightValue = new Float32Array(1);
+const heightBits = new Int32Array(heightValue.buffer);
+
+/** The smallest 32-bit float above a finite one. */
+function nextHeightUp(value: number): number {
+	heightValue[0] = value;
+	if (heightValue[0] === 0) heightBits[0] = 1;
+	else heightBits[0]! += heightValue[0]! > 0 ? 1 : -1;
+	return heightValue[0]!;
 }
 
 /** Whether any of a cell's eight neighbours is land. */

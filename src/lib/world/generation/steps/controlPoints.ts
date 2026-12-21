@@ -78,7 +78,7 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 		{
 			key: 'attemptsPerPoint',
 			label: 'Attempts / point',
-			summary: 'Tries to place each point before giving up; more packs points more evenly.',
+			summary: 'Tries to place each point before giving up; matters when Min spacing is tight.',
 			kind: 'number',
 			min: 1,
 			max: 200,

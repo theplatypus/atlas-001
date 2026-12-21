@@ -106,6 +106,42 @@ describe('flow routing', () => {
 		expect(output.direction[pit]).not.toBe(0);
 	});
 
+	it.each([0, 1e-6])('drains a wide hollow with a fill epsilon of %s', (fillEpsilon) => {
+		const size = 24;
+		// High, flat ground, where a 32-bit height cannot hold a small rise,
+		// with a wide hollow in it, and one sea cell to drain to.
+		const height = new Float32Array(size * size).fill(6000);
+		const landMask = new Float32Array(size * size).fill(1);
+		for (let row = 4; row < 20; row++) {
+			for (let col = 4; col < 20; col++) height[row * size + col] = 5000;
+		}
+		height[0] = -5;
+		landMask[0] = 0;
+
+		const extent = { minX: 0, minY: 0, maxX: size, maxY: size };
+		const output = computeFlow({
+			extent,
+			height,
+			width: size,
+			height_: size,
+			landMask,
+			params: { fillEpsilon, drainAtBorder: false },
+			geometry: gridGeometry(extent, size, size)
+		});
+
+		for (let start = 1; start < size * size; start++) {
+			let i = start;
+			for (let steps = 0; landMask[i] === 1; steps++) {
+				const d = output.direction[i]!;
+				expect(d, `cell ${i}, from ${start}, has a way down`).not.toBe(0);
+				expect(steps).toBeLessThan(size * size);
+				i += DIRECTION_ROW[d]! * size + DIRECTION_COL[d]!;
+			}
+		}
+		// All of it reaches the one outlet.
+		expect(output.accumulation[0]).toBe(size * size - 1);
+	});
+
 	it('lowers the terrain only along the skeleton’s valleys, and never below their beds', async () => {
 		const world = await buildWorld();
 		const original = world.fields.require(FIELD_HEIGHT);

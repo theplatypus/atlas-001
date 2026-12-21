@@ -104,7 +104,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		{
 			key: 'variation',
 			label: 'Variation',
-			summary: 'How far valleys and ridges bend between their anchors.',
+			summary: 'How irregular valleys and ridges are: their bends, widths and crest heights.',
 			kind: 'number',
 			min: 0,
 			max: 1,

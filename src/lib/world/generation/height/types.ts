@@ -23,6 +23,7 @@ export interface HeightParams extends Record<string, unknown> {
 	 * existed still load.
 	 */
 	baseRelief?: number;
+	/** Depth of the deepest ocean basin, in metres; trenches go deeper than it. */
 	maxDepth: number;
 	noiseScale: number;
 	octaves: number;

@@ -117,3 +117,7 @@ How far region borders bow away from the straight edges of the Voronoi diagram. 
 ### regions.borderNoise
 
 A small, irregular wiggle laid along each region border, so regions, and maps that follow them, look less drawn with a ruler. It fades out where borders meet and stays within the same room as the curve, so a wiggling border cannot cross another either. At 0 borders are smooth curves. It works on top of [Border curvature](#regions.curvature), and how finely it shows depends on [Border points](#regions.borderPoints).
+
+### regions.borderPoints
+
+Roughly how many points are drawn along each curved region border; a few more are added when [Border noise](#regions.borderNoise) is on, so the wiggle has points to show in. More points give smoother borders and heavier geometry. It only matters when [Border curvature](#regions.curvature) or border noise is above zero, and very short borders stay straight whatever it is. The [Detail setting](#topic:drawing) sets it too, but it is more than drawing: the land mask and the biomes are rasterised from the region polygons, so changing it reruns nearly the whole pipeline and can move a few cells from one region to its neighbour.

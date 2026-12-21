@@ -211,7 +211,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		{
 			key: 'simplify',
 			label: 'River simplification',
-			summary: 'How far a river may stray from its smoothed line to drop a vertex.',
+			summary: 'How far a river may stray to drop a vertex; rivers in mountain valleys ignore it.',
 			unit: 'cells',
 			kind: 'number',
 			min: 0,

@@ -85,7 +85,7 @@ How deep the water overflowing a basin has cut through its rim. The cut grows wi
 
 ### flow.fillEpsilon
 
-The slope left across each hollow when it is filled, in metres per cell, so that water still drains through it. Filling raises a hollow to the level of its lowest outlet; without a slope, the filled surface would be dead level and water on it could find no lower neighbour to move to. The default is a hundredth of a metre, enough to give a direction without changing the ground; keep it above zero. Larger values make the filled surface climb noticeably over wide hollows and override real bumps of the ground smaller than the slope. It is a technical setting that rarely needs changing.
+The slope left across each hollow when it is filled, in metres per cell, so that water still drains through it. Filling raises a hollow to the level of its lowest outlet; without a slope, the filled surface would be dead level and water on it could find no lower neighbour to move to. The default is a hundredth of a metre, enough to give a direction without changing the ground. At 0 each step still rises by the smallest amount a height can, so water always drains. Larger values make the filled surface climb noticeably over wide hollows and override real bumps of the ground smaller than the slope. It is a technical setting that rarely needs changing.
 
 ### flow.drainAtBorder
 

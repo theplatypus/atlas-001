@@ -135,7 +135,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'maxDepth',
 			label: 'Max depth',
-			summary: 'Depth of the deepest ocean floor.',
+			summary: 'Depth of the deepest ocean basins; trenches go deeper still.',
 			unit: 'm',
 			kind: 'number',
 			min: 100,
@@ -209,7 +209,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'reliefVariation',
 			label: 'Relief variation',
-			summary: 'Contrast between calm and rugged provinces; 0 makes terrain uniform.',
+			summary: 'Contrast in height between calm and rugged provinces; 0 gives all the full relief.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -274,7 +274,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'tectonicInfluence',
 			label: 'Tectonic influence',
-			summary: 'How strongly the plates raise ranges and decide where ground is rough.',
+			summary: 'How strongly the plates shape the land; at 0 there are no ranges and no volcanoes.',
 			kind: 'number',
 			min: 0,
 			max: 1,
@@ -283,7 +283,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		{
 			key: 'trenchDepth',
 			label: 'Trench depth',
-			summary: 'Depth a full-strength subduction trench adds.',
+			summary: 'Depth a full-strength subduction trench adds below the ocean floor.',
 			unit: 'm',
 			kind: 'number',
 			min: 0,

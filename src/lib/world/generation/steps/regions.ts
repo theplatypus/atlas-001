@@ -167,7 +167,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		{
 			key: 'borderPoints',
 			label: 'Border points',
-			summary: 'Points drawn along each curved border; more is smoother but heavier.',
+			summary: 'Points along each curved border; more is smoother. Reruns nearly every stage.',
 			kind: 'number',
 			min: 2,
 			max: 16,

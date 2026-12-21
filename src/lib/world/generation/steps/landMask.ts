@@ -224,7 +224,8 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		{
 			key: 'continentBias',
 			label: 'Continent bias',
-			summary: 'Pushes the edges of the world towards sea; no effect on a planet.',
+			summary:
+				'Pushes the edges of the world towards sea; on a planet, lowers land everywhere alike.',
 			kind: 'number',
 			min: 0,
 			max: 1,

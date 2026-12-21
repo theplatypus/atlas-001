@@ -155,12 +155,48 @@ describe('elevation', () => {
 		expect(oceanChecked).toBeGreaterThan(0);
 	});
 
-	it('respects the elevation and depth limits', async () => {
+	it('respects the elevation limit, and the depth limit outside trenches', async () => {
 		const world = await buildWorld('limits');
 		const params = world.pipeline.stepParams.height as { maxElevation: number; maxDepth: number };
-		const [min, max] = world.fields.require(FIELD_HEIGHT).minMax();
-		expect(max).toBeLessThanOrEqual(params.maxElevation + 1e-3);
+		const field = world.fields.require(FIELD_HEIGHT);
+		expect(field.minMax()[1]).toBeLessThanOrEqual(params.maxElevation + 1e-3);
+
+		// Trenches dig below the basins, so the limit holds with none dug.
+		setStepParameter(world, 'height', 'trenchDepth', 0);
+		await runStale(world);
+		const [min] = world.fields.require(FIELD_HEIGHT).minMax();
 		expect(min).toBeGreaterThanOrEqual(-params.maxDepth - 1e-3);
+	});
+
+	it('lets trenches go below the deepest basin, by no more than the trench depth', () => {
+		// Open sea with a coast down one side, all of it a full-strength trench.
+		const width = 64;
+		const height = 32;
+		const landMask = new Float32Array(width * height);
+		for (let row = 0; row < height; row++) landMask[row * width] = 1;
+		const params: HeightParams = {
+			...(heightStep.defaultParams as HeightParams),
+			resolution: width,
+			tectonicInfluence: 1,
+			coastalIslands: 0,
+			maxDepth: 3000,
+			trenchDepth: 4000
+		};
+		const output = computeHeight({
+			seed: 'trench',
+			extent: { minX: 0, minY: 0, maxX: 64, maxY: 32 },
+			landMask,
+			landMaskWidth: width,
+			landMaskHeight: height,
+			params,
+			sites: new Float64Array([32, 16]),
+			tectonics: new Float32Array(width * height).fill(-1),
+			tectonicsWidth: width,
+			tectonicsHeight: height
+		});
+		const deepest = Math.min(...output.data);
+		expect(deepest).toBeLessThan(-params.maxDepth);
+		expect(deepest).toBeGreaterThanOrEqual(-params.maxDepth - params.trenchDepth - 1e-3);
 	});
 
 	it('summarises elevation on every region, ordered min <= mean <= max', async () => {
