@@ -333,3 +333,8 @@ export function topicsOfStep(step: StepId): Topic[] {
 export function paramsOfTopic(topic: Topic): Placement[] {
 	return topic.groups.flatMap((group) => [...group.params]);
 }
+
+/** The topic a parameter is placed in, or undefined for one the layout does not know. */
+export function topicOfParam(step: string, key: string): Topic | undefined {
+	return PLACEMENTS.find((p) => p.step === step && p.key === key)?.topic;
+}

@@ -69,8 +69,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 			kind: 'number',
 			min: -1000,
 			max: 1000,
-			step: 50,
-			help: 'Added to rainfall before classifying. Positive gives a lusher world.'
+			step: 50
 		},
 		{
 			key: 'temperatureBias',
@@ -90,8 +89,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 			options: [
 				{ value: 'cells', label: 'Cell by cell' },
 				{ value: 'regions', label: 'Follow regions' }
-			],
-			help: 'Cell by cell follows the climate wherever it goes. Follow regions gives each region the biome most of its land is, so biomes meet only at region borders.'
+			]
 		}
 	],
 

@@ -135,8 +135,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			kind: 'number',
 			min: 0,
 			max: 8,
-			step: 1,
-			help: 'Iterations of centroidal relaxation; higher values give more even cells.'
+			step: 1
 		},
 		{
 			key: 'clipMargin',
@@ -154,8 +153,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			kind: 'number',
 			min: 0,
 			max: 0.9,
-			step: 0.05,
-			help: 'How far borders bow away from straight lines. 0 keeps the straight Voronoi cells.'
+			step: 0.05
 		},
 		{
 			key: 'borderNoise',
@@ -164,8 +162,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'Irregular wiggle along borders, so regions - and maps that follow them - look less drawn with a ruler. 0 keeps smooth curves.'
+			step: 0.05
 		},
 		{
 			key: 'borderPoints',
@@ -174,8 +171,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			kind: 'number',
 			min: 2,
 			max: 16,
-			step: 1,
-			help: 'Points along each curved border. More is smoother and heavier.'
+			step: 1
 		}
 	],
 

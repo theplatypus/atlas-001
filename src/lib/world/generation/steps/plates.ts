@@ -102,8 +102,7 @@ export const platesStep: GenerationStep<PlatesParams> = {
 			kind: 'number',
 			min: 2,
 			max: 60,
-			step: 1,
-			help: 'How many plates the regions are grouped into. More plates mean more boundaries, and so more mountain ranges, trenches and rifts.'
+			step: 1
 		},
 		{
 			key: 'coastAffinity',
@@ -112,8 +111,7 @@ export const platesStep: GenerationStep<PlatesParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How strongly plate boundaries follow coasts. Low values let plates split continents, raising ranges inland; high values put boundaries at the shore, with coastal ranges and offshore trenches.'
+			step: 0.05
 		}
 	],
 

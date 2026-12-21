@@ -81,8 +81,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 			kind: 'number',
 			min: 0,
 			max: 3,
-			step: 0.1,
-			help: 'How deeply running water cuts the valleys below the crests. 0 leaves the ranges as uplift raised them, without valleys.'
+			step: 0.1
 		},
 		{
 			key: 'glaciation',
@@ -91,8 +90,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 			kind: 'number',
 			min: 0,
 			max: 3,
-			step: 0.1,
-			help: 'How much glaciers carve the valleys that rise above the snowline (from latitude: about 600 m at the poles, 5200 m at the equator): broad troughs, with basins where the ice ended. 0 leaves the valleys as the rivers cut them.'
+			step: 0.1
 		},
 		{
 			key: 'strikeAlignment',
@@ -101,8 +99,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How strongly a range’s direction steers its valleys: long valleys along the range, tributaries across it, as in folded mountains. 0 lets water ignore it.'
+			step: 0.05
 		},
 		{
 			key: 'variation',
@@ -111,8 +108,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How far valleys and ridges bend between their anchors. 0 draws them as smooth curves through the anchors.'
+			step: 0.05
 		},
 		{
 			key: 'pointBudget',
@@ -122,8 +118,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 			kind: 'number',
 			min: 10_000,
 			max: 400_000,
-			step: 10_000,
-			help: 'Most points the skeleton is worked out on. More gives finer valleys on large worlds, and takes longer.'
+			step: 10_000
 		}
 	],
 

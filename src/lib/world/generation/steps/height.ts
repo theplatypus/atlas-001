@@ -110,8 +110,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 32,
 			max: 2048,
-			step: 32,
-			help: 'Cells along the longer axis; the other follows the world aspect ratio. The land mask is drawn on the same grid.'
+			step: 32
 		},
 		{
 			key: 'maxElevation',
@@ -121,8 +120,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 100,
 			max: 12000,
-			step: 100,
-			help: 'Height of the highest peaks, reached only where plates collide hardest. Raising it makes ranges taller, not the plains higher.'
+			step: 100
 		},
 		{
 			key: 'baseRelief',
@@ -132,8 +130,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 5000,
-			step: 50,
-			help: 'Height of hills and plateaus away from plate boundaries. Calm provinces stay low plains whatever it is.'
+			step: 50
 		},
 		{
 			key: 'maxDepth',
@@ -189,8 +186,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'Blends rolling fBm towards sharp ridged crests.'
+			step: 0.05
 		},
 		{
 			key: 'coastFalloff',
@@ -199,8 +195,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0.5,
 			max: 30,
-			step: 0.5,
-			help: 'World units over which land rises from the shore.'
+			step: 0.5
 		},
 		{
 			key: 'shelfWidth',
@@ -218,8 +213,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'Contrast between calm and mountainous provinces. 0 gives uniform terrain everywhere.'
+			step: 0.05
 		},
 		{
 			key: 'reliefScale',
@@ -229,8 +223,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 2,
 			max: 120,
-			step: 1,
-			help: 'Size of those provinces, in world units.'
+			step: 1
 		},
 		{
 			key: 'redistribution',
@@ -239,8 +232,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0.4,
 			max: 3,
-			step: 0.1,
-			help: 'Exponent on land height. Above 1 broadens plains and makes peaks rarer.'
+			step: 0.1
 		},
 		{
 			key: 'terraceStrength',
@@ -249,8 +241,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'Quantises calm provinces into plateaus with flat tops.'
+			step: 0.05
 		},
 		{
 			key: 'terraceSteps',
@@ -268,8 +259,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 15,
-			step: 0.5,
-			help: 'Displaces the sampling position so ranges stop looking like plain noise.'
+			step: 0.5
 		},
 		{
 			key: 'warpScale',
@@ -288,8 +278,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How strongly the plates shape the land: how high ranges rise where plates collide, and how much they rather than noise decide where ground is rough. At 0 there are no mountains, only upland relief.'
+			step: 0.05
 		},
 		{
 			key: 'trenchDepth',
@@ -299,8 +288,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 8000,
-			step: 100,
-			help: 'Depth a full-strength subduction trench adds.'
+			step: 100
 		},
 		{
 			key: 'microRelief',
@@ -310,8 +298,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 200,
-			step: 5,
-			help: 'Low rises and hollows over the land, strongest on plains. They gather the water of a plain into valleys; at 0 plains are even ramps, drained by rows of parallel streams.'
+			step: 5
 		},
 		{
 			key: 'microScale',
@@ -320,8 +307,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0.2,
 			max: 5,
-			step: 0.1,
-			help: 'How wide those rises are, in world units (degrees).'
+			step: 0.1
 		},
 		{
 			key: 'hotspotRelief',
@@ -331,15 +317,13 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 6000,
-			step: 100,
-			help: 'Height of the volcano a hotspot raises on land, on a broad swell, with older and lower ones along its track; at sea, seamounts. Scaled by tectonic influence; 0 for none.'
+			step: 100
 		},
 		{
 			key: 'hotspotIslands',
 			label: 'Volcanic islands',
 			summary: 'Lets hotspot and arc volcanoes rise from the sea where they outgrow the water.',
-			kind: 'boolean',
-			help: 'Lets a hotspot or arc volcano at sea rise above the sea where its cone, set on the sea floor, is taller than the water is deep: over shallow basins and at the young end of a chain. Older or deeper ones stay seamounts. Off, seamounts never break the surface.'
+			kind: 'boolean'
 		},
 		{
 			key: 'coastalIslands',
@@ -348,8 +332,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How much of the relief drowned off a coast rises into islands: the peaks of the ground continued under the sea, within the inner half of the shelf, cut off from the mainland by a channel. Rugged coasts and active belts break up into archipelagos, calm plains coasts keep few. 0 for none.'
+			step: 0.05
 		},
 		{
 			key: 'arcVolcanoes',
@@ -359,8 +342,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 6000,
-			step: 100,
-			help: 'Height of the volcanoes raised behind a trench where two oceanic plates meet, on the plate that does not sink. With volcanic islands on, those taller than the water is deep rise into a broken chain of islands. Scaled by tectonic influence; 0 for none.'
+			step: 100
 		},
 		{
 			key: 'ancientRelief',
@@ -370,8 +352,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			kind: 'number',
 			min: 0,
 			max: 4000,
-			step: 50,
-			help: 'Height of the worn-down old ranges along sutures, where the plates of an earlier cycle collided. Scaled by tectonic influence; 0 for none.'
+			step: 50
 		}
 	],
 

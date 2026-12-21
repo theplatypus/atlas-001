@@ -159,3 +159,19 @@ describe('changes during a regeneration', () => {
 		vi.restoreAllMocks();
 	}, 60_000);
 });
+
+describe('the parameter wiki', () => {
+	afterEach(() => editor.closeWiki());
+
+	it('opens on a parameter at its section, and on a topic at its top', () => {
+		editor.showTopic('climate');
+		editor.openWiki('valleys', 'skeleton.glaciation');
+		expect(editor.wiki).toEqual({ topic: 'valleys', section: 'skeleton.glaciation' });
+		expect(editor.openTopic).toBe('climate');
+		editor.openWiki('climate');
+		expect(editor.wiki).toEqual({ topic: 'climate', section: null });
+		editor.closeWiki();
+		expect(editor.wiki).toBeNull();
+		editor.showTopic(null);
+	});
+});

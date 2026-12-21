@@ -174,6 +174,8 @@
 		if (event.key !== 'Escape') return;
 		const target = event.target as HTMLElement | null;
 		if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+		// Escape in the wiki (or any other open dialog) is that dialog's.
+		if (target?.closest('dialog[open]')) return;
 		editor.clearSelection();
 		detailsPopup.remove();
 	};

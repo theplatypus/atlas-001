@@ -94,8 +94,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How much rainfall and heat decide where water runs. 0 sends the same water from every cell and evaporates none: every river reaches the sea and every basin overflows.'
+			step: 0.05
 		},
 		{
 			key: 'channelLoss',
@@ -104,8 +103,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			kind: 'number',
 			min: 0,
 			max: 2,
-			step: 0.05,
-			help: 'How fast rivers lose water to dry ground. Higher, and more rivers dry up before they reach the sea; great rivers last longest.'
+			step: 0.05
 		},
 		{
 			key: 'sillErosion',
@@ -115,8 +113,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			kind: 'number',
 			min: 0,
 			max: 300,
-			step: 5,
-			help: 'How deep overflowing water has cut the rim of a basin, more for bigger rivers. Lower keeps more and larger lakes; a closed basin is never cut.'
+			step: 5
 		}
 	],
 

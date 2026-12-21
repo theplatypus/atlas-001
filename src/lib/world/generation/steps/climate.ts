@@ -80,8 +80,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: -30,
 			max: 50,
-			step: 0.5,
-			help: 'Whole-planet average: solar output and greenhouse effect together. Sets the level, not the contrast.'
+			step: 0.5
 		},
 		{
 			key: 'axialTilt',
@@ -91,8 +90,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 90,
-			step: 0.1,
-			help: 'Obliquity, which sets the equator-to-pole gradient. 0 is the steepest, 54.7 is flat, and above that the poles are warmer than the equator. Earth is 23.4.'
+			step: 0.1
 		},
 		{
 			key: 'heatTransport',
@@ -101,8 +99,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How far the atmosphere and oceans even the gradient out. 0 leaves each latitude at its own radiative equilibrium, 1 is the same temperature everywhere. Fitted to Earth’s observed profile this lands near a third.'
+			step: 0.05
 		},
 		{
 			key: 'lapseRate',
@@ -112,8 +109,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 15,
-			step: 0.5,
-			help: 'How fast it cools with altitude. This is what puts ice on mountains.'
+			step: 0.5
 		},
 		{
 			key: 'microclimate',
@@ -122,8 +118,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 2,
-			step: 0.1,
-			help: 'How much of the hillside a map cell is too coarse to show the climate feels. 0 makes every biome boundary on a mountain an exact contour line; higher values roughen them.'
+			step: 0.1
 		},
 		{
 			key: 'temperatureNoise',
@@ -133,8 +128,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 10,
-			step: 0.5,
-			help: 'Breaks the latitude bands up so the isotherms are not straight lines.'
+			step: 0.5
 		},
 		{
 			key: 'temperatureNoiseScale',
@@ -155,8 +149,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 100,
 			max: 4000,
-			step: 50,
-			help: 'What saturated air drops over flat land in a year.'
+			step: 50
 		},
 		{
 			key: 'circulationStrength',
@@ -165,8 +158,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 2,
-			step: 0.05,
-			help: 'How hard the atmosphere’s cells overturn. Rising air at the equator and near 60° rains; sinking air near 30° and over the poles does not, which is where the desert belts come from. 0 removes the belts entirely.'
+			step: 0.05
 		},
 		{
 			key: 'orographicRainfall',
@@ -176,8 +168,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 4000,
-			step: 50,
-			help: 'Extra rain per kilometre the air climbs. This is what soaks windward slopes.'
+			step: 50
 		},
 		{
 			key: 'dryingPerDegree',
@@ -186,8 +177,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 0.3,
-			step: 0.005,
-			help: 'Share of its moisture an air mass loses per degree of arc over land. Higher means drier interiors.'
+			step: 0.005
 		},
 		{
 			key: 'orographicDrying',
@@ -197,8 +187,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 2,
-			step: 0.05,
-			help: 'Extra moisture lost per kilometre of climb, which is what leaves a rain shadow behind a range.'
+			step: 0.05
 		},
 		{
 			key: 'evaporationPerDegree',
@@ -207,8 +196,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.01,
-			help: 'How quickly air picks moisture back up crossing water.'
+			step: 0.01
 		},
 		{
 			key: 'moistureMixing',
@@ -218,8 +206,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 10,
-			step: 0.25,
-			help: 'How far eddies mix air across latitudes. 0 leaves each row of the map to carry its own rainfall history, which shows as east-west streaks.'
+			step: 0.25
 		},
 		{
 			key: 'eccentricity',
@@ -228,8 +215,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 0.5,
-			step: 0.005,
-			help: 'How stretched the orbit is. 0 is a circle; Earth is 0.0167. Makes one hemisphere’s seasons harsher than the other’s.'
+			step: 0.005
 		},
 		{
 			key: 'perihelion',
@@ -239,8 +225,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 360,
-			step: 5,
-			help: 'Where in the year the planet passes closest to its star, measured from the northern spring equinox. Decides which hemisphere gets the short fierce summer. Does nothing on a circular orbit.'
+			step: 5
 		},
 		{
 			key: 'seasonalDamping',
@@ -250,8 +235,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 2,
 			max: 40,
-			step: 0.5,
-			help: 'How hard the planet resists a seasonal anomaly. Lower means wilder seasons everywhere.'
+			step: 0.5
 		},
 		{
 			key: 'oceanHeatDepth',
@@ -262,8 +246,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 1,
 			max: 200,
-			step: 5,
-			help: 'Depth of water that takes part in the seasonal cycle. Deep water swings less and lags further behind.'
+			step: 5
 		},
 		{
 			key: 'landHeatDepth',
@@ -274,8 +257,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0.1,
 			max: 30,
-			step: 0.5,
-			help: 'Heat capacity of the ground and the air over it, as an equivalent depth of water. Small values give continents brutal winters.'
+			step: 0.5
 		},
 		{
 			key: 'maritimeReach',
@@ -286,8 +268,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			kind: 'number',
 			min: 0.5,
 			max: 60,
-			step: 0.5,
-			help: 'How far inland the sea keeps the seasons mild, in degrees of arc along the wind.'
+			step: 0.5
 		}
 	],
 

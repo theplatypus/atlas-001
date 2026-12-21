@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260" width="640" height="260" font-family="system-ui, sans-serif" font-size="13">
+  <title>Sea share: a threshold on the continent noise</title>
+  <rect width="640" height="260" fill="#0f1725" rx="6"/>
+  <defs>
+    <clipPath id="above"><rect x="0" y="0" width="640" height="150"/></clipPath>
+  </defs>
+  <!-- sea: everything below the threshold -->
+  <rect x="20" y="150" width="600" height="86" fill="#1f4f7a" opacity="0.7"/>
+  <!-- land: the noise above the threshold -->
+  <path d="M20 111.6 L26 114 L32 115 L38 114.5 L44 113 L50 111.5 L56 111.3 L62 113.3 L68 117.7 L74 124.2 L80 131.6 L86 138.6 L92 143.6 L98 145.6 L104 144.3 L110 140.1 L116 134.2 L122 128 L128 123.2 L134 120.7 L140 121 L146 123.7 L152 127.8 L158 132.1 L164 135.5 L170 137.4 L176 137.8 L182 137.5 L188 137.7 L194 139.6 L200 144.3 L206 152.1 L212 162.7 L218 174.8 L224 186.9 L230 197.4 L236 204.9 L242 208.9 L248 209.6 L254 207.7 L260 204.6 L266 201.5 L272 199.4 L278 198.5 L284 198.5 L290 198.2 L296 196.6 L302 192.6 L308 185.7 L314 176.2 L320 165 L326 153.5 L332 143.4 L338 136.1 L344 132.3 L350 131.8 L356 133.8 L362 137.1 L368 140.1 L374 141.7 L380 141.4 L386 139.2 L392 135.9 L398 132.8 L404 131 L410 131.1 L416 133.4 L422 137.1 L428 141 L434 143.6 L440 143.9 L446 140.9 L452 134.8 L458 126.5 L464 117.2 L470 108.7 L476 102.3 L482 99 L488 98.7 L494 100.9 L500 104.5 L506 108.1 L512 110.9 L518 112.4 L524 112.8 L530 113.2 L536 114.8 L542 118.6 L548 125.5 L554 135.5 L560 147.9 L566 161.2 L572 173.8 L578 184.1 L584 191.2 L590 194.6 L596 195.1 L602 193.6 L608 191.4 L614 190 L620 189.8 L620 236 L20 236 Z" fill="#3f7a4a" opacity="0.9" clip-path="url(#above)"/>
+  <!-- the noise profile -->
+  <path d="M20 111.6 L26 114 L32 115 L38 114.5 L44 113 L50 111.5 L56 111.3 L62 113.3 L68 117.7 L74 124.2 L80 131.6 L86 138.6 L92 143.6 L98 145.6 L104 144.3 L110 140.1 L116 134.2 L122 128 L128 123.2 L134 120.7 L140 121 L146 123.7 L152 127.8 L158 132.1 L164 135.5 L170 137.4 L176 137.8 L182 137.5 L188 137.7 L194 139.6 L200 144.3 L206 152.1 L212 162.7 L218 174.8 L224 186.9 L230 197.4 L236 204.9 L242 208.9 L248 209.6 L254 207.7 L260 204.6 L266 201.5 L272 199.4 L278 198.5 L284 198.5 L290 198.2 L296 196.6 L302 192.6 L308 185.7 L314 176.2 L320 165 L326 153.5 L332 143.4 L338 136.1 L344 132.3 L350 131.8 L356 133.8 L362 137.1 L368 140.1 L374 141.7 L380 141.4 L386 139.2 L392 135.9 L398 132.8 L404 131 L410 131.1 L416 133.4 L422 137.1 L428 141 L434 143.6 L440 143.9 L446 140.9 L452 134.8 L458 126.5 L464 117.2 L470 108.7 L476 102.3 L482 99 L488 98.7 L494 100.9 L500 104.5 L506 108.1 L512 110.9 L518 112.4 L524 112.8 L530 113.2 L536 114.8 L542 118.6 L548 125.5 L554 135.5 L560 147.9 L566 161.2 L572 173.8 L578 184.1 L584 191.2 L590 194.6 L596 195.1 L602 193.6 L608 191.4 L614 190 L620 189.8" fill="none" stroke="#c9d4e5" stroke-width="2"/>
+  <!-- thresholds -->
+  <line x1="20" y1="150" x2="620" y2="150" stroke="#9cc3ff" stroke-width="2" stroke-dasharray="7 5"/>
+  <line x1="20" y1="125" x2="620" y2="125" stroke="#9cc3ff" stroke-width="1.2" stroke-dasharray="4 5" opacity="0.6"/>
+  <!-- region sites -->
+  <g>
+    <circle cx="44" cy="113" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="90" cy="142.2" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="136" cy="120.5" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="182" cy="137.5" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="228" cy="194.2" r="4.5" fill="#6ea8fe" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="274" cy="199" r="4.5" fill="#6ea8fe" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="320" cy="165" r="4.5" fill="#6ea8fe" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="366" cy="139.2" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="412" cy="131.7" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="458" cy="126.5" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="504" cy="107" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="550" cy="128.6" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <circle cx="596" cy="195.1" r="4.5" fill="#6ea8fe" stroke="#0f1725" stroke-width="1.5"/>
+  </g>
+  <!-- labels -->
+  <g fill="#c9d4e5">
+    <text x="20" y="24">continent noise along a line across the map</text>
+    <circle cx="26" cy="44" r="4.5" fill="#7fc98a" stroke="#0f1725" stroke-width="1.5"/>
+    <text x="36" y="48">region site: land</text>
+    <circle cx="166" cy="44" r="4.5" fill="#6ea8fe" stroke="#0f1725" stroke-width="1.5"/>
+    <text x="176" y="48">region site: sea</text>
+    <text x="230" y="120" fill="#9cc3ff" opacity="0.8">higher sea share: less land</text>
+    <text x="24" y="168" fill="#9cc3ff">sea share (the threshold)</text>
+    <text x="24" y="228" fill="#9cc3ff">sea</text>
+    <text x="478" y="140" fill="#0f1725">land</text>
+  </g>
+</svg>

@@ -34,10 +34,11 @@ interface ParamText<P> {
 	key: ParamKey<P>;
 	/** Unique across all stages: search lists parameters out of their topic. */
 	label: string;
-	/** One line, at most 90 characters, shown under the control. */
+	/**
+	 * One line, at most 90 characters, shown under the control. The longer
+	 * explanation lives in the parameter wiki (`src/lib/wiki/pages/`).
+	 */
 	summary: string;
-	/** The longer explanation, shown on request. */
-	help?: string;
 }
 
 /**

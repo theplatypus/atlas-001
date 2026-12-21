@@ -64,8 +64,7 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 			kind: 'number',
 			min: 0,
 			max: 10,
-			step: 0.1,
-			help: '0 derives the spacing from the extent and the point count.'
+			step: 0.1
 		},
 		{
 			key: 'margin',

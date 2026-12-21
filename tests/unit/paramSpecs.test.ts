@@ -109,7 +109,7 @@ describe('volcanic islands', () => {
 		const spec = height.paramSpecs.find((entry) => entry.key === 'hotspotIslands');
 		expect(spec?.kind).toBe('boolean');
 		expect(spec?.label).toBe('Volcanic islands');
-		expect(spec?.help).toBeTruthy();
+		expect(spec?.summary).toBeTruthy();
 		expect(createWorld({ seed: 'islands-on' }).pipeline.stepParams.height!.hotspotIslands).toBe(
 			true
 		);

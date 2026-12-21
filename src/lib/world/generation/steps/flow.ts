@@ -54,15 +54,13 @@ export const flowStep: GenerationStep<FlowParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.005,
-			help: 'Gradient left across a filled basin so water still drains through it.'
+			step: 0.005
 		},
 		{
 			key: 'drainAtBorder',
 			label: 'Drain at world edge',
 			summary: 'Lets water leave at the edge of the world as well as into the sea.',
-			kind: 'boolean',
-			help: 'Treat the map border as an outlet as well as the ocean.'
+			kind: 'boolean'
 		},
 		{
 			key: 'wander',
@@ -71,8 +69,7 @@ export const flowStep: GenerationStep<FlowParams> = {
 			kind: 'number',
 			min: 0,
 			max: 2,
-			step: 0.05,
-			help: 'How freely water picks between nearly equal ways down. 0 always takes the steepest, which on a plain gives rows of parallel streams that never join; higher makes them wander and run together into networks.'
+			step: 0.05
 		}
 	],
 

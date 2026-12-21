@@ -68,8 +68,7 @@ export const reliefStep: GenerationStep<ReliefParams> = {
 			kind: 'number',
 			min: 0,
 			max: 2,
-			step: 0.05,
-			help: 'How far an outline may move to drop a vertex, in grid cells. 0 keeps every crossing.'
+			step: 0.05
 		}
 	],
 

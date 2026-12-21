@@ -161,8 +161,11 @@ class EditorStore {
 	selectedStage = $state<StepId | null>(null);
 	/** What the parameter search holds; it filters from two characters on. */
 	paramQuery = $state('');
-	/** The one parameter, as `stage.key`, whose long help is shown. */
-	openHelp = $state<string | null>(null);
+	/**
+	 * The parameter wiki, when open: the topic page shown and the parameter
+	 * section, as `stage.key`, to bring into view (null for the page's top).
+	 */
+	wiki = $state<{ topic: TopicId; section: string | null } | null>(null);
 	/** A regeneration was asked for while one was running: run once more after it. */
 	#rerun = false;
 
@@ -331,6 +334,19 @@ class EditorStore {
 		this.openTopic = id;
 		if (id) this.focusStep(topicById(id).focusStep);
 		else this.#refocus();
+	}
+
+	/**
+	 * Opens the parameter wiki on a topic's page, at a parameter's section when
+	 * one is given. The panel, the map view and the search stay as they are.
+	 */
+	openWiki(topic: TopicId, section: string | null = null): void {
+		this.wiki = { topic, section };
+	}
+
+	/** Closes the parameter wiki. */
+	closeWiki(): void {
+		this.wiki = null;
 	}
 
 	/** Selects a stage in the pipeline strip, or deselects with `null`; views as for topics. */

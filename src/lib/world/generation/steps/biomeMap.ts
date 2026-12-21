@@ -89,8 +89,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 			kind: 'number',
 			min: 0,
 			max: 3,
-			step: 0.1,
-			help: 'How far biome outlines are rounded, in grid cells. Patches smaller than about three times this disappear from the map, though not from the biome field.'
+			step: 0.1
 		},
 		{
 			key: 'simplify',
@@ -100,8 +99,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 			kind: 'number',
 			min: 0,
 			max: 2,
-			step: 0.05,
-			help: 'How far an outline may move to drop a vertex, in grid cells. 0 keeps every crossing.'
+			step: 0.05
 		}
 	],
 

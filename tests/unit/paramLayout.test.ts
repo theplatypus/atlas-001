@@ -5,6 +5,7 @@ import {
 	TOPICS,
 	paramsOfTopic,
 	topicById,
+	topicOfParam,
 	topicsOfStep
 } from '../../src/lib/editor/paramLayout.js';
 
@@ -88,5 +89,12 @@ describe('parameter layout', () => {
 			'Terrain texture',
 			'Quality'
 		]);
+	});
+
+	it('maps every placement back to its topic', () => {
+		for (const placed of PLACEMENTS) {
+			expect(topicOfParam(placed.step, placed.key)?.id).toBe(placed.topic.id);
+		}
+		expect(topicOfParam('climate', 'noSuchKey')).toBeUndefined();
 	});
 });

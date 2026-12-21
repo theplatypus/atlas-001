@@ -147,8 +147,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 			kind: 'number',
 			min: 0,
 			max: 200,
-			step: 5,
-			help: 'How far back hotspot tracks go: a plate at 5 cm/yr draws 50 km per million years.'
+			step: 5
 		},
 		{
 			key: 'olderPlateCount',
@@ -157,8 +156,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 			kind: 'number',
 			min: 1,
 			max: 30,
-			step: 1,
-			help: 'Plates of an earlier cycle. Where they collided, worn-down old ranges cross today’s continents.'
+			step: 1
 		},
 		{
 			key: 'sutureWidth',
@@ -167,8 +165,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 			kind: 'number',
 			min: 0.3,
 			max: 4,
-			step: 0.1,
-			help: 'How far old ranges spread either side of a suture, in region spacings.'
+			step: 0.1
 		}
 	],
 

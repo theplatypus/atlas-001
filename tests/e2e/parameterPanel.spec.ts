@@ -102,16 +102,6 @@ test('changes a parameter on the stage that owns it', async ({ page }) => {
 	await expect(page.getByTestId('stage-intraplate')).toHaveAttribute('data-state', 'valid');
 });
 
-test('shows one long help at a time', async ({ page }) => {
-	await generateWorld(page);
-	await openTopic(page, 'valleys');
-	await page.getByTestId('help-skeleton-glaciation').click();
-	await expect(page.getByTestId('help-text-skeleton-glaciation')).toBeVisible();
-	await page.getByTestId('help-skeleton-erosion').click();
-	await expect(page.getByTestId('help-text-skeleton-erosion')).toBeVisible();
-	await expect(page.getByTestId('help-text-skeleton-glaciation')).toHaveCount(0);
-});
-
 test('finds scattered parameters by search', async ({ page }) => {
 	await generateWorld(page);
 	await page.getByTestId('param-search').fill('hotspot');

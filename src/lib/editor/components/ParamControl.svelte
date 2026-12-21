@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { topicOfParam } from '../paramLayout.js';
 	import {
 		clampToSpec,
 		formatParamValue,
@@ -12,7 +13,7 @@
 
 	/**
 	 * One stage parameter: its label and unit, whether it differs from its
-	 * default, a reset, its summary, and its long help on request. A number is
+	 * default, a reset, its summary, and a way into its wiki section. A number is
 	 * a slider beside a field; the slider shows its value while it moves and
 	 * changes the parameter only on release, so a drag regenerates once.
 	 */
@@ -22,8 +23,8 @@
 	const value = $derived(editor.paramsOf(step)[paramKey]);
 	const fallback = $derived(editor.defaultOf(step, paramKey));
 	const changed = $derived(editor.isChanged(step, paramKey));
-	const helpId = $derived(`${step}.${paramKey}`);
-	const helpOpen = $derived(editor.openHelp === helpId);
+	const paramId = $derived(`${step}.${paramKey}`);
+	const topic = $derived(topicOfParam(step, paramKey));
 	const testId = $derived(`param-${step}-${paramKey}`);
 
 	/** The slider position while it is held; null when it shows the parameter. */
@@ -47,17 +48,17 @@
 	);
 </script>
 
-<div class="param" class:changed data-param={helpId}>
+<div class="param" class:changed data-param={paramId}>
 	<div class="head">
 		<label for={testId}>{spec.label}</label>
-		{#if spec.help}
+		{#if topic}
 			<button
 				class="icon"
-				class:active={helpOpen}
 				aria-label={`About ${spec.label}`}
-				aria-expanded={helpOpen}
+				aria-haspopup="dialog"
+				title="Open in the wiki"
 				data-testid={`help-${step}-${paramKey}`}
-				onclick={() => (editor.openHelp = helpOpen ? null : helpId)}>i</button
+				onclick={() => editor.openWiki(topic.id, paramId)}>i</button
 			>
 		{/if}
 		<span class="spacer"></span>
@@ -147,9 +148,6 @@
 	{/if}
 
 	<p class="summary">{spec.summary}</p>
-	{#if helpOpen && spec.help}
-		<p class="help" data-testid={`help-text-${step}-${paramKey}`}>{spec.help}</p>
-	{/if}
 </div>
 
 <style>
@@ -181,7 +179,7 @@
 		color: var(--muted);
 		background: transparent;
 	}
-	.icon.active {
+	.icon:hover:not(:disabled) {
 		color: var(--text);
 		border-color: var(--muted);
 	}
@@ -244,15 +242,6 @@
 		font-size: 0.68rem;
 		color: var(--muted);
 		line-height: 1.3;
-	}
-	.help {
-		margin: 0.2rem 0 0;
-		padding: 0.4rem 0.5rem;
-		font-size: 0.7rem;
-		line-height: 1.4;
-		background: var(--surface);
-		border-left: 2px solid var(--border);
-		border-radius: 0 3px 3px 0;
 	}
 	.changed .head label {
 		color: #f0c674;

@@ -72,8 +72,7 @@ export const hotspotsStep: GenerationStep<HotspotsParams> = {
 			kind: 'number',
 			min: 0,
 			max: 40,
-			step: 1,
-			help: 'Hotspots beneath the plates. Each raises a volcano and leaves a track of older ones as its plate moves on. Drag, add (shift-click) or remove them with the hotspot handles.'
+			step: 1
 		}
 	],
 

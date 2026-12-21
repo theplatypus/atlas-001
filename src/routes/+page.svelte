@@ -6,6 +6,7 @@
 	import PipelineStrip from '$editor/components/PipelineStrip.svelte';
 	import GraphInspector from '$editor/components/GraphInspector.svelte';
 	import WorldPanel from '$editor/components/WorldPanel.svelte';
+	import WikiModal from '$editor/components/WikiModal.svelte';
 	import { editor } from '$editor/stores/editorStore.svelte.js';
 	import { onMount } from 'svelte';
 
@@ -64,6 +65,8 @@
 		<GraphInspector />
 	</aside>
 </div>
+
+<WikiModal />
 
 <style>
 	.app {

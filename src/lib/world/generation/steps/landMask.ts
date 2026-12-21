@@ -192,8 +192,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			kind: 'number',
 			min: 1,
 			max: 200,
-			step: 1,
-			help: 'World units per noise feature; larger means bigger continents.'
+			step: 1
 		},
 		{
 			key: 'octaves',
@@ -229,8 +228,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'Pushes the world edges towards ocean. No effect on a planet, which has no edge.'
+			step: 0.05
 		},
 		{
 			key: 'regionInfluence',
@@ -239,8 +237,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How far the coast follows region borders. At 1 the regions shape the land: fewer control points make chunkier continents, and dragging one reshapes the coast. At 0 the coast comes from the noise alone.'
+			step: 0.05
 		},
 		{
 			key: 'coastRoughness',
@@ -249,15 +246,13 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'Bends region borders into headlands and inlets and adds small capes and bays, so the coast is not just the outline of the regions. 0 follows the borders exactly.'
+			step: 0.05
 		},
 		{
 			key: 'closedEdges',
 			label: 'Closed edges',
 			summary: 'Makes the regions on the world edge sea, so continents end on their own coast.',
-			kind: 'boolean',
-			help: 'Make the regions along the edge of the world sea, so every continent ends on its own coast instead of being cut off by the frame. No effect on a planet.'
+			kind: 'boolean'
 		},
 		{
 			key: 'continentalIslands',
@@ -266,8 +261,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'The share of the ends of landmasses - a peninsula tip, a lobe on a short neck, one to three regions - cut off from the mainland by a strait, like Britain or Tasmania. Their regions stay land. Raising it only adds islands; 0 for none, and none when region influence is 0.'
+			step: 0.05
 		},
 		{
 			key: 'straitWidth',
@@ -276,8 +270,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			kind: 'number',
 			min: 0.1,
 			max: 5,
-			step: 0.1,
-			help: 'How wide the strait between a continental island and its mainland is, in world units, so it does not depend on the resolution. Never narrower than two cells.'
+			step: 0.1
 		}
 	],
 

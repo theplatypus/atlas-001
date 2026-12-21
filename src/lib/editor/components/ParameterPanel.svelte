@@ -107,6 +107,14 @@
 						>
 							<div class="toolbar">
 								<button
+									class="about"
+									aria-haspopup="dialog"
+									data-testid={`wiki-topic-${topic.id}`}
+									onclick={() => editor.openWiki(topic.id)}
+								>
+									About {topic.label}
+								</button>
+								<button
 									class="small"
 									disabled={count === 0}
 									data-testid={`reset-topic-${topic.id}`}
@@ -134,7 +142,8 @@
 									</select>
 								</label>
 								<p class="summary">
-									Sets every simplification and smoothing below at once; changing one shows Custom.
+									Sets the line simplifications and river smoothing at once; changing one shows
+									Custom.
 								</p>
 							{/if}
 
@@ -268,7 +277,21 @@
 	}
 	.toolbar {
 		display: flex;
-		justify-content: flex-end;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+	.about {
+		background: transparent;
+		border: none;
+		padding: 0;
+		font-size: 0.7rem;
+		color: #6ea8fe;
+		text-align: left;
+	}
+	.about:hover:not(:disabled) {
+		background: transparent;
+		text-decoration: underline;
 	}
 	h4 {
 		margin: 0.6rem 0 0;

@@ -187,8 +187,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			kind: 'number',
 			min: 0.05,
 			max: 50,
-			step: 0.05,
-			help: 'Catchment needed to start a river. Lower means denser networks. Independent of world size and resolution.'
+			step: 0.05
 		},
 		{
 			key: 'smoothing',
@@ -207,8 +206,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			kind: 'number',
 			min: 0,
 			max: 1,
-			step: 0.05,
-			help: 'How far rivers swing to either side as they meander, in grid cells. Lowland rivers swing the most, mountain streams about half as much.'
+			step: 0.05
 		},
 		{
 			key: 'simplify',
@@ -218,8 +216,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			kind: 'number',
 			min: 0,
 			max: 0.5,
-			step: 0.005,
-			help: 'How far a river may stray from its smoothed line to drop a vertex. Higher values give lighter, more angular rivers.'
+			step: 0.005
 		},
 		{
 			key: 'deltaCatchment',
@@ -230,8 +227,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			kind: 'number',
 			min: 0,
 			max: 500,
-			step: 1,
-			help: 'How big a river must be at the sea to split into a delta, where the coast is low. Lower gives more deltas; 0 gives none.'
+			step: 1
 		}
 	],
 
