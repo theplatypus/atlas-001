@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines how stage parameters are presented and edited in the editor: grouped by the topic a person wants to change rather than by the stage that computes them, as sliders with their defaults, with a short summary and help on demand, findable by search, beside a compact status strip for the pipeline.
+Defines how stage parameters are presented and edited in the editor: grouped by the topic a person wants to change rather than by the stage that computes them, as sliders with their defaults, with a short summary and help on demand, findable by search, above a list of the pipeline's stages.
 
 ## ADDED Requirements
 
