@@ -59,10 +59,6 @@ async function buildWorld(
 		...world.pipeline.stepParams.controlPoints,
 		count: 60
 	};
-	world.pipeline.stepParams.landMask = {
-		...world.pipeline.stepParams.landMask,
-		resolution: 64
-	};
 	world.pipeline.stepParams.height = {
 		...world.pipeline.stepParams.height,
 		resolution: 64,

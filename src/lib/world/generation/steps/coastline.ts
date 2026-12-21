@@ -3,6 +3,7 @@ import type { GenerationStep } from '../../pipeline/step.js';
 import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_COASTLINE,
+	ARTIFACT_HEIGHT,
 	ARTIFACT_LAND_MASK,
 	FIELD_LAND_MASK,
 	GRAPH_COASTLINE,
@@ -14,7 +15,7 @@ import { quantize } from '../../geometry/simplify.js';
 import type { ScalarField } from '../../fields/scalarField.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { traceAreas } from '../vector/contour.js';
-import { signedLandWithIslands } from '../land.js';
+import { signedLand } from '../land.js';
 
 const STEP_ID = 'coastline';
 export const COASTLINE_GEOMETRY_PREFIX = 'coastline/';
@@ -48,7 +49,7 @@ export interface CoastlineNodeAttributes {
  * with the mask. Tiny against the potential's range, so it never visibly moves
  * a natural shore; there only so every cell's side is unambiguous.
  */
-const AGREEMENT_MARGIN = 1e-6;
+export const AGREEMENT_MARGIN = 1e-6;
 
 /**
  * Coastline: the land as vector polygons, with its shoreline.
@@ -79,7 +80,9 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 	label: 'Coastline',
 	description:
 		'Traces the land as vector polygons and its shoreline, between the cells of the mask.',
-	inputs: [ARTIFACT_LAND_MASK],
+	// The coast is traced on the land mask's grid, around the ground above the
+	// sea: the elevation decides which side of it a cell is on.
+	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT],
 	outputs: [ARTIFACT_COASTLINE],
 	contents: {
 		[ARTIFACT_COASTLINE]: {
@@ -118,7 +121,7 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 
 		const extent = world.metadata.extent;
 		const { width, height: rows } = landMask;
-		const signed = signedLandWithIslands(world);
+		const signed = signedLand(world);
 
 		const cellSize = Math.max(
 			(extent.maxX - extent.minX) / width,

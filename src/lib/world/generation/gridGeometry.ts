@@ -1,5 +1,18 @@
-import type { WorldExtent } from '../model/types.js';
+import type { ReadonlyWorld, WorldExtent } from '../model/types.js';
 import { extentHeight, extentWidth, lonScale, spansGlobe } from '../model/types.js';
+
+/** The height stage's default resolution: cells along the longer axis. */
+export const DEFAULT_GRID_RESOLUTION = 256;
+
+/**
+ * The resolution of the grid the land mask and the elevation share: the
+ * height stage's "Resolution". Read from the world rather than from the height
+ * stage, which the land mask's row kernels must not import.
+ */
+export function gridResolution(world: ReadonlyWorld): number {
+	const resolution = Number(world.pipeline.stepParams.height?.resolution);
+	return Number.isFinite(resolution) && resolution > 0 ? resolution : DEFAULT_GRID_RESOLUTION;
+}
 
 /**
  * Grid dimensions for a field over a given extent.

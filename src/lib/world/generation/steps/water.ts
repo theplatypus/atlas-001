@@ -5,7 +5,6 @@ import {
 	ARTIFACT_FLOW_ACCUMULATION,
 	ARTIFACT_FLOW_DIRECTION,
 	ARTIFACT_HEIGHT,
-	ARTIFACT_LAND_MASK,
 	ARTIFACT_MOISTURE,
 	ARTIFACT_TEMPERATURE,
 	ARTIFACT_WATER,
@@ -14,7 +13,6 @@ import {
 	FIELD_FLOW_DIRECTION,
 	FIELD_HEIGHT,
 	FIELD_LAKES,
-	FIELD_LAND_MASK,
 	FIELD_MOISTURE,
 	FIELD_TEMPERATURE,
 	GRAPH_LAKES
@@ -27,7 +25,7 @@ import { traceAreas } from '../vector/contour.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { computeWater } from '../water/computeWater.js';
 import type { LakeKind, WaterParams } from '../water/computeWater.js';
-import { landMaskWithIslands } from '../land.js';
+import { landFromElevation } from '../land.js';
 
 const STEP_ID = 'water';
 export const LAKE_GEOMETRY_PREFIX = 'lakes/';
@@ -74,7 +72,6 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		ARTIFACT_FLOW_DIRECTION,
 		ARTIFACT_FLOW_ACCUMULATION,
 		ARTIFACT_HEIGHT,
-		ARTIFACT_LAND_MASK,
 		ARTIFACT_TEMPERATURE,
 		ARTIFACT_MOISTURE
 	],
@@ -123,11 +120,10 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		const direction = world.fields.get(FIELD_FLOW_DIRECTION);
 		const filled = world.fields.get(FIELD_FILLED_HEIGHT);
 		const elevation = world.fields.get(FIELD_HEIGHT);
-		const landMask = world.fields.get(FIELD_LAND_MASK);
 		const temperature = world.fields.get(FIELD_TEMPERATURE);
 		const moisture = world.fields.get(FIELD_MOISTURE);
 		const removeAll: GeometryPatch = { kind: 'removeGeometryPrefix', prefix: LAKE_GEOMETRY_PREFIX };
-		if (!direction || !filled || !elevation || !landMask || !temperature || !moisture) {
+		if (!direction || !filled || !elevation || !temperature || !moisture) {
 			return {
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_DISCHARGE },
@@ -151,7 +147,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			direction: direction.data as Float32Array,
 			elevation: elevation.data as Float32Array,
 			filled: filled.data as Float32Array,
-			landMask: landMaskWithIslands(world, width, height),
+			landMask: landFromElevation(world, width, height),
 			precipitation: onGrid(moisture),
 			temperature: onGrid(temperature),
 			params

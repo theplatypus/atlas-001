@@ -19,8 +19,9 @@ shapes, with the raster reduced to shading over them. Derived artifacts: the fie
 even that: they are a way of looking at the terrain, traced from the height
 field by the map when they are shown, at the interval the layers menu sets - on land and at sea alike -
 and never stored in the world. The coast is traced from the
-continuous field the land mask thresholds, so it falls between cells and agrees
-with the mask cell for cell; land and water are traced from the same values and
+continuous field the land mask thresholds, with its sign held to the elevation,
+so it falls between cells and agrees cell for cell with the land: the ground
+above 0 m, islands included; land and water are traced from the same values and
 tile the map exactly. Biomes are smoothed scores traced where neighbours tie, so
 they meet without gaps. Region borders are curves shared exactly by both cells.
 Stored coordinates are simplified and rounded to about a metre, which took a
@@ -414,11 +415,14 @@ the land mask. At sea, with
 surface where its cone is taller than the water is deep: over shallow basins
 and at the young end of a chain the volcanoes become islands, the older and
 deeper ones stay seamounts, and islands under two cells stay shoals just below
-the surface. Off, every seamount stays under the sea. The islands are an
-output of their own, and every stage after `height` treats them as land: the
-coast draws their shores, water drains them to their own shores, and climate,
-biomes and close-zoom detail cover them; the regions and the land mask stay as
-they were, the islands lying in sea regions. Worlds saved before intra-plate
+the surface. Off, every seamount stays under the sea. Every stage after `height` reads land from the elevation alone: land is the
+ground above 0 m, so the islands are land like any other. The coast draws their
+shores, water drains them to their own shores, and climate, biomes and
+close-zoom detail cover them; the regions and the land mask stay as they were,
+the islands lying in sea regions. The land mask is the plan the height follows,
+on the height's own grid ("Resolution" in the elevation stage), and the height
+keeps every cell of it at least a metre above the sea. The islands output only
+records where each island came from. Worlds saved before intra-plate
 relief or volcanic islands existed load with them at 0 (or off) and regenerate
 as they were made, a hotspot count saved with the intra-plate stage moving to
 the hotspots stage; erosion and glaciation values saved with the height stage
@@ -666,10 +670,12 @@ would replace.
   of raw noise. Setting relief variation, terracing, warp and redistribution to
   their neutral values gives back uniform terrain everywhere.
 - The land mask is drawn from the region polygons, with their borders bent by
-  noise so the coast does not trace them exactly. A manual land/ocean override
-  stamps that region's own, unbent polygon into the mask, so an overridden
-  region keeps a polygon-shaped coastline, an honest reflection of a
-  per-region decision.
+  noise so the coast does not trace them exactly, on the elevation's grid. A
+  manual land/ocean override stamps that region's own, unbent polygon into the
+  mask, so an overridden region keeps a polygon-shaped coastline, an honest
+  reflection of a per-region decision. The override also makes the region
+  continental or oceanic crust for the plates, and reaches the elevation when
+  the stages after the mask regenerate: it never edits the elevation itself.
 - Field rasters other than relief go to MapLibre as a PNG data URL on an image
   source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the

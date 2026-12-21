@@ -31,9 +31,25 @@ export function createPipelineState(steps: AnyGenerationStep[] = STEPS): Pipelin
 	return { artifacts, stepParams, provenance: {} };
 }
 
-/** The steps that read another step's parameters, besides it. */
-export function stepsReadingParamsOf(stepId: StepId, steps: AnyGenerationStep[] = STEPS): StepId[] {
-	return steps.filter((step) => step.paramInputs?.includes(stepId)).map((step) => step.id);
+/**
+ * The steps that read another step's parameters, besides it: those reading
+ * all of them, and, given `key`, those reading that one. Without `key`, every
+ * step reading any of them.
+ */
+export function stepsReadingParamsOf(
+	stepId: StepId,
+	key?: string,
+	steps: AnyGenerationStep[] = STEPS
+): StepId[] {
+	return steps
+		.filter((step) =>
+			step.paramInputs?.some((input) =>
+				typeof input === 'string'
+					? input === stepId
+					: input.step === stepId && (key === undefined || input.keys.includes(key))
+			)
+		)
+		.map((step) => step.id);
 }
 
 export function artifactState(world: World, id: ArtifactId): ArtifactState {

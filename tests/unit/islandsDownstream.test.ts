@@ -4,6 +4,7 @@ import { runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	FIELD_BIOME,
 	FIELD_FLOW_DIRECTION,
+	FIELD_HEIGHT,
 	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
 	FIELD_TEMPERATURE_SUMMER,
@@ -16,7 +17,7 @@ import {
 } from '../../src/lib/world/model/types.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
-import { landMaskWithIslands } from '../../src/lib/world/generation/land.js';
+import { landFromElevation } from '../../src/lib/world/generation/land.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
 import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
 import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
@@ -159,24 +160,33 @@ describe('islands downstream', () => {
 				expect(['ocean', 'seaIce'], `cell ${i}`).not.toContain(biomeByIndex(biomes.data[i]!).id);
 			}
 		}
-		// The same cells computed as sea get the sea's seasons instead.
+		// The same cells just above and just below the sea: the land's seasons
+		// and the sea's, from the elevation alone.
 		const summer = Float32Array.from(world.fields.require(FIELD_TEMPERATURE_SUMMER).data);
-		const stored = world.fields.require(FIELD_ISLANDS);
-		world.fields.set(
-			FIELD_ISLANDS,
-			new ScalarField({
-				width: stored.width,
-				height: stored.height,
-				extent: stored.extent,
-				data: new Float32Array(stored.data.length)
-			})
-		);
-		await runStep(world, 'climate');
-		const asSea = world.fields.require(FIELD_TEMPERATURE_SUMMER).data;
+		const stored = world.fields.require(FIELD_HEIGHT);
+		const summerAt = async (metres: number) => {
+			const data = Float32Array.from(stored.data);
+			for (const cells of islands) for (const i of cells) data[i] = metres;
+			world.fields.set(
+				FIELD_HEIGHT,
+				new ScalarField({ width: stored.width, height: stored.height, extent: stored.extent, data })
+			);
+			await runStep(world, 'climate');
+			return Float32Array.from(world.fields.require(FIELD_TEMPERATURE_SUMMER).data);
+		};
+		const asLand = await summerAt(1);
+		const asSea = await summerAt(-1);
+		let difference = 0;
+		let count = 0;
 		for (const cells of islands) {
-			for (const i of cells) expect(summer[i], `cell ${i}`).not.toBe(asSea[i]);
+			for (const i of cells) {
+				difference += Math.abs(asLand[i]! - asSea[i]!);
+				count += 1;
+			}
 		}
-		world.fields.set(FIELD_ISLANDS, stored);
+		// Two metres of altitude make a hundredth of a degree; land and sea, far more.
+		expect(difference / count).toBeGreaterThan(0.1);
+		world.fields.set(FIELD_HEIGHT, stored);
 		await runStep(world, 'climate');
 		expect(world.fields.require(FIELD_TEMPERATURE_SUMMER).data).toEqual(summer);
 	});
@@ -188,7 +198,7 @@ describe('islands downstream', () => {
 			(extent.maxX - extent.minX) / gridWidth,
 			(extent.maxY - extent.minY) / gridHeight
 		);
-		const land = landMaskWithIslands(world, gridWidth, gridHeight);
+		const land = landFromElevation(world, gridWidth, gridHeight);
 		const wrapX = gridGeometry(world.metadata.extent, gridWidth, gridHeight).wrapX;
 		for (const cells of islands) {
 			const own = new Set(cells);

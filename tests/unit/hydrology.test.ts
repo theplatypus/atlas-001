@@ -31,10 +31,6 @@ async function buildWorld(seed = 'hydro', overrides: Record<string, unknown> = {
 		...world.pipeline.stepParams.controlPoints,
 		count: 60
 	};
-	world.pipeline.stepParams.landMask = {
-		...world.pipeline.stepParams.landMask,
-		resolution: RESOLUTION
-	};
 	world.pipeline.stepParams.height = {
 		...world.pipeline.stepParams.height,
 		resolution: RESOLUTION

@@ -5,11 +5,17 @@ import {
 	ARTIFACT_CONTROL_POINTS,
 	ARTIFACT_LAND_MASK,
 	FIELD_BIOME,
+	FIELD_HEIGHT,
+	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
 	FIELD_REGION_CELLS,
 	GRAPH_CONTROL_POINTS,
+	GRAPH_PLATES,
 	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
+import type { PlateAttributes } from '../../src/lib/world/generation/steps/plates.js';
+import { pointInRing } from '../../src/lib/world/geometry/geometry.js';
+import type { Position } from '../../src/lib/world/geometry/geometry.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import type { ControlPointId } from '../../src/lib/world/model/ids.js';
 import type { RegionAttributes } from '../../src/lib/world/generation/steps/regions.js';
@@ -372,4 +378,100 @@ describe('continental islands and overrides', () => {
 		// The stamp fills the island's side of most straits.
 		expect(narrowed).toBeGreaterThan(groups.size / 2);
 	});
+});
+
+describe('overrides and the crust', () => {
+	/** Cells of the mask's grid whose centre lies in a region's own polygon. */
+	function polygonCells(world: World, regionId: string): number[] {
+		const regions = world.graphs.require(GRAPH_REGIONS);
+		const geometryId = regions.getNodeAttribute(regionId, 'geometryId') as string;
+		const ring = world.geometries.require(geometryId).coordinates[0] as Position[];
+		const { width, height, extent } = world.fields.require(FIELD_LAND_MASK);
+		const cells: number[] = [];
+		for (let row = 0; row < height; row++) {
+			const y = extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY);
+			for (let col = 0; col < width; col++) {
+				const x = extent.minX + ((col + 0.5) / width) * (extent.maxX - extent.minX);
+				if (pointInRing(ring, x, y)) cells.push(row * width + col);
+			}
+		}
+		return cells;
+	}
+
+	/** The land area the plates are made of: continental crust, as they see it. */
+	function continentalArea(world: World): number {
+		let area = 0;
+		world.graphs.require(GRAPH_PLATES).forEachNode((_id, raw) => {
+			const plate = raw as unknown as PlateAttributes;
+			area += plate.surfaceArea * plate.landShare;
+		});
+		return area;
+	}
+
+	/** A region of the given state, away from the frame, with a fair number of cells. */
+	function pick(world: World, land: boolean): string {
+		const regions = world.graphs.require(GRAPH_REGIONS);
+		const { extent } = world.metadata;
+		const found = regions.nodes().find((id) => {
+			const a = regions.getNodeAttributes(id) as unknown as RegionAttributes;
+			const [x, y] = a.site;
+			const inside =
+				x - extent.minX > 5 && extent.maxX - x > 5 && y - extent.minY > 5 && extent.maxY - y > 5;
+			return a.land === land && inside && polygonCells(world, id).length >= 20;
+		});
+		expect(found, `a ${land ? 'land' : 'sea'} region`).toBeDefined();
+		return found!;
+	}
+
+	it('makes continental crust, and land above the sea, of a sea region set to land', async () => {
+		const world = await generate('override-crust');
+		const regionId = pick(world, false);
+		const area = (
+			world.graphs.require(GRAPH_REGIONS).getNodeAttributes(regionId) as unknown as RegionAttributes
+		).surfaceArea;
+		const before = continentalArea(world);
+		recordEdit(world, {
+			kind: 'overrideRegionLandState',
+			target: ARTIFACT_LAND_MASK,
+			regionId: regionId as `rg_${string}`,
+			land: true
+		});
+		// As the editor does: the mask stays valid, what follows it regenerates.
+		invalidateDownstream(world, ARTIFACT_LAND_MASK);
+		await runStale(world);
+		expect(continentalArea(world) - before).toBeGreaterThan(area * 0.9);
+		const cells = polygonCells(world, regionId);
+		const landMask = mask(world);
+		const elevation = world.fields.require(FIELD_HEIGHT).data;
+		const onMask = cells.filter((i) => landMask[i]! >= 0.5);
+		// Only a continental island's strait may keep sea in it.
+		expect(onMask.length).toBeGreaterThan(cells.length * 0.8);
+		for (const i of onMask) expect(elevation[i]!, `cell ${i}`).toBeGreaterThan(0);
+	}, 300_000);
+
+	it('sinks a land region set to sea into oceanic crust below the sea', async () => {
+		const world = await generate('override-crust');
+		const regionId = pick(world, true);
+		const area = (
+			world.graphs.require(GRAPH_REGIONS).getNodeAttributes(regionId) as unknown as RegionAttributes
+		).surfaceArea;
+		const before = continentalArea(world);
+		recordEdit(world, {
+			kind: 'overrideRegionLandState',
+			target: ARTIFACT_LAND_MASK,
+			regionId: regionId as `rg_${string}`,
+			land: false
+		});
+		// As the editor does: the mask stays valid, what follows it regenerates.
+		invalidateDownstream(world, ARTIFACT_LAND_MASK);
+		await runStale(world);
+		expect(before - continentalArea(world)).toBeGreaterThan(area * 0.9);
+		const landMask = mask(world);
+		const elevation = world.fields.require(FIELD_HEIGHT).data;
+		const islands = world.fields.require(FIELD_ISLANDS).data;
+		for (const i of polygonCells(world, regionId)) {
+			expect(landMask[i], `mask at ${i}`).toBe(0);
+			if (islands[i]! < 0.5) expect(elevation[i]!, `cell ${i}`).toBeLessThanOrEqual(0);
+		}
+	}, 300_000);
 });

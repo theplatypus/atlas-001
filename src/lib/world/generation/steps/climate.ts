@@ -2,13 +2,11 @@ import type { GenerationStep } from '../../pipeline/step.js';
 import type { GraphPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_HEIGHT,
-	ARTIFACT_LAND_MASK,
 	ARTIFACT_MOISTURE,
 	ARTIFACT_REGIONS,
 	ARTIFACT_TEMPERATURE,
 	FIELD_GROWING_SEASON,
 	FIELD_HEIGHT,
-	FIELD_LAND_MASK,
 	FIELD_MOISTURE,
 	FIELD_TEMPERATURE,
 	FIELD_TEMPERATURE_SUMMER,
@@ -19,7 +17,7 @@ import type { RegionAttributes } from './regions.js';
 import { getClimateGenerator } from '../climate/generator.js';
 import type { ClimateParams } from '../climate/types.js';
 import { gridGeometry } from '../gridGeometry.js';
-import { landMaskWithIslands } from '../land.js';
+import { landFromElevation } from '../land.js';
 
 const STEP_ID = 'climate';
 
@@ -36,7 +34,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 	id: STEP_ID,
 	label: 'Climate',
 	description: 'Temperature from latitude and altitude; moisture carried inland by the wind.',
-	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT, ARTIFACT_REGIONS],
+	inputs: [ARTIFACT_HEIGHT, ARTIFACT_REGIONS],
 	outputs: [ARTIFACT_TEMPERATURE, ARTIFACT_MOISTURE],
 	contents: {
 		[ARTIFACT_TEMPERATURE]: {
@@ -257,9 +255,8 @@ export const climateStep: GenerationStep<ClimateParams> = {
 
 	async run(world, params, context): Promise<WorldPatch> {
 		const height = world.fields.get(FIELD_HEIGHT);
-		const landMask = world.fields.get(FIELD_LAND_MASK);
 		const regions = world.graphs.get(GRAPH_REGIONS);
-		if (!height || !landMask || !regions) {
+		if (!height || !regions) {
 			return {
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_TEMPERATURE },
@@ -273,7 +270,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		}
 
 		const extent = world.metadata.extent;
-		const mask = landMaskWithIslands(world, height.width, height.height);
+		const mask = landFromElevation(world, height.width, height.height);
 
 		const regionIds = regions.nodes().slice().sort();
 		const sites = new Float64Array(regionIds.length * 2);

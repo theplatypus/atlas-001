@@ -37,7 +37,6 @@ async function buildPlanet(seed = 'planet'): Promise<World> {
 	};
 	world.pipeline.stepParams.landMask = {
 		...world.pipeline.stepParams.landMask,
-		resolution: RESOLUTION,
 		noiseScale: 60
 	};
 	world.pipeline.stepParams.height = {

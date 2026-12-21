@@ -99,10 +99,6 @@ describe('river threshold', () => {
 				...world.pipeline.stepParams.controlPoints,
 				count: 80
 			};
-			world.pipeline.stepParams.landMask = {
-				...world.pipeline.stepParams.landMask,
-				resolution
-			};
 			world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, resolution };
 			await runStale(world);
 			return world;

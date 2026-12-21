@@ -3,12 +3,11 @@ import type { GraphPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_BIOMES,
 	ARTIFACT_HEIGHT,
-	ARTIFACT_LAND_MASK,
 	ARTIFACT_MOISTURE,
 	ARTIFACT_REGIONS,
 	ARTIFACT_TEMPERATURE,
 	FIELD_BIOME,
-	FIELD_LAND_MASK,
+	FIELD_HEIGHT,
 	FIELD_MOISTURE,
 	FIELD_TEMPERATURE,
 	FIELD_TEMPERATURE_SUMMER,
@@ -19,7 +18,7 @@ import { BIOMES, classifyBiome, classifyBiomeIndex } from '../../biome/biomes.js
 import type { BiomeId } from '../../biome/biomes.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { rasterizeRegions, regionOrder } from '../regionRaster.js';
-import { landMaskWithIslands } from '../land.js';
+import { landFromElevation } from '../land.js';
 
 const STEP_ID = 'biomes';
 
@@ -53,13 +52,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 	id: STEP_ID,
 	label: 'Biomes',
 	description: 'Classifies every cell and region from its temperature and rainfall.',
-	inputs: [
-		ARTIFACT_TEMPERATURE,
-		ARTIFACT_MOISTURE,
-		ARTIFACT_LAND_MASK,
-		ARTIFACT_REGIONS,
-		ARTIFACT_HEIGHT
-	],
+	inputs: [ARTIFACT_TEMPERATURE, ARTIFACT_MOISTURE, ARTIFACT_REGIONS, ARTIFACT_HEIGHT],
 	outputs: [ARTIFACT_BIOMES],
 	contents: {
 		[ARTIFACT_BIOMES]: { fields: [FIELD_BIOME] }
@@ -102,9 +95,9 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		const summer = world.fields.get(FIELD_TEMPERATURE_SUMMER);
 		const winter = world.fields.get(FIELD_TEMPERATURE_WINTER);
 		const moisture = world.fields.get(FIELD_MOISTURE);
-		const landMask = world.fields.get(FIELD_LAND_MASK);
 		const regions = world.graphs.get(GRAPH_REGIONS);
-		if (!temperature || !summer || !winter || !moisture || !landMask || !regions) {
+		const elevation = world.fields.get(FIELD_HEIGHT);
+		if (!temperature || !summer || !winter || !moisture || !elevation || !regions) {
 			return {
 				fieldChanges: [{ kind: 'removeField', fieldId: FIELD_BIOME }],
 				counts: { cells: 0 }
@@ -113,7 +106,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 
 		const width = temperature.width;
 		const height = temperature.height;
-		const mask = landMaskWithIslands(world, width, height);
+		const mask = landFromElevation(world, width, height);
 		const data = new Float32Array(width * height);
 		for (let i = 0; i < data.length; i++) {
 			// The bias shifts the whole seasonal cycle, not just the mean, so a

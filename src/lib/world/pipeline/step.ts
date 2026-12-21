@@ -88,9 +88,11 @@ export interface GenerationStep<P extends Record<string, unknown> = Record<strin
 	contents: Record<ArtifactId, ArtifactContents>;
 	/**
 	 * Other steps whose parameters this one reads, as the relief skeleton
-	 * reads the height stage's: changing them regenerates this step too.
+	 * reads the height stage's: changing them regenerates this step too. A
+	 * step id stands for all of that step's parameters; `{ step, keys }` for
+	 * only those, as the land mask reads the height's resolution alone.
 	 */
-	paramInputs?: StepId[];
+	paramInputs?: ParamInput[];
 
 	defaultParams: P;
 	/** One control per parameter: every key of P, and nothing else. */
@@ -102,6 +104,9 @@ export interface GenerationStep<P extends Record<string, unknown> = Record<strin
 		context: GenerationContext
 	): Promise<WorldPatch> | WorldPatch;
 }
+
+/** Another step's parameters a step reads: all of them, or only some keys. */
+export type ParamInput = StepId | { step: StepId; keys: readonly string[] };
 
 /** Loose alias used by the registry and the runner. */
 export type AnyGenerationStep = GenerationStep<Record<string, unknown>>;

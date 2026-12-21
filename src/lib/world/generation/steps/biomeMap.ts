@@ -4,6 +4,7 @@ import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_BIOMES,
 	ARTIFACT_BIOME_MAP,
+	ARTIFACT_HEIGHT,
 	ARTIFACT_LAND_MASK,
 	FIELD_BIOME,
 	FIELD_LAND_MASK,
@@ -16,7 +17,7 @@ import { gridGeometry } from '../gridGeometry.js';
 import { resampleNearest } from '../resample.js';
 import { traceAreas } from '../vector/contour.js';
 import { gaussianBlur } from '../vector/smooth.js';
-import { signedLandWithIslands } from '../land.js';
+import { signedLand } from '../land.js';
 
 const STEP_ID = 'biomeMap';
 export const BIOME_MAP_GEOMETRY_PREFIX = 'biomeMap/';
@@ -68,7 +69,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 	id: STEP_ID,
 	label: 'Biome map',
 	description: 'Traces each biome as smooth vector shapes that meet without gaps.',
-	inputs: [ARTIFACT_BIOMES, ARTIFACT_LAND_MASK],
+	inputs: [ARTIFACT_BIOMES, ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT],
 	outputs: [ARTIFACT_BIOME_MAP],
 	contents: {
 		[ARTIFACT_BIOME_MAP]: {
@@ -119,7 +120,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		const { width, height } = biomes;
 		const cells = width * height;
 		const wrapX = gridGeometry(extent, width, height).wrapX;
-		const coastOnMask = signedLandWithIslands(world);
+		const coastOnMask = signedLand(world);
 		const coast =
 			landMask.width === width && landMask.height === height
 				? coastOnMask

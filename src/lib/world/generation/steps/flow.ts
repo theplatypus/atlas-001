@@ -9,18 +9,16 @@ import {
 	ARTIFACT_SKELETON,
 	GRAPH_SKELETON_RIDGES,
 	GRAPH_SKELETON_VALLEYS,
-	ARTIFACT_LAND_MASK,
 	FIELD_FILLED_HEIGHT,
 	FIELD_FLOW_ACCUMULATION,
 	FIELD_FLOW_DIRECTION,
-	FIELD_HEIGHT,
-	FIELD_LAND_MASK
+	FIELD_HEIGHT
 } from '../../model/types.js';
 import { getFlowGenerator } from '../flow/generator.js';
 import type { FlowParams } from '../flow/types.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { hashString } from '../rng.js';
-import { landMaskWithIslands } from '../land.js';
+import { landFromElevation } from '../land.js';
 
 const STEP_ID = 'flow';
 
@@ -36,7 +34,7 @@ export const flowStep: GenerationStep<FlowParams> = {
 	id: STEP_ID,
 	label: 'Flow routing',
 	description: 'Fills depressions, then computes D8 flow direction and accumulation.',
-	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_HEIGHT, ARTIFACT_SKELETON],
+	inputs: [ARTIFACT_HEIGHT, ARTIFACT_SKELETON],
 	outputs: [ARTIFACT_FLOW_DIRECTION, ARTIFACT_FLOW_ACCUMULATION],
 	contents: {
 		// The filled surface is what the directions descend, so it goes with them.
@@ -75,8 +73,7 @@ export const flowStep: GenerationStep<FlowParams> = {
 
 	async run(world, params, context): Promise<WorldPatch> {
 		const height = world.fields.get(FIELD_HEIGHT);
-		const landMask = world.fields.get(FIELD_LAND_MASK);
-		if (!height || !landMask) {
+		if (!height) {
 			return {
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_FLOW_DIRECTION },
@@ -87,10 +84,9 @@ export const flowStep: GenerationStep<FlowParams> = {
 			};
 		}
 
-		// The mask is generated at its own resolution; flow must be routed on the
-		// terrain grid, so resample once here rather than inside the kernel.
-		// Volcanic islands are land too, and drain to their own shores.
-		const mask = landMaskWithIslands(world, height.width, height.height);
+		// Land is the ground above the sea, islands included: they drain to
+		// their own shores.
+		const mask = landFromElevation(world, height.width, height.height);
 
 		// Water in the mountains runs down the skeleton's valleys.
 		const valleys = world.graphs.get(GRAPH_SKELETON_VALLEYS);

@@ -31,7 +31,9 @@ See `proposal.md` for the motivation and the specs for the behaviour. A few fact
 
 ### 1. The mask reads the height's resolution through `paramInputs`
 
-The land mask stage drops `resolution` from its parameters and declares `paramInputs: ['height']`. Its grid is `fieldDimensions(extent, heightParams.resolution)`. A world's saved `landMask.resolution` is ignored, and `model/world.ts` stops seeding it.
+The land mask stage drops `resolution` from its parameters and declares that it reads the height's `resolution`. Its grid is `fieldDimensions(extent, heightParams.resolution)`. A world's saved `landMask.resolution` is ignored, and `model/world.ts` stops seeding it.
+
+`paramInputs` named whole stages, so reading the height's parameters would have regenerated the land mask, and everything from the plates down, on every elevation slider. It now also takes `{ step, keys }`, and the land mask declares `{ step: 'height', keys: ['resolution'] }`. The skeleton keeps reading all of the height's parameters. The resolution is read through `gridResolution` in `gridGeometry.ts`, because the land mask's row kernels must not import the height stage.
 
 Changing the height's resolution then regenerates the land mask and everything after it: plates, tectonics, intra-plate relief, skeleton and height, where today only the skeleton and height regenerate. That is the cost of one grid. Resolution changes are rare, and the mask itself is cheap.
 

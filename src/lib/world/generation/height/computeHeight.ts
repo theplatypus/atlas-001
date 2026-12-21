@@ -278,6 +278,9 @@ export function heightRows(
 						shaped.share[o] = share;
 					}
 				}
+				// Land is where the ground stands above the sea, for every stage
+				// after this one: the land mask's land always does.
+				if (value < LAND_FLOOR) value = LAND_FLOOR;
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
 				const [wx, wy] = terrain.warp(x, y, warped);
@@ -413,6 +416,12 @@ function finishHeight(job: HeightJob, rows: RowOutput, started: number): HeightO
 		...(shaped ? { skeleton: shaped } : {})
 	};
 }
+
+/**
+ * Lowest elevation of a land mask cell, m. Land after the height is the ground
+ * above 0 m, so the mask's land must never sit on it.
+ */
+export const LAND_FLOOR = 1;
 
 /** Mountain relief, m, from which the skeleton starts to shape the ground, and by which it does entirely. */
 const MOUNTAIN_FROM = 100;

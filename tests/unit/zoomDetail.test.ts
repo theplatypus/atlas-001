@@ -40,7 +40,7 @@ import { rngFromString } from '../../src/lib/world/generation/rng.js';
 import type { Bounds, WorldDetail } from '../../src/lib/world/detail/index.js';
 import { traceLines } from '../../src/lib/world/generation/vector/contour.js';
 import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
-import { landMaskWithIslands } from '../../src/lib/world/generation/land.js';
+import { landFromElevation } from '../../src/lib/world/generation/land.js';
 
 let world: World;
 let detail: WorldDetail;
@@ -381,9 +381,9 @@ describe('detail model foundations', () => {
 });
 
 describe('detailed land and sea', () => {
-	it('agrees with the stored mask, islands included, at every cell centre at level 0', () => {
+	it('agrees with the stored land, the ground above the sea, at every cell centre at level 0', () => {
 		const mask = world.fields.get(FIELD_LAND_MASK)!;
-		const land = landMaskWithIslands(world, mask.width, mask.height);
+		const land = landFromElevation(world, mask.width, mask.height);
 		for (const { i, x, y } of centres(mask)) {
 			expect(detail.isLand(x, y, 0), `${x},${y}`).toBe(land[i]! >= 0.5);
 		}
@@ -439,7 +439,7 @@ describe('volcanic islands in detail', () => {
 		islandDetail = createWorldDetail(snapshotForDetail(islandWorld));
 		const mask = islandWorld.fields.get(FIELD_LAND_MASK)!;
 		({ width, height } = mask);
-		land = landMaskWithIslands(islandWorld, width, height);
+		land = landFromElevation(islandWorld, width, height);
 		// Island cells, grouped by flood fill, kept where no mask land is near.
 		const isIsland = (i: number) => land[i]! >= 0.5 && mask.data[i]! < 0.5;
 		const seen = new Uint8Array(land.length);

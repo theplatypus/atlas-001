@@ -202,7 +202,6 @@ export function createWorld(options: CreateWorldOptions): World {
 	};
 	pipeline.stepParams.landMask = {
 		...pipeline.stepParams.landMask,
-		resolution,
 		noiseScale: defaultContinentScaleFor(extent)
 	};
 	pipeline.stepParams.height = { ...pipeline.stepParams.height, resolution };
@@ -253,7 +252,7 @@ export function setStepParameter(world: World, stepId: StepId, key: string, valu
 	recordEdit(world, { kind: 'setStepParameter', target: PARAMS_ARTIFACT, stepId, key, value });
 	// A parameter change invalidates the step that owns it, the steps that
 	// read its parameters, and everything below.
-	const readers = new Set([stepId, ...stepsReadingParamsOf(stepId)]);
+	const readers = new Set([stepId, ...stepsReadingParamsOf(stepId, key)]);
 	for (const artifact of Object.values(world.pipeline.artifacts)) {
 		if (artifact.producedBy !== null && readers.has(artifact.producedBy)) {
 			invalidateArtifact(world, artifact.id);

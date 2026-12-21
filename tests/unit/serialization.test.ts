@@ -72,7 +72,6 @@ describe('world serialization', () => {
 			...world.pipeline.stepParams.controlPoints,
 			count: 40
 		};
-		world.pipeline.stepParams.landMask = { ...world.pipeline.stepParams.landMask, resolution: 32 };
 		world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, resolution: 32 };
 		await runStale(world);
 

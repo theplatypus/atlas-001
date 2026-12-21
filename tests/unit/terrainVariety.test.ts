@@ -12,10 +12,6 @@ const RESOLUTION = 192;
 
 async function buildWorld(overrides: Record<string, unknown> = {}): Promise<World> {
 	const world = createWorld({ seed: 'variety', createdAt: '2026-01-01T00:00:00.000Z' });
-	world.pipeline.stepParams.landMask = {
-		...world.pipeline.stepParams.landMask,
-		resolution: RESOLUTION
-	};
 	world.pipeline.stepParams.height = {
 		...world.pipeline.stepParams.height,
 		resolution: RESOLUTION,

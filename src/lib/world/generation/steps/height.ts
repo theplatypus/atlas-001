@@ -28,6 +28,7 @@ import type { HeightParams } from '../height/types.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../skeleton/types.js';
 import { skeletonCurves } from '../../skeleton/curves.js';
 import type { SkeletonParams } from '../../skeleton/types.js';
+import { DEFAULT_GRID_RESOLUTION } from '../gridGeometry.js';
 
 const STEP_ID = 'height';
 
@@ -70,7 +71,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 	},
 
 	defaultParams: {
-		resolution: 256,
+		resolution: DEFAULT_GRID_RESOLUTION,
 		maxElevation: 7000,
 		baseRelief: 1600,
 		maxDepth: 4200,
@@ -107,7 +108,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			min: 32,
 			max: 2048,
 			step: 32,
-			help: 'Cells along the longer axis; the other follows the world aspect ratio.'
+			help: 'Cells along the longer axis; the other follows the world aspect ratio. The land mask is drawn on the same grid.'
 		},
 		{
 			key: 'maxElevation',

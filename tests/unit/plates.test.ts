@@ -409,7 +409,6 @@ describe('regions on a planet', () => {
 		// several times taller than wide on the ground, and the coast drawn
 		// from them grew a comb of north-south teeth.
 		const world = createWorld({ seed: 'polar', extent: GLOBE_EXTENT });
-		setStepParameter(world, 'landMask', 'resolution', 256);
 		setStepParameter(world, 'height', 'resolution', 256);
 		const { runStep } = await import('../../src/lib/world/pipeline/pipeline.js');
 		await runStep(world, 'controlPoints');

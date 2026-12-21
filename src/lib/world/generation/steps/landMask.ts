@@ -14,7 +14,7 @@ import type { RegionAttributes } from './regions.js';
 import { smoothstep, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import type { SurfaceNoise } from '../surfaceNoise.js';
-import { fieldDimensions, usableOctaves } from '../gridGeometry.js';
+import { fieldDimensions, gridResolution, usableOctaves } from '../gridGeometry.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { rasterizeRegions, regionOrder, warpedSourceRows } from '../regionRaster.js';
 import { rngFromString } from '../rng.js';
@@ -53,7 +53,6 @@ export interface LandMaskParams extends Record<string, unknown> {
 	persistence: number;
 	lacunarity: number;
 	continentBias: number;
-	resolution: number;
 	/**
 	 * How far the coast follows the regions, from 0 to 1.
 	 *
@@ -152,9 +151,11 @@ export function createContinentSampler(
 export const landMaskStep: GenerationStep<LandMaskParams> = {
 	id: STEP_ID,
 	label: 'Land mask',
-	description: 'Splits the world into land and ocean from a continental noise field.',
+	description: 'Plans land and ocean from a continental noise field, on the elevation grid.',
 	inputs: [ARTIFACT_REGIONS],
 	outputs: [ARTIFACT_LAND_MASK],
+	// Drawn on the elevation's grid, so the height's resolution is the mask's.
+	paramInputs: [{ step: 'height', keys: ['resolution'] }],
 	contents: {
 		[ARTIFACT_LAND_MASK]: { fields: [FIELD_LAND_MASK, FIELD_LAND_POTENTIAL, FIELD_REGION_CELLS] }
 	},
@@ -166,7 +167,6 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		persistence: 0.5,
 		lacunarity: 2,
 		continentBias: 0.35,
-		resolution: 256,
 		regionInfluence: 0.85,
 		coastRoughness: 0.5,
 		closedEdges: true,
@@ -237,16 +237,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			min: 0.1,
 			max: 5,
 			step: 0.1,
-			help: 'How wide the strait between a continental island and its mainland is, in world units, so it does not depend on the mask resolution. Never narrower than two mask cells.'
-		},
-		{
-			key: 'resolution',
-			label: 'Mask resolution',
-			kind: 'number',
-			min: 32,
-			max: 2048,
-			step: 32,
-			help: 'Cells along the longer axis; the other follows the world aspect ratio.'
+			help: 'How wide the strait between a continental island and its mainland is, in world units, so it does not depend on the resolution. Never narrower than two cells.'
 		}
 	],
 
@@ -265,7 +256,8 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 
 		const extent = world.metadata.extent;
 		// Octaves finer than the raster can hold would only add aliasing.
-		const maskDims = fieldDimensions(extent, params.resolution);
+		const resolution = gridResolution(world);
+		const maskDims = fieldDimensions(extent, resolution);
 		const cellSize = Math.max(
 			extentWidth(extent) / maskDims.width,
 			extentHeight(extent) / maskDims.height
@@ -279,7 +271,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 
 		// Which region each cell is in, from the regions as drawn - curved
 		// borders included.
-		const dims = fieldDimensions(extent, params.resolution);
+		const dims = maskDims;
 		const wrapX = spansGlobe(extent);
 		const order = regionOrder(regions);
 		const owner = rasterizeRegions(world, regions, extent, dims.width, dims.height, wrapX);

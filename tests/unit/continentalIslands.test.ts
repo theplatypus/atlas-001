@@ -88,7 +88,7 @@ function cutsOf(world: World, amount: number) {
 
 async function landMaskWorld(
 	params: Record<string, unknown>,
-	options: { seed?: string; preset?: string; reverseRegions?: boolean } = {}
+	options: { seed?: string; preset?: string; reverseRegions?: boolean; resolution?: number } = {}
 ): Promise<World> {
 	const world = createWorld({
 		seed: options.seed ?? 'continental-islands',
@@ -98,6 +98,8 @@ async function landMaskWorld(
 	for (const [key, value] of Object.entries(params)) {
 		setStepParameter(world, 'landMask', key, value);
 	}
+	// The mask is drawn on the elevation's grid.
+	if (options.resolution) setStepParameter(world, 'height', 'resolution', options.resolution);
 	await runStep(world, 'controlPoints');
 	await runStep(world, 'regions');
 	if (options.reverseRegions) {
@@ -469,10 +471,10 @@ describe('strait width', () => {
 		return out;
 	}
 
-	it('is about the same at two mask resolutions', async () => {
+	it('is about the same at two resolutions', async () => {
 		const params = { continentalIslands: 1, straitWidth: 2 };
-		const coarse = await landMaskWorld({ ...params, resolution: 512 });
-		const fine = await landMaskWorld({ ...params, resolution: 1024 });
+		const coarse = await landMaskWorld(params, { resolution: 512 });
+		const fine = await landMaskWorld(params, { resolution: 1024 });
 		const a = widths(coarse);
 		const b = widths(fine);
 		const { extent } = coarse.metadata;
