@@ -68,7 +68,7 @@ Every stage run SHALL record its duration, a hash of its parameters, input and o
 
 ### Requirement: Typed stage parameters
 
-Each stage SHALL declare its parameters with defaults and specifications (number with range and step, boolean, choice among labelled options, or text) from which controls are built. Parameter specifications SHALL only name parameters the stage declares. Each specification SHALL carry a label and a one-line summary of at most 90 characters, and MAY carry a longer help text. A number specification MAY carry a unit, kept out of its label, and SHALL declare whether its range is linear or logarithmic. A logarithmic range SHALL stay positive when its step is added to its minimum. No two parameters, across all stages, SHALL share a label, and a label SHALL name what the parameter applies to where another stage has a parameter of the same kind.
+Each stage SHALL declare its parameters with defaults and specifications (number with range and step, boolean, choice among labelled options, or text) from which controls are built. Parameter specifications SHALL only name parameters the stage declares. Each specification SHALL carry a label and a one-line summary of at most 90 characters; longer explanations belong to the parameter wiki, not to the specification. A number specification MAY carry a unit, kept out of its label, and SHALL declare whether its range is linear or logarithmic. A logarithmic range SHALL stay positive when its step is added to its minimum. No two parameters, across all stages, SHALL share a label, and a label SHALL name what the parameter applies to where another stage has a parameter of the same kind.
 
 #### Scenario: A choice parameter
 

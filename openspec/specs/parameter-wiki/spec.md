@@ -1,0 +1,114 @@
+# parameter-wiki Specification
+
+## Purpose
+Defines the parameter wiki: one page per parameter topic explaining the real-world science behind it, with sources, and how the generator models it and what it simplifies, with a section per parameter. Also covers how the wiki is opened from the parameter panel, navigated, and closed.
+
+## Requirements
+
+### Requirement: One page per topic
+
+The wiki SHALL have one page for each parameter topic, titled with the topic's name. Each page SHALL have, in this order:
+
+- an "In the real world" part that explains the science behind the topic and links to at least one outside source;
+- a "How the generator does it" part that names the stages involved and says what they simplify compared with the real process;
+- a "Parameters" part with exactly one section for each parameter of the topic.
+
+A page SHALL NOT have a section for a parameter that does not exist or that belongs to another topic.
+
+#### Scenario: Every topic has its page
+
+- **WHEN** the wiki's pages are listed
+- **THEN** there is one per topic, from Land & sea to Quality, and each has its three parts in order
+
+#### Scenario: Every parameter has its section
+
+- **WHEN** the parameters of every topic are compared with the sections of its page
+- **THEN** each parameter has exactly one section, in its own topic's page, and no section names anything else
+
+#### Scenario: Sources from outside
+
+- **WHEN** the "In the real world" part of any page is read
+- **THEN** it links to at least one source outside the application
+
+### Requirement: Parameter facts from the parameter itself
+
+Each parameter section SHALL be headed with the parameter's current label. Under its heading it SHALL show the facts the parameter itself declares: for a number, its range, unit and default; for a choice, its options and default; for a switch, its default. These facts SHALL follow the parameter's declaration, so that changing a label, range or default changes the wiki without editing the page.
+
+#### Scenario: A renamed parameter
+
+- **WHEN** a parameter's label is changed in its declaration and its wiki section is opened
+- **THEN** the section is headed with the new label, though its page was not edited
+
+#### Scenario: Range and default
+
+- **WHEN** the axial tilt's section is shown
+- **THEN** it shows its range in degrees and its default of 23.4
+
+### Requirement: Opening the wiki on a parameter
+
+Every parameter in the parameter panel and in search results SHALL offer to open the wiki. Doing so SHALL show that parameter's topic page, with its section in view and marked as the one asked for. The parameter's one-line summary SHALL stay under its control.
+
+#### Scenario: From a parameter to its section
+
+- **WHEN** the wiki is opened from the glaciation parameter
+- **THEN** the Valleys & erosion page is shown with the glaciation section in view
+
+#### Scenario: Parameters that had no help
+
+- **WHEN** the wiki is opened from a parameter that had no long help before
+- **THEN** its section is shown, as for any other parameter
+
+### Requirement: Opening the wiki on a topic
+
+An open topic in the parameter panel SHALL offer to open its wiki page at the top.
+
+#### Scenario: About a topic
+
+- **WHEN** the Climate topic is open and its wiki page is asked for
+- **THEN** the Climate page is shown from its beginning
+
+### Requirement: Moving through the wiki
+
+While the wiki is open, it SHALL list every topic page and the sections of the current page, and choosing one SHALL show it. A link from one page to a parameter or topic SHALL show that page and section without leaving the wiki. A link to an outside source SHALL open in a new browser tab, leaving the editor as it was.
+
+#### Scenario: Another topic
+
+- **WHEN** the Climate page is shown and Biomes is chosen from the list of topics
+- **THEN** the Biomes page is shown from its beginning
+
+#### Scenario: A link to another page
+
+- **WHEN** a link to the base rainfall parameter is followed from the Biomes page
+- **THEN** the Climate page is shown with the base rainfall section in view
+
+#### Scenario: An outside source
+
+- **WHEN** an outside source is followed from a page
+- **THEN** it opens in a new tab, and the editor, its world and the wiki stay as they were
+
+### Requirement: Closing the wiki
+
+The wiki SHALL cover the editor until it is closed, and SHALL close with its close button, with Escape, or with a click outside it. Closing it SHALL return focus to the control that opened it. Escape pressed in the wiki SHALL NOT also clear the selection on the map.
+
+#### Scenario: Escape closes only the wiki
+
+- **WHEN** a region is selected on the map, the wiki is opened from a parameter, and Escape is pressed
+- **THEN** the wiki closes, focus is back on that parameter's wiki button, and the region is still selected
+
+### Requirement: Illustrations
+
+A page MAY include images. Every image a page uses SHALL be available with the application and SHALL carry a text alternative.
+
+#### Scenario: Images resolve
+
+- **WHEN** every image used by every page is looked up
+- **THEN** each exists and has a text alternative
+
+### Requirement: Loaded on demand
+
+The wiki's pages, images and rendering SHALL NOT be part of what the editor downloads to start. They SHALL be fetched when the wiki is first opened, and the wiki SHALL say it is loading until the page is ready.
+
+#### Scenario: Not fetched at start
+
+- **WHEN** the editor is loaded and the wiki is never opened
+- **THEN** no wiki page is fetched

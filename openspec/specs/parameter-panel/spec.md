@@ -107,12 +107,12 @@ A parameter whose value differs from its stage's default SHALL be marked as chan
 
 ### Requirement: Summary and help on demand
 
-Each parameter SHALL show its one-line summary under its control. Its long help, where it has one, SHALL be shown on request beside the control and hidden again on request, with at most one long help shown at a time.
+Each parameter SHALL show its one-line summary under its control. Each parameter SHALL offer to open the parameter wiki at its own section; the panel SHALL NOT expand long explanations beside the control.
 
 #### Scenario: Reading more about a parameter
 
-- **WHEN** the help of the glaciation parameter is requested and then the help of erosion
-- **THEN** the glaciation help is shown, then hidden as the erosion help is shown
+- **WHEN** more is asked about the glaciation parameter
+- **THEN** the parameter wiki opens at the glaciation section, and the panel itself shows only the glaciation summary
 
 ### Requirement: Search across topics
 
