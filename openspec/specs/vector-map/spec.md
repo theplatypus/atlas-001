@@ -8,7 +8,7 @@ Defines the vector shapes traced from the fields - coast, relief bands, biome sh
 
 ### Requirement: Coastline
 
-The coastline stage SHALL trace land and water as polygons and the shoreline as lines from the continuous land potential and the volcanic islands, agreeing cell for cell with the land (the land mask plus the islands), tiling the world exactly once, never drawing the edge of the world as coast, and joining landmasses split by the antimeridian.
+The coastline stage SHALL trace land and water as polygons and the shoreline as lines from the continuous land potential and the islands of every origin, agreeing cell for cell with the land (the land mask plus the islands), tiling the world exactly once, never drawing the edge of the world as coast, and joining landmasses split by the antimeridian.
 
 #### Scenario: Land and water tile the world
 
@@ -17,7 +17,7 @@ The coastline stage SHALL trace land and water as polygons and the shoreline as 
 
 #### Scenario: Islands have shores
 
-- **WHEN** the coastline is traced for a world with volcanic islands
+- **WHEN** the coastline is traced for a world with hotspot, arc and coastal islands
 - **THEN** each island is a land polygon of its own, surrounded by water, with a shoreline around it
 
 ### Requirement: Relief bands

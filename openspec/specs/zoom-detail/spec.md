@@ -36,7 +36,7 @@ The level of detail SHALL be 0 at zooms where a stored grid cell spans at most 8
 
 ### Requirement: Detailed land and sea
 
-Land and sea at a level of detail SHALL come from the stored land potential, combined with the volcanic islands, smoothly interpolated, plus further octaves of the coast's own detail noise, each half the amplitude of the one before. At level 0, every stored cell centre SHALL be land or sea exactly as in the stored land (the land mask plus the islands). At any level, the detailed coast SHALL lie within one stored cell of the stored coast.
+Land and sea at a level of detail SHALL come from the stored land potential, combined with the islands of every origin, smoothly interpolated, plus further octaves of the coast's own detail noise, each half the amplitude of the one before. At level 0, every stored cell centre SHALL be land or sea exactly as in the stored land (the land mask plus the islands). At any level, the detailed coast SHALL lie within one stored cell of the stored coast.
 
 #### Scenario: Level 0 agrees with the stored mask
 
@@ -50,7 +50,7 @@ Land and sea at a level of detail SHALL come from the stored land potential, com
 
 #### Scenario: Islands at close zoom
 
-- **WHEN** a volcanic island is viewed at level 8
+- **WHEN** a hotspot, arc or coastal island is viewed at level 8
 - **THEN** it is land surrounded by sea, its detailed elevation at least 1 m everywhere on it
 
 ### Requirement: Detailed elevation agrees with the coast

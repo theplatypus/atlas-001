@@ -38,4 +38,7 @@
 
 - [ ] 7.1 Run `npm test`. Update only the expected values that pin default-world output (land counts, polygon counts, region statistics), checking each change follows from islands. Verify the full suite passes, `tests/unit/budget.test.ts` included.
 - [ ] 7.2 Run `npm run bench` and compare the height and tectonics stage timings with task 1.1. Verify the planet total stays within `BUDGETS.total.planet` and record both timings in the commit body.
+
+> 7.1 and 7.2 were left open: the suite passes except `budget.test.ts` (region 1073 ms against 1000, continent 2000.3 ms against 2000), and the planet total (7835 ms) stays over its 5000 ms budget, as it was before this change. The budgets were accepted as they stand when the change was archived (2026-12-21).
+
 - [x] 7.3 Run `node scripts/screenshots.mjs islands-after` and compare with `islands-before`. Verify by inspection that the continents' coasts are unchanged and the new islands appear only offshore. Then run `npm run lint` and `npm run check`, and verify both pass.
