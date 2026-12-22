@@ -176,7 +176,15 @@ describe('deltas', () => {
 			expect(rivers.outDegree(id)).toBeGreaterThanOrEqual(2);
 			for (const edge of rivers.outEdges(id)) {
 				expect((rivers.getEdgeAttributes(edge) as RiverEdgeAttributes).distributary).toBe(true);
-				const mouth = rivers.getNodeAttributes(rivers.target(edge)) as RiverNodeAttributes;
+				// A smaller river may join a branch at a junction on its way down.
+				let end = rivers.target(edge);
+				while (rivers.outDegree(end) > 0) {
+					const [on] = rivers.outEdges(end);
+					expect(rivers.outDegree(end)).toBe(1);
+					expect(rivers.getEdgeAttribute(on, 'distributary')).toBe(true);
+					end = rivers.target(on);
+				}
+				const mouth = rivers.getNodeAttributes(end) as RiverNodeAttributes;
 				expect(mouth.kind).toBe('mouth');
 				expect(mouth.into).toBe('sea');
 			}

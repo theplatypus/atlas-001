@@ -183,6 +183,8 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
   generation/           deterministic RNG, noise, sampling, generation steps
     height/             the height kernel and its worker boundary
     flow/               the flow-routing kernel and its worker boundary
+    rivers/             joining river lines where they meet, splitting them into
+                        reaches, delta branches
     vector/             marching squares: field -> polygons and contour lines
   skeleton/             the relief skeleton: valley tree, ridges, their elevation
     lab/                the exact port of the mountain-lab experiment
@@ -462,7 +464,8 @@ at a mouth - on the sea coast as drawn, at the edge of the world, or in a lake
   inside the lake. Reaches that end with much less water than they carried are
   marked intermittent. A river big enough at the sea (by "delta catchment"),
   reaching it over low ground, splits a few cells inland into a delta: its own
-  channel plus up to three branches fanning out to the coast.
+  channel plus up to three branches that peel off it, clear of other rivers,
+  on the way to the coast.
 
 Each artifact carries a state: `missing`, `valid`, `dirty`, `computing`,
 `error`, `overridden`. Moving a control point leaves `controlPoints` valid and
@@ -606,6 +609,16 @@ that runs down a skeleton valley (at least 80% of its cells on the valley's
 burned line) takes the valley's inner channel as its line instead, its nodes
 snapped onto it, and is not meandered: the river lies on the floor the terrain
 carved for it at every zoom.
+
+None of those steps looks at the other rivers, so two lines may cross, or run
+on side by side, before the confluence flow routing found. A last pass over
+the drawn lines settles it (`generation/rivers/joinStems.ts`): whole rivers are
+placed one at a time, the biggest first, and each ends where it first meets one
+already there. Reaches therefore touch only at nodes. A confluence that moved
+keeps its id, never sits higher than the rivers flowing into it, and carries
+the water of every river that joins above it. Rivers sharing their last cell
+before the sea or a lake meet at a junction there and reach the shore as one,
+and a meander swings at most 0.4 of the way to the next river.
 
 Clicking a river on the map selects its edge and highlights the whole path to
 the sea. That question - "where does this water go" - is a walk over the graph,

@@ -32,6 +32,19 @@ import { rngFromString } from '../rng.js';
 import { smoothstep } from '../noise.js';
 import { computeStrahlerOrders, validateRiverDag } from '../../graph/riverDag.js';
 import { landFromElevation, potentialWithLand, signedLand } from '../land.js';
+import { BRANCH_REACH, BRANCH_SPREADS, deltaBranch } from '../rivers/deltaBranch.js';
+import {
+	joinStems,
+	lengthBetween,
+	lineBetween,
+	MEETING_DISTANCE,
+	meetsPlaced,
+	withoutLoops
+} from '../rivers/joinStems.js';
+import type { Stem } from '../rivers/joinStems.js';
+import { boundsOf, nearestOn, SegmentGrid } from '../rivers/segmentGrid.js';
+import { splitStems } from '../rivers/splitStems.js';
+import type { Apex, StemCourse } from '../rivers/splitStems.js';
 import { ScalarField } from '../../fields/scalarField.js';
 import { burnValleys } from '../../skeleton/burn.js';
 import { skeletonCurves, valleySubset } from '../../skeleton/curves.js';
@@ -60,6 +73,8 @@ const GENTLE_GRADIENT = 0.002;
 const MEANDER_WAVELENGTH = 3.5;
 /** How far a river's cell path may be straightened before smoothing, in cells. */
 const STAIRCASE_TOLERANCE = 0.5;
+/** How much of the way to the nearest other river a meander may swing: two that keep to it never meet. */
+const MEANDER_ROOM = 0.4;
 /** A reach that ends with less than this share of the most it carried is losing water. */
 const LOSING_SHARE = 0.85;
 /** A delta needs flat ground: its apex no higher than this, in metres. */
@@ -353,7 +368,8 @@ export const riversStep: GenerationStep<RiverParams> = {
 			else if (inDegree[i]! === 0) kindOf.set(i, 'source');
 		}
 
-		const graph = new Graph({ type: 'directed' });
+		// The nodes as flow routing found them, and where they are drawn.
+		const found = new Graph({ type: 'directed' });
 		const geometryChanges: GeometryPatch[] = [
 			{ kind: 'removeGeometryPrefix', prefix: RIVER_GEOMETRY_PREFIX }
 		];
@@ -361,7 +377,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 
 		const addNode = (index: number, kind: RiverNodeKind): string => {
 			const id = nodeId(index);
-			if (graph.hasNode(id)) return id;
+			if (found.hasNode(id)) return id;
 			const [x, y] = endPoint(index);
 			const attributes: RiverNodeAttributes = {
 				kind,
@@ -381,92 +397,88 @@ export const riversStep: GenerationStep<RiverParams> = {
 						? lakeIds.get(lakeAt(fromLake.get(index)!))
 						: undefined;
 			if (lake) attributes.lake = lake;
-			graph.addNode(id, attributes);
+			found.addNode(id, attributes);
 			return id;
 		};
 
+		/** A reach's line from smooth to stored, with its gradient and size for the meanders. */
+		interface Draft {
+			key: string;
+			smooth: Position[];
+			drop: number;
+			length: number;
+			discharge: number;
+			/** For a reach drawn along a valley's channel: simplified this finely, not meandered. */
+			channelTolerance?: number;
+			/** No segment longer than a cell: where a river meets a valley's. */
+			fine: boolean;
+		}
 		/**
-		 * One reach, as a line from `from` to `to`: smoothed, meandered and
-		 * simplified, then stored with its edge.
+		 * Lines from smooth to stored: meandered, simplified and rounded.
+		 * All at once, as each meander is held back by the rivers beside it.
 		 */
-		const addReach = (
-			from: string,
-			to: string,
-			smooth: Position[],
-			raw: Position[],
-			attributes: Omit<RiverEdgeAttributes, 'geometryId' | 'length' | 'slope'>,
-			options: {
-				/** How much it meanders, as a share of a river's swing. */
-				wanderScale?: number;
-				/** For a reach drawn along a valley's channel: simplified this finely, not meandered. */
-				channelTolerance?: number;
-				/** No segment longer than a cell: where a river meets a valley's. */
-				fine?: boolean;
-			} = {}
-		): void => {
-			const { wanderScale = 1, channelTolerance, fine = false } = options;
-			let length = 0;
-			for (let i = 1; i < raw.length; i++) {
-				const a = raw[i - 1]!;
-				const b = raw[i]!;
-				// Great-circle rather than planar, so a river at high latitude is
-				// not reported as longer than the same river at the equator.
-				length += arcDistance(a[0], a[1], b[0], b[1]);
-			}
-			// Flow routing moves water one cell at a time in eight directions,
-			// so the path it finds runs dead straight wherever the ground does
-			// not turn it - which, for the smallest streams, is most of the way.
-			// Real channels wander. Gentle ground lets them wander most: the
-			// gradient here is metres of fall per metre of run.
-			const gradient = length > 0 ? attributes.drop / (length * METRES_PER_DEGREE) : 0;
-			// Meanders scale with the channel: a big lowland river swings in wide
-			// loops, a brook barely bends. Sizing every stream alike drew each
-			// tiny one on a plain as the same bold zigzag.
-			const size = Math.min(
-				1,
-				Math.max(0.25, 0.25 + 0.25 * Math.log2(Math.max(1, attributes.discharge / threshold)))
+		const drawLines = (drafts: Draft[]): Position[][] => {
+			const beside = new SegmentGrid(
+				cellSize,
+				boundsOf(drafts.map((draft) => draft.smooth)),
+				grid.wrapX ? spanX : 0
 			);
-			const wander =
-				wanderScale *
-				size *
-				Math.max(0, params.meander) *
-				cellSize *
-				(0.5 + 0.5 / (1 + gradient / GENTLE_GRADIENT));
-			// Meandered after smoothing, not before: smoothing a wiggle a few
-			// cells long flattens it to a fraction of its size, and that is
-			// exactly the wiggle a small stream needs.
-			const course =
-				channelTolerance === undefined
-					? meander(smooth, wander, cellSize * (0.6 + 0.4 * size), meanderNoise, `${from}__${to}`)
-					: smooth;
-			const geometryId = `${RIVER_GEOMETRY_PREFIX}${from}__${to}`;
-			geometryChanges.push({
-				kind: 'setGeometry',
-				geometryId,
-				geometry: {
-					type: 'LineString',
-					// Smoothed, then simplified: Chaikin on a path that runs
-					// straight through most cells leaves long runs of collinear
-					// points, which were 86% of the vertices and nearly all of
-					// the 24 MB a planet's rivers used to take.
-					coordinates: quantize(
-						(fine ? (line: Position[]) => subdivide(line, finestCell) : (line: Position[]) => line)(
-							simplifyPolyline(
-								course,
-								false,
-								channelTolerance ?? Math.max(0, params.simplify) * cellSize
+			drafts.forEach((draft, k) => beside.add(k, draft.smooth));
+			return drafts.map((draft, k) => {
+				// Flow routing moves water one cell at a time in eight directions,
+				// so the path it finds runs dead straight wherever the ground does
+				// not turn it - which, for the smallest streams, is most of the way.
+				// Real channels wander. Gentle ground lets them wander most: the
+				// gradient here is metres of fall per metre of run.
+				const gradient = draft.length > 0 ? draft.drop / (draft.length * METRES_PER_DEGREE) : 0;
+				// Meanders scale with the channel: a big lowland river swings in wide
+				// loops, a brook barely bends. Sizing every stream alike drew each
+				// tiny one on a plain as the same bold zigzag.
+				const size = Math.min(
+					1,
+					Math.max(0.25, 0.25 + 0.25 * Math.log2(Math.max(1, draft.discharge / threshold)))
+				);
+				const wander =
+					size *
+					Math.max(0, params.meander) *
+					cellSize *
+					(0.5 + 0.5 / (1 + gradient / GENTLE_GRADIENT));
+				/** How far (x, y) may swing, up to `most`: a share of the way to the nearest other river. */
+				const room = (x: number, y: number, most: number): number => {
+					let nearest = most / MEANDER_ROOM;
+					beside.near([x, y], [x, y], nearest, (s) => {
+						if (s.owner === k) return;
+						const t = nearestOn(x, y, s.ax, s.ay, s.bx, s.by);
+						const gap = Math.hypot(s.ax + (s.bx - s.ax) * t - x, s.ay + (s.by - s.ay) * t - y);
+						if (gap < nearest) nearest = gap;
+					});
+					return nearest * MEANDER_ROOM;
+				};
+				// Meandered after smoothing, not before: smoothing a wiggle a few
+				// cells long flattens it to a fraction of its size, and that is
+				// exactly the wiggle a small stream needs.
+				const course =
+					draft.channelTolerance === undefined
+						? meander(
+								draft.smooth,
+								wander,
+								cellSize * (0.6 + 0.4 * size),
+								meanderNoise,
+								draft.key,
+								room
 							)
-						)
-					)
-				}
+						: draft.smooth;
+				// Smoothed, then simplified: Chaikin on a path that runs
+				// straight through most cells leaves long runs of collinear
+				// points, which were 86% of the vertices and nearly all of
+				// the 24 MB a planet's rivers used to take.
+				const line = simplifyPolyline(
+					course,
+					false,
+					draft.channelTolerance ?? Math.max(0, params.simplify) * cellSize
+				);
+				return quantize(draft.fine ? subdivide(line, finestCell) : line);
 			});
-			const edge: RiverEdgeAttributes = {
-				...attributes,
-				geometryId,
-				length,
-				slope: length > 0 ? attributes.drop / length : 0
-			};
-			graph.addDirectedEdgeWithKey(`rvs_${from}__${to}`, from, to, edge);
 		};
 
 		const deltaThreshold =
@@ -517,6 +529,20 @@ export const riversStep: GenerationStep<RiverParams> = {
 
 		for (const [index, kind] of kindOf) addNode(index, kind);
 
+		// Rivers that join in their last cell before the sea or a lake meet at a
+		// junction there, and run on to the shore as one. The mouth keeps the
+		// cell's id; the junction's is new. By mouth cell: the cell its biggest
+		// inflow comes from.
+		const joinedMouth = new Map<number, number>();
+		for (let i = 0; i < cells; i++) {
+			const after = downstream[i]!;
+			if (!isRiver[i] || after < 0 || !isRiver[after] || inDegree[after]! < 2) continue;
+			// A river leaving at the edge of the world has no way left to share.
+			if (!intoOf.has(after) || intoOf.get(after) === 'edge') continue;
+			const biggest = joinedMouth.get(after);
+			if (biggest === undefined || water[i]! > water[biggest]!) joinedMouth.set(after, i);
+		}
+
 		// --- trace each run between two nodes ---
 		/** One reach as flow routing found it, before it is smoothed and drawn. */
 		interface Reach {
@@ -526,20 +552,45 @@ export const riversStep: GenerationStep<RiverParams> = {
 			cells: number[];
 			/** Its cell path with any lake or coast ends, for its length. */
 			raw: Position[];
-			attributes: Omit<RiverEdgeAttributes, 'geometryId' | 'length' | 'slope'>;
+			/** Metres from its first cell down to its last. */
+			drop: number;
+			/** Water at its last cell. */
+			discharge: number;
 			/** Water arriving at its last cell from upstream: which inflow is the main stem. */
 			inflow: number;
+			/** The channel of a delta, below its apex. */
+			delta?: boolean;
 		}
 		const reaches: Reach[] = [];
-		const branchesToDraw: {
-			from: string;
-			to: string;
-			line: Position[];
-			attributes: Reach['attributes'];
-		}[] = [];
-		let deltas = 0;
-		/** The mouths of a delta's side branches, drawn a step thinner. */
-		const sideMouths = new Set<string>();
+		/** Where the river's end at cell `end` is drawn, beside `last`, that cell's place on its line. */
+		const endBeside = (last: Position, end: number): Position => {
+			const [ex, ey] = endPoint(end);
+			return [last[0] + (ex - positionOf(end)[0]), ey];
+		};
+		/** Where a river may split into a delta: by the apex's node, the mouth's cell and the way there. */
+		const deltaAt = new Map<string, { mouth: number; way: [Position, Position] }>();
+		for (const end of joinedMouth.keys()) {
+			const from = `${nodeId(end)}_c`;
+			const [x, y] = positionOf(end);
+			found.addNode(from, {
+				kind: 'junction',
+				x,
+				y,
+				elevation: height.data[end]!,
+				accumulation: accumulation.data[end]!,
+				discharge: water[end]!,
+				order: 1
+			} satisfies RiverNodeAttributes);
+			reaches.push({
+				from,
+				to: nodeId(end),
+				cells: [end],
+				raw: toPositions([end, end]).map((p, k) => (k === 0 ? p : endBeside(p, end))),
+				drop: 0,
+				discharge: water[end]!,
+				inflow: water[end]!
+			});
+		}
 		for (const [start, kind] of kindOf) {
 			if (kind === 'mouth' || kind === 'sink') continue;
 			const path: number[] = [start];
@@ -561,110 +612,63 @@ export const riversStep: GenerationStep<RiverParams> = {
 			// GeoJSON consumers expect to receive it.
 			const positions = toPositions(path);
 			// The line runs on to where its ends are drawn: into a lake, out
-			// of one, or onto the coast.
+			// of one, or onto the coast - from the junction, if others join it there.
 			if (fromLake.has(start)) positions.unshift(endPoint(start));
-			if (intoOf.has(end)) {
-				const [ex, ey] = endPoint(end);
-				// Continuous with the rest of the line, across the seam too.
-				const last = positions[positions.length - 1]!;
-				const shifted: Position = [last[0] + (ex - positionOf(end)[0]), ey];
-				if (shifted[0] !== last[0] || shifted[1] !== last[1]) positions.push(shifted);
-			}
-			let most = 0;
-			for (const i of path) most = Math.max(most, water[i]!);
-			const losing = kindOf.get(end) === 'sink' || water[end]! < LOSING_SHARE * most;
+			const joined = joinedMouth.has(end);
+			const last = positions[positions.length - 1]!;
+			const shore = intoOf.has(end) ? endBeside(last, end) : last;
+			if (!joined && (shore[0] !== last[0] || shore[1] !== last[1])) positions.push(shore);
 			const from = nodeId(start);
-			const reach = (a: number, b: number, cells: number) => ({
-				cells,
+			const to = joined ? `${nodeId(end)}_c` : nodeId(end);
+			const reach = (a: number, b: number) => ({
 				drop: Math.max(0, height.data[a]! - height.data[b]!),
-				accumulation: accumulation.data[b]!,
-				discharge: water[b]!,
-				order: 1,
-				intermittent: losing,
-				distributary: false
+				discharge: water[b]!
 			});
 
 			// A big river reaching the sea over flat ground drops its load and
-			// splits: the delta starts some cells back from the coast.
+			// splits: the delta starts some cells back from the coast. Of several
+			// rivers sharing a mouth, only the biggest does: the water there is
+			// theirs together, not each one's.
 			const deltaCells = deltaLength(water[end]!, deltaThreshold);
 			const apexAt = path.length - 1 - deltaCells;
 			// Points put before the first cell: the lake a river leaves.
 			const offset = fromLake.has(start) ? 1 : 0;
-			const branches =
+			const apex = path[apexAt];
+			if (
 				intoOf.get(end) === 'sea' &&
+				(!joined || joinedMouth.get(end) === path[path.length - 2]) &&
 				deltaCells > 0 &&
 				apexAt >= 1 &&
-				height.data[path[apexAt]!]! <= DELTA_MAX_ELEVATION
-					? distributaries(
-							positions[offset + apexAt]!,
-							positions[positions.length - 1]!,
-							water[end]!,
-							deltaThreshold,
-							cellSize,
-							sampleLand,
-							rngFromString(`${context.seedNamespace}::delta::${nodeId(path[apexAt]!)}`)
-						)
-					: [];
-			if (branches.length > 0) {
-				const apex = path[apexAt]!;
-				const apexId = addNode(apex, 'delta');
+				height.data[apex!]! <= DELTA_MAX_ELEVATION
+			) {
+				const apexId = addNode(apex!, 'delta');
+				deltaAt.set(apexId, { mouth: end, way: [positions[offset + apexAt]!, shore] });
 				reaches.push({
 					from,
 					to: apexId,
 					cells: path.slice(0, apexAt + 1),
 					raw: positions.slice(0, offset + apexAt + 1),
-					attributes: reach(start, apex, apexAt + 1),
+					...reach(start, apex!),
 					inflow: water[path[apexAt - 1]!]!
 				});
 				reaches.push({
 					from: apexId,
-					to: nodeId(end),
+					to,
 					cells: path.slice(apexAt),
 					raw: positions.slice(offset + apexAt),
-					attributes: { ...reach(apex, end, path.length - apexAt), distributary: true },
-					inflow: water[path[path.length - 2]!]!
-				});
-				deltas += 1;
-				branches.forEach((branch, k) => {
-					const mouthId = `${apexId}_d${k + 1}`;
-					const [x, y] = branch[branch.length - 1]!;
-					const share = water[end]! / (branches.length + 1);
-					const mouth: RiverNodeAttributes = {
-						kind: 'mouth',
-						x,
-						y,
-						elevation: 0,
-						accumulation: accumulation.data[end]! / (branches.length + 1),
-						discharge: share,
-						order: 1,
-						into: 'sea'
-					};
-					graph.addNode(mouthId, mouth);
-					sideMouths.add(mouthId);
-					branchesToDraw.push({
-						from: apexId,
-						to: mouthId,
-						line: branch,
-						attributes: {
-							cells: deltaCells,
-							drop: Math.max(0, height.data[apex]!),
-							accumulation: mouth.accumulation,
-							discharge: share,
-							order: 1,
-							intermittent: false,
-							distributary: true
-						}
-					});
+					...reach(apex!, end),
+					inflow: water[path[path.length - 2]!]!,
+					delta: true
 				});
 				continue;
 			}
 
 			reaches.push({
 				from,
-				to: nodeId(end),
+				to,
 				cells: path,
 				raw: positions,
-				attributes: reach(start, end, path.length),
+				...reach(start, end),
 				inflow: water[path[path.length - 2]!]!
 			});
 		}
@@ -754,9 +758,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 			if (tail) {
 				points[points.length - 1] = nearest(tail, points[points.length - 1]!);
 			} else if (intoOf.has(tailCell)) {
-				const [ex, ey] = endPoint(tailCell);
+				// Continuous with the rest of the line, across the seam too.
 				const end = points[points.length - 1]!;
-				const shifted: Position = [end[0] + (ex - positionOf(tailCell)[0]), ey];
+				const shifted = endBeside(end, tailCell);
 				if (shifted[0] !== end[0] || shifted[1] !== end[1]) points.push(shifted);
 			}
 			const { line, anchors } = smoothThroughNodes(
@@ -770,7 +774,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			anchors.forEach((index, n) => {
 				const node = stem[n]!.to;
 				display.set(node, line[index]!);
-				graph.mergeNodeAttributes(node, { x: line[index]![0], y: line[index]![1] });
+				found.mergeNodeAttributes(node, { x: line[index]![0], y: line[index]![1] });
 			});
 		}
 
@@ -784,7 +788,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const nodePosition = (node: string): Position => {
 			const shown = display.get(node);
 			if (shown) return shown;
-			const attributes = graph.getNodeAttributes(node) as RiverNodeAttributes;
+			const attributes = found.getNodeAttributes(node) as RiverNodeAttributes;
 			return [attributes.x, attributes.y];
 		};
 		const skeletonValleys = world.graphs.get(GRAPH_SKELETON_VALLEYS);
@@ -804,6 +808,14 @@ export const riversStep: GenerationStep<RiverParams> = {
 				const kept = [...new Set(valleyOf.values())].sort((a, b) => a - b);
 				const slot = new Map(kept.map((c, i) => [c, i]));
 				for (const [r, c] of valleyOf) valleyOf.set(r, slot.get(c)!);
+				// The last stretch to a shared shore runs down its biggest river's
+				// valley, or none: one cell long, it cannot tell by itself.
+				for (const end of joinedMouth.keys()) {
+					const last = outflowFrom.get(`${nodeId(end)}_c`)!;
+					const c = valleyOf.get(mainInflow.get(last.from)!);
+					if (c !== undefined && intoOf.get(end) === 'sea') valleyOf.set(last, c);
+					else valleyOf.delete(last);
+				}
 				const hosts = valleySubset(curves, kept);
 				const prepared = prepareSkeleton(hosts, {
 					extent,
@@ -814,11 +826,11 @@ export const riversStep: GenerationStep<RiverParams> = {
 				const channelAt = (c: number, along: number, near: Position): Position =>
 					nearest(valleyChannel(prepared, c, along, along)[0]!, near);
 				/**
-				 * Where valley `c`'s channel reaches the sea, going down it from a
-				 * cell above `along`: the last point on land, to within 1% of a
-				 * cell. Undefined if it stays on land for a cell below `along`.
+				 * How far up valley `c` its channel reaches the sea, going down it
+				 * from a cell above `along`: the last point on land, to within 1%
+				 * of a cell. Undefined if it stays on land for a cell below `along`.
 				 */
-				const channelCoast = (c: number, along: number, near: Position): Position | undefined => {
+				const channelCoast = (c: number, along: number, near: Position): number | undefined => {
 					const cellKm = cellSize * KM_PER_DEGREE;
 					const step = cellKm / 16;
 					let dry = -1;
@@ -834,7 +846,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 							if (sampleLand(channelAt(c, middle, near)) >= 0.5) dry = middle;
 							else wet = middle;
 						}
-						return channelAt(c, dry, near);
+						return dry;
 					}
 					return undefined;
 				};
@@ -845,8 +857,14 @@ export const riversStep: GenerationStep<RiverParams> = {
 				// lying beyond its valley's end stays where it is.
 				const nodes = new Set<string>();
 				for (const r of valleyOf.keys()) nodes.add(r.from).add(r.to);
-				for (const node of nodes) {
-					const attributes = graph.getNodeAttributes(node) as RiverNodeAttributes;
+				/** How far up its valley the coast lies, by the junction just above a shared mouth. */
+				const coastBelow = new Map<string, number>();
+				// Mouths first: a junction above one keeps up its valley from it.
+				const mouthsFirst = [...nodes].sort(
+					(a, b) => Number(outflowFrom.has(a)) - Number(outflowFrom.has(b))
+				);
+				for (const node of mouthsFirst) {
+					const attributes = found.getNodeAttributes(node) as RiverNodeAttributes;
 					if (attributes.lake || (attributes.into && attributes.into !== 'sea')) continue;
 					const p = nodePosition(node);
 					const out = outflowFrom.get(node);
@@ -879,18 +897,31 @@ export const riversStep: GenerationStep<RiverParams> = {
 					}
 					if (c === undefined) continue;
 					const place = valleyPlace(prepared, c, anchor[0], anchor[1]);
-					if (place.end && place.distance > place.floor) continue;
+					if (place.end && place.distance > place.floor) {
+						const shared = attributes.into && inflows.find((r) => r.from === `${node}_c`);
+						if (shared) valleyOf.delete(shared);
+						// Its valley's coast is known: up from there, not where its cell is.
+						if (!coastBelow.has(node)) continue;
+					}
 					let q: Position | undefined;
 					if (attributes.into === 'sea') {
 						// A valley reaching the sea: its river meets the coast where
 						// the channel does, if it does within a cell of the mouth.
-						q = channelCoast(c, place.along, p);
-						if (!q) continue;
+						const coast = channelCoast(c, place.along, p);
+						const shared = inflows.find((r) => r.from === `${node}_c`);
+						if (coast === undefined) {
+							if (shared) valleyOf.delete(shared);
+							continue;
+						}
+						if (shared) coastBelow.set(shared.from, coast);
+						q = channelAt(c, coast, p);
 					} else {
-						q = channelAt(c, place.along, p);
+						const coast = coastBelow.get(node);
+						const above = coast === undefined ? 0 : coast + (cellSize * KM_PER_DEGREE) / 4;
+						q = channelAt(c, Math.max(place.along, above), p);
 					}
 					display.set(node, q);
-					graph.mergeNodeAttributes(node, { x: q[0], y: q[1] });
+					found.mergeNodeAttributes(node, { x: q[0], y: q[1] });
 					moved.add(node);
 				}
 				/**
@@ -1029,22 +1060,11 @@ export const riversStep: GenerationStep<RiverParams> = {
 		// Where a river meets a valley's, its line keeps to cell-long steps.
 		const valleyEnds = new Set<string>();
 		for (const r of channels.keys()) valleyEnds.add(r.from).add(r.to);
-		let traced = 0;
-		for (const r of reaches) {
-			const channel = channels.get(r);
-			if (channel) {
-				addReach(
-					r.from,
-					r.to,
-					channel.line,
-					r.raw,
-					{ ...r.attributes, ...(channel.valley ? { valley: channel.valley } : {}) },
-					{ wanderScale: 0, channelTolerance: channel.tolerance, fine: true }
-				);
-			} else {
-				let line = smoothed.get(r) ?? r.raw;
-				const meets = moved.has(r.from) || moved.has(r.to);
-				if (meets) {
+		const lines = drawLines(
+			reaches.map((r) => {
+				const channel = channels.get(r);
+				let line = channel?.line ?? smoothed.get(r) ?? r.raw;
+				if (!channel && (moved.has(r.from) || moved.has(r.to))) {
 					line = meetEnds(
 						line,
 						nearest(nodePosition(r.from), line[0]!),
@@ -1052,20 +1072,211 @@ export const riversStep: GenerationStep<RiverParams> = {
 						cellSize
 					);
 				}
-				addReach(r.from, r.to, line, r.raw, r.attributes, {
-					fine: valleyEnds.has(r.from) || valleyEnds.has(r.to)
+				let length = 0;
+				for (let i = 1; i < r.raw.length; i++) {
+					// Great-circle rather than planar, so a river at high latitude is
+					// not reported as longer than the same river at the equator.
+					length += arcDistance(r.raw[i - 1]![0], r.raw[i - 1]![1], r.raw[i]![0], r.raw[i]![1]);
+				}
+				return {
+					key: `${r.from}__${r.to}`,
+					smooth: line,
+					drop: r.drop,
+					discharge: r.discharge,
+					length,
+					channelTolerance: channel?.tolerance,
+					fine: channel !== undefined || valleyEnds.has(r.from) || valleyEnds.has(r.to)
+				};
+			})
+		);
+
+		// --- each river ends where it first meets a bigger one ---
+		const span = grid.wrapX ? spanX : 0;
+		const lineOf = new Map(reaches.map((r, k) => [r, lines[k]!]));
+		const whole: Stem[] = [];
+		const courses: StemCourse[] = [];
+		for (const stem of stems) {
+			const last = stem[stem.length - 1]!;
+			const line: Position[] = [];
+			const marks: Stem['marks'] = [];
+			const course: StemCourse = { path: [], cells: [], own: [], joints: [] };
+			for (const r of stem) {
+				const first = r === stem[0];
+				if (!first) {
+					marks.push({ node: r.from, at: line.length - 1 });
+					course.joints.push(course.path.length - 1);
+				}
+				line.push(...lineOf.get(r)!.slice(first ? 0 : 1));
+				// The ends drawn past its cells: the lake it leaves, and the shore.
+				const lead = first && fromLake.has(r.cells[0]!) ? 1 : 0;
+				r.raw.forEach((p, i) => {
+					if (!first && i === 0) return;
+					const own = i >= lead && i - lead < r.cells.length;
+					course.path.push(p);
+					course.own.push(own);
+					course.cells.push(r.cells[Math.min(r.cells.length - 1, Math.max(0, i - lead))]!);
 				});
 			}
-			traced += 1;
+			whole.push({ key: stem[0]!.from, line, marks, end: last.to, flow: last.inflow });
+			courses.push(course);
 		}
-		for (const b of branchesToDraw) {
-			const apex = display.get(b.from);
-			const line = apex ? [nearest(apex, b.line[0]!), ...b.line.slice(1)] : b.line;
-			addReach(b.from, b.to, line, line, b.attributes, {
-				wanderScale: 0.3,
-				fine: valleyEnds.has(b.from)
+		const joined = joinStems(whole, cellSize, span, (line, end) =>
+			meetEnds(line, line[0]!, end, cellSize)
+		);
+
+		// --- deltas: branches off the channel as it is now drawn ---
+		const deltas = new Map<number, Apex & { mouth: number; branches: Position[][] }>();
+		joined.stems.forEach((stem, k) => {
+			// A river that ends on another before the sea builds none.
+			if (stem.on) return;
+			for (const { node, at } of stem.marks) {
+				const delta = deltaAt.get(node);
+				if (!delta) continue;
+				const channel = lineBetween(stem.line, at, stem.line.length - 1);
+				const branches = deltaBranches(
+					delta.way,
+					channel,
+					water[delta.mouth]!,
+					deltaThreshold,
+					cellSize,
+					sampleLand,
+					rngFromString(`${context.seedNamespace}::delta::${node}`),
+					(branch) => {
+						const { line } = withoutLoops(
+							quantize(simplifyPolyline(branch, false, Math.max(0, params.simplify) * cellSize)),
+							[]
+						);
+						// Not even near one, once it has left its channel.
+						const clear =
+							!meetsPlaced(joined.grid, line, 0, 1e-5) &&
+							!meetsPlaced(joined.grid, line, MEETING_DISTANCE * cellSize, cellSize / 2);
+						if (!clear) return undefined;
+						// The next branches keep clear of this one too.
+						joined.grid.add(-1, line);
+						return line;
+					}
+				);
+				if (branches.length > 0) deltas.set(k, { node, at, mouth: delta.mouth, branches });
+			}
+		});
+
+		// --- the network: reaches between the confluences there now are ---
+		const split = splitStems(
+			whole,
+			joined,
+			courses,
+			{ height: height.data, accumulation: accumulation.data, discharge: water },
+			deltas,
+			(k) => stems[k]![0]!.from,
+			cellSize,
+			span
+		);
+		const graph = new Graph({ type: 'directed' });
+		for (const { id, x, y, elevation, accumulation, discharge } of split.nodes) {
+			const known = found.hasNode(id)
+				? (found.getNodeAttributes(id) as RiverNodeAttributes)
+				: undefined;
+			const apex = known?.kind === 'delta';
+			graph.addNode(id, {
+				...(known ?? { order: 1 }),
+				kind: known && !apex ? known.kind : 'junction',
+				x,
+				y,
+				elevation,
+				accumulation,
+				discharge
+			});
+		}
+		for (const { id } of split.apexes.values()) graph.setNodeAttribute(id, 'kind', 'delta');
+
+		const store = (
+			from: string,
+			to: string,
+			line: Position[],
+			attributes: Omit<RiverEdgeAttributes, 'geometryId' | 'slope'>
+		): void => {
+			const geometryId = `${RIVER_GEOMETRY_PREFIX}${from}__${to}`;
+			geometryChanges.push({
+				kind: 'setGeometry',
+				geometryId,
+				geometry: { type: 'LineString', coordinates: quantize(line) }
+			});
+			const { length, drop } = attributes;
+			const edge: RiverEdgeAttributes = {
+				...attributes,
+				geometryId,
+				slope: length > 0 ? drop / length : 0
+			};
+			graph.addDirectedEdgeWithKey(`rvs_${from}__${to}`, from, to, edge);
+		};
+		const pieces = split.reaches.map((piece) => ({
+			...piece,
+			valley: valleyAlong(
+				joined.stems[piece.stem]!,
+				piece,
+				(n) => channels.get(stems[piece.stem]![n]!),
+				cellSize / 10
+			)
+		}));
+		const fromValley = new Set(pieces.filter((r) => r.valley).map((r) => r.to));
+		let traced = 0;
+		for (const { from, to, line, length, cells, stem, start, through, valley } of pieces) {
+			const upper = graph.getNodeAttributes(from) as RiverNodeAttributes;
+			const lower = graph.getNodeAttributes(to) as RiverNodeAttributes;
+			let most = 0;
+			for (const i of through) most = Math.max(most, water[i]!);
+			const id = valley?.valley;
+			store(from, to, fromValley.has(from) ? subdivide(line, finestCell) : line, {
+				length,
+				cells,
+				drop: Math.max(0, upper.elevation - lower.elevation),
+				accumulation: lower.accumulation,
+				discharge: lower.discharge,
+				order: 1,
+				intermittent:
+					lower.kind === 'sink' || water[through[through.length - 1]!]! < LOSING_SHARE * most,
+				distributary: deltas.has(stem) && start >= split.apexes.get(stem)!.at,
+				...(id ? { valley: id } : {})
 			});
 			traced += 1;
+		}
+		/** The mouths of a delta's side branches, drawn a step thinner. */
+		const sideMouths = new Set<string>();
+		for (const [k, { mouth, branches }] of deltas) {
+			const apex = split.apexes.get(k)!.id;
+			const { elevation } = graph.getNodeAttributes(apex) as RiverNodeAttributes;
+			branches.forEach((line, n) => {
+				const id = `${apex}_d${n + 1}`;
+				const [x, y] = line[line.length - 1]!;
+				const share = 1 / (branches.length + 1);
+				const side: RiverNodeAttributes = {
+					kind: 'mouth',
+					x,
+					y,
+					elevation: 0,
+					accumulation: accumulation.data[mouth]! * share,
+					discharge: water[mouth]! * share,
+					order: 1,
+					into: 'sea'
+				};
+				graph.addNode(id, side);
+				sideMouths.add(id);
+				let length = 0;
+				for (let i = 1; i < line.length; i++) {
+					length += arcDistance(line[i - 1]![0], line[i - 1]![1], line[i]![0], line[i]![1]);
+				}
+				store(apex, id, fromValley.has(apex) ? subdivide(line, finestCell) : line, {
+					length,
+					cells: deltaLength(water[mouth]!, deltaThreshold),
+					drop: Math.max(0, elevation),
+					accumulation: side.accumulation,
+					discharge: side.discharge,
+					order: 1,
+					intermittent: false,
+					distributary: true
+				});
+				traced += 1;
+			});
 		}
 
 		// --- stream order, then check the network is actually a valid DAG ---
@@ -1098,7 +1309,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 				junctions: report.junctions,
 				mouths: report.mouths,
 				sinks: report.sinks,
-				deltas,
+				deltas: deltas.size,
 				intermittent,
 				maxOrder: report.maxOrder
 			},
@@ -1112,9 +1323,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 /**
  * The skeleton valley each reach runs down, if any: the valley whose burned
  * cells cover the most of the reach's cells, when they cover at least
- * VALLEY_SHARE of them. Delta branches run on the coast, never down one.
+ * VALLEY_SHARE of them. A delta's channel runs on the coast, never down one.
  */
-function valleyReaches<R extends { cells: number[]; attributes: { distributary: boolean } }>(
+function valleyReaches<R extends { cells: number[]; delta?: boolean }>(
 	reaches: R[],
 	valleyCells: Int32Array[],
 	cellCount: number
@@ -1144,7 +1355,7 @@ function valleyReaches<R extends { cells: number[]; attributes: { distributary: 
 	const result = new Map<R, number>();
 	const tally = new Map<number, number>();
 	for (const r of reaches) {
-		if (r.attributes.distributary) continue;
+		if (r.delta) continue;
 		tally.clear();
 		for (const i of r.cells) {
 			for (let k = start[i]!; k < start[i + 1]!; k++) {
@@ -1162,6 +1373,32 @@ function valleyReaches<R extends { cells: number[]; attributes: { distributary: 
 		if (best >= 0 && most >= VALLEY_SHARE * r.cells.length) result.set(r, best);
 	}
 	return result;
+}
+
+/**
+ * The valley a piece of a stem runs down: that of the reach, as routing found
+ * it, that the piece shares the most length with. None if it also runs more
+ * than `slack` along a reach down another: it is then in neither all the way.
+ */
+function valleyAlong(
+	stem: { line: Position[]; marks: { at: number }[] },
+	piece: { start: number; end: number },
+	of: (reach: number) => { valley?: string } | undefined,
+	slack: number
+): { valley?: string } | undefined {
+	const bounds = [0, ...stem.marks.map((mark) => mark.at), stem.line.length - 1];
+	const shares: { channel: { valley?: string } | undefined; length: number }[] = [];
+	for (let n = 0; n + 1 < bounds.length; n++) {
+		const from = Math.max(piece.start, bounds[n]!);
+		const to = Math.min(piece.end, bounds[n + 1]!);
+		if (to > from) shares.push({ channel: of(n), length: lengthBetween(stem.line, from, to) });
+	}
+	shares.sort((a, b) => b.length - a.length);
+	const { channel } = shares[0] ?? {};
+	const mixed = shares.some(
+		(s) => s.channel && s.channel.valley !== channel?.valley && s.length > slack
+	);
+	return mixed ? undefined : channel;
 }
 
 /** A line with every segment longer than `most` split evenly into shorter ones. */
@@ -1222,63 +1459,58 @@ function deltaLength(discharge: number, threshold: number): number {
  * The side branches of a delta, as lines from the apex to the sea.
  *
  * The main channel already runs from the apex to the river's own mouth.
- * Branches fan out to either side of it, alternately, each a little wider
- * than the last, and leave the apex along the river before curving away -
- * which is how distributaries peel off. Each ends where it first meets the
- * sea; a branch that finds no sea within half as far again as the main channel is dropped,
- * so a delta never runs inland.
+ * Branches are fanned to either side of the way there, alternately, each a
+ * little wider than the last. One that finds no sea that way is dropped, so a
+ * delta never runs inland. The others are drawn off the channel itself,
+ * following its bends, at the first spread that keeps clear of other rivers,
+ * on its own side of the channel or else the other if that is free; failing
+ * all, dropped.
+ *
+ * @param way straight from the apex's cell to the mouth
+ * @param settle the branch as it will be stored, or undefined if it meets a river
  */
-function distributaries(
-	apex: Position,
-	mouth: Position,
+function deltaBranches(
+	way: [Position, Position],
+	channel: Position[],
 	discharge: number,
 	threshold: number,
 	cellSize: number,
 	land: (p: Position) => number,
-	random: ReturnType<typeof rngFromString>
+	random: ReturnType<typeof rngFromString>,
+	settle: (branch: Position[]) => Position[] | undefined
 ): Position[][] {
+	const [apex, mouth] = way;
 	const vx = mouth[0] - apex[0];
 	const vy = mouth[1] - apex[1];
 	const reach = Math.hypot(vx, vy);
 	if (reach < cellSize) return [];
 	const count = 1 + (discharge >= threshold * 4 ? 1 : 0) + (discharge >= threshold * 16 ? 1 : 0);
 	const branches: Position[][] = [];
+	const taken = new Set<number>();
 	const firstSide = random.next() < 0.5 ? -1 : 1;
 	for (let k = 0; k < count; k++) {
 		const side = k % 2 === 0 ? firstSide : -firstSide;
-		const angle = side * (0.5 + 0.3 * Math.floor(k / 2) + random.range(-0.08, 0.08));
-		const cos = Math.cos(angle);
-		const sin = Math.sin(angle);
-		const dx = (vx * cos - vy * sin) / reach;
-		const dy = (vx * sin + vy * cos) / reach;
-		let end: Position | undefined;
-		for (let t = reach * 0.4; t <= reach * 1.4; t += cellSize / 3) {
-			const p: Position = [apex[0] + dx * t, apex[1] + dy * t];
-			if (land(p) < 0.5) {
-				end = p;
-				break;
-			}
+		const wider = 0.3 * Math.floor(k / 2);
+		const angle = side * (0.5 + wider + random.range(-0.08, 0.08));
+		const dx = (vx * Math.cos(angle) - vy * Math.sin(angle)) / reach;
+		const dy = (vx * Math.sin(angle) + vy * Math.cos(angle)) / reach;
+		let sea = false;
+		for (let t = reach * 0.4; t <= reach * BRANCH_REACH && !sea; t += cellSize / 3) {
+			sea = land([apex[0] + dx * t, apex[1] + dy * t]) < 0.5;
 		}
-		if (!end) continue;
-		// A quadratic curve leaving along the river and bending out to the end.
-		const length = Math.hypot(end[0] - apex[0], end[1] - apex[1]);
-		const control: Position = [
-			apex[0] + (vx / reach) * length * 0.45,
-			apex[1] + (vy / reach) * length * 0.45
-		];
-		const steps = Math.max(4, Math.ceil((length / cellSize) * 2));
-		const line: Position[] = [];
-		for (let n = 0; n <= steps; n++) {
-			const t = n / steps;
-			const a = (1 - t) * (1 - t);
-			const b = 2 * (1 - t) * t;
-			const c = t * t;
-			line.push([
-				a * apex[0] + b * control[0] + c * end[0],
-				a * apex[1] + b * control[1] + c * end[1]
-			]);
+		if (!sea) continue;
+		// Two branches down one side would run on together, but for the third,
+		// which is wider.
+		const sides = [side, -side].filter((s) => !taken.has(s) || (s === side && k >= 2));
+		const ways = BRANCH_SPREADS.flatMap((spread) => sides.map((s) => s * (spread + wider)));
+		for (const spread of ways) {
+			const branch = deltaBranch(channel, spread, cellSize, land);
+			const settled = branch && settle(branch);
+			if (!settled) continue;
+			branches.push(settled);
+			taken.add(Math.sign(spread));
+			break;
 		}
-		branches.push(line);
 	}
 	return branches;
 }
@@ -1380,14 +1612,16 @@ function chaikin(points: Position[], iterations: number): Position[] {
  * points to be a curve. The swing fades to nothing within three quarters of a
  * cell of either end, so every reach still starts and ends exactly on its
  * node and joins its neighbours where it did. Each reach draws its own offsets,
- * so two streams running side by side do not swing in step.
+ * so two streams running side by side do not swing in step, and `room` holds
+ * each swing back where another river runs close by.
  */
 function meander(
 	points: Position[],
 	amplitude: number,
 	cellSize: number,
 	noise: SurfaceNoise,
-	key: string
+	key: string,
+	room: (x: number, y: number, most: number) => number
 ): Position[] {
 	if (amplitude <= 0 || points.length < 2) return points;
 	const along = [0];
@@ -1439,7 +1673,8 @@ function meander(
 		const ty = after[1] - before[1];
 		const length = Math.hypot(tx, ty) || 1;
 		const height = amplitude * (0.55 + 0.45 * noise.raw(p[0] + ox, p[1] + oy, slow));
-		const push = height * fade * Math.sin(angle + 0.9 * noise.raw(p[0] + oy, p[1] + ox, slow));
+		const swing = height * fade * Math.sin(angle + 0.9 * noise.raw(p[0] + oy, p[1] + ox, slow));
+		const push = Math.sign(swing) * room(p[0], p[1], Math.abs(swing));
 		return [p[0] - (ty / length) * push, p[1] + (tx / length) * push];
 	});
 }

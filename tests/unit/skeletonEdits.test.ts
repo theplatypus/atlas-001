@@ -539,10 +539,13 @@ describe('edited relief skeletons', () => {
 					rivers.getNodeAttribute(target, 'y') as number
 				);
 				// Its valley joins the one its river goes on down, where the
-				// river meets it: the junction is there or below, never above.
+				// river meets it: the junction is there or below, never far above.
+				// The two channels come together at a slant on a floor they share,
+				// so their lines may touch up to about its width above the mouth.
 				if (mouth.distance > mouth.floor || node.distance > node.floor) return;
 				checked++;
-				if (node.along > mouth.along + 1) wrong.push(`${edge}: ${node.along} above ${mouth.along}`);
+				if (node.along > mouth.along + 2 * node.floor)
+					wrong.push(`${edge}: ${node.along} above ${mouth.along}`);
 			});
 			return { checked, wrong };
 		};

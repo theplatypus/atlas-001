@@ -13,6 +13,7 @@ import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import { prepareSkeleton, valleyPlace } from '../../src/lib/world/skeleton/evaluate.js';
 import type { PreparedSkeleton } from '../../src/lib/world/skeleton/evaluate.js';
 import { validateRiverDag } from '../../src/lib/world/graph/riverDag.js';
+import { KM_PER_DEGREE } from '../../src/lib/world/skeleton/domain.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../src/lib/world/skeleton/types.js';
 
 const SEEDS = ['bench-1', 'zoom-detail'];
@@ -87,6 +88,42 @@ describe('rivers down the relief skeleton', () => {
 		expect(reaches).toBeGreaterThan(50);
 		// Nearly all of each such reach runs in its valley.
 		expect(inside / points).toBeGreaterThan(0.9);
+	});
+
+	it.each(SEEDS)('makes one river of those running down one valley (%s)', (seed) => {
+		const { world, prepared, index, cell } = samples.get(seed)!;
+		const rivers = world.graphs.require(GRAPH_RIVERS);
+		// How far up its valley each reach runs, from where to where, on its floor.
+		const runs = new Map<string, { edge: string; low: number; high: number }[]>();
+		rivers.forEachEdge((edge, attributes) => {
+			const valley = attributes.valley as string | undefined;
+			if (!valley) return;
+			let low = Infinity;
+			let high = -Infinity;
+			for (const [x, y] of lineOf(world, attributes.geometryId as string)) {
+				const place = valleyPlace(prepared, index.get(valley)!, x, y);
+				if (place.distance > place.floor) continue;
+				low = Math.min(low, place.along);
+				high = Math.max(high, place.along);
+			}
+			runs.set(valley, [...(runs.get(valley) ?? []), { edge, low, high }]);
+		});
+		let joined = 0;
+		for (const reaches of runs.values()) {
+			reaches.sort((a, b) => b.high - a.high);
+			for (let n = 1; n < reaches.length; n++) {
+				const above = reaches[n - 1]!;
+				const below = reaches[n]!;
+				// Never two side by side: each starts where the one above it ends.
+				expect(below.high - above.low).toBeLessThan(0.05 * cell * KM_PER_DEGREE);
+				const node = rivers.source(below.edge);
+				if (rivers.target(above.edge) !== node) continue;
+				joined += 1;
+				expect(rivers.getNodeAttribute(node, 'kind')).toBe('junction');
+				expect(rivers.inDegree(node)).toBeGreaterThan(1);
+			}
+		}
+		expect(joined).toBeGreaterThan(10);
 	});
 
 	it.each(SEEDS)('lets rivers leave the mountains without a jump (%s)', (seed) => {
