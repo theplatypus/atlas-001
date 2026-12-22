@@ -2,7 +2,7 @@
 
 ### Requirement: Export and import
 
-Export SHALL download the whole world, edit log included, as a binary file named `<world id>.world`. "Export recipe" SHALL download the world's recipe as `<world id>.recipe.world`. Import SHALL load a `.world` file, a `.recipe.world` file or a `.world.json` file exported by an earlier build, recognising which it is from the file's first bytes rather than its name. A recipe SHALL be regenerated once it is loaded, and any stage whose output differs from the saved recipe SHALL be named in the status line. A failed import SHALL report the failure without losing the current world.
+Export SHALL download the whole world, edit log included, as a binary file named `<world id>.world`. "Export recipe" SHALL download the world's recipe as `<world id>.recipe.world`. Import SHALL load a `.world` file, a `.recipe.world` file or a `.world.json` file exported by an earlier build, recognising which it is from the file's first bytes rather than its name. A recipe SHALL be regenerated once it is loaded, and any stage whose output differs from the saved recipe SHALL be named in the status line. A failed import SHALL report the failure without losing the current world. A world SHALL only be exported between runs, never half made.
 
 #### Scenario: Reloading an exported world
 

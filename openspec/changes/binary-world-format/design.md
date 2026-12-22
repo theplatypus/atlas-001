@@ -6,19 +6,23 @@ See proposal.md for the motivation. What the code does today, and what it sets:
 
 - **The seam.** `src/lib/world/serialization/serializer.ts` defines `WorldSerializer` (`serialize`, `deserialize`, `stringify`, `parse`), all synchronous, and one implementation, `JsonWorldSerializer`. It writes `formatVersion: 1`, metadata, graphs (graphology `export()`), geometries, fields as base64 of their `Float32Array` bytes, pipeline state (artifact states, step parameters, provenance with output hashes), the edit log, and `generatedBy`. `deserialize` also carries every parameter migration so far: erosion, glaciation, hotspot relief and islands, the hotspot count's move, the skeleton artifact, and the hand-added hotspot counter.
 - **Callers.** `editorStore.exportJson()` and `importJson(text)`. `WorldPanel.svelte` downloads `<id>.world.json` as `application/json`, and its file input accepts `application/json,.json`. The tests use `worldSerializer` in `serialization.test.ts`, `zoomDetail.test.ts`, `skeletonStage.test.ts` and `intraplate.test.ts`. The e2e tests `milestone-a`, `size` and `milestone-c` export and re-import, and `milestone-c` parses the exported JSON to read geometries.
-- **Fields.** All are `Float32Array`. Every preset stores 22 of them at the height resolution: 256 × 171 for a region, 512 × 341 for a continent, 1536 × 725 for a planet. Six hold small integers: biomes, flow direction, lakes, land mask, islands and region cells.
+- **Fields.** All are `Float32Array`. Every preset stores 23 of them, since the land mask moved onto the height grid (`land-from-elevation`): 256 × 171 for a region, 512 × 341 for a continent, 1536 × 725 for a planet. Six hold small integers: biomes, flow direction, lakes, land mask, islands and region cells.
 - **Control points.** `sampleSpacedPoints` in `generation/sampling.ts` is dart throwing with a grid accelerator. On a planet it draws latitude by its sine, measures arc distance and widens the grid reach near the poles. The default spacing is `0.65 · √(extentArea / count)`, with the area in square degrees. `controlPoints.ts` names points `cp_g####` by index. Points are stored in the `controlPoints` graph and saved, so loading never resamples them. They are resampled only when the stage reruns: when one of its parameters changes, or in a recipe. Control point edits name points by id.
+- **Parameters.** A stage parameter needs a unique label and a summary of at most 90 characters, a place in `paramLayout.ts`, and a section on its topic's wiki page. Unit tests fail without them.
+- **Provenance hashes are taken when a stage runs.** An edit applied in place afterwards, such as a moved control point, leaves its artifact `valid` with the hash from before the edit.
 - **Determinism.** Regenerating a preset from its seed reproduces every artifact hash: all 19 artifacts matched on the region and the planet, seed `bench-1`.
 
 ### Measurements
 
-Node 24, this worktree at `fb12b66`, seed `bench-1`, measured with a throwaway script run with `vite-node` (not committed):
+Node 24, at `2518d51`, seed `bench-1`, with `npm run world-size`:
 
-| Preset    | JSON v1 (pretty) | Gzipped | Fields base64 | Fields raw | Graphs JSON | Geometries JSON |  Write |   Read | Generate |
-| --------- | ---------------: | ------: | ------------: | ---------: | ----------: | --------------: | -----: | -----: | -------: |
-| Region    |          28.4 MB |  5.1 MB |        4.9 MB |     3.7 MB |     15.5 MB |          0.7 MB | 0.21 s | 0.14 s |    2.3 s |
-| Continent |          46.0 MB | 11.3 MB |       19.5 MB |    14.7 MB |     14.0 MB |          2.8 MB | 0.49 s | 0.17 s |    2.4 s |
-| Planet    |         187.9 MB | 54.8 MB |      124.6 MB |    93.5 MB |     24.5 MB |         12.9 MB | 3.64 s | 0.59 s |    9.1 s |
+| Preset    | JSON v1 (pretty) | Gzipped | Fields raw | Graphs JSON | Geometries JSON |  Write |   Read | Generate |
+| --------- | ---------------: | ------: | ---------: | ----------: | --------------: | -----: | -----: | -------: |
+| Region    |          30.3 MB |  5.4 MB |     4.0 MB |     16.3 MB |          0.8 MB | 0.20 s | 0.12 s |    1.8 s |
+| Continent |          49.2 MB | 11.9 MB |    16.1 MB |     14.5 MB |          3.2 MB | 0.40 s | 0.13 s |    2.5 s |
+| Planet    |         202.5 MB | 57.6 MB |   102.5 MB |     25.0 MB |         13.7 MB | 2.29 s | 0.54 s |    8.3 s |
+
+The breakdowns below are from the first draft, at `fb12b66`, when the planet had 22 fields and its JSON was 188 MB.
 
 - **Graphs.** The skeleton's two graphs are most of them. On the planet, valleys are 10.0 MB (39 k nodes) and ridges 4.8 MB, rivers 6.2 MB and regions 3.1 MB.
 - **Field compression.** The planet's 93.5 MB of fields deflate to 40.9 MB as they are. Shuffling each float's four bytes into four planes first brings that to 32.3 MB (21% less). The region's fields go from 1.68 MB to 1.41 MB. Through `CompressionStream`, the planet's shuffled fields take 1.6 s to compress and 0.3 s to decompress.
@@ -42,7 +46,7 @@ Node 24, this worktree at `fb12b66`, seed `bench-1`, measured with a throwaway s
 **Non-Goals:**
 
 - **Lazy loading.** Every chunk is decoded at load. The chunk table makes loading a field on first use possible later, but `FieldStore.get` is synchronous and every stage reads fields eagerly.
-- **Encoding in a worker.** Compression runs through the browser's streams. Only the byte shuffle, about 0.1 s on the planet, runs on the calling thread.
+- **Encoding in a worker.** Compression runs through the browser's streams. The snapshot that comes first (the byte shuffle and the JSON) runs on the calling thread.
 - **Byte-identical files across browsers.** The compressed bytes depend on the engine's zlib. Only what a file decodes to is guaranteed everywhere.
 - **Reading a version 2 file in an older build.**
 - **Changing what a region's spacing is measured in.** It stays plain degrees, as today; see Open Questions.
@@ -60,9 +64,9 @@ chunks    gzip(bytes) one after another, in header table order
 ```
 
 - **The header** holds:
-  - `kind`, `full` or `recipe`;
+  - `kind`, `full` or `recipe`, and for a recipe `outputHashes` (§3);
   - `metadata`, `pipeline` and `edits`;
-  - `generatedBy` (`app`, `version` from `package.json`, `exportedAt`);
+  - `generatedBy` (`app`, `exportedAt`), as in version 1;
   - `chunks`, a table of `{ name, kind, offset, length, filter, ... }`, where offsets are from the end of the header.
 
   Field chunks also carry `width`, `height` and `extent`.
@@ -73,16 +77,17 @@ chunks    gzip(bytes) one after another, in header table order
   - **`geometries`**: a JSON outline (ids, types and ring and line lengths) followed by every coordinate as a little-endian Float64 column. JSON would cost the `-0` the biome map has, and the column is 9.0 MB raw against 12.9 MB of text on the planet.
 - **JSON with exact numbers.** The header and graph JSON go through a replacer that writes `-0`, `NaN` and `±Infinity` as `{"$num": "-0"}` and the like, and a reviver restores them. None appears in today's graphs (all graph digests match after a JSON round trip), but nothing stops a stage from producing one.
 - **Compression: gzip through `CompressionStream` and `DecompressionStream`.** Both exist in current browsers and in Node 18 and later, so the same code runs in the editor, the unit tests and the scripts. Gzip carries a CRC-32 and the uncompressed length, and `DecompressionStream` rejects a damaged or truncated stream. A failure is wrapped as "chunk `<name>` is damaged". That gives the "damaged file" scenario without a checksum of our own.
-- **Chunks are compressed one by one** and decoded with `Promise.all`. That keeps one field's buffer in flight at a time when writing, and the table already supports loading a single chunk later.
+- **The world is copied before anything is awaited.** The editor stays usable while a save compresses, and an edit made meanwhile must not end up in half the file. So `encode` first makes every chunk's raw bytes in one synchronous pass, which the shuffle does anyway, and only then compresses them, one by one, dropping each as it goes. On the planet that holds about 140 MB for a moment, less than the string it replaces.
+- **Decoding** runs over all chunks with `Promise.all`, and the table already supports loading a single chunk later.
 - **Estimated sizes**, from the measurements:
-  - planet: 32.3 MB of fields, 4.7 MB of graphs and the rest, and an estimated 4 to 5 MB of geometries, about 42 MB in all, against 188 MB;
-  - region: about 4.6 MB, against 28.4 MB.
+  - planet: about 35 MB of fields, 5 MB of graphs and the rest, and an estimated 4 to 5 MB of geometries, about 45 MB in all, against 202 MB;
+  - region: about 4.9 MB, against 30.3 MB.
 
   The spec's ceiling for the planet is 50 MB.
 
 Alternatives:
 
-- _Keep JSON and gzip the whole document._ It is 54.8 MB on the planet, but it still builds a 188 MB string first, which costs 3.6 s and a large peak of memory, and it still loses `-0`.
+- _Keep JSON and gzip the whole document._ It is 57.6 MB on the planet, but it still builds a 202 MB string first, which costs 2.3 s and a large peak of memory, and it still loses `-0`.
 - _MessagePack or CBOR._ They need a dependency, typed arrays still want a chunk of their own, and they gain little over JSON plus gzip for the graphs.
 - _A zip archive with one file per chunk._ It needs a zip library, and it adds nothing a chunk table does not already give.
 - _Quantising fields to 16 bits._ It breaks exactness, which is the point.
@@ -121,7 +126,8 @@ The pipeline is deterministic: regeneration reproduced all 19 hashes. Saving onl
 A recipe is therefore offered as a second export for sharing:
 
 - it is the same container, `kind: 'recipe'`, with no chunks;
-- loading it marks every artifact missing, clears the provenance and keeps the recorded output hashes aside;
+- its header also holds `outputHashes`, the hash of every `valid` artifact **computed as it is saved**. The hashes in the provenance will not do: they date from before any edit applied in place, so a world with a moved control point would always be reported as different;
+- loading it marks every artifact missing, clears the provenance and keeps those hashes aside;
 - the editor then runs the pipeline and compares the hashes;
 - the status line names any stage whose output differs, for example "Loaded recipe; regenerated with differences in: height, flow".
 
@@ -139,30 +145,33 @@ _Alternative: drop only the fields that are cheap to regenerate (a "lean" full s
   - the first point is drawn as today, its latitude by its sine;
   - each candidate is placed by the great-circle destination formula from a seeded bearing and arc distance;
   - its longitude is wrapped into the extent, and candidates beyond the latitude limits less the margin are rejected;
-  - distances are arc distances, as today.
+  - distances are arc distances, as today, and the grid reach is the exact longitude span of the spacing at that latitude. Dart throwing uses `1 / cos(latitude)`, which falls slightly short near the poles; it is left alone, so old worlds resample identically.
 - **On a region**, the annulus is in plain degrees, as the current spacing test is.
 - **Count.**
   - The default spacing becomes `k_p · √(area / count)`. On a planet, `area` is the sphere's surface between the latitude limits in square degrees, `(180/π)² · 2π · (sin maxY − sin minY)`. On a region it is the extent's area, as today.
   - `k_p` is calibrated so that, over the bench seeds, the filled set is 2% to 10% over `count`. The expectation is about 0.85, against dart throwing's 0.65.
   - A seeded partial Fisher–Yates shuffle then keeps exactly `count` points, in the order they were placed, and ids `cp_g####` follow that order.
-  - Thinning a well-spread set at random keeps it uniform and keeps the spacing. With an explicit `minSpacing`, the set is filled at that spacing and `count` is a cap, as it is for darts.
+  - Thinning a well-spread set at random keeps it uniform and keeps the spacing.
+  - An explicit `minSpacing` is a floor: the set is filled at the larger of it and the default spacing. Filling at the value itself would place millions of points on a planet at 0.1, then thin them into noise. Where the floor is the larger, `count` is a cap, as it is for darts.
+  - If a fill falls short of `count` without the floor being the cause, which can happen on small or narrow custom worlds, the spacing shrinks by 5% and the world is filled again.
 - **Time.** Bridson is linear in the points. Planet dart throwing takes 560 to 700 ms today, and the new sampler is expected to stay under 100 ms.
 
 _Alternative: tune r by bisection until the filled set has exactly `count` points._ It needs several runs, and it does not always land exactly.
 
 ### 5. Compatibility of control points: a parameter, not a format flag
 
-- `controlPoints.defaultParams` gains `sampler: 'poisson'`, shown in the stage panel as a choice: "Poisson disc" or "Dart throwing".
+- `controlPoints.defaultParams` gains `sampler: 'poisson'`, shown under Land & sea, Regions, as a choice: "Poisson disc" or "Dart throwing". Its wiki section says what each does, and the page's account of the stage, of the minimum spacing and of the attempts is rewritten for it.
 - `migrateLoaded` sets `sampler: 'dart'` when a saved world's control point parameters lack it. This is the same pattern as `erosion: 0` for worlds saved before erosion.
 
 A saved world therefore never changes on load, because its points are stored, and it does not change when its control points regenerate either. Its `cp_g####` ids, and the edits naming them, keep pointing at the same points. Switching an old world to "Poisson disc" is a logged parameter edit like any other. No generator version flag is needed: the parameter is the flag, and it is saved in both full saves and recipes.
 
 ## Risks / Trade-offs
 
-- **`CompressionStream` cannot be tuned.** Its level and output are the engine's. → Sizes are measured in Node in tests, against a 50 MB ceiling with room above the 42 MB estimate. Determinism is promised only for what a file decodes to.
+- **`CompressionStream` cannot be tuned.** Its level and output are the engine's. → Sizes are measured in Node in tests, against a 50 MB ceiling with room above the 45 MB estimate. Determinism is promised only for what a file decodes to.
+- **A run may be going when a world is saved or a recipe is loaded.** A save then would keep half-made stages. → Export waits for the run: its buttons are disabled while one is going, like "Generate new world". Loading a recipe lets the running one finish before it starts its own.
 - **Async load changes callers.** `importJson` is called synchronously today. → `importWorld` is async, and `WorldPanel` already awaits `file.text()`. The tests that use `worldSerializer.parse` can keep calling `JsonWorldSerializer` directly, and new round-trip tests use `encode` and `decode`.
-- **Peak memory on a planet.** Decoding holds the compressed file (about 42 MB) and the decoded fields (93.5 MB) together. Today it holds a 188 MB string and its parse. → Acceptable, and lower than today.
-- **Every test pinned to today's control points changes.** These are tests with exact region ids, positions or counts for a seed, `npm run hashes` baselines, and calibrations done on fixed seeds, for example `docs/relief-skeleton/calibration.md` and the e2e handles. → Task 4.4 reruns the whole suite and updates the expectations that depend on point positions, reviewing each rather than bulk-updating. Calibrated constants are not re-tuned unless a test shows a real regression.
+- **Peak memory on a planet.** Decoding holds the compressed file (about 45 MB) and the decoded fields (102.5 MB) together. Today it holds a 202 MB string and its parse. → Acceptable, and lower than today.
+- **Every test pinned to today's control points changes.** These are tests with exact region ids, positions or counts for a seed, `npm run hashes` baselines, and calibrations done on fixed seeds, for example `docs/relief-skeleton/calibration.md` and the e2e handles. → Task 4.5 reruns the whole suite and updates the expectations that depend on point positions, reviewing each rather than bulk-updating. Calibrated constants are not re-tuned unless a test shows a real regression.
 - **Thinning can open small holes.** Removing up to 10% of a maximal set leaves some places farther from a point than the spacing. → The "No large gaps" scenario bounds them at twice the spacing, and it is checked on the bench seeds. If it fails, the calibrated overshoot is lowered.
 - **Graph JSON can still be large in memory.** On the planet it is a 24.5 MB string before compression. → Acceptable for now. Columnar graphs are the next step if the skeleton grows.
 
