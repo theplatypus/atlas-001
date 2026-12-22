@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
+import { JsonWorldSerializer } from '../../src/lib/world/serialization/serializer.js';
 import { createWorld, setStepParameter } from '../../src/lib/world/model/world.js';
 import {
 	artifactState,
@@ -168,7 +168,7 @@ describe('worlds saved before the skeleton', () => {
 			readFileSync('tests/unit/fixtures/world-before-hotspots.json', 'utf8')
 		) as { pipeline: { stepParams: Record<string, Record<string, unknown>> } };
 		doc.pipeline.stepParams.height!.erosion = 0.4;
-		const world = worldSerializer.deserialize(doc as never);
+		const world = new JsonWorldSerializer().deserialize(doc as never);
 		expect(world.pipeline.stepParams.skeleton?.erosion).toBe(0.4);
 		expect(world.pipeline.stepParams.height).not.toHaveProperty('erosion');
 		expect(world.pipeline.stepParams.height).not.toHaveProperty('glaciation');

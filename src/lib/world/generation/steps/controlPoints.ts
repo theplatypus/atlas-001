@@ -3,7 +3,7 @@ import type { GenerationStep } from '../../pipeline/step.js';
 import type { WorldPatch } from '../../pipeline/patch.js';
 import { ARTIFACT_CONTROL_POINTS, GRAPH_CONTROL_POINTS } from '../../model/types.js';
 import { generatedControlPointId } from '../../model/ids.js';
-import { sampleSpacedPoints } from '../sampling.js';
+import { sampleSpacedPoints, type Sampler } from '../sampling.js';
 
 const STEP_ID = 'controlPoints';
 
@@ -12,6 +12,7 @@ export interface ControlPointParams extends Record<string, unknown> {
 	minSpacing: number;
 	margin: number;
 	attemptsPerPoint: number;
+	sampler: Sampler;
 }
 
 export interface ControlPointAttributes {
@@ -43,7 +44,8 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 		count: 180,
 		minSpacing: 0,
 		margin: 0.5,
-		attemptsPerPoint: 30
+		attemptsPerPoint: 30,
+		sampler: 'poisson'
 	},
 
 	paramSpecs: [
@@ -60,7 +62,7 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 		{
 			key: 'minSpacing',
 			label: 'Min spacing',
-			summary: 'Closest two control points may lie, in world units; 0 picks it from the count.',
+			summary: 'Least distance between control points, in world units; 0 leaves it to the count.',
 			kind: 'number',
 			min: 0,
 			max: 10,
@@ -78,17 +80,28 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 		{
 			key: 'attemptsPerPoint',
 			label: 'Attempts / point',
-			summary: 'Tries to place each point before giving up; matters when Min spacing is tight.',
+			summary: 'Tries around each point before moving on; more pack the points a little closer.',
 			kind: 'number',
 			min: 1,
 			max: 200,
 			step: 1
+		},
+		{
+			key: 'sampler',
+			label: 'Point sampler',
+			summary: 'How points are scattered; dart throwing is how worlds saved earlier were made.',
+			kind: 'choice',
+			options: [
+				{ value: 'poisson', label: 'Poisson disc' },
+				{ value: 'dart', label: 'Dart throwing' }
+			]
 		}
 	],
 
 	run(world, params, context): WorldPatch {
 		const rng = context.rng.forStep(STEP_ID);
 		const positions = sampleSpacedPoints(rng, {
+			sampler: params.sampler,
 			extent: world.metadata.extent,
 			count: Math.max(0, Math.floor(params.count)),
 			minSpacing: params.minSpacing,

@@ -16,6 +16,7 @@
 		"bench": "vite-node --config scripts/vite.bench.config.ts scripts/bench.ts",
 		"profile": "vite-node --config scripts/vite.bench.config.ts scripts/profile.ts",
 		"hashes": "vite-node --config scripts/vite.bench.config.ts scripts/hashes.ts",
+		"world-size": "vite-node --config scripts/vite.bench.config.ts scripts/world-size.ts",
 		"calibrate": "vite-node --config scripts/vite.bench.config.ts scripts/calibrate.ts"
 	},
 	"devDependencies": {

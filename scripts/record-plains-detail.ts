@@ -30,7 +30,9 @@ const worlds = {
 
 const out: Record<string, { points: [number, number][]; levels: number[][] }> = {};
 for (const [name, world] of Object.entries(worlds)) {
-	// As the test builds them: no hotspot or old-range heights.
+	// As the test builds them: control points thrown as darts, and no hotspot
+	// or old-range heights.
+	setStepParameter(world, 'controlPoints', 'sampler', 'dart');
 	setStepParameter(world, 'height', 'hotspotRelief', 0);
 	setStepParameter(world, 'height', 'ancientRelief', 0);
 	await runStale(world);

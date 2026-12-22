@@ -8,6 +8,8 @@ import {
 	runStepAndDownstream
 } from '../../src/lib/world/pipeline/pipeline.js';
 import { STEPS, artifactContents } from '../../src/lib/world/pipeline/registry.js';
+import { digestGraph } from '../../src/lib/world/pipeline/digest.js';
+import { Graph } from '../../src/lib/world/graph/graphStore.js';
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
 import {
 	ARTIFACT_HEIGHT,
@@ -197,6 +199,14 @@ describe('digests', () => {
 		const b = new Graph();
 		b.addNode('n', { label: 'a', y: 2, x: 1 });
 		expect(digestGraph(a)).toBe(digestGraph(b));
+	});
+
+	it('count an attribute set to undefined as no attribute, as a saved world does', () => {
+		const plain = new Graph();
+		plain.addNode('a', { x: 1 });
+		const cleared = new Graph();
+		cleared.addNode('a', { x: 1, island: undefined });
+		expect(digestGraph(cleared)).toBe(digestGraph(plain));
 	});
 
 	it('tell apart values that would print alike', async () => {

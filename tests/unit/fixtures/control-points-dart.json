@@ -1,0 +1,38 @@
+{
+	"region/bench-1": {
+		"points": 180,
+		"hash": "0f8363fd799627b71e050c87681048cd"
+	},
+	"region/bench-2": {
+		"points": 180,
+		"hash": "235de5b9a4c4a49eb0e4767c377d375b"
+	},
+	"region/bench-3": {
+		"points": 180,
+		"hash": "ba9f4921e793decf90761919cd7a8ef7"
+	},
+	"continent/bench-1": {
+		"points": 717,
+		"hash": "b42164b15a10db763b8db803d5bc07c4"
+	},
+	"continent/bench-2": {
+		"points": 719,
+		"hash": "aa1bdfdf8dd7f72e6f09755a48c55dab"
+	},
+	"continent/bench-3": {
+		"points": 715,
+		"hash": "daeaed4b0e7e908c12ddc3fec649be39"
+	},
+	"planet/bench-1": {
+		"points": 3508,
+		"hash": "2f451c26ec119fce87b4725244e0f1ba"
+	},
+	"planet/bench-2": {
+		"points": 3503,
+		"hash": "ce9ff67672fd13f3df4ad9bb63283c3e"
+	},
+	"planet/bench-3": {
+		"points": 3510,
+		"hash": "68896452915fa81257546a86ae82a6c6"
+	}
+}

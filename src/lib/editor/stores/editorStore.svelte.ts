@@ -20,6 +20,7 @@ import { describePlace } from '../describe.js';
 import type { PlaceDetails } from '../describe.js';
 import { nextManualControlPointId, nextManualHotspotId } from '$world/model/ids.js';
 import type { ArtifactState, World, WorldExtent } from '$world/model/types.js';
+import type { WorldEdit } from '$world/model/edits.js';
 import { spansGlobe } from '$world/model/types.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
@@ -62,7 +63,7 @@ import {
 	runStep,
 	runStepAndDownstream
 } from '$world/pipeline/pipeline.js';
-import { worldSerializer } from '$world/serialization/serializer.js';
+import { compareWithRecorded, worldSerializer } from '$world/serialization/serializer.js';
 
 export type Selection =
 	| { kind: 'region'; id: RegionId }
@@ -168,6 +169,12 @@ class EditorStore {
 	wiki = $state<{ topic: TopicId; section: string | null } | null>(null);
 	/** A regeneration was asked for while one was running: run once more after it. */
 	#rerun = false;
+	/** A recipe just opened, until it has been regenerated and checked. */
+	#recipe: {
+		world: World;
+		lastEdit: WorldEdit | undefined;
+		recordedHashes: Record<string, string>;
+	} | null = null;
 
 	get world(): World {
 		return this.#world;
@@ -423,7 +430,13 @@ class EditorStore {
 			return;
 		}
 		await this.#guard(async () => {
-			const results = await runStale(this.#world);
+			const world = this.#world;
+			const results = await runStale(world);
+			const report = this.#recipeReport(world);
+			if (report) {
+				this.bump(report);
+				return;
+			}
 			if (results.length === 0) {
 				this.bump('Everything is already up to date.');
 				return;
@@ -764,12 +777,23 @@ class EditorStore {
 
 	// --- serialization ---------------------------------------------------
 
-	exportJson(): string {
-		return worldSerializer.stringify(this.#world);
+	/** The world as a file. Ask between runs: a stage under way is half made. */
+	exportWorld(): Promise<Uint8Array<ArrayBuffer>> {
+		return worldSerializer.encode(this.#world);
 	}
 
-	importJson(text: string): void {
-		this.#world = worldSerializer.parse(text);
+	/** Only what regenerates the world: its seed, parameters and edits. */
+	exportRecipe(): Promise<Uint8Array<ArrayBuffer>> {
+		return worldSerializer.encode(this.#world, { kind: 'recipe' });
+	}
+
+	/**
+	 * Opens a world file, of either format version. A recipe is regenerated.
+	 * If the file cannot be read, this throws and the current world stays.
+	 */
+	async importWorld(bytes: Uint8Array): Promise<void> {
+		const { world, recordedHashes } = await worldSerializer.decode(bytes);
+		this.#world = world;
 		this.selection = null;
 		// The size control follows the world that is now on the map.
 		const extent = this.#world.metadata.extent;
@@ -780,7 +804,30 @@ class EditorStore {
 			this.customSize = footprintOf(extent);
 			this.worldPreset = 'custom';
 		}
-		this.bump(`Loaded world "${this.#world.metadata.name}".`);
+		if (recordedHashes) {
+			this.#recipe = { world, lastEdit: world.edits.at(-1), recordedHashes };
+			this.bump(`Loading recipe "${world.metadata.name}"…`);
+			await this.runAll();
+		} else {
+			this.bump(`Loaded world "${world.metadata.name}".`);
+		}
+	}
+
+	/**
+	 * What to say of a recipe once it is regenerated: which stages came out
+	 * other than when it was saved. Null when no recipe is waiting, or when it
+	 * was edited while it ran, since it is then meant to differ.
+	 */
+	#recipeReport(world: World): string | null {
+		const recipe = this.#recipe;
+		// The run may be of the world that was open before it.
+		if (recipe?.world !== world) return null;
+		this.#recipe = null;
+		if (world.edits.at(-1) !== recipe.lastEdit) return null;
+		const loaded = `Loaded recipe "${world.metadata.name}"`;
+		const differ = compareWithRecorded(world, recipe.recordedHashes);
+		if (differ.length === 0) return `${loaded}.`;
+		return `${loaded}; regenerated with differences in: ${differ.map((id) => getStep(id).label).join(', ')}.`;
 	}
 
 	// --- rivers ----------------------------------------------------------

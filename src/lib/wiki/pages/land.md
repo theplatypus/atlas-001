@@ -24,7 +24,7 @@ Three stages decide where the land is: **Control points**, **Voronoi regions** a
 
 **Regions.**
 
-1. **Control points** scatters points over the world by plain dart throwing: a random point is kept if it lies at least a minimum spacing from every point already kept, and dropped after too many failed tries. On a planet, latitudes are drawn so that points spread evenly over the surface instead of crowding the poles, and the spacing is measured along the sphere.
+1. **Control points** scatters points over the world with a [Poisson-disc sampler](https://en.wikipedia.org/wiki/Supersampling#Poisson_disk), in the fast form given by Robert Bridson in 2007. From a first random point it grows outwards, trying places between one and two spacings from a point already there and keeping those with no other point closer than the spacing, until nothing more fits. It fills the world at a spacing that takes a few percent more points than asked for, then drops the surplus at random. On a planet, distances are measured along the sphere, so points spread evenly over the ground instead of crowding the poles.
 2. **Voronoi regions** gives each point its Voronoi cell. The diagram is built in a Mercator projection, which stretches latitude exactly as much as longitude at every point, so cells keep their shape on the ground even at high latitudes, then mapped back. Lloyd relaxation can even out the cells first.
 3. Each shared border is bowed into a gentle curve and given an irregular wiggle, computed from the border alone so the two regions either side agree exactly. Neighbouring regions are joined in a graph that later stages use: [plates](#topic:plates) are grown from regions, for one.
 
@@ -46,7 +46,7 @@ Three stages decide where the land is: **Control points**, **Voronoi regions** a
 - Sea level is fixed. There are no ice ages to expose the shelves or drown them again; the shelf is a slope of set width in [Terrain texture](#topic:terrain).
 - The coast is rough at a few chosen sizes: the bending of region borders, the capes and bays of a few cells, and the noise blended in. Waves, rivers, glaciers and drowned valleys do not shape it.
 - Continental islands are cut where a landmass has a narrow neck, by a rule about its shape, not where a rising sea would flood a low land bridge.
-- The control points come from simple dart throwing, not a true Poisson-disc sampler, so they are well spread but not as evenly as they could be.
+- On a bounded world, the spacing of the control points is measured in degrees on the map, not on the ground, so regions far from the equator are narrower than they look.
 
 ## Parameters
 
@@ -64,7 +64,7 @@ How far the coast departs from the outline of the regions. It does two things. I
 
 ### controlPoints.count
 
-How many control points seed the regions, and so how many regions there are. Few points make large regions and chunky continents with smooth outlines; many make small regions and land that can follow the noise into fine peninsulas and islands. The size of a region is the generator's yardstick in many places: a hotspot volcano's cone and swell, the width of old [sutures](#intraplate.sutureWidth) and the size of [continental islands](#landMask.continentalIslands), which are one to three regions, all scale with it. Fewer points than asked for can be placed when the [Min spacing](#controlPoints.minSpacing) is too large to fit them.
+How many control points seed the regions, and so how many regions there are. Few points make large regions and chunky continents with smooth outlines; many make small regions and land that can follow the noise into fine peninsulas and islands. The size of a region is the generator's yardstick in many places: a hotspot volcano's cone and swell, the width of old [sutures](#intraplate.sutureWidth) and the size of [continental islands](#landMask.continentalIslands), which are one to three regions, all scale with it. The world gets exactly this many, unless the [Min spacing](#controlPoints.minSpacing) is too large to fit them.
 
 ### landMask.closedEdges
 
@@ -92,7 +92,7 @@ How much finer each layer of continent noise is than the one before: at 2 each l
 
 ### controlPoints.minSpacing
 
-The closest two control points may lie, in world units. At 0 the stage picks a spacing from the world's area and the [point count](#controlPoints.count): about two thirds of what evenly laid points would have, so that dart throwing can still place them all. Larger values force more even regions, but if the spacing is too large for the count, some points cannot be placed and the world has fewer regions than asked.
+The closest two control points may lie, in world units. At 0 the stage works the spacing out from the world's area and the [point count](#controlPoints.count), so that the points just fill the world. With the Poisson-disc [sampler](#controlPoints.sampler) this is a floor: a value below that spacing changes nothing, since the points are already further apart. A larger one leaves no room for all of them, and the world has fewer regions than asked, as many as fit. With dart throwing, any value replaces the worked-out spacing, and a small one lets points fall close together.
 
 ### controlPoints.margin
 
@@ -100,7 +100,11 @@ A strip along the edge of a bounded world, in world units, where no control poin
 
 ### controlPoints.attemptsPerPoint
 
-How many random positions the stage tries for each point before giving up on it. A try fails when it falls closer than the minimum spacing to a point already placed. The default spacing is chosen so that dart throwing can place every point. With a tight [Min spacing](#controlPoints.minSpacing), few attempts leave points out, for fewer and larger regions than asked, and more attempts pack them in more fully.
+How hard the stage looks for room for each point. The Poisson-disc [sampler](#controlPoints.sampler) tries this many places around a point before deciding that nothing more fits there. Around 30 finds nearly all the room there is; more pack the points slightly closer to evenly, for a little more time. With only a few, it gives up while there is still room, and has to start again at a smaller spacing until it has the count, so the points come out less even. Dart throwing tries this many random positions for each point and leaves the point out if all of them are too close to another.
+
+### controlPoints.sampler
+
+How the control points are scattered. **Poisson disc** grows the points outwards from the first until the world is full, so they are evenly spread, with no large gap and no two too close, and there are as many as asked for. **Dart throwing** drops points at random and keeps those far enough from the others. It is slower, leaves more uneven gaps, and on a planet comes out about an eighth short of the count. It is kept for worlds saved before the Poisson-disc sampler, which open with it so that their regions stay where they are when they regenerate, and edits to them still apply. Switching such a world to Poisson disc moves every control point, and with them the continents.
 
 ### regions.relaxation
 

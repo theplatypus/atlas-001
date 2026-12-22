@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createWorld } from '../../src/lib/world/model/world.js';
+import { createWorld, setStepParameter } from '../../src/lib/world/model/world.js';
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import { FIELD_HEIGHT, FIELD_LAND_MASK } from '../../src/lib/world/model/types.js';
 import { signedCoastDistance } from '../../src/lib/world/generation/distanceField.js';
@@ -12,6 +12,9 @@ const RESOLUTION = 192;
 
 async function buildWorld(overrides: Record<string, unknown> = {}): Promise<World> {
 	const world = createWorld({ seed: 'variety', createdAt: '2026-01-01T00:00:00.000Z' });
+	// Pinned as it was before the Poisson-disc sampler: the limits below
+	// were set on this world, and the roughness measured varies with the regions.
+	setStepParameter(world, 'controlPoints', 'sampler', 'dart');
 	world.pipeline.stepParams.height = {
 		...world.pipeline.stepParams.height,
 		resolution: RESOLUTION,

@@ -15,7 +15,7 @@ import type { ValleySample } from '../../src/lib/world/detail/valleys.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { pointInRing } from '../../src/lib/world/geometry/geometry.js';
 import type { Position } from '../../src/lib/world/geometry/geometry.js';
-import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
+import { JsonWorldSerializer } from '../../src/lib/world/serialization/serializer.js';
 import {
 	createWorldDetail,
 	sampleBicubic,
@@ -80,6 +80,9 @@ function summitOf(w: World): { x: number; y: number } {
 
 beforeAll(async () => {
 	world = createWorld({ seed: 'zoom-detail' });
+	// Pinned as it was before the Poisson-disc sampler, which moves every
+	// region: the limits below were set on this world's ranges.
+	setStepParameter(world, 'controlPoints', 'sampler', 'dart');
 	// Pinned as it was before continental islands: their straits change the
 	// whole world downstream, and with them three cross-sections round the
 	// summit stop matching at level 9 with finishing erosion.
@@ -871,6 +874,7 @@ describe('relief as the map shows it', () => {
 		// A world whose highest range stands above 3,000 m, as the scenario asks:
 		// the shared world's highest range is lower once eroded.
 		const ranged = createWorld({ seed: 'zoom-detail-range' });
+		setStepParameter(ranged, 'controlPoints', 'sampler', 'dart');
 		await runStale(ranged);
 		const detail = createWorldDetail(snapshotForDetail(ranged));
 		const summit = highestCell(ranged);
@@ -1211,7 +1215,8 @@ describe('river-guided valleys', () => {
 describe('determinism', () => {
 	it('gives the same answers from independent details, and saves nothing', () => {
 		// The export time aside, which differs between any two exports.
-		const saved = () => worldSerializer.stringify(world).replace(/"exportedAt": "[^"]*"/, '');
+		const saved = () =>
+			new JsonWorldSerializer().stringify(world).replace(/"exportedAt": "[^"]*"/, '');
 		const before = saved();
 		// As the tile worker receives it: a structured clone.
 		const snap = snapshotForDetail(world);
@@ -1398,8 +1403,10 @@ describe('calm stored valleys', () => {
 	) as Record<string, { points: [number, number][]; levels: number[][] }>;
 
 	beforeAll(async () => {
-		// A region with high ranges, and a planet.
+		// A region with high ranges, and a planet, as they were before the
+		// Poisson-disc sampler: the fixture below was recorded on those.
 		ranged = createWorld({ seed: 'zoom-detail-range' });
+		setStepParameter(ranged, 'controlPoints', 'sampler', 'dart');
 		await runStale(ranged);
 		// The plains fixture (scripts/record-plains-detail.ts) was recorded
 		// without intra-plate heights, which raise some of its plains, and
@@ -1412,6 +1419,7 @@ describe('calm stored valleys', () => {
 			extent: WORLD_PRESETS.find((p) => p.id === 'planet')!.extent
 		});
 		for (const w of [plainRegion, planet]) {
+			setStepParameter(w, 'controlPoints', 'sampler', 'dart');
 			setStepParameter(w, 'height', 'hotspotRelief', 0);
 			setStepParameter(w, 'height', 'ancientRelief', 0);
 			setStepParameter(w, 'height', 'arcVolcanoes', 0);

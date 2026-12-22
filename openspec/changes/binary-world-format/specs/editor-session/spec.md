@@ -16,7 +16,7 @@ Export SHALL download the whole world, edit log included, as a binary file named
 
 #### Scenario: Reloading a recipe
 
-- **WHEN** a world with a moved control point is exported as a recipe, the editor reloaded and the recipe imported
+- **WHEN** a world with a moved control point is exported as a recipe, the editor reloaded in the same browser and the recipe imported
 - **THEN** the world is regenerated with the control point where it was moved, the same regions as before, and no stage reported as different
 
 #### Scenario: A file that is not a world

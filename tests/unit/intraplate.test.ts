@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
+import { JsonWorldSerializer } from '../../src/lib/world/serialization/serializer.js';
 import { describe, expect, it } from 'vitest';
 import {
 	createWorld,
@@ -72,6 +72,16 @@ async function generate(
 	await runUpToIntraplate(world);
 	return world;
 }
+
+/**
+ * The planet the track tests read, pinned as it was before the Poisson-disc
+ * sampler: it has hotspots whose plates move fast and far enough to measure.
+ */
+const tracksPlanet = (trackAge: number): Promise<World> =>
+	generate('tracks', GLOBE_EXTENT, (w) => {
+		setStepParameter(w, 'controlPoints', 'sampler', 'dart');
+		setStepParameter(w, 'intraplate', 'trackAge', trackAge);
+	});
 
 async function runUpToIntraplate(world: World): Promise<void> {
 	for (const step of orderedSteps()) {
@@ -231,9 +241,7 @@ describe('hotspot tracks', () => {
 	});
 
 	it('leaves each hotspot with its plate, and stays on that plate', async () => {
-		const world = await generate('tracks', GLOBE_EXTENT, (w) =>
-			setStepParameter(w, 'intraplate', 'trackAge', 20)
-		);
+		const world = await tracksPlanet(20);
 		const plates = world.graphs.get(GRAPH_PLATES)!;
 		const { plateAt } = lattice(world);
 		let checked = 0;
@@ -251,9 +259,7 @@ describe('hotspot tracks', () => {
 	}, 60_000);
 
 	it('doubles in length when its plate goes twice as fast', async () => {
-		const world = await generate('tracks', GLOBE_EXTENT, (w) =>
-			setStepParameter(w, 'intraplate', 'trackAge', 10)
-		);
+		const world = await tracksPlanet(10);
 		const plates = world.graphs.get(GRAPH_PLATES)!;
 		const plateId = hotspots(world).find(([, h]) => h.trackLength > 0)![1].plate;
 		const plate = plates.getNodeAttributes(plateId) as unknown as PlateAttributes;
@@ -286,9 +292,7 @@ describe('hotspot tracks', () => {
 	}, 60_000);
 
 	it('turns with its plate, and no other track changes', async () => {
-		const world = await generate('tracks', GLOBE_EXTENT, (w) =>
-			setStepParameter(w, 'intraplate', 'trackAge', 20)
-		);
+		const world = await tracksPlanet(20);
 		const before = new Map(hotspots(world).map(([id, h]) => [id, trackOf(world, h)]));
 		const moved = hotspots(world).find(([, h]) => h.trackLength > 0)![1].plate;
 		const plate = world.graphs
@@ -505,7 +509,8 @@ describe('hotspots stage', () => {
 		expect(saved.length).toBeGreaterThan(0);
 		const world = await generate('saved-before', undefined, (w) => {
 			const p = w.pipeline.stepParams;
-			p.controlPoints = { ...p.controlPoints, count: 40 };
+			// Saved before the Poisson-disc sampler.
+			p.controlPoints = { ...p.controlPoints, count: 40, sampler: 'dart' };
 			// Saved before continental islands, which would cut straits.
 			p.landMask = { ...p.landMask, continentalIslands: 0 };
 			p.height = { ...p.height, resolution: 32 };
@@ -519,7 +524,7 @@ describe('hotspots stage', () => {
 			expect(hotspot.manual, id).toBe(false);
 		}
 		// And the relief built from them is the relief the build before made.
-		const reloaded = worldSerializer.parse(
+		const reloaded = new JsonWorldSerializer().parse(
 			readFileSync('tests/unit/fixtures/world-before-hotspots.json', 'utf8')
 		);
 		for (const id of [FIELD_HOTSPOT_RELIEF, FIELD_SUTURE_RELIEF]) {

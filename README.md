@@ -188,7 +188,7 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
     lab/                the exact port of the mountain-lab experiment
   detail/               close-zoom detail: a pure function of a world snapshot
   parallel/             a row pool that splits per-cell kernels across threads
-  serialization/        WorldSerializer (JSON today, swappable)
+  serialization/        WorldSerializer: the .world file, and the older JSON
 
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
   tiles/                close-zoom vector and relief tiles, built in a worker
@@ -262,9 +262,10 @@ Everything that measures or walks the surface accounts for this:
   left, the originals, one right - so a cell at the antimeridian is bounded by
   its true neighbour rather than by the edge of the map. Only the middle copy is
   kept, and neighbours are folded back onto the generator they copy.
-- **Control points** are drawn with latitude distributed by its sine, which
-  spreads them evenly over the surface. Sampling latitude uniformly instead
-  bunches them at the poles, where the ground is narrow.
+- **Control points** are placed by a Poisson-disc sampler that measures along
+  the surface, which spreads them evenly over it. Worlds saved before it keep
+  the dart throwing they were made with (the "Point sampler" parameter), so
+  their points and the edits on them stay put when they regenerate.
 - **Grids** (land mask, elevation, flow) wrap in longitude, and cell width is
   computed per row: a degree of longitude covers half as much ground at 60
   degrees of latitude as at the equator. Distances, flow routing and river
@@ -509,7 +510,8 @@ output hashes, entity counts.
 - Shift-click the map to add a control point - or, with hotspot handles shown,
   a hotspot.
 - "Remove point" in the inspector deletes one.
-- Export/Import round-trips the whole world, including the edit log.
+- Export/Import round-trips the whole world, including the edit log (see
+  [World files](#world-files)).
 
 `window.__atlas001Map` exposes the MapLibre instance for debugging and for
 end-to-end tests that need to project world coordinates to pixels;
@@ -632,16 +634,38 @@ second pass on the calling thread: at 1024x1024 that keeps 1670 ms of the
 1672 ms step off the UI thread. This is the seam a Rust/WASM implementation
 would replace.
 
+## World files
+
+Export writes `<world id>.world`: a binary file of format version 2, a quarter
+of its JSON or less (about 44 MB for a planet).
+
+```
+8 bytes   89 57 42 57 0D 0A 1A 0A   ("\x89WBW\r\n\x1a\n")
+u32 LE    format version
+u32 LE    header length in bytes
+header    gzip(JSON): metadata, parameters, provenance, edits, table of chunks
+chunks    gzip(bytes): one per field, one for the graphs, one for the geometries
+```
+
+Every value comes back bit for bit, so nothing needs regenerating, and gzip's
+checksum tells which chunk of a damaged file is broken. The code is in
+`src/lib/world/serialization/`.
+
+- **`.recipe.world`**, from "Export recipe", is the header alone: the seed,
+  parameters and edits, a few kilobytes to share. Opening it runs the whole
+  pipeline, then names in the status line any stage whose output is not what it
+  was when saved. Only the same build in the same browser is sure to give the
+  same world: a changed generator makes another one, and another browser may
+  round some last digits differently, which is reported too but does not show.
+- **`.world.json`**, the format before, still opens. Exporting it again converts
+  it. The file's first bytes tell the formats apart, not its name.
+- A build from before version 2 cannot open a `.world` file.
+
 ## Known simplifications
 
 - Region adjacency comes from the Delaunay triangulation, not from comparing
   clipped cell boundaries. The two differ only for cells whose shared Voronoi
   edge falls entirely outside the clip box.
-- Control-point sampling is dart-throwing with a minimum-distance rejection
-  test, not a true Poisson-disc sampler. It is deterministic and well-spread;
-  Bridson can replace it behind the same signature.
-- The whole world is serialized as JSON. Field encoding is base64 and will not
-  scale, which is fine until fields get large.
 - Erosion is the skeleton's: detachment-limited stream power on its points,
   driven by drained area rather than the climate's rainfall (the climate comes
   after the elevation it depends on), and only in the mountains - plains are

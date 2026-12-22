@@ -290,7 +290,10 @@ describe('plate motion', () => {
 
 describe('growing plates', () => {
 	it('keeps today’s plates when no salt is given', async () => {
-		const world = await generate('plates');
+		// On the control points of the time, thrown as darts.
+		const world = await generate('plates', undefined, (w) =>
+			setStepParameter(w, 'controlPoints', 'sampler', 'dart')
+		);
 		const regions = world.graphs.get(GRAPH_REGIONS)!;
 		const assignment = regionOrder(regions)
 			.map((id) => `${id}:${(regions.getNodeAttributes(id) as unknown as RegionAttributes).plate}`)

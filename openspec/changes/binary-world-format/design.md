@@ -67,16 +67,14 @@ chunks    gzip(bytes) one after another, in header table order
   - `kind`, `full` or `recipe`, and for a recipe `outputHashes` (§3);
   - `metadata`, `pipeline` and `edits`;
   - `generatedBy` (`app`, `exportedAt`), as in version 1;
-  - `chunks`, a table of `{ name, kind, offset, length, filter, ... }`, where offsets are from the end of the header.
-
-  Field chunks also carry `width`, `height` and `extent`.
+  - `chunks`, a table of `{ name, offset, length, filter, info? }`, where offsets are from the end of the header. A field's `info` holds its `width`, `height` and `extent`.
 
 - **Chunks:**
   - **`field:<id>`**, one per field, sorted by id. It is the field's Float32 bytes, little-endian, with filter `shuffle4`: byte k of every value goes to plane k.
   - **`graphs`**: the graph store's `export()` as JSON.
   - **`geometries`**: a JSON outline (ids, types and ring and line lengths) followed by every coordinate as a little-endian Float64 column. JSON would cost the `-0` the biome map has, and the column is 9.0 MB raw against 12.9 MB of text on the planet.
 - **JSON with exact numbers.** The header and graph JSON go through a replacer that writes `-0`, `NaN` and `±Infinity` as `{"$num": "-0"}` and the like, and a reviver restores them. None appears in today's graphs (all graph digests match after a JSON round trip), but nothing stops a stage from producing one.
-- **Compression: gzip through `CompressionStream` and `DecompressionStream`.** Both exist in current browsers and in Node 18 and later, so the same code runs in the editor, the unit tests and the scripts. Gzip carries a CRC-32 and the uncompressed length, and `DecompressionStream` rejects a damaged or truncated stream. A failure is wrapped as "chunk `<name>` is damaged". That gives the "damaged file" scenario without a checksum of our own.
+- **Compression: gzip through `CompressionStream` and `DecompressionStream`.** Both exist in current browsers and in Node 18 and later, so the same code runs in the editor, the unit tests and the scripts. Gzip carries a CRC-32 and the uncompressed length, and `DecompressionStream` rejects a damaged or truncated stream. A failure is wrapped as "The world file is damaged: its chunk `<name>` cannot be read". That gives the "damaged file" scenario without a checksum of our own.
 - **The world is copied before anything is awaited.** The editor stays usable while a save compresses, and an edit made meanwhile must not end up in half the file. So `encode` first makes every chunk's raw bytes in one synchronous pass, which the shuffle does anyway, and only then compresses them, one by one, dropping each as it goes. On the planet that holds about 140 MB for a moment, less than the string it replaces.
 - **Decoding** runs over all chunks with `Promise.all`, and the table already supports loading a single chunk later.
 - **Estimated sizes**, from the measurements:
@@ -111,7 +109,7 @@ interface WorldSerializer {
   - anything else is "not a world file".
 - An unknown version fails with the existing "Unsupported world format version" message.
 - `JsonWorldSerializer` keeps its synchronous `serialize`, `deserialize`, `stringify` and `parse`. It is the version 1 reader, and a debugging writer for tests, but the editor no longer calls it.
-- The migrations move out of `JsonWorldSerializer.deserialize` into `migrate.ts`, as `migrateLoaded(metadata, pipeline, world)`. Both readers call it, so a migration added later covers every version.
+- The migrations move out of `JsonWorldSerializer.deserialize` into `migrate.ts`, as `migrateLoaded(world)`. Both readers call it, so a migration added later covers every version.
 
 _Alternative: keep the interface synchronous with Node's zlib or a bundled pako._ That adds a dependency for the browser, and it blocks the UI thread for the 1.6 s compression on a planet.
 
@@ -119,7 +117,7 @@ _Alternative: keep the interface synchronous with Node's zlib or a bundled pako.
 
 The pipeline is deterministic: regeneration reproduced all 19 hashes. Saving only seed, parameters and edits is therefore possible, and it is tiny: the planet's pipeline state is about 10 KB. It is not the default:
 
-- **It is exact only within one build.** The relief skeleton change, for instance, changed every world's mountains on regeneration. The migrations keep parameters, not algorithms.
+- **It is exact only within one build and one JavaScript engine.** Node 24 and Chromium round the last digits of some functions differently: regenerating the small version 1 fixture in Chromium changed 11 numbers by at most 4 parts in 10¹⁴, enough to change four hashes. The relief skeleton change, for instance, changed every world's mountains on regeneration. The migrations keep parameters, not algorithms.
 - **It costs a full generation to open:** 2.3 s for a region and about 10 s for a planet, against well under a second to read a full save.
 - **Edits that do not touch generation stand on generated ids.** A river node move or a valley removal no longer applies once an algorithm change renames what it named.
 
@@ -148,8 +146,8 @@ _Alternative: drop only the fields that are cheap to regenerate (a "lean" full s
   - distances are arc distances, as today, and the grid reach is the exact longitude span of the spacing at that latitude. Dart throwing uses `1 / cos(latitude)`, which falls slightly short near the poles; it is left alone, so old worlds resample identically.
 - **On a region**, the annulus is in plain degrees, as the current spacing test is.
 - **Count.**
-  - The default spacing becomes `k_p · √(area / count)`. On a planet, `area` is the sphere's surface between the latitude limits in square degrees, `(180/π)² · 2π · (sin maxY − sin minY)`. On a region it is the extent's area, as today.
-  - `k_p` is calibrated so that, over the bench seeds, the filled set is 2% to 10% over `count`. The expectation is about 0.85, against dart throwing's 0.65.
+  - The default spacing becomes `k_p · √(area / count)`, over the area points may be placed in. On a planet, that is the sphere's surface between the latitude limits in square degrees, `(180/π)² · 2π · (sin maxY − sin minY)`. On a region it is the extent less its margin, widened by 0.55 spacings each way: a point near the edge takes only part of its room inside, and without this a region overshoots by some 7% more than a planet.
+  - `k_p` is calibrated so that, over the bench seeds, the filled set is 2% to 10% over `count`. It is 0.76, against dart throwing's 0.65.
   - A seeded partial Fisher–Yates shuffle then keeps exactly `count` points, in the order they were placed, and ids `cp_g####` follow that order.
   - Thinning a well-spread set at random keeps it uniform and keeps the spacing.
   - An explicit `minSpacing` is a floor: the set is filled at the larger of it and the default spacing. Filling at the value itself would place millions of points on a planet at 0.1, then thin them into noise. Where the floor is the larger, `count` is a cap, as it is for darts.
@@ -173,6 +171,9 @@ A saved world therefore never changes on load, because its points are stored, an
 - **Peak memory on a planet.** Decoding holds the compressed file (about 45 MB) and the decoded fields (102.5 MB) together. Today it holds a 202 MB string and its parse. → Acceptable, and lower than today.
 - **Every test pinned to today's control points changes.** These are tests with exact region ids, positions or counts for a seed, `npm run hashes` baselines, and calibrations done on fixed seeds, for example `docs/relief-skeleton/calibration.md` and the e2e handles. → Task 4.5 reruns the whole suite and updates the expectations that depend on point positions, reviewing each rather than bulk-updating. Calibrated constants are not re-tuned unless a test shows a real regression.
 - **Thinning can open small holes.** Removing up to 10% of a maximal set leaves some places farther from a point than the spacing. → The "No large gaps" scenario bounds them at twice the spacing, and it is checked on the bench seeds. If it fails, the calibrated overshoot is lowered.
+- **A cleared attribute is not saved.** The land mask stage writes `continentalIsland: undefined` to clear an older value, and JSON drops the key, so the `regions` hash changed on loading. → The digest now skips keys set to `undefined`, which read the same as missing ones. No hash recorded by a stage changes.
+- **Tests that rely on one world's features.** 17 unit tests failed on the new control points. Those pinned to an older build's output, or to limits set on one world, now ask for `sampler: 'dart'`, as earlier changes pinned theirs. On other seeds the same limits fail about as often with either sampler, so they say nothing against the new one. The relief calibration, over ten regions, stays in band. See `docs/binary-world-format/measurements.md`.
+- **The continent misses its time budget.** The new worlds of the three budget seeds are more mountainous, and take 2.1 to 2.3 s against a budget of 2 s. Over ten seeds the pipeline takes as long with either sampler. → Accepted for now: the budget and its seeds stay as they are, and its test fails, as the region's already did.
 - **Graph JSON can still be large in memory.** On the planet it is a 24.5 MB string before compression. → Acceptable for now. Columnar graphs are the next step if the skeleton grows.
 
 ## Migration Plan
@@ -185,5 +186,4 @@ A saved world therefore never changes on load, because its points are stored, an
 
 - **Should a region's spacing be measured on the ground?** It is plain degrees today: at 50° N the cells are about two thirds as wide on the ground as at the equator, although regions are built in the Mercator plane. A later sampler option could measure distances on the ground for regions too. It would change regions again, so it is not folded into this change.
 - **The `spherical-grid` change, being drafted alongside this one, may store fields on a non-rectangular grid.** The field chunk's descriptor (`width`, `height`, `extent`) would then gain a grid kind. Adding a descriptor key is compatible with this reader's table, so it does not change this design.
-- **The exact `k_p`** is settled by measurement in task 4.2, within the range given above.
 - **Whether to show the file size after export** in the status line. This is cosmetic, and can be decided in review.

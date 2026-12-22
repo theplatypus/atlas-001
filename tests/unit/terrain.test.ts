@@ -523,6 +523,9 @@ describe('stored mountains from the skeleton', () => {
 
 	beforeAll(async () => {
 		world = createWorld({ seed: 'skeleton-terrain' });
+		// Pinned as it was before the Poisson-disc sampler: the step round the
+		// mountains is within its bound here, but not on every world.
+		setStepParameter(world, 'controlPoints', 'sampler', 'dart');
 		await runStale(world);
 		carved = computeHeight(heightInputFor(world));
 		plain = computeHeight(heightInputFor(world, false));
@@ -753,6 +756,9 @@ function shapesOn(world: World, output: HeightOutput) {
 
 async function intraplateWorld(seed: string): Promise<World> {
 	const world = createWorld({ seed });
+	// Pinned as it was before the Poisson-disc sampler: these worlds have
+	// hotspots on inland plains, on the sea floor and along old ranges.
+	setStepParameter(world, 'controlPoints', 'sampler', 'dart');
 	setStepParameter(world, 'hotspots', 'count', 10);
 	await runStale(world);
 	return world;

@@ -54,8 +54,12 @@ class Hasher {
 				}
 				// Keys sorted, so the same attributes written in a different
 				// order - as patches and edits do - give the same digest.
+				// A key set to undefined is left out, as a saved world leaves it
+				// out: stages clear an attribute that way, and it reads the same.
 				const record = v as Record<string, unknown>;
-				const keys = Object.keys(record).sort();
+				const keys = Object.keys(record)
+					.filter((key) => record[key] !== undefined)
+					.sort();
 				this.word(0x6f626a65);
 				this.word(keys.length);
 				for (const key of keys) {

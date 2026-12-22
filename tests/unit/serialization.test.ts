@@ -6,7 +6,10 @@ import {
 	runStale,
 	runStepAndDownstream
 } from '../../src/lib/world/pipeline/pipeline.js';
-import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
+import {
+	JsonWorldSerializer,
+	worldSerializer
+} from '../../src/lib/world/serialization/serializer.js';
 import { GRAPH_CONTROL_POINTS, GRAPH_REGIONS } from '../../src/lib/world/model/types.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
@@ -21,6 +24,13 @@ import type { HotspotAttributes } from '../../src/lib/world/generation/steps/hot
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
 import type { World } from '../../src/lib/world/model/types.js';
 
+const json = new JsonWorldSerializer();
+
+/** Saved to a file and loaded again. */
+async function roundTrip(world: World): Promise<World> {
+	return (await worldSerializer.decode(await worldSerializer.encode(world))).world;
+}
+
 describe('world serialization', () => {
 	it('round-trips topology, geometry, pipeline state and edits', async () => {
 		const world = createWorld({ seed: 'serialize-me' });
@@ -33,7 +43,7 @@ describe('world serialization', () => {
 			y: 4
 		});
 
-		const restored = worldSerializer.parse(worldSerializer.stringify(world));
+		const restored = await roundTrip(world);
 
 		expect(restored.metadata).toEqual(world.metadata);
 		expect(restored.graphs.require(GRAPH_CONTROL_POINTS).export()).toEqual(
@@ -50,19 +60,19 @@ describe('world serialization', () => {
 	it('reproduces the visual state without regenerating', async () => {
 		const world = createWorld({ seed: 'no-regen' });
 		await runStale(world);
-		const restored = worldSerializer.parse(worldSerializer.stringify(world));
+		const restored = await roundTrip(world);
 		expect(restored.pipeline.artifacts.regions!.state).toBe('valid');
 		expect(restored.geometries.size).toBe(world.geometries.size);
 	});
 
-	it('round-trips scalar fields through base64', () => {
+	it('round-trips scalar fields', async () => {
 		const world = createWorld({ seed: 'fields' });
 		const data = Float32Array.from({ length: 16 }, (_, i) => i * 0.5);
 		world.fields.set(
 			'height',
 			new ScalarField({ width: 4, height: 4, extent: world.metadata.extent, data })
 		);
-		const restored = worldSerializer.parse(worldSerializer.stringify(world));
+		const restored = await roundTrip(world);
 		expect(Array.from(restored.fields.require('height').data)).toEqual(Array.from(data));
 	});
 
@@ -75,7 +85,7 @@ describe('world serialization', () => {
 		world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, resolution: 32 };
 		await runStale(world);
 
-		const restored = worldSerializer.parse(worldSerializer.stringify(world));
+		const restored = await roundTrip(world);
 		for (const id of world.fields.ids()) {
 			expect(Array.from(restored.fields.require(id).data)).toEqual(
 				Array.from(world.fields.require(id).data)
@@ -91,39 +101,38 @@ describe('world serialization', () => {
 		}
 	});
 
-	it('keeps erosion and glaciation for new worlds, and none for worlds saved before them', () => {
+	it('keeps erosion and glaciation for new worlds, and none for worlds saved before them', async () => {
 		const world = createWorld({ seed: 'erosion-params' });
 		expect(world.pipeline.stepParams.skeleton!.erosion).toBe(1);
-		const reloaded = worldSerializer.parse(worldSerializer.stringify(world)).pipeline.stepParams;
+		const reloaded = (await roundTrip(world)).pipeline.stepParams;
 		expect(reloaded.skeleton!.erosion).toBe(1);
 		expect(reloaded.skeleton!.glaciation).toBe(1);
 		// A world saved before erosion, and before the skeleton that holds it.
-		const doc = worldSerializer.serialize(world) as {
+		const doc = json.serialize(world) as {
 			pipeline: { stepParams: Record<string, Record<string, unknown>> };
 		};
 		delete doc.pipeline.stepParams.skeleton;
-		const loaded = worldSerializer.deserialize(doc).pipeline.stepParams;
+		const loaded = json.deserialize(doc).pipeline.stepParams;
 		expect(loaded.skeleton!.erosion).toBe(0);
 		expect(loaded.skeleton!.glaciation).toBe(0);
 		expect(loaded.height).not.toHaveProperty('erosion');
 		expect(world.pipeline.stepParams.skeleton!.glaciation).toBe(1);
 	});
 
-	it('gives new worlds intra-plate relief, and none to worlds saved before it', () => {
+	it('gives new worlds intra-plate relief, and none to worlds saved before it', async () => {
 		const world = createWorld({ seed: 'intraplate-params' });
 		const height = world.pipeline.stepParams.height!;
 		expect(height.hotspotRelief).toBe(3000);
 		expect(height.ancientRelief).toBe(1500);
-		const reloaded = worldSerializer.parse(worldSerializer.stringify(world)).pipeline.stepParams
-			.height!;
+		const reloaded = (await roundTrip(world)).pipeline.stepParams.height!;
 		expect(reloaded.hotspotRelief).toBe(3000);
 		expect(reloaded.ancientRelief).toBe(1500);
-		const doc = worldSerializer.serialize(world) as {
+		const doc = json.serialize(world) as {
 			pipeline: { stepParams: Record<string, Record<string, unknown>> };
 		};
 		delete doc.pipeline.stepParams.height!.hotspotRelief;
 		delete doc.pipeline.stepParams.height!.ancientRelief;
-		const loaded = worldSerializer.deserialize(doc).pipeline.stepParams.height!;
+		const loaded = json.deserialize(doc).pipeline.stepParams.height!;
 		expect(loaded.hotspotRelief).toBe(0);
 		expect(loaded.ancientRelief).toBe(0);
 	});
@@ -131,7 +140,7 @@ describe('world serialization', () => {
 	it('regenerates a world saved before intra-plate relief with its elevation unchanged', async () => {
 		// Saved by the editor as it was just before intra-plate relief (commit
 		// cd285b7): no intraplate stage, no hotspot or ancient range heights.
-		const world = worldSerializer.parse(
+		const world = json.parse(
 			readFileSync('tests/unit/fixtures/world-before-intraplate.json', 'utf8')
 		);
 		expect(world.pipeline.stepParams.intraplate).toBeUndefined();
@@ -164,7 +173,7 @@ describe('world serialization', () => {
 		const doc = JSON.parse(text);
 		expect(doc.pipeline.stepParams.intraplate.hotspotCount).toBe(3);
 		expect(doc.pipeline.stepParams.hotspots).toBeUndefined();
-		const world = worldSerializer.deserialize(doc);
+		const world = json.deserialize(doc);
 		// The count moved to the new stage; islands are off; hand ids start at 0.
 		expect(world.pipeline.stepParams.hotspots).toEqual({ count: 3 });
 		expect(world.pipeline.stepParams.intraplate).not.toHaveProperty('hotspotCount');
@@ -211,7 +220,7 @@ describe('world serialization', () => {
 			x: 1,
 			y: 30
 		});
-		const restored = worldSerializer.parse(worldSerializer.stringify(world));
+		const restored = await roundTrip(world);
 		expect(restored.pipeline.stepParams.height!.hotspotIslands).toBe(true);
 		expect(restored.pipeline.stepParams.hotspots).toEqual(world.pipeline.stepParams.hotspots);
 		expect(restored.metadata.counters.manualHotspot).toBe(1);
@@ -229,7 +238,7 @@ describe('world serialization', () => {
 			const world = createWorld({ seed: 'erosion-saved' });
 			world.pipeline.stepParams.skeleton = { ...world.pipeline.stepParams.skeleton, erosion };
 			await runStale(world);
-			const doc = worldSerializer.serialize(world) as {
+			const doc = json.serialize(world) as {
 				fields: Record<string, { width: number; height: number; data: string }>;
 			};
 			return doc.fields;
@@ -241,8 +250,8 @@ describe('world serialization', () => {
 		expect(eroded.height!.data).not.toBe(plain.height!.data);
 	}, 60_000);
 
-	it('rejects an unknown format version', () => {
-		expect(() => worldSerializer.deserialize({ formatVersion: 999 })).toThrow(
+	it('rejects a JSON document of an unknown format version', () => {
+		expect(() => json.deserialize({ formatVersion: 999 })).toThrow(
 			/Unsupported world format version/
 		);
 	});

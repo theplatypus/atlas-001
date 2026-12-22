@@ -21,14 +21,22 @@
 		editor.setSeed(seed);
 	}
 
-	function exportWorld(): void {
-		const blob = new Blob([editor.exportJson()], { type: 'application/json' });
-		const url = URL.createObjectURL(blob);
-		const anchor = document.createElement('a');
-		anchor.href = url;
-		anchor.download = `${editor.world.metadata.id}.world.json`;
-		anchor.click();
-		URL.revokeObjectURL(url);
+	async function download(
+		encode: () => Promise<Uint8Array<ArrayBuffer>>,
+		extension: string
+	): Promise<void> {
+		const name = `${editor.world.metadata.id}${extension}`;
+		try {
+			const blob = new Blob([await encode()], { type: 'application/octet-stream' });
+			const url = URL.createObjectURL(blob);
+			const anchor = document.createElement('a');
+			anchor.href = url;
+			anchor.download = name;
+			anchor.click();
+			URL.revokeObjectURL(url);
+		} catch (error) {
+			editor.bump(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+		}
 	}
 
 	async function importWorld(event: Event): Promise<void> {
@@ -36,7 +44,7 @@
 		const file = input.files?.[0];
 		if (!file) return;
 		try {
-			editor.importJson(await file.text());
+			await editor.importWorld(new Uint8Array(await file.arrayBuffer()));
 			seedInput = editor.seed;
 		} catch (error) {
 			editor.bump(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -95,12 +103,26 @@
 	<p class="help">Discards the current world and runs the whole pipeline on this seed.</p>
 
 	<div class="io">
-		<button onclick={exportWorld} data-testid="export-world">Export</button>
+		<button
+			onclick={() => download(() => editor.exportWorld(), '.world')}
+			data-testid="export-world"
+			disabled={editor.busy}
+		>
+			Export
+		</button>
+		<button
+			onclick={() => download(() => editor.exportRecipe(), '.recipe.world')}
+			data-testid="export-recipe"
+			disabled={editor.busy}
+			title="Only the seed, parameters and edits: a small file to share, regenerated when it is opened"
+		>
+			Export recipe
+		</button>
 		<button onclick={() => fileInput.click()} data-testid="import-world">Import</button>
 		<input
 			class="hidden"
 			type="file"
-			accept="application/json,.json"
+			accept=".world,.json,application/json"
 			bind:this={fileInput}
 			onchange={importWorld}
 			data-testid="import-file"
@@ -157,7 +179,9 @@
 		gap: 0.3rem;
 	}
 	.io button {
-		flex: 1;
+		flex: 1 1 auto;
+		padding-inline: 0.4rem;
+		white-space: nowrap;
 	}
 	.hidden {
 		display: none;

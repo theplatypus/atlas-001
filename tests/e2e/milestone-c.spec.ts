@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { showParam } from './params.js';
 import { expect, test, type Page } from '@playwright/test';
+import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
 import { openLayers, showRegionsAndPoints } from './layers.js';
 
 declare global {
@@ -219,10 +220,9 @@ test('generates a planet that wraps, and renders it on a globe', async ({ page }
 	// checked against the world itself rather than what MapLibre is drawing.
 	const downloadPromise = page.waitForEvent('download');
 	await page.getByTestId('export-world').click();
-	const exported = JSON.parse(await readFile((await (await downloadPromise).path())!, 'utf8')) as {
-		geometries: Record<string, { type: string; coordinates: number[][][] }>;
-	};
-	const straddling = Object.values(exported.geometries).filter((geometry) => {
+	const file = await readFile((await (await downloadPromise).path())!);
+	const { world: exported } = await worldSerializer.decode(file);
+	const straddling = Object.values(exported.geometries.export()).filter((geometry) => {
 		if (geometry.type !== 'Polygon') return false;
 		const lons = geometry.coordinates[0]!.map((position) => position[0]!);
 		return Math.min(...lons) < -180 || Math.max(...lons) > 180;
