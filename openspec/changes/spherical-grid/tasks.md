@@ -19,7 +19,7 @@ Groups follow the phases in design.md's migration plan, with group n + 1 for pha
 
 - [ ] 2.1 Add `fields/grid.ts` with the `FieldGrid` interface (design §2) and `LonLatGrid`, built from today's `gridGeometry` and `fieldDimensions`, which become thin wrappers over it. Verify with unit tests that `LonLatGrid` gives the same cell widths, step lengths, D8 neighbours (with wrap) and cell centres as `gridGeometry`, `stepLength` and `wrapColumn` on a region and a planet.
 - [ ] 2.2 Give `ScalarField` a `grid`, defaulting to a `LonLatGrid` from `width`, `height` and `extent`. Route `sample` and `sampleNormalized` through `grid.locate`, and make `sample` wrap in longitude on a planet. Verify with unit tests that sampling inside the extent is unchanged on a region, and that a planet's field sampled at longitudes 179.99 and -179.99 interpolates between its first and last columns.
-- [ ] 2.3 Save and load the field's grid in `serializer.ts` as an optional `grid` record, absent for lon/lat. Reject an unknown grid kind, or a size that does not match the grid, with an explicit error. Verify with unit tests that an old fixture loads unchanged, a round trip keeps `grid`, and a mismatched size throws "unsupported field grid".
+- [ ] 2.3 Save and load the field's grid in `serializer.ts` as an optional `grid` in the `info` of the field's chunk, absent for lon/lat, and under the same key in the version 1 JSON codec. Reject an unknown grid kind, or a size that does not match the grid, with an explicit error. Verify the world-model scenario "A field on an unknown grid", and with unit tests that `world-v1-region.world.json` loads unchanged, that a `.world` round trip keeps `grid` and every artifact hash, and that a lon/lat world's file is the same bytes as before, the export time aside.
 - [ ] 2.4 Move the raster kernels onto the grid interface: `distanceField.ts`, `vector/smooth.ts`, `skeleton/blur.ts`, `resample.ts`, `regionRaster.ts` and the row bands in `parallel/rows.ts`, which are cut at face boundaries for a stacked grid. Keep the lon/lat arithmetic in the same order. Verify that `npm run hashes` matches the baseline for all three presets, inline and with `--threads`.
 - [ ] 2.5 Move the stages and kernels that read `width`, `height`, `cellWidth` or `wrapX` onto the grid interface, with the lon/lat grid only:
   - `landMask`, `tectonics`, `intraplate`, `height` (`computeHeight`, `landTerrain`);
@@ -55,12 +55,12 @@ Groups follow the phases in design.md's migration plan, with group n + 1 for pha
 ## 4. Noise, control points and the land mask (phase 3)
 
 - [ ] 4.1 Add `rawAt`, `fbmAt` and `ridgedAt` to `SurfaceNoise`, taking a unit vector. Verify with unit tests that `fbmAt(v)` equals `fbm(lon, lat)` at the same point to 1e-6.
-- [ ] 4.2 On a planet, spread control points and generated hotspots over ±90° in `sampling.ts`, with no margin. Verify the "A planet's points reach the poles" scenario on seeds `bench-1` to `bench-3`.
+- [ ] 4.2 Add the "Latitude limit" parameter to the control points stage (design §11), default 90, with its place in `paramLayout.ts` and its section in the wiki. On a planet, spread control points up to it and generated hotspots over ±90°, with no margin at 90. Verify the `regions` scenarios "A planet's points reach the poles", "The count asked for", "No large gaps" and "Even over the sphere" on seeds `bench-1` to `bench-3`, that no two points are closer than the spacing within 5° of a pole, and that a limit of 85 on a ±90° extent gives the points of a ±85° extent exactly, with both samplers.
 - [ ] 4.3 Port `landMask` (`landMaskRows`, `createContinentSampler`, `warpedSourceRows` with offsets in km east and north) and `land.ts` to the cube-sphere. Verify the "A polar continent" and "No seam between faces" scenarios of `land-and-sea` with the switch on, and the hashes with it off.
 
 ## 5. The spherical Voronoi (phase 4)
 
-- [ ] 5.1 Implement `geometry/sphericalVoronoi.ts` (design §4): stereographic Delaunay through `d3-delaunay` closed to the removed site, circumcentre vertices, neighbours, and spherical cell centroids. Verify with unit tests on 10, 1,000 and 3,508 random sites that every triangle's circumcircle is empty of other sites, that cells cover the sphere once (areas summing to 4π within 1e-9), and that a site at each pole gives a cell containing it.
+- [ ] 5.1 Implement `geometry/sphericalVoronoi.ts` (design §4): stereographic Delaunay through `d3-delaunay` closed to the removed site, circumcentre vertices, neighbours, and spherical cell centroids. Verify with unit tests on 10, 1,000 and 4,000 random sites that every triangle's circumcircle is empty of other sites, that cells cover the sphere once (areas summing to 4π within 1e-9), and that a site at each pole gives a cell containing it.
 - [ ] 5.2 Use it in `steps/regions.ts` on a planet: Lloyd relaxation on the sphere, borders curved in a gnomonic plane about each border's midpoint, rings with continuous longitudes and pole closure, `area` and `surfaceArea`. Verify the `regions` scenarios: "Borders on the great-circle bisector", "The poles belong to a region", "Cells at high latitude are not stretched", and "Neighbours share their border exactly" and "No crossings at full settings" on a planet.
 - [ ] 5.3 Rasterise regions onto the cube-sphere in `regionRaster.ts` by gnomonic scanlines per face. Verify with a unit test that every cell's owner is the region whose polygon contains its centre, with at most 0.1% disagreement, all of it on borders, and that no cell is −1 on a planet.
 
@@ -93,13 +93,13 @@ Groups follow the phases in design.md's migration plan, with group n + 1 for pha
 
 ## 10. Make the cube-sphere the default (phase 9)
 
-- [ ] 10.1 Implement the saved-planet upgrade in `serializer.ts` (design §11):
-  - detect a planet whose fields have no grid;
-  - widen its extent to ±90;
+- [ ] 10.1 Implement the saved-planet upgrade in `migrate.ts` (design §11), for `.world` files, recipes and version 1 JSON alike:
+  - detect a planet whose extent stops short of ±90;
+  - set its "Latitude limit" to the latitude it stopped at, and widen its extent to ±90;
   - keep the control points artifact, and mark everything from `regions` onwards missing;
   - count the edits that no longer apply after the regeneration, and show the notice in the editor.
 
-  Verify the world-model scenario "A planet saved on the longitude-latitude grid" with a fixture saved before this change, in `serialization.test.ts`.
+  Verify the world-model scenarios "A planet saved on the longitude-latitude grid" and "An older planet's recipe", and the `regions` scenario "A planet saved before it reached the poles", in `worldFilePlanet.test.ts`. Save the fixture before this change as a recipe (about 4 kB), with the control points it had; the whole file is made from it on the lon/lat grid while the switch exists.
 
 - [ ] 10.2 Flip `setPlanetGrid` to `cube` by default, and set `GLOBE_EXTENT` to ±90. Verify that `npm test` and `npm run test:e2e` pass, and that `npm run hashes` matches the baseline for the region and continent presets.
 - [ ] 10.3 Run `npm run bench`. Verify that the region and continent times are within 5% of the baseline, and that the planet is at most 7.7 s × 1.05 inline and no slower than its baseline threaded time. Record the per-stage times in `docs/spherical-grid/baseline.md` beside the baseline.
@@ -111,6 +111,7 @@ Groups follow the phases in design.md's migration plan, with group n + 1 for pha
 - [ ] 11.2 Update `README.md`:
   - "Regions and planets": planets on the cube-sphere and the spherical Voronoi, with bounded worlds unchanged;
   - "What a planet still approximates": what remains, namely the flat map stopping at 85.05°, the climate's zonal kernel on an auxiliary lon/lat raster, the corners of the cube, and accumulation in cells;
+  - "World files": what happens to a planet saved before the cube-sphere, whole or as a recipe;
   - the "Layout" list, for the new modules;
   - "Known simplifications" where it mentions the poles.
 

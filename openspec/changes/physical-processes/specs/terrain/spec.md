@@ -33,7 +33,7 @@ After the skeleton's mountains are in place, the height stage SHALL let sediment
 
 ### Requirement: Delta lobes
 
-Where a river carries sediment to the sea, the height stage SHALL try to build a delta lobe with it: sea cells next to the mouth, no deeper than 120 m, SHALL be raised to a few metres above sea level, the shallowest and nearest to the mouth first, until the river's sediment is used up, out to at most 6 stored cells from the mouth. Where the sediment cannot raise at least two cells, no lobe SHALL be built, the sea floor SHALL stay as it was, and the sediment SHALL count as carried away to the deep sea. The height stage SHALL output where the lobes are, and the lobe cells SHALL be land from then on. With "Deposition" at 0, no lobe SHALL be built.
+Where a river carries sediment to the sea, the height stage SHALL try to build a delta lobe with it: sea cells next to the mouth, no deeper than 120 m, SHALL be raised to a few metres above sea level, the shallowest and nearest to the mouth first, until the river's sediment is used up, out to at most 6 stored cells from the mouth. Where the sediment cannot raise at least two cells, no lobe SHALL be built, the sea floor SHALL stay as it was, and the sediment SHALL count as carried away to the deep sea. The height stage SHALL output where the lobes are. The lobe cells SHALL be land for every stage after the height because they stand above the sea, with no separate rule for them, and the regions, their land state and the land mask SHALL be unchanged by them. With "Deposition" at 0, no lobe SHALL be built.
 
 #### Scenario: Big rivers build land
 
@@ -49,6 +49,16 @@ Where a river carries sediment to the sea, the height stage SHALL try to build a
 
 - **WHEN** a big river reaches a coast where every sea cell within 6 cells is deeper than 120 m
 - **THEN** no lobe is built there
+
+#### Scenario: A delta lobe is land downstream
+
+- **WHEN** a world has delta lobes
+- **THEN** each lobe lies inside the coastline drawn for its land, has a biome other than ocean, and the river that built it reaches the sea at the lobe's shore, not at the former coast
+
+#### Scenario: Lobes leave the regions alone
+
+- **WHEN** a world is generated with deposition at 1 and at 0
+- **THEN** every region has the same land state and the land mask is identical
 
 ## MODIFIED Requirements
 

@@ -6,11 +6,12 @@
   - `npm run hashes` on the bench seeds;
   - `npm run bench` for all three presets;
   - "before" screenshots of a region and a continent (seeds `bench-1` and `terrain`) at zooms 4, 7 and 10 and in 3D, in the relief, rainfall, temperature, biome and river views;
+  - each of those worlds saved as a recipe, to regenerate in 6.1 and compare with the hashes above;
   - on the same seeds: the land rainfall histogram, the lake count and area, the number of glaciated anchors, and the share of land below 200 m.
 
   Verify that the numbers are saved under `docs/physical-processes/baseline.md` and the images next to it.
 
-- [ ] 1.2 Add the parameters of design decision 10 to their stages' `paramSpecs`, defaults and help texts, all wired to nothing yet, and fill in the saved-world values in `serialization/serializer.ts` for absent keys. Verify with the paramSpecs and serialization unit tests: a new world gets the new-world column, a document without the keys gets the saved-world column, and `npm run hashes` still matches 1.1.
+- [ ] 1.2 Add the parameters of design decision 10 to their stages' `paramSpecs` and defaults, all wired to nothing yet, with their places in `paramLayout.ts` and their sections in the wiki. Fill in the saved-world values for absent keys in `serialization/migrate.ts`. Verify with the parameter, wiki and world file unit tests: a new world gets the new-world column, a `.world` file, a recipe and a version 1 document without the keys get the saved-world column, and `npm run hashes` still matches 1.1.
 
 ## 2. Climate that keeps its water (group 1)
 
@@ -20,7 +21,7 @@
 - [ ] 2.4 Factor the basin fill out of `computeWater` so the lake pass runs alone, and call it from `climateSteps` between the first walk and `climateWater`, with the flow stage's filled surface. Add `ARTIFACT_FLOW_DIRECTION` to the climate step's inputs. Verify with the climate spec's "A lake waters its lee shore", the pipeline scenario "The climate after the flow routing" in `pipeline.test.ts`, and that `water.test.ts` passes.
 - [ ] 2.5 Make the row pool run `climateWater` by bands (`parallel/kernels.ts`). Verify that `rowPool.test.ts` gives identical hashes inline and on the pretend pool with "Conserve moisture" on.
 - [ ] 2.6 Measure lake area assumed by the climate against lake area kept by the water stage on the region, continent and planet bench seeds, and record it in `design.md` (decision 4 expects within 15%). Verify that the numbers are recorded.
-- [ ] 2.7 Run `npm run bench`, record the climate and water times against design decision 11, and run the budget test. Verify that the region and continent budget tests pass as they did in 1.1, or record the overrun and raise open question 1 with the user before going on.
+- [ ] 2.7 Run `npm run bench`, record the climate and water times against design decision 11, and run the budget test. The region and continent budget tests already fail in 1.1. Verify that neither preset gained more than decision 11 allows, or record the overrun and raise open question 1 with the user before going on.
 - [ ] 2.8 Take "after" screenshots of the rainfall, biome and river views matching 1.1. Verify by eye that interiors are no wetter than windward coasts, rain shadows remain, and lakes have wetter lee shores, and send the comparison to the user.
 
 ## 3. Climate before relief (group 2)
@@ -29,7 +30,7 @@
 - [ ] 3.2 Add `paramInputs: [heightStep.id, climateStep.id]` to the skeleton step, and calibrate `MEAN_SHARE`. Verify with the relief-skeleton scenarios "Close to the final climate away from the ranges" and "A colder planet regenerates its relief", and the generation-pipeline scenario "Climate parameters reach the relief".
 - [ ] 3.3 Add `skeleton/massBalance.ts` (design decision 6) and use it in `glaciate` when "Snowline" is "Climate"; keep the latitude term verbatim otherwise. Calibrate `DDF`. Verify with the relief-skeleton scenarios "A dry range holds less ice", "The climate's snowline is Earth-like" and "Latitude is today's ice", and that the existing glacial scenarios pass in both modes.
 - [ ] 3.4 Weight the solver's drained area by runoff (`w = clamp((runoff / mean)^r, 0.1, 3)`), leaving `grain` on plain area. Verify with "The wet flank is cut deeper" and "Area alone at 0" in `reliefSkeleton.test.ts`, and that the skeleton invariants (connected tree, beds never rising without ice, anchor cap) pass with it at 1.
-- [ ] 3.5 Re-run the terrain and skeleton calibration checks that `calibrate-relief-skeleton` relies on (`docs/relief-skeleton/calibration.md`) with the group's defaults on. Verify that the trunk depth share and valley spacing stay within that document's ranges, or record the shift in `design.md`.
+- [ ] 3.5 Re-run the terrain and skeleton calibration checks that `calibrate-relief-skeleton` relies on (`docs/relief-skeleton/calibration.md`) with the group's defaults on, over the ten seeds of `docs/binary-world-format/measurements.md`. Verify that the trunk depth share and valley spacing stay within that document's ranges, or record the shift in `design.md`.
 - [ ] 3.6 Run `npm run bench` and the budget test, and record the skeleton time against decision 11. Verify as in 2.7.
 - [ ] 3.7 Take "after" screenshots matching 1.1, with a dry range and a wet range at similar latitude side by side. Verify by eye that the dry range has fewer and shorter troughs and the wet flank's valleys are deeper, and send the comparison to the user.
 
@@ -38,7 +39,7 @@
 - [ ] 4.1 Add `height/deposition.ts` (design decision 7, steps 1 to 5 and 7): land-only flood with wander 0, supply from `T − h` in the domain, runoff-weighted water, capacity, two rounds of flux and height sweeps, basin trapping to the spill elevation, and Float64 bookkeeping. Run it as the last pass of `heightSteps`, and output `sediment`. Verify with the terrain scenarios "Sediment is accounted for", "Only raises" and "Off is today's terrain" as unit tests.
 - [ ] 4.2 Calibrate `DELIVERY` and `K_t` on the region, continent and a planet. Verify with "Fans at the mountain front" and "Basins fill", and that land with more than 1 m of sediment stays under 10% of a planet's land.
 - [ ] 4.3 Add delta lobes (decision 7, step 6) and output `deltaLand`. Verify with "Big rivers build land", "Lobes use only what reached the sea" and "Deep water stops a lobe".
-- [ ] 4.4 Treat `deltaLand` as land wherever islands are (`generation/land.ts`: `islandsOn`, `islandAt` and the land function downstream stages use). Verify with the land-and-sea scenarios "A delta lobe is land downstream" and "Lobes leave the regions alone", and that `islandsDownstream.test.ts` passes.
+- [ ] 4.4 Check that lobes are land downstream with no rule of their own, since `landFromElevation` and `signedLand` (`generation/land.ts`) take any ground raised above the sea, and that nothing but the rivers stage and the editor reads `deltaLand`. Verify with the terrain scenarios "A delta lobe is land downstream" and "Lobes leave the regions alone", and that `islandsDownstream.test.ts` passes.
 - [ ] 4.5 Start a delta at a lobe's root and end its branches at the lobe's shore in `steps/rivers.ts`. Verify with the rivers scenario "Branches cross the lobe", and that `water.test.ts`'s delta and river-end tests pass.
 - [ ] 4.6 Update the terrain tests for the modified "Stored mountains from the skeleton": coast unchanged outside lobes, plains and seam measured less their sediment. Verify that `terrain.test.ts` and `skeletonEvaluate.test.ts` pass.
 - [ ] 4.7 Add the sediment field to `DetailSnapshot` and the alluvial floor to `detail.ts` (design decision 8), and post it to the tile worker. Verify with the zoom-detail scenarios "Filled floors stay flat", "Never below the fill" and "No sediment, no change", and that `zoomDetail.test.ts`, `tiles.test.ts` and `terrain3d.test.ts` pass.
@@ -57,10 +58,10 @@
 
 ## 6. Whole-change checks
 
-- [ ] 6.1 Load the documents saved in 1.1, and one saved before the relief skeleton, and regenerate them. Verify with the world-model scenario "A world saved before the physical processes" as a serialization test: identical fields, graphs and geometries, sediment 0, no lobes. Then switch each process on in turn and check that only its stage and those downstream regenerate.
+- [ ] 6.1 Load the recipes saved in 1.1, the version 1 fixture `world-v1-region.world.json` and a world saved before the relief skeleton, and regenerate them. Verify with the world-model scenario "A world saved before the physical processes" as a unit test: every output listed in 1.1 has the hash recorded there, the fixture's fields, graphs and geometries are identical to those it holds, sediment is 0 and there are no lobes. Check that a recipe names only the four stages with new fields as different (design, Risks). Then switch each process on in turn and check that only its stage and those downstream regenerate.
 - [ ] 6.2 Run `npm run hashes` with every switch at its saved-world value. Verify that it matches 1.1 inline and with `--threads`.
 - [ ] 6.3 Run the whole unit suite with the new-world defaults. Update any test that pinned a value these processes move on purpose, and name each in the apply summary. Verify that `npx vitest run` passes.
-- [ ] 6.4 Run the full bench and record the final per-stage table and the total cost of the change in `design.md` decision 11, for the performance change to take over. Verify that the region and continent budget tests pass, or that open question 1 was settled with the user.
+- [ ] 6.4 Run the full bench and record the final per-stage table and the total cost of the change in `design.md` decision 11, for the performance change to take over. Run `npm run world-size`, record the planet's file size there too, and check that it is at most 50 MB. Verify that the region and continent gained no more than decision 11 allows since 1.1, or that open question 1 was settled with the user.
 - [ ] 6.5 Update `README.md`:
   - the climate, hydrology and height paragraphs for the new processes and parameters;
   - in "Known simplifications", replace the erosion and deposition bullet, the glacier snowline bullet, the climate conservation bullet, the D8 bullet, the lake evaporation bullet and the delta bullet with what remains: no plains erosion or hillslope diffusion, a single-pass graded fill rather than a landscape evolution, a 100 km preliminary climate that is not refined by the final relief, the climate's lake estimate that can differ from the water stage's, Thornthwaite's low bias in dry heat, MFD only on unchannelled flat ground, and delta lobes without waves, tides or longshore drift;

@@ -4,13 +4,13 @@
 
 ### Requirement: Flow routing
 
-The flow stage SHALL fill depressions (priority flood with a small gradient so filled basins still drain), give each land cell a single downhill neighbour (D8, steepest descent per unit distance) and accumulate upstream cell counts. Before routing, it SHALL burn the relief skeleton's valleys into the surface it routes over: every stored cell a valley's curve crosses SHALL be lowered to the valley's bed there, if that is lower, and further so that each such cell lies below the one before it down the largest valley crossing it. Where that next cell drains to the sea first, water SHALL go to it rather than to the steepest neighbour, so that water in mountains runs down the skeleton's valley tree rather than over divides too fine for the stored grid to hold, and still always drains. Burning SHALL change only the routing, never the stored elevation. The world border SHALL optionally act as an outlet.
+The flow stage SHALL fill depressions (priority flood with a small gradient, "fill epsilon", so filled basins still drain; at 0 the surface SHALL still rise by the least a stored height can), give each land cell a single downhill neighbour (D8, steepest descent per unit distance) and accumulate upstream cell counts. Before routing, it SHALL burn the relief skeleton's valleys into the surface it routes over: every stored cell a valley's curve crosses SHALL be lowered to the valley's bed there, if that is lower, and further so that each such cell lies below the one before it down the largest valley crossing it. Where that next cell drains to the sea first, water SHALL go to it rather than to the steepest neighbour, so that water in mountains runs down the skeleton's valley tree rather than over divides too fine for the stored grid to hold, and still always drains. Burning SHALL change only the routing, never the stored elevation. The world border SHALL optionally act as an outlet.
 
 Every land cell SHALL keep its single downhill neighbour, which the rivers follow. With "Diffuse flow" above 0 (default 1 for a new world), accumulation SHALL instead be split among all strictly lower neighbours on the filled surface, in proportion to slope raised to an exponent that is about 1.1 on the flattest ground and rises with slope until it is effectively single-direction, blended with the single neighbour by "Diffuse flow". Only cells that are land, not raised by the fill, not crossed by a burned valley and below the "Channel area" (default 0.3 square degrees) SHALL split their water; every other cell SHALL send all of it to its single neighbour. With "Diffuse flow" at 0, accumulation SHALL be exactly the single-direction one.
 
 #### Scenario: Water always drains
 
-- **WHEN** flow is routed
+- **WHEN** flow is routed, at any fill epsilon including 0
 - **THEN** every land cell's path reaches the sea or the border
 
 #### Scenario: Water follows the valleys

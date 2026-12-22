@@ -9,7 +9,7 @@ Four of the shortcuts listed under "Known simplifications" in `README.md` now de
 - **Flow is D8 everywhere.** Each cell sends all its water to one neighbour, so drainage on flat ground is as crisp as in a gorge.
 - **The climate does not keep its water.** Rain falling on land is not taken out of the air (`climate/computeClimate.ts`), lakes give nothing back to the air, and evaporation comes from the mean temperature alone (`potentialEvaporation` in `water/computeWater.ts`).
 
-The relief skeleton has just landed and its mountains are where the eye goes first. The processes above are what make the land around and below them believable. Performance work is deferred to a later change, so this one adds processes, measures what each costs, and keeps the existing budget tests passing as they do today.
+The relief skeleton has just landed and its mountains are where the eye goes first. The processes above are what make the land around and below them believable. Performance work is deferred to a later change, so this one adds processes, measures what each costs, and keeps that cost within the estimates in `design.md`.
 
 ## What Changes
 
@@ -30,7 +30,7 @@ The change lands in four groups, in this order. Each group can be merged and tes
    - a transport-limited deposition pass on the stored grid, after the skeleton is sampled;
    - its sediment is the rock the skeleton removed (target minus stored elevation), scaled by "Deposition" (0 to 3, default 1);
    - sediment settles where the slope can no longer carry it: fans at mountain fronts, graded alluvial floors, and closed basins filled towards, never above, their spill point;
-   - sediment reaching the sea builds **delta lobes**: shallow sea cells next to a big mouth become land, output as a new field and treated as land downstream, as volcanic islands are;
+   - sediment reaching the sea builds **delta lobes**: shallow sea cells next to a big mouth are raised above the sea, which makes them land downstream, as it does islands. A new field records where they are;
    - the sediment thickness is stored, and close zoom keeps alluvial floors flat;
    - the river stage starts a delta at the lobe's root and ends its branches at the lobe's shore.
 4. **Diffuse flow on flat ground** (flow and water stages):
@@ -70,7 +70,6 @@ None. Every process extends an existing capability.
   - sediment deposition (fans, alluvial floors, filled basins);
   - delta lobes;
   - the stored-mountains requirement lets the coast move at delta lobes only.
-- `land-and-sea`: delta lobes join the land downstream, as volcanic islands do.
 - `rivers`: deltas start at the lobe's root and end at the lobe's shore.
 - `zoom-detail`: alluvial fill keeps close-zoom floors flat and never cuts below the sediment surface.
 - `generation-pipeline`: the skeleton depends on the climate's parameters, and the climate on the flow stage's filled surface.
@@ -92,11 +91,11 @@ None. Every process extends an existing capability.
   - `water/computeWater.ts`, `steps/water.ts`;
   - `skeleton/generate.ts`, `skeleton/solver.ts`, `skeleton/relief.ts`, `skeleton/types.ts`, `steps/skeleton.ts`;
   - `height/computeHeight.ts`, `height/types.ts`, `steps/height.ts`;
-  - `generation/land.ts`;
   - `flow/computeFlow.ts`, `flow/types.ts`, `steps/flow.ts`;
   - `steps/rivers.ts` (deltas, channel threshold);
   - `detail/snapshot.ts` and `detail/detail.ts` (alluvial fill);
-  - `serialization/serializer.ts` (neutral values for saved worlds);
+  - `serialization/migrate.ts` (neutral values for saved worlds);
+  - the parameter panel's layout and the wiki pages, for the new parameters;
   - the editor's field views for sediment, delta land and evaporation.
 - **New fields:**
   - `evaporation`, in the moisture artifact;
@@ -104,14 +103,14 @@ None. Every process extends an existing capability.
   - `preclimateRunoff`, in the skeleton artifact, at a quarter of the height resolution;
   - `flowDiffuse`, in the flow-direction artifact: which cells split their water.
 
-  On a planet, the three new full-resolution float fields add about 13 MB of JSON. `binary-world-format` would shrink that.
+  On a planet, they should add 3 to 4 MB to a `.world` file of 44 MB, most of it `evaporation`, since a temperature field takes 2.7 MB there. The file must stay under the 50 MB of the world-model spec. A recipe holds no field, so it stays at a few kilobytes.
 
 - **Time**, estimated in `design.md` and measured per group:
   - about +45 to +80 ms on a region;
   - about +110 to +195 ms on a continent;
   - about +1.0 to +1.5 s on a planet.
 
-  Region and continent sit at their budgets today, so the deferred performance change has to absorb this.
+  Region and continent are already over their budgets, so the deferred performance change has to absorb this too.
 
 - **Tests:**
   - water-budget closure, recycling and lake feedback in the climate;
@@ -123,7 +122,8 @@ None. Every process extends an existing capability.
   - bit-for-bit equality with every switch neutral;
   - saved-world loading.
 - **Other changes in flight:**
-  - `calibrate-relief-skeleton` tunes constants this change's group 2 feeds;
-  - `spherical-grid` would replace the grid that deposition, MFD and the climate's row walk run on.
-
-  The order between them is an open question in `design.md`.
+  - `spherical-grid` would replace the grid that deposition, MFD and the climate's row walk run on. The order between the two is an open question in `design.md`. It also modifies the "Whole-world serialization" and "Flow routing" requirements: whichever is archived second starts from the other's text.
+- **Landed since this was proposed**, and taken into account:
+  - `calibrate-relief-skeleton`, which tuned constants this change's group 2 feeds;
+  - `land-from-elevation`, which makes land the ground above the sea, so lobes need no rule of their own;
+  - `binary-world-format`: version 2 files, recipes, and control points from a Poisson-disc sampler.

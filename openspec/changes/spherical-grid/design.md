@@ -15,7 +15,7 @@ See proposal.md for the motivation. This is what the code does today, read from 
 - `ScalarField` (`fields/scalarField.ts`) is `width`, `height`, `extent` and a `Float32Array` in row-major order.
 - `sample(x, y)` is bilinear on cell centres and clamps at the edges: it does not wrap in longitude. `sampleNormalized` is the nearest cell.
 - `FieldStore` is a map from id to `ScalarField`.
-- `serializer.ts` saves `width`, `height`, `extent` and base64 data per field, at `FORMAT_VERSION = 1`.
+- `serializer.ts` saves each field as a compressed chunk of a version 2 `.world` file, with `width`, `height` and `extent` in the `info` of its entry in the chunk table. Version 1 JSON is still read. A recipe holds no field at all: only the metadata, extent included, the parameters and the edits. `migrate.ts` fills in what an older world was saved without, whichever format it came in.
 
 **Who assumes a lon/lat raster.** Grepping for `ScalarField`, `gridGeometry`, `cellWidth`, `wrapX`, `wrapColumn`, `row * width` and `mercator` gives this list.
 
@@ -30,7 +30,7 @@ See proposal.md for the motivation. This is what the code does today, read from 
   - `regionRaster.ts`: `rasterizeRegions` scans lon/lat rings row by row, and `warpedSourceRows` offsets cells by noise in degrees.
 - _Stages over the raster:_
   - `landMask.ts`: `landMaskRows`, `edgeRegions` and `createContinentSampler`;
-  - `land.ts`: `landMaskWithIslands` and `signedLandWithIslands`;
+  - `land.ts`: `landFromElevation` and `signedLand`;
   - `tectonics.ts`: three Gaussian blurs at σ ≈ 8.7 cells plus `chamferNearest`;
   - `intraplate.ts`: `chamferNearest` and `relax`;
   - `height/computeHeight.ts` and `height/landTerrain.ts`: `prepareTerrainGrid` and `fieldDimensions`;
@@ -54,7 +54,7 @@ See proposal.md for the motivation. This is what the code does today, read from 
 - _The regions:_
   - `steps/regions.ts` builds the Voronoi diagram with `d3-delaunay` in a plane of longitude and `mercatorY(latitude)`, clamped at ±89.5°;
   - it replicates the sites three times across the antimeridian, keeps the middle copy, and curves the borders in that plane (`curveBorders`, `wiggle`).
-- _Sampling:_ `sampling.ts` `sampleSpacedPoints` draws planet latitudes by their sine, inside the extent less a margin.
+- _Sampling:_ `sampling.ts` `sampleSpacedPoints` places a planet's points inside the extent less a margin, with either sampler: `poisson` fills the surface by distance along it, and `dart`, kept for older worlds, draws latitudes by their sine.
 - _Detail and tiles:_
   - `detail/bicubic.ts`: `sampleBilinear` and `sampleBSplines` wrap columns and clamp rows;
   - `detail/snapshot.ts`: `DetailField` is `{width, height, extent, data}`;
@@ -168,7 +168,7 @@ Four grids were compared on what the stages need. The figures are for the defaul
   - project the others stereographically from it;
   - triangulate them with `d3-delaunay`;
   - add the triangles that join the convex hull to the removed site.
-- This is the 3D convex hull of the sites, in O(n log n): about 10–20 ms for 3,508 sites. Cell vertices are the triangles' circumcentres on the sphere.
+- This is the 3D convex hull of the sites, in O(n log n): about 10–20 ms for 4,000 sites. Cell vertices are the triangles' circumcentres on the sphere.
 - **Borders are curved in a local plane.** `curveBorders` and `wiggle` work in a plane. Each border is projected gnomonically about its midpoint, which keeps great circles straight, curved there with the same keyed noise, and mapped back. A border stays a function of its two regions alone.
 - **Lloyd relaxation** moves each site to its cell's centroid on the sphere: the normalised area-weighted mean of the triangle centroids.
 - **Storage stays in lon/lat.** A ring that crosses the antimeridian keeps continuous longitudes, as today. A ring containing a pole runs once round it and closes along latitude ±90, which MapLibre clips at 85.05°.
@@ -254,11 +254,15 @@ Four grids were compared on what the stages need. The figures are for the defaul
 
 ### 11. Saved planets
 
-- A saved field without `grid` is a lon/lat raster. A planet whose fields have none was saved before this change.
-- On load, `serializer.ts`:
+- A saved field without `grid` is a lon/lat raster. The `grid` of a cube-sphere field goes in its chunk's `info`, beside `width`, `height` and `extent`. The format stays at version 2, and the version 1 JSON codec takes the same optional key.
+- A planet whose extent stops short of ±90 was saved before this change. The extent tells, not the fields, because a recipe has none.
+- On load, `migrateLoaded` in `migrate.ts`, which every format goes through:
+  - sets the control points' "Latitude limit" to the latitude the extent stopped at, 85;
   - sets the extent to ±90;
   - keeps the metadata, the parameters, the edit log and the `controlPoints` artifact as saved, so control points keep their positions and ids;
-  - marks every artifact from `regions` onwards as missing, so the pipeline regenerates them on the cube-sphere.
+  - marks every artifact from `regions` onwards as missing, so the pipeline regenerates them on the cube-sphere. In a recipe everything is missing already, and the control points come out the same because the limit is a parameter.
+- **"Latitude limit"** (`controlPoints.maxLatitude`, default 90) bounds the points of a planet, less the border margin wherever it or the extent stops short of the poles. At 85 the bounds are those of today's extent, so both samplers draw the same points. Without it, an upgraded planet saved as a recipe would come back with its points redrawn over the whole sphere, and its edits on the wrong ones. It follows `sampler`, which keeps older worlds on dart throwing in the same way.
+- A recipe saved before this change reports every stage from the regions onwards as different, which is true. The upgrade notice says why.
 - After the regeneration, the world counts the edits that `applyEditToWorld` could not apply, and the editor shows one notice: "N edits no longer apply to this planet".
 - What changes for a saved planet:
 
@@ -270,7 +274,8 @@ Four grids were compared on what the stages need. The figures are for the defaul
   | hand-added and moved hotspots                                      | generated hotspots, redrawn over the whole sphere                              |
   |                                                                    | river node, lake and skeleton anchor ids, so those edits are dropped           |
 
-- A generated control point redrawn later, for example after its count changes, is drawn over the whole sphere.
+- Control points redrawn later on a saved planet, for example after their count changes, stay within ±85 until "Latitude limit" is raised to 90.
+- _Alternative: keep only the saved control points artifact, with no parameter._ It holds for a whole file, but a recipe has no artifacts.
 - _Alternative: refuse old planets._ That would break the spec rule that older worlds load.
 - _Alternative: keep old planets on lon/lat forever._ That would keep two planet pipelines.
 
@@ -288,7 +293,7 @@ Four grids were compared on what the stages need. The figures are for the defaul
   - **Estimate: 6.6–7.4 s against today's 7.7 s inline.** Neutral to slightly faster, still over 5 s. Task 10.3 checks that the planet is no slower than 7.7 s × 1.05.
 - **Tiles.** Locating a lattice point costs about 100 ns exactly, or about 10 ns interpolated. That is about 1 ms per 256² tile, against medians of about 210 ms (relief) and 70 ms (vector), and the stencil reads are unchanged within a face. Task 9.4 re-runs the e2e tile budget.
 - **Memory.**
-  - A planet's fields shrink from 4.45 to 3.54 MB each.
+  - A planet's fields shrink from 4.45 to 3.54 MB each in memory, and in its file in about the same proportion.
   - The face tables are small: N values of `tan α` and an N² area table of 0.6 MB.
   - The flow neighbour table (28 MB) exists only while flow runs. It can be replaced by on-the-fly lookup if memory matters.
 
@@ -326,5 +331,4 @@ The phases follow tasks.md. Each phase keeps the app working with the switch off
 
 - Should the cube's orientation be rotated per seed, so the 8 corners and 12 edges never fall in the same places on every planet? Fixed is simpler and keeps the poles at face centres. This can be decided in phase 2 without changing the plan.
 - Should the planet's resolution parameter stay "cells along the longer axis", 4N, or become the face size N in the UI? The spec fixes N = resolution / 4, and the label can change later.
-- Which of `binary-world-format` and this change lands first decides where the field's `grid` is written. Either way it is one optional field per record.
 - Picking above 85.05° on the globe: MapLibre's `unproject` on the cap may return clamped latitudes. Inspection there can come with a later change.

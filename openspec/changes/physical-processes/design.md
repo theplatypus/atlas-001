@@ -4,7 +4,7 @@
 
 See proposal.md for the motivation. What the code does today, and the constraints it sets:
 
-- **Stage order.** `pipeline/registry.ts` runs skeleton → height → coastline → relief → flow → climate → water → rivers → biomes → biome map. The skeleton reads the height stage's parameters through `paramInputs`. The climate reads land mask, height and regions, and nothing from flow. So nothing upstream of the climate can see a temperature or a rainfall.
+- **Stage order.** `pipeline/registry.ts` runs skeleton → height → coastline → relief → flow → climate → water → rivers → biomes → biome map. The skeleton reads the height stage's parameters through `paramInputs`. The climate reads the height and the regions, and nothing from flow. Land is the ground above the sea for every stage after the height. So nothing upstream of the climate can see a temperature or a rainfall.
 - **Skeleton erosion.** `solveStreamPower` (`skeleton/solver.ts`) runs implicit stream power (Braun & Willett, m = 0.5, n = 1) on about 120 k lattice points for 24 iterations. The power of each edge is `erodibility · TIME_STEP · √area / length`, where `area` is drained km². `bedElevations` (`skeleton/relief.ts`) turns the solver's heights into metres between the target `T` and the base. Nothing is deposited anywhere.
 - **Ice.** `glaciate` (`skeleton/relief.ts`) gives each point a gain of `clamp((ground − latitudeSnowline(y)) / 1000, −1, 1) · area`, accumulates ice down the receivers, and lowers beds by `GLACIAL_DEPTH · √flux`. Close zoom (`detail/detail.ts`) uses the same latitude snowline for its glacial weights.
 - **Height.** `computeHeight` samples the skeleton's `E(x, y)` (2 × 2 per cell) inside the domain and blends it into the noise terrain. It also outputs the skeleton's target, base and share (`FIELD_SKELETON_TARGET`, `_BASE`, `_SHARE`) and the volcanic islands (`FIELD_ISLANDS`). Its per-cell work runs by bands of rows (`heightSteps`), and the result is the same to the bit on any thread.
@@ -134,7 +134,7 @@ The skeleton step gains `paramInputs: [heightStep.id, climateStep.id]`. A climat
 6. **Lobes.** The flux reaching each sea outlet is spread over sea cells no deeper than 120 m, shallowest then nearest first, within 6 cells, raising each to `LOBE_TOP` (about 3 m). This happens only if it covers two cells or more; otherwise it is counted as exported. Lobe cells go to `deltaLand`.
 7. **Bookkeeping.** Supplied = settled + lobes + exported, kept in Float64 and checked by the test.
 
-Outputs are `sediment` (m) and `deltaLand` (0/1) in the height artifact. `generation/land.ts` adds `deltaLand` to whatever treats islands as land (`islandsOn`, `islandAt`, and the land function every downstream stage uses), so the coastline, flow, climate, water, rivers and biomes see lobes as they see islands.
+Outputs are `sediment` (m) and `deltaLand` (0/1) in the height artifact. Lobes need no merging into the land: `landFromElevation` in `generation/land.ts` takes any ground above 0 m as land, and `signedLand` raises the coast field over any ground raised out of the sea, so the coastline, flow, climate, water, rivers and biomes see lobes as they see islands. `deltaLand` only records where the lobes are, as the islands field does for islands: the rivers stage starts deltas from it, and the editor shows it.
 
 - _Alternative: ξ–q (Davy & Lague 2009) deposition._ Its deposition length does not depend on slope, so fans do not form at slope breaks without the erosion half. That needs time-stepping.
 - _Alternative: SPACE (Shobe et al. 2017)._ Bedrock and sediment layers with many explicit steps: far over budget, and it needs a time axis the world does not have.
@@ -175,7 +175,7 @@ Strictly lower neighbours on the filled surface always left the flood earlier, s
 | Diffuse flow        | flow     | 1         | 0           | 0–1                        |
 | Channel area (deg²) | flow     | 0.3       | 0.3         | 0.05–5 (used only when on) |
 
-`serializer.ts` fills in the saved-world column when a key is absent, as it does for `hotspotIslands`.
+`migrateLoaded` in `serialization/migrate.ts` fills in the saved-world column when a key is absent, as it does for `hotspotIslands` and the control points' `sampler`. Every format goes through it: `.world` files, recipes and version 1 JSON.
 
 ### 11. Estimated cost per stage
 
@@ -196,26 +196,29 @@ Group 2 adds to the planet's relief stages (skeleton, height, flow, rivers), who
 
 ## Risks / Trade-offs
 
-- **[The region and continent budgets fail]** Both sit at their budgets, and the whole change adds 5–7%. → Each group runs the budget test. A group that tips a preset over records it and switches its process off by default for that preset's new worlds, or the user pulls the performance change forward (open question 1). The neutral settings keep saved worlds at today's cost.
+- **[The region and continent budgets fail further]** Both are over their budgets already: about 1.5 s for 1 s and 2.1 to 2.3 s for 2 s on the budget seeds, accepted when the Poisson-disc sampler landed. The whole change adds more. → Each group runs the bench. A group that adds more than decision 11 allows records it and switches its process off by default for that preset's new worlds, or the user pulls the performance change forward (open question 1). The neutral settings keep saved worlds at today's cost.
 - **[The conserved climate loses the calibrated look]** The rain formula changes in kind. → The existing calibration tests are the gate, and `orographicDrying` and `dryingPerDegree` are recalibrated in task 1.3. Recycling at 0.5 offsets the drier interiors that exact conservation alone gives.
 - **[The preliminary climate disagrees with the final one]** A 100 km grid and target-based ground cannot resolve narrow rain shadows. → The relief-skeleton scenario bounds the ratio away from ranges. Inside ranges, only the ice balance and the erosion weight read it, both clamped.
 - **[Deposition buries the skeleton's valleys]** Sediment would hide the carved floors. → `DELIVERY` is small, and graded fill raises a floor only where the slope falls below what its flux needs, which is rare in steep valleys. The "Rivers run in valleys" scenario still passes, and the screenshots check it.
-- **[Lobes conflict with coastline and regions]** → Lobes are exactly the volcanic-island case: they lie in a sea region, regions and the land mask are unchanged, and `land.ts` treats them as land. The "Ends drawn where water meets water" river tests cover mouths on lobe shores.
+- **[Lobes conflict with coastline and regions]** → Lobes are exactly the volcanic-island case: they lie in a sea region, regions and the land mask are unchanged, and they are land because they stand above the sea. The "Ends drawn where water meets water" river tests cover mouths on lobe shores.
 - **[Diffuse flow thins river heads]** Water spread over flats reaches the river threshold later. → Rivers start at the channel area at the earliest, and `minCatchment` (1.2 deg²) is four times the default channel area (0.3 deg²). The river density scenario of `generation-pipeline`'s "Detail is resolution independent" is re-run.
-- **[Bigger documents]** `sediment`, `deltaLand` and `evaporation` are full-resolution float fields, about 4.4 MB each as base64 on a planet, while `flowDiffuse` and `preclimateRunoff` are small. → Accepted until `binary-world-format`. `deltaLand` and `flowDiffuse` could be omitted when all zero.
+- **[Bigger files]** `sediment`, `deltaLand` and `evaporation` are full-resolution fields, 4.45 MB each in memory on a planet. In a `.world` file, compression leaves about 2.7 MB of `evaporation`, going by the temperature fields, and little of the others, which are 0 almost everywhere: 3 to 4 MB in all, on 44 MB. → Accepted, but the world-model spec caps a planet's file at 50 MB, so task 6.4 measures it. If it goes over, rounding `evaporation` to whole millimetres in the climate stage is the first thing to try.
+
+- **[Older recipes report stages that did not change]** A recipe keeps one hash per artifact, and `evaporation`, `preclimateRunoff`, `sediment` with `deltaLand`, and `flowDiffuse` join the moisture, skeleton, height and flow-direction artifacts. A recipe saved before this change therefore names the climate, relief skeleton, height and flow stages as different, even though everything it had comes out identical. → Accepted: the note is harmless, and the hashes script, which compares output by output, still proves the worlds identical. Giving the new fields artifacts of their own would avoid it (open question 7).
 
 ## Migration Plan
 
-- **Old worlds.** `serializer.ts` fills in the saved-world values (decision 10) for absent keys. Nothing regenerates on load. Regenerating gives the stored world, with `sediment` 0, no `deltaLand`, `evaporation` from the mean formula and no `flowDiffuse` split.
+- **Old worlds.** `migrateLoaded` fills in the saved-world values (decision 10) for absent keys. Nothing regenerates on load. Regenerating gives the stored world, with `sediment` 0, no `deltaLand`, `evaporation` from the mean formula and no `flowDiffuse` split.
 - **Switching on.** Turning a process on in a saved world regenerates from its stage: climate for groups 1 and 2's parameters (and the skeleton through `paramInputs`), the skeleton for group 2, the height for group 3, and the flow for group 4.
 - **Edits.** River-node edits behave as after any regeneration: a moved node that no longer exists does nothing. Lobes add new river nodes at lobe shores.
-- **Rollback.** Rollback is reverting the change. Documents saved by the new version carry parameters and fields an older build ignores. Lobes would then be sea again, with their raised floor kept as shoals.
+- **Rollback.** Rollback is reverting the change. Files saved by the new version carry parameters and fields an older build ignores. Lobes stay land there, since they stand above the sea, until the height regenerates without them. A recipe opened by the older build regenerates without the processes, and names the stages that differ.
 
 ## Open Questions
 
-1. Whether to pull the performance change ahead of groups 3 and 4 if the region or continent budget tips over after group 1 or 2.
-2. The order against `calibrate-relief-skeleton`. Group 2 changes what the skeleton's erosion and ice see, so calibrating first and then re-checking after group 2 is the suggested order.
+1. Whether to pull the performance change ahead of groups 3 and 4 if group 1 or 2 costs the region or the continent more than decision 11 allows.
+2. Settled: `calibrate-relief-skeleton` landed first. Group 2 changes what the skeleton's erosion and ice see, so task 3.5 re-checks its bands. With the Poisson-disc sampler, its three seeds sit just past two of them before this change (`docs/binary-world-format/measurements.md`), so the check uses ten seeds.
 3. The order against `spherical-grid`. Deposition, MFD and the climate's row walk are written for the lat-long grid. If the spherical grid comes first, groups 1, 3 and 4 port to it and the estimates change.
 4. Whether the skeleton should digest the climate parameters only when the coupling is on, to spare relief regeneration on climate edits in saved worlds.
 5. The calibrated constants: `MEAN_SHARE`, `DDF`, `DELIVERY`, `K_t`, `LOBE_TOP`, and the recalibrated `orographicDrying` and `dryingPerDegree`. They are settled in the calibration tasks and do not change the specs.
 6. Whether close zoom's own glacial weights (`detail.ts`, latitude snowline) should read the climate's snowline when one exists. Today they matter only for valleys outside the skeleton.
+7. Whether the new fields should be artifacts of their own rather than join existing ones, so that recipes saved before this change report no difference.

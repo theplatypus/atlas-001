@@ -39,7 +39,8 @@ The raster is also uneven: a planet cell is 26 km wide at the equator and 2.3 km
     - region, plate and generated control point ids stay;
     - coast, elevation and rivers change in detail;
     - river node, lake and skeleton anchor ids change, so `moveRiverNode`, `moveSkeletonAnchor` and `removeValley` edits on an old planet no longer find their target and are reported as dropped.
-  - The world document stays at format version 1: a field record gains an optional `grid`, absent for lon/lat.
+  - The world file stays at format version 2: a field's entry in the chunk table gains an optional `grid`, absent for lon/lat.
+  - The control points stage gains a "Latitude limit" parameter, 90 by default. Saved planets load with the 85 they stopped at, so their control points stay put, from a recipe too.
 - **Not in this change**, deliberately:
   - performance work: the planet budget of 5 s stays unmet, as today, and this change must not make it worse;
   - a spherical grid for bounded worlds;
@@ -59,7 +60,7 @@ None. The cube-sphere grid is part of `world-model`.
   - fields live on a lon/lat raster or, for a planet, on a cube-sphere;
   - saved planets from earlier builds are upgraded.
 - `regions`:
-  - control points spread up to the poles on a planet;
+  - control points spread up to the poles on a planet, within a latitude limit that saved planets keep at 85;
   - spherical Voronoi regions on a planet, which may contain a pole.
 - `land-and-sea`: land and sea reach the poles.
 - `plate-tectonics`: plates, boundaries and the uplift field are continuous across the poles and face edges.
@@ -91,9 +92,9 @@ None. The cube-sphere grid is part of `world-model`.
   - `skeleton/points.ts`, `domain.ts`, `fields.ts`, `blur.ts`, `burn.ts`, `graph.ts`, `extract.ts` and `evaluate.ts`;
   - `detail/bicubic.ts`, `detail/detail.ts`, `detail/snapshot.ts` and `detail/valleys.ts`;
   - `rendering/fieldImage.ts`, `rendering/contours.ts` and `rendering/tiles/*`;
-  - `model/world.ts` (`GLOBE_EXTENT`), `model/types.ts` and `serialization/serializer.ts`;
+  - `model/world.ts` (`GLOBE_EXTENT`), `model/types.ts`, and `serialization/serializer.ts` and `migrate.ts`;
   - `editor/describe.ts` and `MapView.svelte`.
-- **Documents:** a planet's fields shrink by about a fifth: 3.5 MB per field instead of 4.5 MB.
+- **Files:** a planet's fields shrink by about a fifth: 3.5 MB per field in memory instead of 4.5 MB. Fields are 34 of the 44 MB of a planet's `.world` file today, so the file should lose about 7 MB.
 - **Time:** expected neutral to slightly faster on the planet (design §9). Bounded worlds are unchanged, checked by `npm run hashes`.
 - **Tests:**
   - the grid's geometry and neighbours;
@@ -105,4 +106,4 @@ None. The cube-sphere grid is part of `world-model`.
   - the benchmark and tile budgets;
   - adapted `planet.test.ts` scenarios;
   - e2e checks on the globe's polar caps.
-- **Coordination:** `binary-world-format` changes how fields are saved. Whichever change lands second carries the field's `grid` into the other's format.
+- **Coordination:** `binary-world-format` has landed: fields are saved in binary chunks, worlds can be saved as recipes, and control points come from a Poisson-disc sampler. `physical-processes` also modifies the "Whole-world serialization" and "Flow routing" requirements: whichever of the two is archived second starts from the other's text.
