@@ -1983,13 +1983,27 @@
 			map?.setCenterClampedToGround(true);
 		}
 	};
+	/**
+	 * Stretches the terrain in place. The heights MapLibre reads off the drawn
+	 * tiles are stretched by a copy of the exaggeration that only `setTerrain`
+	 * updates: left behind, they put sinking ground above the camera, which
+	 * MapLibre then lifts out of it by changing its zoom.
+	 */
+	const stretchTerrain = (
+		terrain: NonNullable<maplibregl.Map['terrain']>,
+		exaggeration: number
+	) => {
+		terrain.exaggeration = exaggeration;
+		(terrain.coverage as unknown as { exaggeration: number }).exaggeration = exaggeration;
+		terrain.resetElevationCache();
+	};
 	const settleExaggeration = () => {
 		const target = map;
 		const live = target?.terrain;
 		if (!target || !live) return;
 		const from = live.exaggeration;
 		const to = terrainExaggeration(target.getZoom());
-		// Queries and picking read what `setTerrain` was last given, which an
+		// `getTerrain` tells what `setTerrain` was last given, which an
 		// interrupted ease leaves behind what is drawn.
 		const settled = target.getTerrain()?.exaggeration === from;
 		if (from === to && settled) return;
@@ -2026,7 +2040,7 @@
 				return;
 			}
 			const exaggeration = from + (to - from) * t * t * (3 - 2 * t);
-			target.terrain.exaggeration = exaggeration;
+			stretchTerrain(target.terrain, exaggeration);
 			target.setCenterElevation(ground * exaggeration, OWN_MOVE);
 			easing = requestAnimationFrame(step);
 		};

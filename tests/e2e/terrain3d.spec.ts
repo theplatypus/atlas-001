@@ -24,11 +24,12 @@ declare global {
 
 test.setTimeout(120_000);
 
-async function generate(page: Page, size?: string): Promise<void> {
+async function generate(page: Page, size?: string, seed?: string): Promise<void> {
 	await page.setViewportSize({ width: 1200, height: 800 });
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	if (size) await page.getByTestId('world-size').selectOption(size);
+	if (seed) await page.getByTestId('seed-input').fill(seed);
 	await page.getByTestId('apply-seed').click();
 	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
 		timeout: 40_000
@@ -301,6 +302,53 @@ test('a tilted map zooms steadily, and its relief eases to the zoom once at rest
 	expect(eased.length).toBeGreaterThan(1);
 	expect(camera.pitch).toBeCloseTo(65, 6);
 	expect(camera.bearing).toBeCloseTo(-20, 6);
+});
+
+test('jumping back and forth over a high peak keeps the zoom asked for', async ({ page }) => {
+	await generate(page, 'continent', 'bench-1');
+	await setTerrain(page, true);
+	// A small map: fewer tiles to build, and more frames drawn as it eases.
+	await page.setViewportSize({ width: 700, height: 500 });
+	// The very top: raised over four times at zoom 8, it stands higher than the
+	// camera of zoom 12 does once the relief has eased down to true scale.
+	const peak = await page.evaluate(() => {
+		const detail = (window as unknown as Hooks).__atlas001Detail()!;
+		const { minX, minY, maxX, maxY } = detail.extent;
+		let top = { x: 0, y: 0, e: -Infinity };
+		for (let r = 0.5; r < 200; r++) {
+			for (let c = 0.5; c < 200; c++) {
+				const x = minX + ((maxX - minX) * c) / 200;
+				const y = minY + ((maxY - minY) * r) / 200;
+				const e = detail.elevation(x, y, 0);
+				if (e > top.e) top = { x, y, e };
+			}
+		}
+		return top;
+	});
+	for (const zoom of [8, 12, 8, 12]) {
+		// Every zoom drawn from the jump until the relief has eased to it.
+		const drawn = await page.evaluate(
+			async ([x, y, z, wanted]) => {
+				const map = window.__atlas001Map;
+				const live = () =>
+					(map as unknown as { terrain: { exaggeration: number } }).terrain.exaggeration;
+				const zooms: number[] = [];
+				const record = () => zooms.push(map.getZoom());
+				map.jumpTo({ center: [x!, y!], zoom: z!, pitch: 0 });
+				map.on('render', record);
+				const settled = () =>
+					live() === wanted && map.getTerrain()?.exaggeration === wanted && map.areTilesLoaded();
+				while (!settled()) await new Promise((resolve) => setTimeout(resolve, 50));
+				map.off('render', record);
+				return [...zooms, map.getZoom()];
+			},
+			[peak.x, peak.y, zoom, exaggerationAt(zoom)]
+		);
+		expect(Math.min(...drawn), `zoom ${zoom}`).toBeCloseTo(zoom, 6);
+		expect(Math.max(...drawn), `zoom ${zoom}`).toBeCloseTo(zoom, 6);
+		await settle(page);
+		expect(await page.evaluate(() => window.__atlas001Map.getZoom())).toBeCloseTo(zoom, 6);
+	}
 });
 
 test('turning 3D relief off returns to straight above, north up', async ({ page }) => {
