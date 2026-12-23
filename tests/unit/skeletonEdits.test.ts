@@ -1,6 +1,6 @@
 import Graph from 'graphology';
 import { describe, expect, it } from 'vitest';
-import { createWorld, recordEdit } from '../../src/lib/world/model/world.js';
+import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
 import {
 	artifactState,
 	invalidateArtifact,
@@ -35,8 +35,11 @@ import { KM_PER_DEGREE } from '../../src/lib/world/skeleton/domain.js';
 import { offsetKm } from '../../src/lib/world/skeleton/graph.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../src/lib/world/skeleton/types.js';
 
-async function generate(seed: string): Promise<World> {
+async function generate(seed: string, skeleton: Record<string, unknown> = {}): Promise<World> {
 	const world = createWorld({ seed });
+	for (const [key, value] of Object.entries(skeleton)) {
+		setStepParameter(world, 'skeleton', key, value);
+	}
 	await runStale(world);
 	return world;
 }
@@ -469,7 +472,9 @@ describe('edited relief skeletons', () => {
 	}, 120_000);
 
 	it('leave high ground where a removed valley ran', async () => {
-		const world = await generate('skeleton-edit-high');
+		// Ice by latitude: the climate's carves troughs broad enough to reach
+		// over the valleys beside them, whose ground then stays low.
+		const world = await generate('skeleton-edit-high', { snowline: 'latitude', rainErosion: 0 });
 		const graph = valleys(world);
 		const members = valleyMembers(graph);
 		const before = prepared(world);

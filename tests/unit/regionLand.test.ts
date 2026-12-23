@@ -5,6 +5,7 @@ import {
 	ARTIFACT_CONTROL_POINTS,
 	ARTIFACT_LAND_MASK,
 	FIELD_BIOME,
+	FIELD_DELTA_LAND,
 	FIELD_HEIGHT,
 	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
@@ -468,10 +469,12 @@ describe('overrides and the crust', () => {
 		expect(before - continentalArea(world)).toBeGreaterThan(area * 0.9);
 		const landMask = mask(world);
 		const elevation = world.fields.require(FIELD_HEIGHT).data;
+		// Neighbours' rivers may build delta lobes into the new sea.
+		const lobes = world.fields.require(FIELD_DELTA_LAND).data;
 		const islands = world.fields.require(FIELD_ISLANDS).data;
 		for (const i of polygonCells(world, regionId)) {
 			expect(landMask[i], `mask at ${i}`).toBe(0);
-			if (islands[i]! < 0.5) expect(elevation[i]!, `cell ${i}`).toBeLessThanOrEqual(0);
+			if (islands[i]! < 0.5 && !lobes[i]) expect(elevation[i]!, `cell ${i}`).toBeLessThanOrEqual(0);
 		}
 	}, 300_000);
 });

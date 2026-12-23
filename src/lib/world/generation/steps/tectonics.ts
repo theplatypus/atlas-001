@@ -30,6 +30,7 @@ import { Lattice } from '../lattice.js';
 import type { Rng } from '../rng.js';
 import { arc, plateVelocity, round } from './plates.js';
 import type { PlateAttributes } from './plates.js';
+import { hypot } from '../../geometry/hypot.js';
 
 const STEP_ID = 'tectonics';
 export const PLATES_GEOMETRY_PREFIX = 'plates/';
@@ -571,7 +572,7 @@ function relativeMotion(
 	const midLat = (ay + by) / 2;
 	let nx = dLon * Math.cos((midLat * Math.PI) / 180);
 	let ny = by - ay;
-	const norm = Math.hypot(nx, ny) || 1;
+	const norm = hypot(nx, ny) || 1;
 	nx /= norm;
 	ny /= norm;
 	const [vax, vay] = plateVelocity(plateA, midLon, midLat);
@@ -580,7 +581,7 @@ function relativeMotion(
 	const ry = vay - vby;
 	const closing = rx * nx + ry * ny;
 	const shear = Math.abs(rx * ny - ry * nx);
-	const total = Math.hypot(rx, ry);
+	const total = hypot(rx, ry);
 	const kind: BoundaryKind =
 		closing > HEAD_ON * total
 			? 'convergent'

@@ -21,6 +21,14 @@ export interface FlowParams extends Record<string, unknown> {
 	 * takes the same one: parallel channels that never meet.
 	 */
 	wander?: number;
+	/**
+	 * How far water on open ground spreads over every lower neighbour rather
+	 * than the steepest alone, 0 to 1, before it gathers into a channel.
+	 * Absent is 0: one neighbour everywhere.
+	 */
+	diffuseFlow?: number;
+	/** Area, in square degrees, whose water has gathered into a channel and no longer spreads. */
+	channelArea?: number;
 }
 
 /** Geometry of the grid the flow is routed over. */
@@ -63,6 +71,8 @@ export interface FlowOutput {
 	direction: Float32Array;
 	/** Upstream cell count, including the cell itself. */
 	accumulation: Float32Array;
+	/** How each cell sends its water on, as `mfd.ts` codes it; absent with no diffuse flow. */
+	diffuse?: Float32Array;
 	/**
 	 * Depression-filled surface water was routed over; lakes are where this
 	 * exceeds the input. Below the input only along burned valleys.

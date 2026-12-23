@@ -31,6 +31,7 @@ import {
 	straitReach
 } from '../continentalIslands.js';
 import type { RowKernel } from '../../parallel/rows.js';
+import { hypot } from '../../geometry/hypot.js';
 
 const STEP_ID = 'landMask';
 
@@ -124,7 +125,7 @@ export function createContinentSampler(
 		const u = (x - centerX) / halfWidth;
 		const v = (y - centerY) / halfHeight;
 		// Normalized elliptical radius: 0 at the centre, 1 at the corners.
-		const radius = Math.min(1, Math.hypot(u, v) / Math.SQRT2);
+		const radius = Math.min(1, hypot(u, v) / Math.SQRT2);
 		const edge = smoothstep(0.3, 1, radius);
 		return Math.max(0, toUnit(raw) - params.continentBias * edge);
 	};
@@ -385,7 +386,8 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 				shared,
 				rows: dims.height,
 				width: dims.width
-			})
+			}),
+			cells
 		);
 		// The continent noise, relative to sea level, scaled to about +-0.5.
 		const relief = rows.relief as Float32Array;

@@ -81,7 +81,7 @@ export function bedElevations(
 	return z;
 }
 
-/** A cell's ice balance reaches its full gain this far above the snowline, its full melt below. */
+/** A cell's ice balance reaches its full gain this far above the latitude's snowline, its full melt below. */
 const BALANCE_SCALE = 1000;
 /** Depth ice of one point's area, fully above the snowline, carves at glaciation 1; more carves as its root. */
 export const GLACIAL_DEPTH = 220;
@@ -102,7 +102,8 @@ export interface Glaciers {
  *
  * Every point gains ice in proportion to how far the ground it drains,
  * halfway between its bed and the high ground `high` above it, stands above
- * the snowline at its latitude, and loses it below; ice flows down the drainage
+ * the snowline, and loses it below: `gain`, from -1 to 1, or the snowline of
+ * its latitude where it is not given. Ice flows down the drainage
  * and ends where it runs out. Where it ran, the bed is lowered by the square
  * root of the ice, never below `ICE_FLOOR` or more than `MAX_OVERDEEPEN`
  * under the bed downstream; the point where a glacier ended keeps its bed,
@@ -116,7 +117,9 @@ export function glaciate(
 	drainage: Drainage,
 	pointAreaKm2: Float64Array,
 	cellAreaKm2: number,
-	glaciation: number
+	glaciation: number,
+	gain: (i: number, ground: number) => number = (i, ground) =>
+		Math.min(1, Math.max(-1, (ground - latitudeSnowline(ys[i]!)) / BALANCE_SCALE))
 ): Glaciers {
 	const n = z.length;
 	const glacial = new Float32Array(n);
@@ -128,8 +131,7 @@ export function glaciate(
 		// Snow falls on the slopes as well as the floor: the ground a point
 		// drains stands halfway between its bed and the high ground above it.
 		const ground = (z[i]! + Math.max(z[i]!, high[i]!)) / 2;
-		const gain = Math.min(1, Math.max(-1, (ground - latitudeSnowline(ys[i]!)) / BALANCE_SCALE));
-		ice[i] = gain * pointAreaKm2[i]!;
+		ice[i] = gain(i, ground) * pointAreaKm2[i]!;
 	}
 	// Upstream first, gathering what flows in; ice that melted is gone.
 	for (let k = n - 1; k >= 0; k--) {

@@ -239,6 +239,10 @@ export const FIELD_HEIGHT = 'height';
  * these cells as land, whatever their origin: test them with `>= 0.5`.
  */
 export const FIELD_ISLANDS = 'islands';
+/** Thickness of the sediment laid on the land, m, which the elevation includes. */
+export const FIELD_SEDIMENT = 'sediment';
+/** 1 where a delta lobe raised the sea floor into land. */
+export const FIELD_DELTA_LAND = 'deltaLand';
 /** A hotspot volcano that rose above the sea. */
 export const ISLAND_HOTSPOT = 1;
 /** An arc volcano that rose above the sea. */
@@ -258,6 +262,8 @@ export const FIELD_SKELETON_BASE = 'skeletonBase';
 export const FIELD_SKELETON_SHARE = 'skeletonShare';
 export const FIELD_FLOW_DIRECTION = 'flowDirection';
 export const FIELD_FLOW_ACCUMULATION = 'flowAccumulation';
+/** Share of its water each cell spreads over its lower neighbours; 0 for a channel, -1 where it is not one yet. Absent with no diffuse flow. */
+export const FIELD_FLOW_DIFFUSE = 'flowDiffuse';
 export const FIELD_FILLED_HEIGHT = 'filledHeight';
 /**
  * Water passing through each cell once the climate has had its say, in cells
@@ -272,4 +278,8 @@ export const FIELD_TEMPERATURE_SUMMER = 'temperatureSummer';
 export const FIELD_TEMPERATURE_WINTER = 'temperatureWinter';
 export const FIELD_GROWING_SEASON = 'growingSeason';
 export const FIELD_MOISTURE = 'moisture';
+/** Potential evaporation, mm a year: what the air would take from ground that never runs dry. */
+export const FIELD_EVAPORATION = 'evaporation';
+/** Runoff of the climate before the relief, mm a year, on the preliminary climate's coarse grid. */
+export const FIELD_PRECLIMATE_RUNOFF = 'preclimateRunoff';
 export const FIELD_BIOME = 'biomes';

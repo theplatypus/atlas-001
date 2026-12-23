@@ -119,6 +119,8 @@ describe('rivers down the relief skeleton', () => {
 				const node = rivers.source(below.edge);
 				if (rivers.target(above.edge) !== node) continue;
 				joined += 1;
+				// Or where it splits on a delta lobe.
+				if (rivers.getNodeAttribute(node, 'kind') === 'delta') continue;
 				expect(rivers.getNodeAttribute(node, 'kind')).toBe('junction');
 				expect(rivers.inDegree(node)).toBeGreaterThan(1);
 			}

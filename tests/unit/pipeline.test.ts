@@ -9,6 +9,7 @@ import {
 } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_FLOW_DIRECTION,
 	ARTIFACT_REGIONS,
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS
@@ -50,6 +51,40 @@ describe('pipeline state and invalidation', () => {
 			'biomes',
 			'biomeMap'
 		]);
+	});
+
+	it('runs the climate after the flow it foresees the lakes from', async () => {
+		const order = orderedSteps().map((s) => s.id);
+		expect(order.indexOf('climate')).toBeGreaterThan(order.indexOf('flow'));
+		expect(orderedSteps().find((s) => s.id === 'climate')!.inputs).toContain(
+			ARTIFACT_FLOW_DIRECTION
+		);
+		const world = createWorld({ seed: 'p', extent: { minX: -8, minY: 38, maxX: 8, maxY: 48 } });
+		await runStale(world);
+		setStepParameter(world, 'flow', 'fillEpsilon', 0.002);
+		const dirty = orderedSteps().filter((s) =>
+			s.outputs.some((artifact) => artifactState(world, artifact) === 'dirty')
+		);
+		expect(dirty.map((s) => s.id)).toEqual([
+			'flow',
+			'climate',
+			'water',
+			'rivers',
+			'biomes',
+			'biomeMap'
+		]);
+	});
+
+	it('makes the relief again when the climate that shapes it changes', async () => {
+		const world = createWorld({ seed: 'p', extent: { minX: -8, minY: 38, maxX: 8, maxY: 48 } });
+		await runStale(world);
+		setStepParameter(world, 'climate', 'meanTemperature', 10);
+		const states = orderedSteps().map((s) => [
+			s.id,
+			s.outputs.some((artifact) => artifactState(world, artifact) === 'dirty')
+		]);
+		const from = orderedSteps().findIndex((s) => s.id === 'skeleton');
+		expect(states).toEqual(orderedSteps().map((s, i) => [s.id, i >= from]));
 	});
 
 	it('starts with every artifact missing', () => {

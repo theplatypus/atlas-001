@@ -1,4 +1,4 @@
-import { hashInts } from './hash.js';
+import { hashFrom, hashPrefix } from './hash.js';
 import { INSIDE, KM_PER_DEGREE, OUTSIDE, RING, cellAt, sampleGrid } from './domain.js';
 import type { SkeletonDomain } from './domain.js';
 import { spansGlobe } from '../model/types.js';
@@ -94,6 +94,49 @@ export function chooseSpacing(domain: SkeletonDomain, budget: number): LatticeSp
 	}
 }
 
+/**
+ * Per cell of the height grid, the finest and the coarsest level a lattice
+ * cell centred in it can ask for: its weight is read between the cell and its
+ * neighbours, so it lies between theirs.
+ */
+function levelBounds(domain: SkeletonDomain, maxLevel: number): [Uint8Array, Uint8Array] {
+	const { width, height, cls, weight, wrapX } = domain;
+	const finest = new Uint8Array(cls.length);
+	const coarsest = new Uint8Array(cls.length).fill(maxLevel);
+	for (let row = 0; row < height; row++) {
+		const south = Math.max(0, row - 1);
+		const north = Math.min(height - 1, row + 1);
+		for (let col = 0; col < width; col++) {
+			const i = row * width + col;
+			const c = cls[i]!;
+			if (c === OUTSIDE) continue;
+			if (c === RING) {
+				finest[i] = maxLevel;
+				continue;
+			}
+			const west = col > 0 ? col - 1 : wrapX ? width - 1 : 0;
+			const east = col < width - 1 ? col + 1 : wrapX ? 0 : col;
+			let least = Infinity;
+			let most = -Infinity;
+			for (let r = south; r <= north; r++) {
+				const a = weight[r * width + west]!;
+				const b = weight[r * width + col]!;
+				const d = weight[r * width + east]!;
+				if (a < least) least = a;
+				if (b < least) least = b;
+				if (d < least) least = d;
+				if (a > most) most = a;
+				if (b > most) most = b;
+				if (d > most) most = d;
+			}
+			// With room for rounding in the reading.
+			finest[i] = levelFor(most + 1e-6, maxLevel);
+			coarsest[i] = levelFor(least - 1e-6, maxLevel);
+		}
+	}
+	return [finest, coarsest];
+}
+
 /** The points of the lattice the domain asks for. */
 export function latticePoints(
 	domain: SkeletonDomain,
@@ -103,13 +146,34 @@ export function latticePoints(
 	const { extent } = domain;
 	const globe = spansGlobe(extent);
 	const spacingDeg = spacing.spacingKm / KM_PER_DEGREE;
-	const xs: number[] = [];
-	const ys: number[] = [];
-	const cells: number[] = [];
-	const areas: number[] = [];
-	const spacings: number[] = [];
-	const rings: number[] = [];
-	const weights: number[] = [];
+	// Room for about the points expected, grown if there are more.
+	let capacity = Math.ceil(spacing.estimate * 1.2) + 1024;
+	let xs = new Float64Array(capacity);
+	let ys = new Float64Array(capacity);
+	let cells = new Int32Array(3 * capacity);
+	let areas = new Float64Array(capacity);
+	let spacings = new Float64Array(capacity);
+	let rings = new Uint8Array(capacity);
+	let weights = new Float32Array(capacity);
+	let count = 0;
+	const grow = (): void => {
+		const wider = <T extends { set(from: T): void }>(
+			from: T & { length: number },
+			Type: new (length: number) => T
+		): T => {
+			const to = new Type(from.length * 2);
+			to.set(from);
+			return to;
+		};
+		capacity *= 2;
+		xs = wider(xs, Float64Array);
+		ys = wider(ys, Float64Array);
+		cells = wider(cells, Int32Array);
+		areas = wider(areas, Float64Array);
+		spacings = wider(spacings, Float64Array);
+		rings = wider(rings, Uint8Array);
+		weights = wider(weights, Float32Array);
+	};
 
 	// Where each row of the height grid is in or round the domain: runs of
 	// longitude, as pairs of their west and east edges.
@@ -133,6 +197,7 @@ export function latticePoints(
 		rowRuns.push(runs);
 	}
 
+	const [finest, coarsest] = levelBounds(domain, spacing.maxLevel);
 	for (let level = 0; level <= spacing.maxLevel; level++) {
 		const size = spacingDeg * Math.pow(2, level);
 		const sizeKm = spacing.spacingKm * Math.pow(2, level);
@@ -165,7 +230,8 @@ export function latticePoints(
 					const i = ((k % across) + across) % across;
 					const cx = -180 + (i + 0.5) * cellWidth;
 					const index = cellAt(domain, cx, latitude);
-					if (index < 0) continue;
+					// Most cells ask for another level, whatever their exact weight.
+					if (index < 0 || level < finest[index]! || level > coarsest[index]!) continue;
 					const c = domain.cls[index]!;
 					if (c === OUTSIDE) continue;
 					const weight =
@@ -182,8 +248,9 @@ export function latticePoints(
 								);
 					const asked = c === RING ? spacing.maxLevel : levelFor(weight, spacing.maxLevel);
 					if (asked !== level) continue;
-					const u = hashInts(seedWord, level, i, j, 1);
-					const v = hashInts(seedWord, level, i, j, 2);
+					const prefix = hashPrefix(seedWord, level, i, j);
+					const u = hashFrom(prefix, 1);
+					const v = hashFrom(prefix, 2);
 					let x = -180 + (i + 0.5 + JITTER * (u - 0.5)) * cellWidth;
 					const y = -90 + (j + 0.5 + JITTER * (v - 0.5)) * bandHeight;
 					if (globe) {
@@ -191,25 +258,29 @@ export function latticePoints(
 					} else if (x < extent.minX || x > extent.maxX || y < extent.minY || y > extent.maxY) {
 						continue;
 					}
-					xs.push(x);
-					ys.push(y);
-					cells.push(level, i, j);
-					areas.push(sizeKm * sizeKm);
-					spacings.push(sizeKm);
-					rings.push(c === RING || c !== INSIDE ? 1 : 0);
-					weights.push(weight);
+					if (count === capacity) grow();
+					xs[count] = x;
+					ys[count] = y;
+					cells[3 * count] = level;
+					cells[3 * count + 1] = i;
+					cells[3 * count + 2] = j;
+					areas[count] = sizeKm * sizeKm;
+					spacings[count] = sizeKm;
+					rings[count] = c === INSIDE ? 0 : 1;
+					weights[count] = weight;
+					count++;
 				}
 			}
 		}
 	}
 	return {
-		count: xs.length,
-		x: Float64Array.from(xs),
-		y: Float64Array.from(ys),
-		cell: Int32Array.from(cells),
-		areaKm2: Float64Array.from(areas),
-		spacingKm: Float64Array.from(spacings),
-		ring: Uint8Array.from(rings),
-		weight: Float32Array.from(weights)
+		count,
+		x: xs.slice(0, count),
+		y: ys.slice(0, count),
+		cell: cells.slice(0, 3 * count),
+		areaKm2: areas.slice(0, count),
+		spacingKm: spacings.slice(0, count),
+		ring: rings.slice(0, count),
+		weight: weights.slice(0, count)
 	};
 }

@@ -1,10 +1,16 @@
 import type { GenerationStep } from '../../pipeline/step.js';
+import { waterStep } from './water.js';
+import type { WaterParams } from '../water/computeWater.js';
 import type { GraphPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
+	ARTIFACT_FLOW_DIRECTION,
 	ARTIFACT_HEIGHT,
 	ARTIFACT_MOISTURE,
 	ARTIFACT_REGIONS,
 	ARTIFACT_TEMPERATURE,
+	FIELD_EVAPORATION,
+	FIELD_FILLED_HEIGHT,
+	FIELD_FLOW_DIRECTION,
 	FIELD_GROWING_SEASON,
 	FIELD_HEIGHT,
 	FIELD_MOISTURE,
@@ -34,7 +40,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 	id: STEP_ID,
 	label: 'Climate',
 	description: 'Temperature from latitude and altitude; moisture carried inland by the wind.',
-	inputs: [ARTIFACT_HEIGHT, ARTIFACT_REGIONS],
+	inputs: [ARTIFACT_HEIGHT, ARTIFACT_REGIONS, ARTIFACT_FLOW_DIRECTION],
 	outputs: [ARTIFACT_TEMPERATURE, ARTIFACT_MOISTURE],
 	contents: {
 		[ARTIFACT_TEMPERATURE]: {
@@ -45,8 +51,10 @@ export const climateStep: GenerationStep<ClimateParams> = {
 				FIELD_GROWING_SEASON
 			]
 		},
-		[ARTIFACT_MOISTURE]: { fields: [FIELD_MOISTURE] }
+		[ARTIFACT_MOISTURE]: { fields: [FIELD_MOISTURE, FIELD_EVAPORATION] }
 	},
+	// The lakes that water the air are the ones the water stage will keep.
+	paramInputs: [waterStep.id],
 
 	defaultParams: {
 		meanTemperature: 16,
@@ -63,6 +71,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		orographicDrying: 0.3,
 		evaporationPerDegree: 0.15,
 		moistureMixing: 1.5,
+		conserveMoisture: true,
+		recycling: 0.5,
+		evaporationModel: 'seasonal',
 		eccentricity: 0.0167,
 		perihelion: 283,
 		seasonalDamping: 9,
@@ -163,7 +174,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		{
 			key: 'orographicRainfall',
 			label: 'Orographic rainfall',
-			summary: 'Extra rain per kilometre the air climbs, soaking windward slopes.',
+			summary: 'Extra rain per kilometre climbed. Not used while moisture is conserved.',
 			unit: 'mm/km',
 			kind: 'number',
 			min: 0,
@@ -207,6 +218,32 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			min: 0,
 			max: 10,
 			step: 0.25
+		},
+		{
+			key: 'conserveMoisture',
+			label: 'Conserve moisture',
+			summary:
+				'Rain is exactly the water the air loses, so lakes and forests water the lands downwind.',
+			kind: 'boolean'
+		},
+		{
+			key: 'recycling',
+			label: 'Recycling',
+			summary: 'Share of the water land evaporates that goes back to the air, wetting interiors.',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05
+		},
+		{
+			key: 'evaporationModel',
+			label: 'Evaporation model',
+			summary: 'Reckons evaporation month by month, or from the yearly mean temperature alone.',
+			kind: 'choice',
+			options: [
+				{ value: 'seasonal', label: 'Seasonal' },
+				{ value: 'mean', label: 'Mean temperature' }
+			]
 		},
 		{
 			key: 'eccentricity',
@@ -282,7 +319,8 @@ export const climateStep: GenerationStep<ClimateParams> = {
 					{ kind: 'removeField', fieldId: FIELD_TEMPERATURE_SUMMER },
 					{ kind: 'removeField', fieldId: FIELD_TEMPERATURE_WINTER },
 					{ kind: 'removeField', fieldId: FIELD_GROWING_SEASON },
-					{ kind: 'removeField', fieldId: FIELD_MOISTURE }
+					{ kind: 'removeField', fieldId: FIELD_MOISTURE },
+					{ kind: 'removeField', fieldId: FIELD_EVAPORATION }
 				],
 				counts: { cells: 0 }
 			};
@@ -300,6 +338,13 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			sites[index * 2 + 1] = y;
 		});
 
+		const direction = world.fields.get(FIELD_FLOW_DIRECTION);
+		const filled = world.fields.get(FIELD_FILLED_HEIGHT);
+		const drained =
+			direction?.width === height.width &&
+			direction.height === height.height &&
+			filled?.width === height.width &&
+			filled.height === height.height;
 		const generator = getClimateGenerator();
 		const output = await generator.generate({
 			seed: context.seedNamespace,
@@ -310,8 +355,22 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			gridHeight: height.height,
 			geometry: gridGeometry(extent, height.width, height.height),
 			params,
-			sites
+			sites,
+			...(drained
+				? {
+						drainage: {
+							direction: direction.data as Float32Array,
+							filled: filled.data as Float32Array,
+							params: {
+								...waterStep.defaultParams,
+								...(world.pipeline.stepParams[waterStep.id] ?? {})
+							} as WaterParams
+						}
+					}
+				: {})
 		});
+		let lakeCells = 0;
+		for (const wet of output.lakes ?? []) lakeCells += wet;
 
 		const graphChanges: GraphPatch[] = regionIds.map((regionId, index) => ({
 			kind: 'setNodeAttributes' as const,
@@ -366,6 +425,14 @@ export const climateStep: GenerationStep<ClimateParams> = {
 					height: output.height,
 					extent,
 					data: output.moisture
+				},
+				{
+					kind: 'setField',
+					fieldId: FIELD_EVAPORATION,
+					width: output.width,
+					height: output.height,
+					extent,
+					data: output.evaporation
 				}
 			],
 			graphChanges,
@@ -373,7 +440,8 @@ export const climateStep: GenerationStep<ClimateParams> = {
 				cells: output.width * output.height,
 				minTemperature: Math.round(output.temperatureRange[0]),
 				maxTemperature: Math.round(output.temperatureRange[1]),
-				maxRainfall: Math.round(output.moistureRange[1])
+				maxRainfall: Math.round(output.moistureRange[1]),
+				...(output.lakes ? { lakeCells } : {})
 			},
 			notes: [
 				// A physical parameterisation is only usable if you can see what it

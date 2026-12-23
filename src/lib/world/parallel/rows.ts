@@ -70,9 +70,15 @@ export function bandsFor(rows: number, size: number): Array<[number, number]> {
 /**
  * Puts each band's outputs into whole grids: one per output name, of the
  * band arrays' own type. An output holds `width` values per row, or one
- * (a per-row summary such as its largest value).
+ * (a per-row summary such as its largest value). With `starts`, rows have
+ * lengths of their own: row `r` holds values `starts[r]` to `starts[r + 1] - 1`.
  */
-export function joinBands(bands: RowBand[], width: number, rows: number): RowOutput {
+export function joinBands(
+	bands: RowBand[],
+	width: number,
+	rows: number,
+	starts?: Int32Array
+): RowOutput {
 	const joined: RowOutput = {};
 	for (const band of bands) {
 		for (const [name, values] of Object.entries(band.out)) {
@@ -80,10 +86,10 @@ export function joinBands(bands: RowBand[], width: number, rows: number): RowOut
 			let grid = joined[name];
 			if (!grid) {
 				const Type = values.constructor as new (length: number) => RowArray;
-				grid = new Type(stride * rows);
+				grid = new Type(starts ? starts[rows]! : stride * rows);
 				joined[name] = grid;
 			}
-			grid.set(values, band.from * stride);
+			grid.set(values, starts ? starts[band.from]! : band.from * stride);
 		}
 	}
 	return joined;
@@ -99,6 +105,8 @@ export interface RowPass {
 	shared: unknown;
 	rows: number;
 	width: number;
+	/** For rows of different lengths, where each starts: `rows + 1` values. */
+	starts?: Int32Array;
 	/** What the calling thread already built for the kernel's memo, when it runs inline. */
 	memo?: Map<string, unknown>;
 }
@@ -120,13 +128,25 @@ export function runInline<T>(steps: RowSteps<T>): T {
 	return next.value;
 }
 
-/** Runs every pass by bands on `pool`. */
+/** Runs every pass by bands on `pool`, or here where the pool cannot. */
 export async function runOnPool<T>(steps: RowSteps<T>, pool: RowPool): Promise<T> {
 	let next = steps.next();
 	while (!next.done) {
 		const pass = next.value;
-		const bands = await pool.run(pass.name, pass.shared, pass.rows);
-		next = steps.next(joinBands(bands, pass.width, pass.rows));
+		let out: RowOutput;
+		if (pass.rows === 0) {
+			// No bands to hand out: the kernel alone knows what an empty grid holds.
+			next = steps.next(pass.kernel(pass.shared as never, 0, 0, new Map()));
+			continue;
+		}
+		try {
+			const bands = await pool.run(pass.name, pass.shared, pass.rows);
+			out = joinBands(bands, pass.width, pass.rows, pass.starts);
+		} catch {
+			// A thread that failed to start or died costs time, not the world.
+			out = pass.kernel(pass.shared as never, 0, pass.rows, pass.memo ?? new Map());
+		}
+		next = steps.next(out);
 	}
 	return next.value;
 }
@@ -136,9 +156,19 @@ export function* onePass(pass: RowPass): RowSteps<RowOutput> {
 	return yield pass;
 }
 
-/** Runs the passes on this thread's pool if it has one, else inline. */
-export async function runRows<T>(steps: RowSteps<T>): Promise<T> {
-	const pool = getRowPool();
+/**
+ * Cells of a grid from which light per-cell work (some noise, a few sums) is
+ * done sooner by threads: below, sending it out and waiting for the answers
+ * takes longer than the work.
+ */
+export const THREADED_CELLS = 700_000;
+
+/**
+ * Runs the passes on this thread's pool if it has one, else inline. Light work
+ * gives its grid's `cells`, and stays inline when they are few.
+ */
+export async function runRows<T>(steps: RowSteps<T>, cells = Infinity): Promise<T> {
+	const pool = cells >= THREADED_CELLS ? getRowPool() : undefined;
 	return pool ? runOnPool(steps, pool) : runInline(steps);
 }
 

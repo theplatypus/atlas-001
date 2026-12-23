@@ -8,6 +8,7 @@ import {
 	ARTIFACT_TECTONICS,
 	FIELD_HOTSPOT_RELIEF,
 	FIELD_LAND_MASK,
+	FIELD_PRECLIMATE_RUNOFF,
 	FIELD_SUTURE_RELIEF,
 	FIELD_TECTONICS,
 	GRAPH_SKELETON_RIDGES,
@@ -19,6 +20,8 @@ import { ridgeAnchorIds, ridgeId, valleyAnchorIds, valleyId } from '../../skelet
 import { DEFAULT_SKELETON_PARAMS } from '../../skeleton/types.js';
 import type { SkeletonInput, SkeletonOutput, SkeletonParams } from '../../skeleton/types.js';
 import type { HeightParams } from '../height/types.js';
+import { climateStep } from './climate.js';
+import type { ClimateParams } from './climate.js';
 import { heightStep } from './height.js';
 
 const STEP_ID = 'skeleton';
@@ -57,7 +60,8 @@ export interface RidgeAnchorAttributes {
  *
  * It reads the height stage's parameters as well as its own, since the
  * mountains it shapes are the ones the height stage would raise; changing
- * them regenerates the skeleton too. The kernel runs behind the
+ * them regenerates the skeleton too. So does changing the climate's, since a
+ * preliminary climate tells it where ice gathers and rivers run fullest. The kernel runs behind the
  * `SkeletonGenerator` boundary, in a worker in the browser.
  */
 export const skeletonStep: GenerationStep<SkeletonParams> = {
@@ -67,9 +71,12 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 	inputs: [ARTIFACT_LAND_MASK, ARTIFACT_TECTONICS, ARTIFACT_INTRAPLATE],
 	outputs: [ARTIFACT_SKELETON],
 	contents: {
-		[ARTIFACT_SKELETON]: { graphs: [GRAPH_SKELETON_VALLEYS, GRAPH_SKELETON_RIDGES] }
+		[ARTIFACT_SKELETON]: {
+			fields: [FIELD_PRECLIMATE_RUNOFF],
+			graphs: [GRAPH_SKELETON_VALLEYS, GRAPH_SKELETON_RIDGES]
+		}
 	},
-	paramInputs: [heightStep.id],
+	paramInputs: [heightStep.id, climateStep.id],
 
 	defaultParams: { ...DEFAULT_SKELETON_PARAMS },
 
@@ -119,6 +126,25 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 			min: 10_000,
 			max: 400_000,
 			step: 10_000
+		},
+		{
+			key: 'snowline',
+			label: 'Snowline',
+			summary: 'What decides where glaciers grow: snowfall against melt, or latitude alone.',
+			kind: 'choice',
+			options: [
+				{ value: 'climate', label: 'Climate' },
+				{ value: 'latitude', label: 'Latitude' }
+			]
+		},
+		{
+			key: 'rainErosion',
+			label: 'Rain-driven erosion',
+			summary: 'How much wetter flanks are cut deeper; at 0 only the area drained counts.',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05
 		}
 	],
 
@@ -126,6 +152,7 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		const input = skeletonInput(world, params, context.seedNamespace);
 		if (!input) {
 			return {
+				fieldChanges: [{ kind: 'removeField', fieldId: FIELD_PRECLIMATE_RUNOFF }],
 				graphChanges: [
 					{ kind: 'removeGraph', graphId: GRAPH_SKELETON_VALLEYS },
 					{ kind: 'removeGraph', graphId: GRAPH_SKELETON_RIDGES }
@@ -137,9 +164,19 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		const output = await generator.generate(input);
 		const { valleys, ridges } = skeletonGraphs(output);
 		return {
+			fieldChanges: [
+				output.runoff
+					? {
+							kind: 'setField',
+							fieldId: FIELD_PRECLIMATE_RUNOFF,
+							extent: world.metadata.extent,
+							...output.runoff
+						}
+					: { kind: 'removeField', fieldId: FIELD_PRECLIMATE_RUNOFF }
+			],
 			graphChanges: [
-				{ kind: 'replaceGraph', graphId: GRAPH_SKELETON_VALLEYS, graph: valleys.export() },
-				{ kind: 'replaceGraph', graphId: GRAPH_SKELETON_RIDGES, graph: ridges.export() }
+				{ kind: 'replaceGraph', graphId: GRAPH_SKELETON_VALLEYS, graph: valleys },
+				{ kind: 'replaceGraph', graphId: GRAPH_SKELETON_RIDGES, graph: ridges }
 			],
 			counts: {
 				valleyAnchors: output.valleys.count,
@@ -178,6 +215,12 @@ export function skeletonInput(
 		landMaskHeight: landMask.height,
 		heightParams,
 		params: { ...DEFAULT_SKELETON_PARAMS, ...params },
+		// The climate stage's namespace: the same noise, so the same climate.
+		climateSeed: seedNamespace.replace(/::skeleton$/, `::${climateStep.id}`),
+		climateParams: {
+			...climateStep.defaultParams,
+			...(world.pipeline.stepParams[climateStep.id] ?? {})
+		} as ClimateParams,
 		...(tectonics
 			? {
 					tectonics: tectonics.data,

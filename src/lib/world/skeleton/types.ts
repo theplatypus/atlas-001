@@ -1,5 +1,6 @@
 import type { WorldExtent } from '../model/types.js';
 import type { HeightParams } from '../generation/height/types.js';
+import type { ClimateParams } from '../generation/climate/types.js';
 
 /** The skeleton stage's parameters. */
 export interface SkeletonParams extends Record<string, unknown> {
@@ -17,6 +18,17 @@ export interface SkeletonParams extends Record<string, unknown> {
 	variation: number;
 	/** Most points the skeleton is computed on. */
 	pointBudget: number;
+	/**
+	 * What decides where ice gathers: `climate` weighs the snowfall against
+	 * the melt, `latitude` reads a snowline from latitude alone. Absent is
+	 * `latitude`.
+	 */
+	snowline?: 'climate' | 'latitude';
+	/**
+	 * How far the rain that runs off, rather than the area drained, sets a
+	 * river's power to erode, 0 to 1. Absent is 0: area alone.
+	 */
+	rainErosion?: number;
 }
 
 export const DEFAULT_SKELETON_PARAMS: SkeletonParams = {
@@ -24,7 +36,9 @@ export const DEFAULT_SKELETON_PARAMS: SkeletonParams = {
 	glaciation: 1,
 	strikeAlignment: 0.2,
 	variation: 0.75,
-	pointBudget: 120_000
+	pointBudget: 120_000,
+	snowline: 'climate',
+	rainErosion: 1
 };
 
 /** Everything the kernel reads: plain data, so it can cross to a worker. */
@@ -40,6 +54,12 @@ export interface SkeletonInput {
 	/** The height stage's parameters: the mountains' targets come from them. */
 	heightParams: HeightParams;
 	params: SkeletonParams;
+	/**
+	 * The climate stage's seed namespace and parameters, for the preliminary
+	 * climate. Without them the relief takes nothing from the climate.
+	 */
+	climateSeed?: string;
+	climateParams?: ClimateParams;
 	tectonics?: Float32Array;
 	tectonicsWidth?: number;
 	tectonicsHeight?: number;
@@ -103,6 +123,8 @@ export interface SkeletonOutput {
 	pointCount: number;
 	/** Smallest area a stored valley drains, km². */
 	storeArea: number;
+	/** The preliminary climate's runoff, mm a year, on its own grid; absent when the relief does not read it. */
+	runoff?: { data: Float32Array; width: number; height: number };
 	computeMs: number;
 }
 

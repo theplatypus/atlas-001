@@ -370,13 +370,20 @@ curves** along the divides, each anchor carrying a crest height above the
 valleys beside it. "Erosion" (1 by default) sets how deep the valleys are cut
 below the crests; at 0 the mountains are the high ground alone. "Glaciation"
 (1 by default) turns the valleys whose ground rises near or above the snowline
-(about 600 m at the poles, 5,200 m at the equator) into troughs - wider,
+(by "Snowline", where a first climate's snowfall and melt balance, or by
+latitude alone: about 600 m at the poles, 5,200 m at the equator) into troughs - wider,
 flatter floors, walls rising late and steeply - lowering their beds the more
 ice ran through them, so basins are left where the glaciers ended. The
 highest crests stand at the core of the hardest collisions and reach "max
 elevation" there; old ranges and volcanoes rise to their own heights. A
 region-size world resolves valleys about 5 km apart; larger worlds are coarser,
 and no world stores more than 60,000 anchors.
+
+That first climate is worked out inside the stage, with the climate's own
+model and parameters, on cells of about 100 km over the mountains as they stand
+before any valley, because the climate stage needs the finished relief. Its
+runoff also drives the erosion ("Rain-driven erosion"): wet flanks are cut
+deeper than dry ones. So changing a climate parameter regenerates the relief.
 
 From the skeleton, mountain elevation is a function of position, the same on
 any thread: each curve passes through its anchors as a Catmull-Rom spline,
@@ -407,7 +414,11 @@ default), whatever the peaks do. Inside the skeleton's domain the stored height
 is the skeleton's elevation averaged over each cell, not sampled at its
 centre, so a valley narrower than a cell lowers it in proportion to the ground
 it covers; it meets the plains around it without a step, and the height stage
-does no erosion of its own. "Tectonic influence" sets how much the plates
+does no erosion of its own. It does lay down sediment ("Deposition"): a share
+of the rock cut from the mountains travels down the drainage and settles where
+the slope eases, in fans at the mountain front, in closed hollows, and in lobes
+of new land off river mouths. The `sediment` field holds the thickness, and
+`deltaLand` the lobes. "Tectonic influence" sets how much the plates
 decide; at 0 there is no skeleton and no mountains, only uplands. Mountains
 come from the plates alone, so raising "max elevation" makes the ranges taller
 without lifting the plains, and the intra-plate fields bring their own
@@ -438,7 +449,10 @@ drains down them; the stored height is left as it is. Steepest
 descent alone sends every cell of an even slope the same way, so plains drained
 in combs of parallel streams that never met; each slope is jittered a little
 (by "wander") so near-equal ways down are taken at random, and paths that step
-into the same cell merge into branching networks. `water` lets the
+into the same cell merge into branching networks. On open ground where less than
+the "Channel area" has gathered, "Diffuse flow" spreads water over every lower
+neighbour, widely on gentle slopes; channels, filled hollows and the skeleton's
+valleys send all of theirs one way. `water` lets the
 climate have its say, and `rivers` extracts the network. They are separate
 stages on purpose, so retuning what counts as a river does not redo the
 expensive fill and accumulation, nor the water balance.
@@ -564,6 +578,14 @@ shadows behind mountains. Prevailing winds are banded like the real atmosphere -
 trades, westerlies, polar easterlies - so which coast is the wet one depends on
 latitude.
 
+With "Conserve moisture" on (the default), the air is walked a second time and
+its water is accounted for: the rain on a cell is what the air loses there, the
+sea and the lakes add what evaporates from them, and "Moisture recycling" sets
+how much of the land's own evaporation goes back into the air. Potential
+evaporation is worked out month by month from temperature and day length
+(Thornthwaite), or from the mean temperature alone ("Evaporation model"); the
+`evaporation` field holds it, and the water stage uses the same one.
+
 Two details matter for correctness:
 
 - Drying is expressed per degree of arc travelled and per kilometre climbed,
@@ -679,19 +701,22 @@ checksum tells which chunk of a damaged file is broken. The code is in
 - Region adjacency comes from the Delaunay triangulation, not from comparing
   clipped cell boundaries. The two differ only for cells whose shared Voronoi
   edge falls entirely outside the clip box.
-- Erosion is the skeleton's: detachment-limited stream power on its points,
-  driven by drained area rather than the climate's rainfall (the climate comes
-  after the elevation it depends on), and only in the mountains - plains are
-  not eroded at all. Nothing is deposited: rivers do not build alluvial plains
-  or deltas, so lowlands are simply left uncut rather than filled, and there
-  are no hillslope processes beyond the finishing erosion at close zoom.
-- Glaciers follow a snowline from latitude alone (about 600 m at the poles,
-  5200 m at the equator), not the climate, which comes after the elevation: a
-  dry range is glaciated like a wet one. Ice is carried down the skeleton's
-  valleys as a mass balance, not an ice-flow model; there are no moraines or
-  fjords, and the coast does not move. A lake covers at least three stored
-  cells, about 26 km each, so glacial lakes are great piedmont lakes, never
-  cirque tarns.
+- Erosion is the skeleton's: detachment-limited stream power on its points, and
+  only in the mountains - plains are not eroded at all, and nothing creeps down
+  hillslopes beyond the finishing erosion at close zoom.
+- Sediment is laid down in one pass, on the finished mountains: a graded fill,
+  not a landscape that evolves. About a twentieth of the rock cut away is kept,
+  and rivers never cut into it again on the stored grid. Close zoom does not
+  know of it yet: finer relief is drawn over a filled valley floor.
+- Delta lobes are up to 3 m high and six cells long, whatever the waves, the
+  tides or the drift along the shore.
+- Glaciers and rain-driven erosion follow a first climate on cells of about
+  100 km, over the mountains before their valleys are cut. It is not worked out
+  again on the final relief, so it can differ from the climate stage's, most of
+  all inside the ranges. Ice is carried down the skeleton's valleys as a mass
+  balance, not an ice-flow model; there are no moraines or fjords, and ice does
+  not move the coast. A lake covers at least three stored cells, about 26 km
+  each, so glacial lakes are great piedmont lakes, never cirque tarns.
 - The calibration bands are medians over a handful of windows on a few seeds:
   a single seed can leave a band (one region seed has 2,033 m of relief
   within 5 km against at most 2,000 m), the shares steeper than 45° and
@@ -717,7 +742,9 @@ checksum tells which chunk of a damaged file is broken. The code is in
   source.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
-- Without a climate, snow follows an Earth-like snowline by latitude.
+- Two things at close zoom still follow an Earth-like snowline by latitude: the
+  snow drawn on a world without a climate, and which valleys of the finer relief
+  get the shape of a glacier's trough.
 - Close-zoom detail covers the coast, relief and region borders. Rivers, lakes
   and sea ice keep their stored lines, so a river mouth can sit slightly off the
   detailed shore up close, and a carved valley follows its river's stored line,
@@ -730,33 +757,39 @@ checksum tells which chunk of a damaged file is broken. The code is in
   its level, leaving a small step at the shore. The relief shading stays baked
   with its light from the north-west, so on a turned map the light comes from an
   unusual side.
-- Climate is a single zonal pass with seasons (the warmest and coldest month,
-  from the orbit, damped by the ocean's thermal inertia): no meridional
-  transport, no feedback between moisture and temperature. It is a plausible-looking heuristic,
-  not a conservation model - the water dropped as rain is not balanced against
-  the moisture removed from the air.
+- Climate walks the air along each row with a fixed wind and seasons (the
+  warmest and coldest month, from the orbit, damped by the ocean's thermal
+  inertia): no monsoons, no transport between latitudes but a blur, and the
+  temperatures do not feel the conserved rain. The walk keeps its water, but
+  the lakes that feed it are an estimate made before the water stage: on a
+  continent the lakes drawn can cover half as much again, or half as much.
 - Only the skeleton, height, flow and climate stages run off-thread. The land
-  mask and river extraction stay inline. Per-cell kernels can be split across
-  threads (`src/lib/world/parallel`, `npm run bench -- --threads`), with
-  identical output, but only under Node: the browser does not use the pool yet.
+  mask and river extraction stay on the page's thread. Per-cell kernels are
+  split across threads (`src/lib/world/parallel`), in the browser and with
+  `npm run bench -- --threads`, with identical output. The threads share one
+  copy of a world's fields only where the page is served with
+  `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp`, as `npm run dev` and
+  `npm run preview` do. Without them each thread gets its own copy, which is
+  slower but gives the same world.
 - Generation has a time budget, measured by `npm run bench` on the three
   presets: a region within 1 s, a continent within 2 s, a planet within 5 s.
-  The planet takes about 7.7 s inline (5.8 s on 10 threads), so its budget
-  test is marked as failing; `docs/relief-skeleton/performance.md` records
-  where its time goes.
-- Flow routing is D8: each cell sends all its water to a single neighbour. That
-  makes crisp single-thread channels, at the cost of the more diffuse drainage a
-  multiple-flow-direction algorithm would give on flat ground.
+  In the browser a region takes about 1.2 s, a continent 1.7 to 1.9 s and a
+  planet about 5.4 s. The budget test runs on one thread, where all three are
+  over; `docs/relief-skeleton/performance.md` records where the time goes.
+- Water spreads over several neighbours only on open ground that has not
+  gathered a channel. From there on, and in filled hollows and the skeleton's
+  valleys, routing is D8: each cell sends all its water to one neighbour, which
+  keeps channels crisp, and a river splits only in a delta.
 - Depression filling is priority-flood with an epsilon gradient, so flow
   routing drains every basin; the water stage then decides which keep a lake.
   Inside a basin water still follows the filled surface, so an open lake's
   flats can carry water to the rim without passing through the lake. A closed
   basin is corrected for this - whatever misses the lake carries nothing - but
   nothing is rerouted towards the lake.
-- Lake evaporation and channel losses use a crude potential evaporation from
-  the mean temperature alone, and the climate does not feel the lakes back.
-- Deltas are drawn, not built: their branches are lines to the coast, and the
-  land does not grow a delta lobe.
+- Potential evaporation comes from temperature and day length alone
+  (Thornthwaite), without wind or dry air, so it is too low in hot deserts;
+  lakes and channel losses there are smaller than they should be.
 - Field samples sit at cell centres, and `ScalarField.sample` reads them that
   way. Treating them as corner values shifts every field half a cell against the
   geometry drawn over it.

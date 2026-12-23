@@ -1,15 +1,17 @@
 import { climateSteps } from './computeClimate.js';
+import { lendRowThreads } from '../../parallel/browserPool.js';
 import { runRows } from '../../parallel/rows.js';
 import type { ClimateGenerator, ClimateInput, ClimateOutput } from './types.js';
 import type { ClimateResponse } from './climate.worker.js';
 
 export const inlineClimateGenerator: ClimateGenerator = {
 	label: 'main thread',
-	generate: (input) => runRows(climateSteps(input))
+	generate: (input) => runRows(climateSteps(input), input.width * input.gridHeight)
 };
 
 export function createWorkerClimateGenerator(): ClimateGenerator {
 	const worker = new Worker(new URL('./climate.worker.ts', import.meta.url), { type: 'module' });
+	lendRowThreads(worker);
 	const pending = new Map<
 		number,
 		{ resolve: (value: ClimateOutput) => void; reject: (reason: Error) => void }

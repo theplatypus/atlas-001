@@ -9,6 +9,7 @@ import {
 	FIELD_HEIGHT,
 	FIELD_ISLANDS,
 	FIELD_LAND_MASK,
+	FIELD_PRECLIMATE_RUNOFF,
 	FIELD_TECTONICS,
 	FIELD_HOTSPOT_RELIEF,
 	GRAPH_HOTSPOTS,
@@ -435,6 +436,7 @@ function heightInputFor(world: World, withSkeleton = true): HeightInput {
 	const arcs = world.fields.get(FIELD_ARC_RELIEF);
 	const hotspots = world.fields.get(FIELD_HOTSPOT_RELIEF);
 	const sutures = world.fields.get(FIELD_SUTURE_RELIEF);
+	const runoff = world.fields.get(FIELD_PRECLIMATE_RUNOFF);
 	const regions = world.graphs.require(GRAPH_REGIONS);
 	const ids = regions.nodes().slice().sort();
 	const sites = new Float64Array(ids.length * 2);
@@ -459,6 +461,15 @@ function heightInputFor(world: World, withSkeleton = true): HeightInput {
 						curves: skeletonCurves(valleys, ridges),
 						seed: world.metadata.seed,
 						variation: Number(world.pipeline.stepParams.skeleton?.variation ?? 0.75)
+					}
+				}
+			: {}),
+		...(runoff
+			? {
+					runoff: {
+						data: runoff.data as Float32Array,
+						width: runoff.width,
+						height: runoff.height
 					}
 				}
 			: {}),
@@ -520,6 +531,8 @@ describe('stored mountains from the skeleton', () => {
 	let carved: HeightOutput;
 	let plain: HeightOutput;
 	let mask: Float32Array;
+	/** The carved elevation less the sediment laid on it. */
+	let bare: Float32Array;
 
 	beforeAll(async () => {
 		world = createWorld({ seed: 'skeleton-terrain' });
@@ -530,6 +543,7 @@ describe('stored mountains from the skeleton', () => {
 		carved = computeHeight(heightInputFor(world));
 		plain = computeHeight(heightInputFor(world, false));
 		mask = maskOn(world, carved);
+		bare = carved.data.map((e, i) => e - carved.sediment[i]!);
 	}, 120_000);
 
 	it('is what the height stage stores, the same on every run', () => {
@@ -538,16 +552,21 @@ describe('stored mountains from the skeleton', () => {
 		expect(Math.max(...carved.regionMax)).toBe(carved.max);
 	});
 
-	it('keeps land above the sea, the sea floor as it is, and the coast where it is', () => {
+	it('keeps land above the sea, the sea floor as it is, and the coast where it is, but for delta lobes', () => {
 		let changed = 0;
+		let lobes = 0;
 		for (let i = 0; i < carved.data.length; i++) {
 			if (mask[i]! >= 0.5) {
 				expect(carved.data[i]!, `cell ${i}`).toBeGreaterThan(0);
 				if (carved.data[i] !== plain.data[i]) changed++;
+			} else if (carved.deltaLand![i]) {
+				lobes++;
+				expect(carved.data[i]!, `cell ${i}`).toBeGreaterThan(0);
 			} else {
 				expect(carved.data[i], `cell ${i}`).toBe(plain.data[i]);
 			}
 		}
+		expect(lobes).toBeGreaterThan(0);
 		expect(changed).toBeGreaterThan(500);
 	});
 
@@ -595,7 +614,7 @@ describe('stored mountains from the skeleton', () => {
 		expect(inValley / count).toBeGreaterThanOrEqual(0.8);
 	});
 
-	it('leaves plains as they are', () => {
+	it('leaves plains as they are, under their sediment', () => {
 		const { width, height } = carved;
 		let plains = 0;
 		for (let row = 2; row < height - 2; row++) {
@@ -609,14 +628,15 @@ describe('stored mountains from the skeleton', () => {
 				}
 				if (top >= 300) continue;
 				plains++;
-				expect(Math.abs(carved.data[i]! - plain.data[i]!), `cell ${i}`).toBeLessThanOrEqual(30);
+				expect(Math.abs(bare[i]! - plain.data[i]!), `cell ${i}`).toBeLessThanOrEqual(30);
 			}
 		}
 		expect(plains).toBeGreaterThan(500);
 	});
 
 	it('meets the terrain round its domain without a step', () => {
-		const { width, height, data } = carved;
+		const { width, height } = carved;
+		const data = bare;
 		const prepared = prepareTerrainGrid(heightInputFor(world));
 		const weight = computeDomain(prepared, world.metadata.extent).weight;
 		const inside = (i: number) => weight[i]! > 0;

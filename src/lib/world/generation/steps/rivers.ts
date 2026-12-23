@@ -11,7 +11,9 @@ import {
 	ARTIFACT_WATER,
 	FIELD_DISCHARGE,
 	FIELD_FLOW_ACCUMULATION,
+	FIELD_FLOW_DIFFUSE,
 	FIELD_FLOW_DIRECTION,
+	FIELD_DELTA_LAND,
 	FIELD_HEIGHT,
 	FIELD_LAKES,
 	FIELD_LAND_MASK,
@@ -21,6 +23,7 @@ import {
 	GRAPH_SKELETON_VALLEYS
 } from '../../model/types.js';
 import { DIRECTION_COL, DIRECTION_ROW } from '../flow/types.js';
+import { FLOW_CHANNEL } from '../flow/mfd.js';
 import { wrapColumn } from '../flow/computeFlow.js';
 import { gridGeometry } from '../gridGeometry.js';
 import { arcDistance } from '../../model/types.js';
@@ -32,7 +35,13 @@ import { rngFromString } from '../rng.js';
 import { smoothstep } from '../noise.js';
 import { computeStrahlerOrders, validateRiverDag } from '../../graph/riverDag.js';
 import { landFromElevation, potentialWithLand, signedLand } from '../land.js';
-import { BRANCH_REACH, BRANCH_SPREADS, deltaBranch } from '../rivers/deltaBranch.js';
+import {
+	BRANCH_REACH,
+	BRANCH_SPREADS,
+	LOBE_BRANCH_REACH,
+	LOBE_SPREADS,
+	deltaBranch
+} from '../rivers/deltaBranch.js';
 import {
 	END_CLEARANCE,
 	joinStems,
@@ -50,7 +59,7 @@ import { ScalarField } from '../../fields/scalarField.js';
 import { burnValleys } from '../../skeleton/burn.js';
 import { skeletonCurves, valleySubset } from '../../skeleton/curves.js';
 import {
-	prepareSkeleton,
+	prepareSkeletonSteps,
 	valleyChannel,
 	valleyPlace,
 	valleyPlaces
@@ -58,6 +67,8 @@ import {
 import { KM_PER_DEGREE } from '../../skeleton/domain.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../skeleton/types.js';
 import type { SkeletonParams } from '../../skeleton/types.js';
+import { runRows } from '../../parallel/rows.js';
+import { hypot } from '../../geometry/hypot.js';
 
 const STEP_ID = 'rivers';
 
@@ -247,7 +258,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		}
 	],
 
-	run(world, params, context): WorldPatch {
+	async run(world, params, context): Promise<WorldPatch> {
 		const direction = world.fields.get(FIELD_FLOW_DIRECTION);
 		const accumulation = world.fields.get(FIELD_FLOW_ACCUMULATION);
 		const height = world.fields.get(FIELD_HEIGHT);
@@ -279,6 +290,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const meanCellArea = (spanX * spanY) / cells;
 		const threshold = Math.max(2, params.minCatchment / meanCellArea);
 		const water = discharge.data;
+		const spread = world.fields.get(FIELD_FLOW_DIFFUSE)?.data;
 
 		// Lakes by the index the lake field stores, to name what rivers meet.
 		const lakeIds = new Map<number, string>();
@@ -308,6 +320,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 			const [x, y] = positionOf(i);
 			if (land.sample(x, y) < 0.5) continue;
 			isLand[i] = 1;
+			// None starts before its water has gathered into a channel: from there
+			// down it all runs to one neighbour, which is a channel too.
+			if (spread && spread[i] !== FLOW_CHANNEL) continue;
 			if (water[i]! >= threshold && lakeAt(i) < 0) isRiver[i] = 1;
 		}
 		const grid = gridGeometry(extent, width, gridHeight);
@@ -450,7 +465,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 					beside.near([x, y], [x, y], nearest, (s) => {
 						if (s.owner === k) return;
 						const t = nearestOn(x, y, s.ax, s.ay, s.bx, s.by);
-						const gap = Math.hypot(s.ax + (s.bx - s.ax) * t - x, s.ay + (s.by - s.ay) * t - y);
+						const gap = hypot(s.ax + (s.bx - s.ax) * t - x, s.ay + (s.by - s.ay) * t - y);
 						if (gap < nearest) nearest = gap;
 					});
 					return nearest * MEANDER_ROOM;
@@ -570,8 +585,16 @@ export const riversStep: GenerationStep<RiverParams> = {
 			const [ex, ey] = endPoint(end);
 			return [last[0] + (ex - positionOf(end)[0]), ey];
 		};
-		/** Where a river may split into a delta: by the apex's node, the mouth's cell and the way there. */
-		const deltaAt = new Map<string, { mouth: number; way: [Position, Position] }>();
+		/**
+		 * Where a river may split into a delta: by the apex's node, the mouth's
+		 * cell, the way there, its length in cells, and whether it lies on a lobe.
+		 */
+		const deltaAt = new Map<
+			string,
+			{ mouth: number; way: [Position, Position]; cells: number; lobe: boolean }
+		>();
+		// The land the height stage built off river mouths.
+		const lobes = world.fields.get(FIELD_DELTA_LAND)?.data;
 		for (const end of joinedMouth.keys()) {
 			const from = `${nodeId(end)}_c`;
 			const [x, y] = positionOf(end);
@@ -632,8 +655,15 @@ export const riversStep: GenerationStep<RiverParams> = {
 			// splits: the delta starts some cells back from the coast. Of several
 			// rivers sharing a mouth, only the biggest does: the water there is
 			// theirs together, not each one's.
-			const deltaCells = deltaLength(water[end]!, deltaThreshold);
-			const apexAt = path.length - 1 - deltaCells;
+			// One that runs out over a lobe splits where it enters it, whatever its
+			// size: the lobe is its own work.
+			let apexAt = path.length - 1 - deltaLength(water[end]!, deltaThreshold);
+			const lobe = lobes !== undefined && lobes[end]! > 0 && deltaThreshold < Infinity;
+			if (lobe) {
+				apexAt = path.length - 1;
+				while (apexAt > 0 && lobes[path[apexAt]!]! > 0) apexAt--;
+			}
+			const deltaCells = path.length - 1 - apexAt;
 			// Points put before the first cell: the lake a river leaves.
 			const offset = fromLake.has(start) ? 1 : 0;
 			const apex = path[apexAt];
@@ -642,10 +672,15 @@ export const riversStep: GenerationStep<RiverParams> = {
 				(!joined || joinedMouth.get(end) === path[path.length - 2]) &&
 				deltaCells > 0 &&
 				apexAt >= 1 &&
-				height.data[apex!]! <= DELTA_MAX_ELEVATION
+				(lobe || height.data[apex!]! <= DELTA_MAX_ELEVATION)
 			) {
 				const apexId = addNode(apex!, 'delta');
-				deltaAt.set(apexId, { mouth: end, way: [positions[offset + apexAt]!, shore] });
+				deltaAt.set(apexId, {
+					mouth: end,
+					way: [positions[offset + apexAt]!, shore],
+					cells: deltaCells,
+					lobe
+				});
 				reaches.push({
 					from,
 					to: apexId,
@@ -664,6 +699,23 @@ export const riversStep: GenerationStep<RiverParams> = {
 					delta: true
 				});
 				continue;
+			}
+
+			// Entering the lobe right at a confluence, it splits there.
+			if (
+				lobe &&
+				apexAt === 0 &&
+				kind === 'junction' &&
+				!(lobes[start]! > 0) &&
+				intoOf.get(end) === 'sea' &&
+				(!joined || joinedMouth.get(end) === path[path.length - 2])
+			) {
+				deltaAt.set(from, {
+					mouth: end,
+					way: [positions[offset]!, shore],
+					cells: deltaCells,
+					lobe
+				});
 			}
 
 			reaches.push({
@@ -820,11 +872,13 @@ export const riversStep: GenerationStep<RiverParams> = {
 					else valleyOf.delete(last);
 				}
 				const hosts = valleySubset(curves, kept);
-				const prepared = prepareSkeleton(hosts, {
-					extent,
-					seed: world.metadata.seed,
-					variation: skeletonParams.variation
-				});
+				const prepared = await runRows(
+					prepareSkeletonSteps(hosts, {
+						extent,
+						seed: world.metadata.seed,
+						variation: skeletonParams.variation
+					})
+				);
 				const valleyId = (c: number): string | undefined => hosts.valleys.ids?.[c];
 				const channelAt = (c: number, along: number, near: Position): Position =>
 					nearest(valleyChannel(prepared, c, along, along)[0]!, near);
@@ -1274,8 +1328,27 @@ export const riversStep: GenerationStep<RiverParams> = {
 			meetEnds(line, line[0]!, end, cellSize)
 		);
 
+		/** Whether a point lies on a delta lobe or beside one. */
+		const besideLobe = ([x, y]: Position): boolean => {
+			const row = Math.floor(((y - extent.minY) / spanY) * gridHeight);
+			const col = Math.floor(((x - extent.minX) / spanX) * width);
+			for (let dr = -1; dr <= 1; dr++) {
+				for (let dc = -1; dc <= 1; dc++) {
+					const r = row + dr;
+					const c = grid.wrapX ? (((col + dc) % width) + width) % width : col + dc;
+					if (r >= 0 && r < gridHeight && c >= 0 && c < width && lobes![r * width + c]! > 0) {
+						return true;
+					}
+				}
+			}
+			return false;
+		};
+
 		// --- deltas: branches off the channel as it is now drawn ---
-		const deltas = new Map<number, Apex & { mouth: number; branches: Position[][] }>();
+		const deltas = new Map<
+			number,
+			Apex & { mouth: number; cells: number; branches: Position[][] }
+		>();
 		joined.stems.forEach((stem, k) => {
 			// A river that ends on another before the sea builds none.
 			if (stem.on) return;
@@ -1290,6 +1363,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 					deltaThreshold,
 					cellSize,
 					sampleLand,
+					delta.lobe,
 					rngFromString(`${context.seedNamespace}::delta::${node}`),
 					(branch) => {
 						const { line } = withoutLoops(
@@ -1301,12 +1375,16 @@ export const riversStep: GenerationStep<RiverParams> = {
 							!meetsPlaced(joined.grid, line, 0, 1e-5) &&
 							!meetsPlaced(joined.grid, line, MEETING_DISTANCE * cellSize, cellSize / 2);
 						if (!clear) return undefined;
+						// A lobe's branches end on its own shore, not back on the old coast.
+						if (delta.lobe && !besideLobe(line[line.length - 1]!)) return undefined;
 						// The next branches keep clear of this one too.
 						joined.grid.add(-1, line);
 						return line;
 					}
 				);
-				if (branches.length > 0) deltas.set(k, { node, at, mouth: delta.mouth, branches });
+				if (branches.length > 0) {
+					deltas.set(k, { node, at, mouth: delta.mouth, cells: delta.cells, branches });
+				}
 			}
 		});
 
@@ -1392,7 +1470,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		}
 		/** The mouths of a delta's side branches, drawn a step thinner. */
 		const sideMouths = new Set<string>();
-		for (const [k, { mouth, branches }] of deltas) {
+		for (const [k, { mouth, cells: deltaCells, branches }] of deltas) {
 			const apex = split.apexes.get(k)!.id;
 			const { elevation } = graph.getNodeAttributes(apex) as RiverNodeAttributes;
 			branches.forEach((line, n) => {
@@ -1417,7 +1495,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 				}
 				store(apex, id, fromValley.has(apex) ? subdivide(line, finestCell) : line, {
 					length,
-					cells: deltaLength(water[mouth]!, deltaThreshold),
+					cells: deltaCells,
 					drop: Math.max(0, elevation),
 					accumulation: side.accumulation,
 					discharge: side.discharge,
@@ -1557,7 +1635,7 @@ function subdivide(line: Position[], most: number): Position[] {
 	for (let i = 1; i < line.length; i++) {
 		const a = line[i - 1]!;
 		const b = line[i]!;
-		const pieces = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (0.9 * most));
+		const pieces = Math.ceil(hypot(b[0] - a[0], b[1] - a[1]) / (0.9 * most));
 		for (let k = 1; k < pieces; k++) {
 			out.push([a[0] + ((b[0] - a[0]) * k) / pieces, a[1] + ((b[1] - a[1]) * k) / pieces]);
 		}
@@ -1575,15 +1653,13 @@ function meetEnds(line: Position[], a: Position, b: Position, reach: number): Po
 	if (line.length < 2) return [a, b];
 	const along = [0];
 	for (let i = 1; i < line.length; i++) {
-		along.push(
-			along[i - 1]! + Math.hypot(line[i]![0] - line[i - 1]![0], line[i]![1] - line[i - 1]![1])
-		);
+		along.push(along[i - 1]! + hypot(line[i]![0] - line[i - 1]![0], line[i]![1] - line[i - 1]![1]));
 	}
 	const total = along[along.length - 1]!;
 	const shift = (from: Position, to: Position) => {
 		const dx = to[0] - from[0];
 		const dy = to[1] - from[1];
-		return { dx, dy, length: Math.min(total / 2, Math.max(reach, 4 * Math.hypot(dx, dy))) };
+		return { dx, dy, length: Math.min(total / 2, Math.max(reach, 4 * hypot(dx, dy))) };
 	};
 	const head = shift(line[0]!, a);
 	const tail = shift(line[line.length - 1]!, b);
@@ -1617,6 +1693,7 @@ function deltaLength(discharge: number, threshold: number): number {
  * all, dropped.
  *
  * @param way straight from the apex's cell to the mouth
+ * @param lobe whether it lies on a delta lobe, where branches may spread and run further
  * @param settle the branch as it will be stored, or undefined if it meets a river
  */
 function deltaBranches(
@@ -1626,14 +1703,17 @@ function deltaBranches(
 	threshold: number,
 	cellSize: number,
 	land: (p: Position) => number,
+	lobe: boolean,
 	random: ReturnType<typeof rngFromString>,
 	settle: (branch: Position[]) => Position[] | undefined
 ): Position[][] {
 	const [apex, mouth] = way;
 	const vx = mouth[0] - apex[0];
 	const vy = mouth[1] - apex[1];
-	const reach = Math.hypot(vx, vy);
+	const reach = hypot(vx, vy);
 	if (reach < cellSize) return [];
+	const furthest = lobe ? LOBE_BRANCH_REACH : BRANCH_REACH;
+	const spreads = lobe ? LOBE_SPREADS : BRANCH_SPREADS;
 	const count = 1 + (discharge >= threshold * 4 ? 1 : 0) + (discharge >= threshold * 16 ? 1 : 0);
 	const branches: Position[][] = [];
 	const taken = new Set<number>();
@@ -1645,16 +1725,16 @@ function deltaBranches(
 		const dx = (vx * Math.cos(angle) - vy * Math.sin(angle)) / reach;
 		const dy = (vx * Math.sin(angle) + vy * Math.cos(angle)) / reach;
 		let sea = false;
-		for (let t = reach * 0.4; t <= reach * BRANCH_REACH && !sea; t += cellSize / 3) {
+		for (let t = reach * 0.4; t <= reach * furthest && !sea; t += cellSize / 3) {
 			sea = land([apex[0] + dx * t, apex[1] + dy * t]) < 0.5;
 		}
 		if (!sea) continue;
 		// Two branches down one side would run on together, but for the third,
 		// which is wider.
 		const sides = [side, -side].filter((s) => !taken.has(s) || (s === side && k >= 2));
-		const ways = BRANCH_SPREADS.flatMap((spread) => sides.map((s) => s * (spread + wider)));
+		const ways = spreads.flatMap((spread) => sides.map((s) => s * (spread + wider)));
 		for (const spread of ways) {
-			const branch = deltaBranch(channel, spread, cellSize, land);
+			const branch = deltaBranch(channel, spread, cellSize, land, furthest);
 			const settled = branch && settle(branch);
 			if (!settled) continue;
 			branches.push(settled);
@@ -1777,8 +1857,7 @@ function meander(
 	const along = [0];
 	for (let i = 1; i < points.length; i++) {
 		along.push(
-			along[i - 1]! +
-				Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1])
+			along[i - 1]! + hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1])
 		);
 	}
 	const total = along[along.length - 1]!;
@@ -1821,7 +1900,7 @@ function meander(
 		const after = samples[i + 1]!;
 		const tx = after[0] - before[0];
 		const ty = after[1] - before[1];
-		const length = Math.hypot(tx, ty) || 1;
+		const length = hypot(tx, ty) || 1;
 		const height = amplitude * (0.55 + 0.45 * noise.raw(p[0] + ox, p[1] + oy, slow));
 		const swing = height * fade * Math.sin(angle + 0.9 * noise.raw(p[0] + oy, p[1] + ox, slow));
 		const push = Math.sign(swing) * room(p[0], p[1], Math.abs(swing));

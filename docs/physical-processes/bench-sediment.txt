@@ -1,0 +1,28 @@
+
+> atlas-001@0.1.0 bench
+> vite-node --config scripts/vite.bench.config.ts scripts/bench.ts
+
+stage               region  continent     planet
+controlPoints            5          8         67
+regions                  8         21        106
+landMask                45        118       1065
+plates                   1          2         11
+tectonics               29         71        349
+hotspots                 0          0          0
+intraplate              12         28        176
+skeleton               656        635        847
+height                 560        777       2366
+coastline               10         22        126
+relief                  20         47        252
+flow                    31         86        502
+climate                 59        128        866
+water                    7         16        110
+rivers                 234        389       1073
+biomes                  14         29        115
+biomeMap                27         66        447
+total                 1794       2675       9048
+
+region: total 1794 ms (budget 1000), relief stages 1482 ms
+continent: total 2675 ms (budget 2000), relief stages 1887 ms
+planet: total 9048 ms (budget 5000), relief stages 4788 ms (budget 2000)
+row kernels inline

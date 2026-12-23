@@ -11,6 +11,31 @@ import type { Geometry, Position } from '../geometry/geometry.js';
  * value by value into a running hash rather than serialised to text first.
  */
 
+const numberBits = new DataView(new ArrayBuffer(8));
+
+/** The keys of the last record hashed, as it listed them and sorted. */
+let lastKeys: string[] = [];
+let lastSorted: string[] = [];
+
+/**
+ * A record's keys, sorted, without those set to undefined. The nodes and
+ * edges of a graph mostly share their keys: they are sorted once a run.
+ */
+function sortedKeys(record: Record<string, unknown>): string[] {
+	const keys = Object.keys(record);
+	let same = keys.length === lastKeys.length;
+	for (let k = 0; k < keys.length; k++) {
+		if (record[keys[k]!] === undefined)
+			return keys.filter((key) => record[key] !== undefined).sort();
+		if (same && keys[k] !== lastKeys[k]) same = false;
+	}
+	if (!same) {
+		lastKeys = keys;
+		lastSorted = [...keys].sort();
+	}
+	return lastSorted;
+}
+
 /**
  * Four-lane running hash over 32-bit words, with the finaliser of the cyrb128
  * string hash the RNG already uses, so digests read like the rest.
@@ -20,7 +45,6 @@ class Hasher {
 	#h2 = 3144134277;
 	#h3 = 1013904242;
 	#h4 = 2773480762;
-	readonly #scratch = new DataView(new ArrayBuffer(8));
 
 	word(k: number): void {
 		this.#h1 = this.#h2 ^ Math.imul(this.#h1 ^ k, 597399067);
@@ -40,9 +64,9 @@ class Hasher {
 			case 'number':
 				// Exact bits, so values that print alike but differ still differ.
 				this.word(0x6e756d62);
-				this.#scratch.setFloat64(0, v);
-				this.word(this.#scratch.getUint32(0));
-				return this.word(this.#scratch.getUint32(4));
+				numberBits.setFloat64(0, v);
+				this.word(numberBits.getUint32(0));
+				return this.word(numberBits.getUint32(4));
 			case 'string':
 				return this.string(v);
 			case 'object': {
@@ -57,9 +81,7 @@ class Hasher {
 				// A key set to undefined is left out, as a saved world leaves it
 				// out: stages clear an attribute that way, and it reads the same.
 				const record = v as Record<string, unknown>;
-				const keys = Object.keys(record)
-					.filter((key) => record[key] !== undefined)
-					.sort();
+				const keys = sortedKeys(record);
 				this.word(0x6f626a65);
 				this.word(keys.length);
 				for (const key of keys) {
@@ -76,7 +98,22 @@ class Hasher {
 	string(s: string): void {
 		this.word(0x73747269);
 		this.word(s.length);
-		for (let i = 0; i < s.length; i++) this.word(s.charCodeAt(i));
+		// `word`, written out: ids and keys are most of what is hashed.
+		let h1 = this.#h1;
+		let h2 = this.#h2;
+		let h3 = this.#h3;
+		let h4 = this.#h4;
+		for (let i = 0; i < s.length; i++) {
+			const k = s.charCodeAt(i);
+			h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+			h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+			h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+			h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+		}
+		this.#h1 = h1;
+		this.#h2 = h2;
+		this.#h3 = h3;
+		this.#h4 = h4;
 	}
 
 	digest(): string {

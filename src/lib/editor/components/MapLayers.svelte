@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { GEOMETRY_DETAIL } from '../geometryDetail.js';
 	import type { GeometryDetail } from '../geometryDetail.js';
+	import { DELTA_LAND_RAMP, SEDIMENT_RAMP } from '../../rendering/fieldImage.js';
+	import type { RampStop } from '../../rendering/fieldImage.js';
 	import { editor } from '../stores/editorStore.svelte.js';
 
 	type MapLayer = typeof editor.fieldLayer;
@@ -24,6 +26,8 @@
 		{ value: 'moisture', label: 'Moisture' },
 		{ value: 'growingSeason', label: 'Growing season' },
 		{ value: 'tectonics', label: 'Tectonic uplift' },
+		{ value: 'sediment', label: 'Sediment' },
+		{ value: 'deltaLand', label: 'Delta land' },
 		{ value: 'none', label: 'Blank' }
 	];
 	const SEASONS: { value: MapLayer; label: string }[] = [
@@ -67,6 +71,10 @@
 		{ value: 'plate', label: 'Plates' },
 		{ value: 'debug', label: 'Debug' }
 	];
+
+	const css = (stop: RampStop) => `rgb(${stop.color.join(' ')})`;
+	/** The sediment ramp's stops, evenly spaced: each is about ten times the last. */
+	const sedimentRamp = `linear-gradient(to right, ${SEDIMENT_RAMP.map(css).join(', ')})`;
 
 	const isTemperature = (layer: MapLayer) =>
 		layer === 'temperature' || layer === 'summer' || layer === 'winter';
@@ -142,6 +150,22 @@
 							>
 						{/each}
 					</div>
+				{/if}
+				{#if editor.fieldLayer === 'sediment'}
+					<div class="legend" data-testid="sediment-legend">
+						<div class="ramp" style:background={sedimentRamp}></div>
+						<div class="ticks">
+							{#each SEDIMENT_RAMP as stop (stop.at)}<span>{stop.at} m</span>{/each}
+						</div>
+						<p class="note">Thickness of the rock laid down again after erosion.</p>
+					</div>
+				{:else if editor.fieldLayer === 'deltaLand'}
+					<p class="note swatch" data-testid="delta-land-legend">
+						<span style:background={css(DELTA_LAND_RAMP[1]!)}></span>
+						{editor.shownField
+							? 'Land rivers built out into the sea.'
+							: 'None: deposition is off, or this world has not been generated with it.'}
+					</p>
 				{/if}
 				{#if editor.fieldLayer === 'biomes'}
 					<p class="note" data-testid="biome-borders-note">
@@ -410,6 +434,28 @@
 		margin: 0;
 		font-size: 0.7rem;
 		color: var(--muted);
+	}
+	.ramp {
+		height: 0.55rem;
+		border-radius: 3px;
+	}
+	.ticks {
+		display: flex;
+		justify-content: space-between;
+		font-size: 0.68rem;
+		color: var(--muted);
+		margin: 0.15rem 0 0.3rem;
+	}
+	.swatch {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+	}
+	.swatch span {
+		flex: none;
+		width: 0.8rem;
+		height: 0.8rem;
+		border-radius: 2px;
 	}
 	.row {
 		display: grid;

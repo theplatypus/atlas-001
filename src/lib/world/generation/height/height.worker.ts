@@ -1,5 +1,8 @@
 /// <reference lib="webworker" />
-import { computeHeight } from './computeHeight.js';
+import { heightSteps } from './computeHeight.js';
+import { takeRowThreads } from '../../parallel/browserPool.js';
+import type { RowThreadsMessage } from '../../parallel/browserPool.js';
+import { runRows } from '../../parallel/rows.js';
 import type { HeightInput, HeightOutput } from './types.js';
 
 export interface HeightRequest {
@@ -11,10 +14,11 @@ export type HeightResponse = { id: number; output: HeightOutput } | { id: number
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 
-scope.onmessage = (event: MessageEvent<HeightRequest>) => {
+scope.onmessage = async (event: MessageEvent<HeightRequest | RowThreadsMessage>) => {
+	if (takeRowThreads(event.data)) return;
 	const { id, input } = event.data;
 	try {
-		const output = computeHeight(input);
+		const output = await runRows(heightSteps(input));
 		// The result buffer is transferred, not copied.
 		scope.postMessage({ id, output } satisfies HeightResponse, [
 			output.data.buffer,
@@ -22,6 +26,8 @@ scope.onmessage = (event: MessageEvent<HeightRequest>) => {
 			output.regionMean.buffer,
 			output.regionMax.buffer,
 			output.islands.buffer,
+			output.sediment.buffer,
+			...(output.deltaLand ? [output.deltaLand.buffer] : []),
 			...(output.skeleton
 				? [output.skeleton.target.buffer, output.skeleton.base.buffer, output.skeleton.share.buffer]
 				: [])

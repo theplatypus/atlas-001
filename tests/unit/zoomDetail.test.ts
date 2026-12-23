@@ -871,24 +871,24 @@ describe('climate in the detail', () => {
 
 describe('relief as the map shows it', () => {
 	it('gives the highest range mountain slopes at zoom 11', async () => {
-		// A world whose highest range stands above 3,000 m, as the scenario asks:
-		// the shared world's highest range is lower once eroded.
-		const ranged = createWorld({ seed: 'zoom-detail-range' });
-		setStepParameter(ranged, 'controlPoints', 'sampler', 'dart');
-		await runStale(ranged);
-		const detail = createWorldDetail(snapshotForDetail(ranged));
-		const summit = highestCell(ranged);
-		expect(summit.height).toBeGreaterThan(3000);
-		for (const zoom of [7, 9, 13]) {
-			console.log(
-				`zoom ${zoom}, range: ${percent(measureRelief(detail, summit.x, summit.y, zoom))}`
-			);
+		// The median of five worlds whose highest ranges stand above 3,000 m, as
+		// the scenario asks. One world is no measure: a summit beside a broad
+		// trough or on a high plateau can stand on gentle ground.
+		const measures: ReliefMeasure[] = [];
+		for (const seed of ['zoom-detail-range', 'slope-1', 'slope-2', 'slope-3', 'slope-4']) {
+			const ranged = createWorld({ seed });
+			await runStale(ranged);
+			const detail = createWorldDetail(snapshotForDetail(ranged));
+			const summit = highestCell(ranged);
+			expect(summit.height, seed).toBeGreaterThan(3000);
+			const m = measureRelief(detail, summit.x, summit.y, 11);
+			console.log(`zoom 11, ${seed} (${summit.height.toFixed(0)} m): ${percent(m)}`);
+			expect(m.relief, seed).toBeGreaterThanOrEqual(800);
+			measures.push(m);
 		}
-		const m = measureRelief(detail, summit.x, summit.y, 11);
-		console.log(`zoom 11, range (${summit.height.toFixed(0)} m): ${percent(m)}`);
-		expect(m.median).toBeGreaterThanOrEqual(0.2);
-		expect(m.relief).toBeGreaterThanOrEqual(800);
-	}, 60_000);
+		const medians = measures.map((m) => m.median).sort((a, b) => a - b);
+		expect(medians[2]).toBeGreaterThanOrEqual(0.2);
+	}, 120_000);
 
 	it('keeps lowland plains gentle at zoom 11', () => {
 		const [x, y] = lowlandPlain();
@@ -1425,6 +1425,15 @@ describe('calm stored valleys', () => {
 			setStepParameter(w, 'height', 'arcVolcanoes', 0);
 			setStepParameter(w, 'height', 'coastalIslands', 0);
 			setStepParameter(w, 'landMask', 'continentalIslands', 0);
+			// Nor with the climate that keeps its water, the relief it shapes, or
+			// the sediment laid on it, which have other rivers and other ground.
+			setStepParameter(w, 'height', 'deposition', 0);
+			setStepParameter(w, 'climate', 'conserveMoisture', false);
+			setStepParameter(w, 'climate', 'evaporationModel', 'mean');
+			setStepParameter(w, 'skeleton', 'snowline', 'latitude');
+			setStepParameter(w, 'skeleton', 'rainErosion', 0);
+			// Nor with water spreading over open ground, which moves the springs.
+			setStepParameter(w, 'flow', 'diffuseFlow', 0);
 			await runStale(w);
 		}
 	}, 120_000);

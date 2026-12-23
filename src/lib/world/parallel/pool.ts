@@ -38,6 +38,8 @@ interface Job {
 export function createRowPool(ports: PoolPort[]): RowPool {
 	const jobs = new Map<number, Job>();
 	let nextJob = 0;
+	/** A thread that failed leaves bands undone: the pool takes no more jobs. */
+	let failed: Error | undefined;
 
 	const finish = (id: number, error?: Error) => {
 		const job = jobs.get(id);
@@ -67,6 +69,7 @@ export function createRowPool(ports: PoolPort[]): RowPool {
 				else give(port, message.job, job);
 			},
 			(error) => {
+				failed = error;
 				for (const id of [...jobs.keys()]) finish(id, error);
 			}
 		);
@@ -77,6 +80,8 @@ export function createRowPool(ports: PoolPort[]): RowPool {
 		run(kernel, shared, rows) {
 			const id = nextJob++;
 			const bands = bandsFor(rows, ports.length);
+			if (failed) return Promise.reject(failed);
+			if (bands.length === 0) return Promise.resolve([]);
 			// Copied once into shared memory, not once per thread.
 			const sent = canShare() ? shareArrays(shared) : shared;
 			return new Promise<RowBand[]>((resolve, reject) => {

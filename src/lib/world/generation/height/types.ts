@@ -90,6 +90,12 @@ export interface HeightParams extends Record<string, unknown> {
 	 * so worlds saved before it existed still load; absent is none.
 	 */
 	ancientRelief?: number;
+	/**
+	 * How much of the rock eroded from the mountains is laid down again, as
+	 * fans, basin floors and delta lobes: 1 is an Earth-like share, 0 none.
+	 * Optional so worlds saved before it existed still load; absent is none.
+	 */
+	deposition?: number;
 }
 
 export interface HeightInput {
@@ -133,6 +139,8 @@ export interface HeightInput {
 	 * curves, with the seed and variation the elevation function uses.
 	 */
 	skeleton?: HeightSkeleton;
+	/** Runoff of the climate before the relief, mm a year: how much water carries the sediment. */
+	runoff?: { data: Float32Array; width: number; height: number };
 }
 
 export interface HeightSkeleton {
@@ -166,6 +174,10 @@ export interface HeightOutput {
 	 * the skeleton's elevation in the cell (0 off its domain).
 	 */
 	skeleton?: { target: Float32Array; base: Float32Array; share: Float32Array };
+	/** Thickness of the sediment laid on each cell, m, which `data` includes. */
+	sediment: Float32Array;
+	/** 1 on the sea cells a delta lobe raised into land; absent with deposition off. */
+	deltaLand?: Uint8Array;
 }
 
 export interface HeightGenerator {

@@ -21,6 +21,7 @@ import { isRidgeAnchorId, isValleyAnchorId } from './ids.js';
 import { plateMotion } from '../generation/steps/plates.js';
 import { keepContinentalIslandsApart } from '../generation/steps/landMask.js';
 import type { PlateAttributes } from '../generation/steps/plates.js';
+import { hypot } from '../geometry/hypot.js';
 
 /**
  * Paints a region's footprint into the land mask raster.
@@ -183,8 +184,7 @@ function moveRiverNode(world: World, nodeId: string, x: number, y: number): bool
 		const along = [0];
 		for (let i = 1; i < points.length; i++) {
 			along.push(
-				along[i - 1]! +
-					Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1])
+				along[i - 1]! + hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1])
 			);
 		}
 		const total = along[along.length - 1]! || 1;

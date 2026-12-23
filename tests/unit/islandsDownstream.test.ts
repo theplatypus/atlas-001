@@ -218,10 +218,12 @@ describe('islands downstream', () => {
 				expect(land[i], `cell ${start} drains to ${i}`).toBe(0);
 			}
 		}
-		// Rivers: small catchments, so the islands carry some; each ends at the
-		// sea, on its island's shore.
+		// Rivers: small catchments, so the islands carry some, and channels that
+		// gather as soon; each ends at the sea, on its island's shore.
 		const minCatchment = world.pipeline.stepParams.rivers!.minCatchment;
+		const channelArea = world.pipeline.stepParams.flow!.channelArea;
 		setStepParameter(world, 'rivers', 'minCatchment', 0.1);
+		setStepParameter(world, 'flow', 'channelArea', 0.1);
 		await runStale(world);
 		const rivers = world.graphs.require(GRAPH_RIVERS);
 		let islandRivers = 0;
@@ -260,6 +262,7 @@ describe('islands downstream', () => {
 		});
 		expect(islandRivers).toBeGreaterThan(0);
 		setStepParameter(world, 'rivers', 'minCatchment', minCatchment);
+		setStepParameter(world, 'flow', 'channelArea', channelArea);
 		await runStale(world);
 	});
 

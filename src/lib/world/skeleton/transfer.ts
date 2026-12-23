@@ -4,6 +4,7 @@ import type { SkeletonInput, SkeletonOutput } from './types.js';
 export function skeletonTransfers(output: SkeletonOutput): ArrayBuffer[] {
 	const { valleys, ridges } = output;
 	return [
+		...(output.runoff ? [output.runoff.data] : []),
 		valleys.x,
 		valleys.y,
 		valleys.z,

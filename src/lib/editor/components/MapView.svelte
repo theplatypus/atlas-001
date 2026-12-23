@@ -41,9 +41,11 @@
 	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
 	import type { PlateAttributes } from '$world/generation/steps/plates.js';
 	import {
+		DELTA_LAND_RAMP,
 		ELEVATION_RAMP,
 		GROWING_SEASON_RAMP,
 		MOISTURE_RAMP,
+		SEDIMENT_RAMP,
 		TECTONICS_RAMP,
 		TEMPERATURE_RAMP,
 		rampColorizer,
@@ -245,7 +247,7 @@
 			hillshade: editor.hillshade,
 			hillshadeStrength: 1.4,
 			reliefField: editor.heightField,
-			discrete: layer === 'biomes'
+			discrete: layer === 'biomes' || layer === 'deltaLand'
 		};
 		// Summer and winter share the temperature ramp on purpose: the point of
 		// looking at them is to compare them, which a per-layer autoscale would
@@ -259,9 +261,13 @@
 						? rampColorizer(MOISTURE_RAMP)
 						: layer === 'tectonics'
 							? rampColorizer(TECTONICS_RAMP)
-							: layer === 'biomes'
-								? (value: number) => biomeByIndex(value).color
-								: rampColorizer(ELEVATION_RAMP);
+							: layer === 'sediment'
+								? rampColorizer(SEDIMENT_RAMP)
+								: layer === 'deltaLand'
+									? rampColorizer(DELTA_LAND_RAMP)
+									: layer === 'biomes'
+										? (value: number) => biomeByIndex(value).color
+										: rampColorizer(ELEVATION_RAMP);
 		return renderFieldImage(field, colorize, options);
 	});
 	// Always built: the land and water in it are the fills vector layers stand

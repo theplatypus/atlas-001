@@ -1,6 +1,7 @@
 import type { Position } from '../../geometry/geometry.js';
 import { COORDINATE_DECIMALS, quantize } from '../../geometry/simplify.js';
 import { boundsOf, nearestOn, SegmentGrid } from './segmentGrid.js';
+import { hypot } from '../../geometry/hypot.js';
 
 /** A line this close to a bigger river's, in cells, has met it. */
 export const MEETING_DISTANCE = 0.01;
@@ -75,7 +76,7 @@ interface Contact {
 	point: Position;
 }
 
-const distance = (a: Position, b: Position): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const distance = (a: Position, b: Position): number => hypot(a[0] - b[0], a[1] - b[1]);
 
 /** The place `at` along a line. */
 export function pointAt(line: Position[], at: number): Position {
@@ -133,13 +134,13 @@ function segmentsMeet(
 		if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
 			// All but side by side, they may cross only at the far end.
 			const beside = nearestOn(a[0], a[1], cx, cy, dx, dy);
-			const gap = Math.hypot(a[0] - cx - vx * beside, a[1] - cy - vy * beside);
+			const gap = hypot(a[0] - cx - vx * beside, a[1] - cy - vy * beside);
 			return gap <= pad ? [0, beside] : [t, u];
 		}
 	}
 	let best: [number, number] | undefined;
 	const near = (t: number, u: number): void => {
-		const gap = Math.hypot(a[0] + ux * t - cx - vx * u, a[1] + uy * t - cy - vy * u);
+		const gap = hypot(a[0] + ux * t - cx - vx * u, a[1] + uy * t - cy - vy * u);
 		if (gap <= pad && (!best || t < best[0])) best = [t, u];
 	};
 	near(0, nearestOn(a[0], a[1], cx, cy, dx, dy));

@@ -1,4 +1,6 @@
-import { generateSkeleton } from './generate.js';
+import { lendRowThreads } from '../parallel/browserPool.js';
+import { runRows } from '../parallel/rows.js';
+import { skeletonSteps } from './generate.js';
 import { copyForTransfer } from './transfer.js';
 import type { SkeletonGenerator, SkeletonInput, SkeletonOutput } from './types.js';
 import type { SkeletonResponse } from './skeleton.worker.js';
@@ -6,12 +8,13 @@ import type { SkeletonResponse } from './skeleton.worker.js';
 /** Runs the skeleton on the calling thread. Used in tests and as a fallback. */
 export const inlineSkeletonGenerator: SkeletonGenerator = {
 	label: 'main thread',
-	generate: async (input) => generateSkeleton(input)
+	generate: (input) => runRows(skeletonSteps(input), input.landMaskWidth * input.landMaskHeight)
 };
 
 /** Runs the skeleton in a Web Worker. */
 export function createWorkerSkeletonGenerator(): SkeletonGenerator {
 	const worker = new Worker(new URL('./skeleton.worker.ts', import.meta.url), { type: 'module' });
+	lendRowThreads(worker);
 	const pending = new Map<
 		number,
 		{ resolve: (value: SkeletonOutput) => void; reject: (reason: Error) => void }

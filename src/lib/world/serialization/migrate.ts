@@ -5,6 +5,21 @@ import { invalidateDownstream } from '../pipeline/pipeline.js';
 const SKELETON_STEP = 'skeleton';
 
 /**
+ * The physical processes that came later, per stage, as a world saved before
+ * them regenerates: rain that ignores the water the air has left, evaporation
+ * from the mean temperature, ice and erosion that ignore the climate, no
+ * sediment, and every cell draining to one neighbour.
+ */
+export const BEFORE_PHYSICAL_PROCESSES: Readonly<
+	Record<string, Readonly<Record<string, unknown>>>
+> = {
+	climate: { conserveMoisture: false, recycling: 0.5, evaporationModel: 'mean' },
+	skeleton: { snowline: 'latitude', rainErosion: 0 },
+	height: { deposition: 0 },
+	flow: { diffuseFlow: 0, channelArea: 0.3 }
+};
+
+/**
  * Fills in what a loaded world was saved without, in place, so that it
  * regenerates as it was made rather than with the defaults of parameters,
  * stages and counters that came after it. Every reader calls it, whichever
@@ -53,6 +68,13 @@ export function migrateLoaded(world: World): void {
 				...(pipeline.stepParams[SKELETON_STEP] ?? {}),
 				...moved
 			};
+		}
+	}
+	// So did the physical processes: a world saved without one has it off.
+	for (const [step, values] of Object.entries(BEFORE_PHYSICAL_PROCESSES)) {
+		// A world saved before a whole stage has no parameters for it at all.
+		if (pipeline?.stepParams) {
+			pipeline.stepParams[step] = { ...values, ...(pipeline.stepParams[step] ?? {}) };
 		}
 	}
 	// Hotspots added by hand came later too: their ids start from 0.

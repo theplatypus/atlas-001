@@ -78,37 +78,31 @@ function copySet(set: CurveSet): CurveSet {
 }
 
 function valleyCurves(graph: Graph): SkeletonCurves['valleys'] {
-	// The anchors each valley leaves downstream from.
-	const members = new Map<string, string[]>();
-	graph.forEachEdge((_edge, attributes, source) => {
+	// Per valley: the anchors it leaves downstream from, and where to.
+	const members = new Map<string, { nodes: string[]; next: Map<string, string> }>();
+	graph.forEachEdge((_edge, attributes, source, target) => {
 		const id = String(attributes.valleyId);
-		let list = members.get(id);
-		if (!list) members.set(id, (list = []));
-		list.push(source);
+		let valley = members.get(id);
+		if (!valley) members.set(id, (valley = { nodes: [], next: new Map() }));
+		valley.nodes.push(source);
+		valley.next.set(source, target);
 	});
 	const chains: { id: string; nodes: string[] }[] = [];
 	for (const id of [...members.keys()].sort()) {
-		const nodes = members.get(id)!;
-		const inValley = new Set(nodes);
+		const { nodes, next } = members.get(id)!;
+		const reached = new Set(next.values());
 		const visited = new Set<string>();
 		for (const node of nodes) {
-			let upstream = false;
-			graph.forEachInEdge(node, (_edge, attributes) => {
-				if (attributes.valleyId === id) upstream = true;
-			});
-			if (upstream) continue;
+			if (reached.has(node)) continue;
 			// A head: walk down to the mouth.
 			const chain = [node];
 			let current = node;
-			while (inValley.has(current) && !visited.has(current)) {
+			while (!visited.has(current)) {
 				visited.add(current);
-				let next: string | undefined;
-				graph.forEachOutEdge(current, (_edge, attributes, _source, target) => {
-					if (attributes.valleyId === id) next = target;
-				});
-				if (next === undefined) break;
-				chain.push(next);
-				current = next;
+				const down = next.get(current);
+				if (down === undefined) break;
+				chain.push(down);
+				current = down;
 			}
 			if (chain.length >= 2) chains.push({ id, nodes: chain.reverse() });
 		}
@@ -140,46 +134,65 @@ function valleyCurves(graph: Graph): SkeletonCurves['valleys'] {
 }
 
 function ridgeCurves(graph: Graph): CurveSet {
-	const members = new Map<string, [string, string][]>();
+	const members = new Map<string, string[]>();
 	graph.forEachEdge((_edge, attributes, source, target) => {
 		const id = String(attributes.ridgeId);
-		let list = members.get(id);
-		if (!list) members.set(id, (list = []));
-		list.push([source, target]);
+		const list = members.get(id);
+		if (list) list.push(source, target);
+		else members.set(id, [source, target]);
 	});
 	const chains: { id: string; nodes: string[] }[] = [];
 	for (const id of [...members.keys()].sort()) {
 		// A ridge is a path; one whose links were shared may come in pieces.
-		const adjacent = new Map<string, string[]>();
-		for (const [a, b] of members.get(id)!) {
-			if (!adjacent.has(a)) adjacent.set(a, []);
-			if (!adjacent.has(b)) adjacent.set(b, []);
-			adjacent.get(a)!.push(b);
-			adjacent.get(b)!.push(a);
+		const ends = members.get(id)!;
+		const links = ends.length / 2;
+		const place = new Map<string, number>();
+		const names: string[] = [];
+		// Per anchor, its links in order: the anchor across and the link's number, in turn.
+		const adjacent: number[][] = [];
+		const placeOf = (name: string): number => {
+			let at = place.get(name);
+			if (at === undefined) {
+				at = names.length;
+				place.set(name, at);
+				names.push(name);
+				adjacent.push([]);
+			}
+			return at;
+		};
+		for (let l = 0; l < links; l++) {
+			const a = placeOf(ends[2 * l]!);
+			const b = placeOf(ends[2 * l + 1]!);
+			adjacent[a]!.push(b, l);
+			adjacent[b]!.push(a, l);
 		}
-		const used = new Set<string>();
-		const key = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-		const walk = (start: string) => {
-			for (const first of adjacent.get(start)!) {
-				if (used.has(key(start, first))) continue;
-				const nodes = [start];
-				let current = first;
-				used.add(key(start, first));
-				nodes.push(current);
+		const used = new Uint8Array(links);
+		let left = links;
+		const walk = (start: number) => {
+			const from = adjacent[start]!;
+			for (let s = 0; s < from.length; s += 2) {
+				if (used[from[s + 1]!]) continue;
+				let current = from[s]!;
+				used[from[s + 1]!] = 1;
+				left--;
+				const nodes = [names[start]!, names[current]!];
 				for (;;) {
-					const next = adjacent.get(current)!.find((n) => !used.has(key(current, n)));
-					if (next === undefined || adjacent.get(current)!.length !== 2) break;
-					used.add(key(current, next));
-					nodes.push(next);
-					current = next;
+					const on = adjacent[current]!;
+					if (on.length !== 4) break;
+					const slot = !used[on[1]!] ? 0 : !used[on[3]!] ? 2 : -1;
+					if (slot < 0) break;
+					used[on[slot + 1]!] = 1;
+					left--;
+					current = on[slot]!;
+					nodes.push(names[current]!);
 				}
-				chains.push({ id: `${id}#${chains.length}`, nodes });
+				chains.push({ id, nodes });
 			}
 		};
-		const ends = [...adjacent.keys()].filter((n) => adjacent.get(n)!.length !== 2).sort();
-		for (const end of ends) walk(end);
+		for (const end of names.filter((_, n) => adjacent[n]!.length !== 4).sort())
+			walk(place.get(end)!);
 		// Loops have no end: start anywhere.
-		for (const node of [...adjacent.keys()].sort()) walk(node);
+		if (left > 0) for (const node of [...names].sort()) walk(place.get(node)!);
 	}
 	let total = 0;
 	for (const chain of chains) total += chain.nodes.length;
@@ -187,7 +200,7 @@ function ridgeCurves(graph: Graph): CurveSet {
 	let k = 0;
 	chains.forEach((chain, c) => {
 		set.offsets[c] = k;
-		set.salt[c] = hashString(chain.id.slice(0, chain.id.indexOf('#')))[0] ^ c;
+		set.salt[c] = hashString(chain.id)[0] ^ c;
 		for (const node of chain.nodes) {
 			const a = graph.getNodeAttributes(node) as ValleyNode;
 			set.x[k] = a.x;
@@ -197,7 +210,7 @@ function ridgeCurves(graph: Graph): CurveSet {
 		}
 	});
 	set.offsets[chains.length] = k;
-	return { ...set, ids: chains.map((chain) => chain.id.slice(0, chain.id.indexOf('#'))) };
+	return { ...set, ids: chains.map((chain) => chain.id) };
 }
 
 /**

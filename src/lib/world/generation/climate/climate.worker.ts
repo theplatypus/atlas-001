@@ -1,5 +1,8 @@
 /// <reference lib="webworker" />
-import { computeClimate } from './computeClimate.js';
+import { climateSteps } from './computeClimate.js';
+import { takeRowThreads } from '../../parallel/browserPool.js';
+import type { RowThreadsMessage } from '../../parallel/browserPool.js';
+import { runRows } from '../../parallel/rows.js';
 import type { ClimateInput, ClimateOutput } from './types.js';
 
 export interface ClimateRequest {
@@ -11,13 +14,15 @@ export type ClimateResponse = { id: number; output: ClimateOutput } | { id: numb
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 
-scope.onmessage = (event: MessageEvent<ClimateRequest>) => {
+scope.onmessage = async (event: MessageEvent<ClimateRequest | RowThreadsMessage>) => {
+	if (takeRowThreads(event.data)) return;
 	const { id, input } = event.data;
 	try {
-		const output = computeClimate(input);
+		const output = await runRows(climateSteps(input), input.width * input.gridHeight);
 		scope.postMessage({ id, output } satisfies ClimateResponse, [
 			output.temperature.buffer,
 			output.moisture.buffer,
+			output.evaporation.buffer,
 			output.regionTemperature.buffer,
 			output.regionMoisture.buffer
 		]);

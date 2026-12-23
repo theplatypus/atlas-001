@@ -1,3 +1,5 @@
+import { runInline } from '../parallel/rows.js';
+import type { RowKernel, RowOutput, RowSteps } from '../parallel/rows.js';
 import { hashString } from '../generation/rng.js';
 import { spansGlobe } from '../model/types.js';
 import type { WorldExtent } from '../model/types.js';
@@ -7,6 +9,7 @@ import { smoothstep as sharedSmoothstep } from '../generation/noise.js';
 import type { CurveSet, SkeletonCurves } from './curves.js';
 import { valueNoise2 as sharedNoise2, valueNoise3 as sharedNoise3 } from './valueNoise.js';
 import { hashInts } from './hash.js';
+import { hypot as sharedHypot } from '../geometry/hypot.js';
 
 /**
  * Elevation from the skeleton: the mountain-lab model in world units.
@@ -25,6 +28,7 @@ const KM_PER_DEGREE = KM_PER_DEGREE_SHARED;
 const valueNoise2 = sharedNoise2;
 const valueNoise3 = sharedNoise3;
 const smoothstep = sharedSmoothstep;
+const hypot = sharedHypot;
 
 /** The lab's unit square, in km. */
 export const LAB_KM = 47;
@@ -235,6 +239,14 @@ export function prepareSkeleton(
 	curves: SkeletonCurves,
 	options: EvaluateOptions
 ): PreparedSkeleton {
+	return runInline(prepareSkeletonSteps(curves, options));
+}
+
+/** The same, sampling the curves by bands on a pool of threads where there is one. */
+export function* prepareSkeletonSteps(
+	curves: SkeletonCurves,
+	options: EvaluateOptions
+): RowSteps<PreparedSkeleton> {
 	const { extent, variation } = options;
 	const globe = spansGlobe(extent);
 	const seedWord = hashString(`${options.seed}::skeleton-relief`)[0] | 0;
@@ -245,23 +257,13 @@ export function prepareSkeleton(
 	for (let c = 0; c < valleyCount; c++) {
 		valleyBasin[c] = 0.5 + 0.5 * valueNoise2(0.37, 2.1, v.salt[c]! ^ seedWord);
 	}
-	const valleys = samplePolylines(
-		v,
-		extent,
-		globe,
-		seedWord,
-		variation,
-		labKm,
-		(c, a, b, t, sample) => {
-			// Area grows geometrically downstream; beds and ice linearly.
-			const areaA = Math.max(1e-3, v.area[a]!);
-			const areaB = Math.max(1e-3, v.area[b]!);
-			sample.area = Math.exp(Math.log(areaA) + (Math.log(areaB) - Math.log(areaA)) * t);
-			sample.glacial = v.glacial[a]! + (v.glacial[b]! - v.glacial[a]!) * t;
-			sample.order = v.order[c]!;
-		}
-	);
-	const ridges = samplePolylines(curves.ridges, extent, globe, seedWord, variation, labKm);
+	const look = { globe, seedWord, variation, labKm };
+	const valleys = yield* samplePolylines(plainSet(v), extent, look, {
+		area: v.area,
+		glacial: v.glacial,
+		order: v.order
+	});
+	const ridges = yield* samplePolylines(plainSet(curves.ridges), extent, look);
 	const largest = Math.max(1, valleyCount);
 	const largestBucket = Math.max(1, fullestBucket(valleys.index), fullestBucket(ridges.index));
 	return {
@@ -326,10 +328,37 @@ export function forThread(prepared: PreparedSkeleton): PreparedSkeleton {
 	};
 }
 
-interface SampleAttributes {
-	area: number;
-	glacial: number;
-	order: number;
+/** What makes a curve a valley: what it drains, its ice and its order. */
+interface ValleyTraits {
+	/** Per anchor. */
+	area: Float32Array;
+	glacial: Float32Array;
+	/** Per curve. */
+	order: Int32Array;
+}
+
+/** What every curve is drawn with. */
+interface CurveLook {
+	globe: boolean;
+	seedWord: number;
+	variation: number;
+	labKm: number;
+}
+
+/** What `sampleCurves` works from. */
+export interface SampleCurvesShared extends CurveLook {
+	set: CurveSet;
+	/** Per curve, its first sample; per anchor, the samples of the span it starts, and its unwrapped longitude. */
+	curveFirst: Int32Array;
+	spanSamples: Int32Array;
+	px: Float64Array;
+	/** For valleys, not ridges. */
+	traits?: ValleyTraits;
+}
+
+/** The set without its ids, which no thread needs. */
+function plainSet({ offsets, x, y, z, salt }: CurveSet): CurveSet {
+	return { offsets, x, y, z, salt };
 }
 
 /** Floor half-width and wall width of a valley draining `area` km². */
@@ -347,219 +376,257 @@ function trunkness(order: number): number {
 	return t * t * (3 - 2 * t);
 }
 
-function samplePolylines(
-	set: CurveSet,
-	extent: WorldExtent,
-	globe: boolean,
-	seedWord: number,
-	variation: number,
-	labKm: number,
-	attributes?: (curve: number, a: number, b: number, t: number, out: SampleAttributes) => void
-): Polylines {
-	const curveCount = set.offsets.length - 1;
-	const xs: number[] = [];
-	const ys: number[] = [];
-	const zs: number[] = [];
-	const ts: number[] = [];
-	// Per sample: its span's first anchor, and its place within the span.
-	const anchorOf: number[] = [];
-	const spanStep: number[] = [];
-	const spanSteps: number[] = [];
-	const spanFirst: number[] = [];
-	const spanLast: number[] = [];
-	const spanCurve: number[] = [];
-	const curveFirst = new Int32Array(curveCount + 1);
-	const sample: SampleAttributes = { area: 0, glacial: 0, order: 1 };
-	const px: number[] = [];
-	for (let c = 0; c < curveCount; c++) {
-		curveFirst[c] = xs.length;
-		const from = set.offsets[c]!;
-		const to = set.offsets[c + 1]!;
-		const n = to - from;
-		if (n < 2) continue;
-		// Unwrapped longitudes, so a curve crossing the antimeridian stays whole.
-		px.length = 0;
-		for (let k = 0; k < n; k++) {
-			let x = set.x[from + k]!;
-			if (globe && k > 0) x -= 360 * Math.round((x - px[k - 1]!) / 360);
-			px.push(x);
-		}
-		for (let i = 0; i < n - 1; i++) {
-			const ia = Math.max(0, i - 1);
-			const id = Math.min(n - 1, i + 2);
-			const ax = px[ia]!;
-			const ay = set.y[from + ia]!;
-			const bx = px[i]!;
-			const by = set.y[from + i]!;
-			const cx = px[i + 1]!;
-			const cy = set.y[from + i + 1]!;
-			const dx = px[id]!;
-			const dy = set.y[from + id]!;
-			const kx = KM_PER_DEGREE * Math.cos((((by + cy) / 2) * Math.PI) / 180);
-			const spanKm = Math.hypot((cx - bx) * kx, (cy - by) * KM_PER_DEGREE);
-			let step = (attributes ? MIN_STEP_KM : RIDGE_STEP_KM) * (labKm / LAB_KM);
-			if (attributes) {
-				attributes(c, from + i, from + i + 1, 0, sample);
-				step = Math.max(step, valleyWidths(sample.area).floor / 8);
-			}
-			const m = Math.max(1, Math.ceil(spanKm / step));
-			spanFirst.push(xs.length);
-			spanCurve.push(c);
-			for (let k = 0; k < m; k++) {
-				const t = k / m;
-				xs.push(catmullRom(ax, bx, cx, dx, t));
-				ys.push(catmullRom(ay, by, cy, dy, t));
-				zs.push(set.z[from + i]! + (set.z[from + i + 1]! - set.z[from + i]!) * t);
-				ts.push(t);
-				anchorOf.push(from + i);
-				spanStep.push(k);
-				spanSteps.push(m);
-			}
-			spanLast.push(xs.length);
-		}
-		xs.push(px[n - 1]!);
-		ys.push(set.y[to - 1]!);
-		zs.push(set.z[to - 1]!);
-		ts.push(1);
-		anchorOf.push(to - 2);
-		spanStep.push(0);
-		spanSteps.push(1);
-	}
-	curveFirst[curveCount] = xs.length;
-	const count = xs.length;
-	const x = Float64Array.from(xs);
-	const y = Float64Array.from(ys);
-	const z = Float32Array.from(zs);
+/**
+ * A row kernel whose rows are curves: the samples of curves `from` to
+ * `to - 1`, with the bends between their anchors and, for valleys, their
+ * cross-section at each.
+ */
+export function sampleCurves(shared: SampleCurvesShared, from: number, to: number): RowOutput {
+	const { set, px, spanSamples, traits, variation, seedWord, labKm } = shared;
+	const base = shared.curveFirst[from]!;
+	const count = shared.curveFirst[to]! - base;
+	// Module bindings the loops below read at every sample.
+	const wave = valueNoise2;
+	const x = new Float64Array(count);
+	const y = new Float64Array(count);
+	const z = new Float32Array(count);
 	const along = new Float32Array(count);
+	const reach = new Float32Array(count);
+	const valley = traits && {
+		head: new Float32Array(count),
+		floor: new Float32Array(count),
+		wall: new Float32Array(count),
+		glacial: new Float32Array(count)
+	};
+	if (!valley) reach.fill(RIDGE_REACH * labKm);
+	const p = [0, 0, 0];
+	for (let c = from; c < to; c++) {
+		const head = set.offsets[c]!;
+		const tail = set.offsets[c + 1]! - 1;
+		if (tail - head < 1) continue;
+		const first = shared.curveFirst[c]! - base;
+		const last = shared.curveFirst[c + 1]! - base - 1;
+		let at = first;
+		for (let a = head; a < tail; a++) {
+			const before = Math.max(head, a - 1);
+			const after = Math.min(tail, a + 2);
+			const m = spanSamples[a]!;
+			const rise = set.z[a + 1]! - set.z[a]!;
+			for (let k = 0; k < m; k++, at++) {
+				const t = k / m;
+				x[at] = catmullRom(px[before]!, px[a]!, px[a + 1]!, px[after]!, t);
+				y[at] = catmullRom(set.y[before]!, set.y[a]!, set.y[a + 1]!, set.y[after]!, t);
+				z[at] = set.z[a]! + rise * t;
+			}
+		}
+		x[last] = px[tail]!;
+		y[last] = set.y[tail]!;
+		z[last] = set.z[tail]!;
 
-	// Bends: along the normal, tapering to nothing at every anchor (lab §4).
-	if (variation > 0) {
-		const offsetX = new Float64Array(count);
-		const offsetY = new Float64Array(count);
-		for (let c = 0; c < curveCount; c++) {
-			const first = curveFirst[c]!;
-			const last = curveFirst[c + 1]! - 1;
+		// Bends: along the normal, tapering to nothing at every anchor (lab §4).
+		if (variation > 0) {
 			const salt = set.salt[c]! ^ seedWord;
 			let distance = 0;
-			for (let j = first; j <= last; j++) {
-				const kx = KM_PER_DEGREE * Math.cos((y[j]! * Math.PI) / 180);
-				if (j > first) {
-					distance += Math.hypot((x[j]! - x[j - 1]!) * kx, (y[j]! - y[j - 1]!) * KM_PER_DEGREE);
+			// The place before the bend of the sample before, and of this one.
+			let wx = x[first]!;
+			let wy = y[first]!;
+			at = first;
+			for (let a = head; a < tail; a++) {
+				const m = spanSamples[a]!;
+				const turned = 360 * Math.round((set.x[a + 1]! - set.x[a]!) / 360);
+				const spanX = set.x[a + 1]! - set.x[a]! - turned;
+				const spanY = (set.y[a + 1]! - set.y[a]!) * KM_PER_DEGREE;
+				for (let k = 0; k < m; k++, at++) {
+					const cx = x[at]!;
+					const cy = y[at]!;
+					const kx = KM_PER_DEGREE * Math.cos((cy * Math.PI) / 180);
+					if (at > first) distance += hypot((cx - wx) * kx, (cy - wy) * KM_PER_DEGREE);
+					if (k > 0) {
+						const scale = Math.min(0.23 * labKm, hypot(spanX * kx, spanY));
+						const tx = (x[at + 1]! - wx) * kx;
+						const ty = (y[at + 1]! - wy) * KM_PER_DEGREE;
+						const tangent = hypot(tx, ty);
+						if (!(tangent < 1e-9)) {
+							const taper = Math.sin((Math.PI * k) / m) ** 2;
+							const d = distance / labKm;
+							const bends =
+								0.13 * wave(d * 13, 1.3, salt) +
+								0.04 * wave(d * 33, 3.8, salt) +
+								0.012 * wave(d * 69, 6.1, salt);
+							const offset = (variation * taper * scale * bends) / tangent;
+							x[at] = cx + (-ty * offset) / kx;
+							y[at] = cy + (tx * offset) / KM_PER_DEGREE;
+						}
+					}
+					wx = cx;
+					wy = cy;
 				}
-				const k = spanStep[j]!;
-				if (k === 0 || j === first || j === last) continue;
-				const a = anchorOf[j]!;
-				const spanKm = Math.hypot(
-					(set.x[a + 1]! - set.x[a]! - 360 * Math.round((set.x[a + 1]! - set.x[a]!) / 360)) * kx,
-					(set.y[a + 1]! - set.y[a]!) * KM_PER_DEGREE
-				);
-				const scale = Math.min(0.23 * labKm, spanKm);
-				const tx = (x[j + 1]! - x[j - 1]!) * kx;
-				const ty = (y[j + 1]! - y[j - 1]!) * KM_PER_DEGREE;
-				const tangent = Math.hypot(tx, ty);
-				if (tangent < 1e-9) continue;
-				const taper = Math.sin((Math.PI * k) / spanSteps[j]!) ** 2;
-				const d = distance / labKm;
-				const bends =
-					0.13 * valueNoise2(d * 13, 1.3, salt) +
-					0.04 * valueNoise2(d * 33, 3.8, salt) +
-					0.012 * valueNoise2(d * 69, 6.1, salt);
-				const offset = (variation * taper * scale * bends) / tangent;
-				offsetX[j] = (-ty * offset) / kx;
-				offsetY[j] = (tx * offset) / KM_PER_DEGREE;
 			}
 		}
-		for (let j = 0; j < count; j++) {
-			x[j] = x[j]! + offsetX[j]!;
-			y[j] = y[j]! + offsetY[j]!;
-		}
-	}
 
-	const curveLength = new Float32Array(curveCount);
-	for (let c = 0; c < curveCount; c++) {
-		const first = curveFirst[c]!;
-		const last = curveFirst[c + 1]! - 1;
 		let distance = 0;
-		for (let j = first; j <= last; j++) {
-			if (j > first) {
-				const kx = KM_PER_DEGREE * Math.cos((((y[j]! + y[j - 1]!) / 2) * Math.PI) / 180);
-				distance += Math.hypot((x[j]! - x[j - 1]!) * kx, (y[j]! - y[j - 1]!) * KM_PER_DEGREE);
-			}
+		for (let j = first + 1; j <= last; j++) {
+			const kx = KM_PER_DEGREE * Math.cos((((y[j]! + y[j - 1]!) / 2) * Math.PI) / 180);
+			distance += hypot((x[j]! - x[j - 1]!) * kx, (y[j]! - y[j - 1]!) * KM_PER_DEGREE);
 			along[j] = distance;
 		}
-		curveLength[c] = distance;
-	}
+		if (!valley) continue;
 
+		const length = Math.fround(distance) || 1;
+		const narrowing = 0.93 - 0.53 * trunkness(traits.order[c]!);
+		at = first;
+		for (let a = head; a < tail; a++) {
+			const m = spanSamples[a]!;
+			// Area grows geometrically downstream; beds and ice linearly.
+			const logArea = Math.log(Math.max(1e-3, traits.area[a]!));
+			const logGrowth = Math.log(Math.max(1e-3, traits.area[a + 1]!)) - logArea;
+			const iceGrowth = traits.glacial[a + 1]! - traits.glacial[a]!;
+			// The curve's last sample closes its last span.
+			const samples = a === tail - 1 ? m + 1 : m;
+			for (let k = 0; k < samples; k++, at++) {
+				const t = k / m;
+				const ice = traits.glacial[a]! + iceGrowth * t;
+				const widths = valleyWidths(Math.exp(logArea + logGrowth * t));
+				valley.head[at] = along[at]! / length;
+				sphere(x[at]!, y[at]!, p);
+				const taper = 1 - narrowing * valley.head[at]!;
+				const f =
+					widths.floor *
+					taper *
+					(1 + GLACIAL_WIDENING * ice) *
+					(1 + variation * 0.7 * noiseAt(p, 8 / LAB_KM, seedWord + 57));
+				const w =
+					widths.wall *
+					(1 + GLACIAL_WALL_WIDENING * ice) *
+					(1 + variation * 0.32 * noiseAt(p, 7 / LAB_KM, seedWord + 83));
+				valley.floor[at] = Math.max(0.01, f);
+				valley.wall[at] = Math.max(0.05, w);
+				valley.glacial[at] = ice;
+				// The lab's reach, with room for roughness and the walls' side noise.
+				reach[at] = valley.floor[at]! * 1.22 * 1.22 + valley.wall[at]! * 1.25 * 1.21;
+			}
+		}
+	}
+	return { x, y, z, along, reach, ...valley };
+}
+
+function* samplePolylines(
+	set: CurveSet,
+	extent: WorldExtent,
+	look: CurveLook,
+	traits?: ValleyTraits
+): RowSteps<Polylines> {
+	const { globe, labKm } = look;
+	const curveCount = set.offsets.length - 1;
+	const curveFirst = new Int32Array(curveCount + 1);
+	// How many samples each span between two anchors takes.
+	const anchorCount = set.offsets[curveCount]!;
+	// Unwrapped longitudes, so a curve crossing the antimeridian stays whole.
+	const px = new Float64Array(anchorCount);
+	const spanSamples = new Int32Array(anchorCount);
+	const leastStep = (traits ? MIN_STEP_KM : RIDGE_STEP_KM) * (labKm / LAB_KM);
+	let count = 0;
+	let segments = 0;
+	for (let c = 0; c < curveCount; c++) {
+		curveFirst[c] = count;
+		const from = set.offsets[c]!;
+		const to = set.offsets[c + 1]!;
+		if (to - from < 2) continue;
+		px[from] = set.x[from]!;
+		for (let a = from + 1; a < to; a++) {
+			const x = set.x[a]!;
+			px[a] = globe ? x - 360 * Math.round((x - px[a - 1]!) / 360) : x;
+		}
+		for (let a = from; a < to - 1; a++) {
+			const by = set.y[a]!;
+			const cy = set.y[a + 1]!;
+			const kx = KM_PER_DEGREE * Math.cos((((by + cy) / 2) * Math.PI) / 180);
+			const spanKm = hypot((px[a + 1]! - px[a]!) * kx, (cy - by) * KM_PER_DEGREE);
+			let step = leastStep;
+			if (traits) {
+				const area = Math.exp(Math.log(Math.max(1e-3, traits.area[a]!)));
+				step = Math.max(step, valleyWidths(area).floor / 8);
+			}
+			const m = Math.max(1, Math.ceil(spanKm / step));
+			spanSamples[a] = m;
+			count += m;
+			segments++;
+		}
+		count++;
+	}
+	curveFirst[curveCount] = count;
+	const shared: SampleCurvesShared = {
+		...look,
+		set,
+		curveFirst,
+		spanSamples,
+		px,
+		...(traits ? { traits } : {})
+	};
+	const samples = yield {
+		name: 'sampleCurves',
+		kernel: sampleCurves as RowKernel<never>,
+		shared,
+		rows: curveCount,
+		width: 1,
+		starts: curveFirst
+	};
+	const x = samples.x as Float64Array;
+	const y = samples.y as Float64Array;
+	const z = samples.z as Float32Array;
+	const reachOfSample = samples.reach as Float32Array;
 	const polylines: Polylines = {
 		count,
 		curveFirst,
 		x,
 		y,
 		z,
-		along,
+		along: samples.along as Float32Array,
 		spans: undefined as unknown as Spans,
 		index: undefined as unknown as BucketIndex
 	};
-	const reachOfSample = new Float32Array(count);
-	if (attributes) {
-		const head = new Float32Array(count);
-		const floor = new Float32Array(count);
-		const wall = new Float32Array(count);
-		const glacial = new Float32Array(count);
-		const p = [0, 0, 0];
-		for (let c = 0; c < curveCount; c++) {
-			const first = curveFirst[c]!;
-			const last = curveFirst[c + 1]! - 1;
-			const length = curveLength[c]! || 1;
-			for (let j = first; j <= last; j++) {
-				const a = anchorOf[j]!;
-				attributes(c, a, a + 1, ts[j]!, sample);
-				head[j] = along[j]! / length;
-				const widths = valleyWidths(sample.area);
-				sphere(x[j]!, y[j]!, p);
-				const taper = 1 - (0.93 - 0.53 * trunkness(sample.order)) * head[j]!;
-				const f =
-					widths.floor *
-					taper *
-					(1 + GLACIAL_WIDENING * sample.glacial) *
-					(1 + variation * 0.7 * noiseAt(p, 8 / LAB_KM, seedWord + 57));
-				const w =
-					widths.wall *
-					(1 + GLACIAL_WALL_WIDENING * sample.glacial) *
-					(1 + variation * 0.32 * noiseAt(p, 7 / LAB_KM, seedWord + 83));
-				floor[j] = Math.max(0.01, f);
-				wall[j] = Math.max(0.05, w);
-				glacial[j] = sample.glacial;
-				// The lab's reach, with room for roughness and the walls' side noise.
-				reachOfSample[j] = floor[j]! * 1.22 * 1.22 + wall[j]! * 1.25 * 1.21;
-			}
+	if (traits) {
+		polylines.head = samples.head as Float32Array;
+		polylines.floor = samples.floor as Float32Array;
+		polylines.wall = samples.wall as Float32Array;
+		polylines.glacial = samples.glacial as Float32Array;
+	}
+	const spanFirst = new Int32Array(segments);
+	const spanLast = new Int32Array(segments);
+	const spanCurve = new Int32Array(segments);
+	let segment = 0;
+	for (let c = 0; c < curveCount; c++) {
+		let at = curveFirst[c]!;
+		for (let a = set.offsets[c]!; a < set.offsets[c + 1]! - 1; a++) {
+			spanFirst[segment] = at;
+			spanCurve[segment] = c;
+			at += spanSamples[a]!;
+			spanLast[segment++] = at;
 		}
-		polylines.head = head;
-		polylines.floor = floor;
-		polylines.wall = wall;
-		polylines.glacial = glacial;
-	} else {
-		reachOfSample.fill(RIDGE_REACH * labKm);
 	}
 
 	// What the index holds: runs of a few segments, so that the box of the
 	// run nearest a query rules out most of the others.
-	const chunkFirst: number[] = [];
-	const chunkLast: number[] = [];
-	const chunkCurve: number[] = [];
-	for (let k = 0; k < spanFirst.length; k++) {
+	let spanCount = 0;
+	for (let k = 0; k < segments; k++) {
+		spanCount += Math.ceil((spanLast[k]! - spanFirst[k]!) / CHUNK_SEGMENTS);
+	}
+	const chunkFirst = new Int32Array(spanCount);
+	const chunkLast = new Int32Array(spanCount);
+	const chunkCurve = new Int32Array(spanCount);
+	let chunk = 0;
+	for (let k = 0; k < segments; k++) {
 		for (let j = spanFirst[k]!; j < spanLast[k]!; j += CHUNK_SEGMENTS) {
-			chunkFirst.push(j);
-			chunkLast.push(Math.min(spanLast[k]!, j + CHUNK_SEGMENTS));
-			chunkCurve.push(spanCurve[k]!);
+			chunkFirst[chunk] = j;
+			chunkLast[chunk] = Math.min(spanLast[k]!, j + CHUNK_SEGMENTS);
+			chunkCurve[chunk++] = spanCurve[k]!;
 		}
 	}
-	const spanCount = chunkFirst.length;
 	const spans: Spans = {
 		count: spanCount,
-		first: Int32Array.from(chunkFirst),
-		last: Int32Array.from(chunkLast),
-		curve: Int32Array.from(chunkCurve),
+		first: chunkFirst,
+		last: chunkLast,
+		curve: chunkCurve,
 		minX: new Float64Array(spanCount),
 		maxX: new Float64Array(spanCount),
 		minY: new Float64Array(spanCount),
@@ -573,11 +640,13 @@ function samplePolylines(
 		let maxY = -Infinity;
 		let reach = 0;
 		for (let j = spans.first[s]!; j <= spans.last[s]!; j++) {
-			minX = Math.min(minX, x[j]!);
-			maxX = Math.max(maxX, x[j]!);
-			minY = Math.min(minY, y[j]!);
-			maxY = Math.max(maxY, y[j]!);
-			reach = Math.max(reach, reachOfSample[j]!);
+			const xj = x[j]!;
+			const yj = y[j]!;
+			if (xj < minX) minX = xj;
+			if (xj > maxX) maxX = xj;
+			if (yj < minY) minY = yj;
+			if (yj > maxY) maxY = yj;
+			if (reachOfSample[j]! > reach) reach = reachOfSample[j]!;
 		}
 		spans.minX[s] = minX;
 		spans.maxX[s] = maxX;
@@ -586,7 +655,7 @@ function samplePolylines(
 		spans.reach[s] = reach;
 	}
 	polylines.spans = spans;
-	if (attributes) {
+	if (traits) {
 		const bounds: SpanBounds = new Float32Array(spanCount * BOUND_FIELDS);
 		for (let s = 0; s < spanCount; s++) {
 			let minZ = Infinity;
@@ -673,7 +742,12 @@ function buildIndex(
 	const columns = new Int32Array(rows);
 	const columnWidth = new Float64Array(rows);
 	const rowStart = new Int32Array(rows + 1);
+	// Km per degree of longitude at each row's poleward edge, where a km spans the most.
+	const edgeKm = new Float64Array(rows);
 	for (let r = 0; r < rows; r++) {
+		const south = extent.minY + r * rowHeight;
+		const edge = Math.max(Math.abs(south), Math.abs(south + rowHeight));
+		edgeKm[r] = KM_PER_DEGREE * Math.max(0.01, Math.cos((Math.min(90, edge) * Math.PI) / 180));
 		const latitude = extent.minY + (r + 0.5) * rowHeight;
 		const kx = KM_PER_DEGREE * Math.max(0.01, Math.cos((latitude * Math.PI) / 180));
 		columns[r] = Math.max(1, Math.ceil((spanX * kx) / bucketKm));
@@ -694,24 +768,57 @@ function buildIndex(
 		items: new Int32Array(0),
 		itemBoxes: new Float64Array(0)
 	};
+	// The buckets each span reaches, span after span: found once, then sorted by bucket.
 	const counts = new Int32Array(rowStart[rows]!);
-	for (let s = 0; s < spans.count; s++)
-		forEachBucket(index, spans, s, (b) => {
-			counts[b] = counts[b]! + 1;
-		});
+	const bucketEnd = new Int32Array(spans.count);
+	let buckets = new Int32Array(Math.max(64, spans.count * 8));
 	let total = 0;
+	for (let s = 0; s < spans.count; s++) {
+		const reach = spans.reach[s]!;
+		const reachY = reach / KM_PER_DEGREE;
+		const r0 = Math.max(0, Math.floor((spans.minY[s]! - reachY - extent.minY) / rowHeight));
+		const r1 = Math.min(rows - 1, Math.floor((spans.maxY[s]! + reachY - extent.minY) / rowHeight));
+		for (let r = r0; r <= r1; r++) {
+			const reachX = reach / edgeKm[r]!;
+			const width = columnWidth[r]!;
+			const n = columns[r]!;
+			let c0 = Math.floor((spans.minX[s]! - reachX - extent.minX) / width);
+			let c1 = Math.floor((spans.maxX[s]! + reachX - extent.minX) / width);
+			if (!wrap) {
+				c0 = Math.max(0, c0);
+				c1 = Math.min(n - 1, c1);
+			} else if (c1 - c0 + 1 >= n) {
+				c0 = 0;
+				c1 = n - 1;
+			}
+			if (total + c1 - c0 + 1 > buckets.length) {
+				const grown = new Int32Array(Math.max(buckets.length * 2, total + c1 - c0 + 1));
+				grown.set(buckets);
+				buckets = grown;
+			}
+			const start = rowStart[r]!;
+			for (let c = c0; c <= c1; c++) {
+				const b = start + (c < 0 || c >= n ? ((c % n) + n) % n : c);
+				counts[b] = counts[b]! + 1;
+				buckets[total++] = b;
+			}
+		}
+		bucketEnd[s] = total;
+	}
+	let start = 0;
 	for (let b = 0; b < counts.length; b++) {
-		index.starts[b] = total;
-		total += counts[b]!;
+		index.starts[b] = start;
+		start += counts[b]!;
 	}
 	index.starts[counts.length] = total;
 	index.items = new Int32Array(total);
 	const fill = index.starts.slice(0, counts.length);
-	for (let s = 0; s < spans.count; s++) {
-		forEachBucket(index, spans, s, (b) => {
+	for (let s = 0, k = 0; s < spans.count; s++) {
+		for (; k < bucketEnd[s]!; k++) {
+			const b = buckets[k]!;
 			index.items[fill[b]!] = s;
 			fill[b] = fill[b]! + 1;
-		});
+		}
 	}
 	// Read in turn for every query in a bucket, so kept together.
 	index.itemBoxes = new Float64Array(total * ITEM_FIELDS);
@@ -724,43 +831,6 @@ function buildIndex(
 		index.itemBoxes[k * ITEM_FIELDS + 4] = spans.reach[s]!;
 	}
 	return index;
-}
-
-function forEachBucket(
-	index: BucketIndex,
-	spans: Spans,
-	s: number,
-	visit: (bucket: number) => void
-): void {
-	const reach = spans.reach[s]!;
-	const reachY = reach / KM_PER_DEGREE;
-	const r0 = Math.max(0, Math.floor((spans.minY[s]! - reachY - index.minY) / index.rowHeight));
-	const r1 = Math.min(
-		index.rows - 1,
-		Math.floor((spans.maxY[s]! + reachY - index.minY) / index.rowHeight)
-	);
-	for (let r = r0; r <= r1; r++) {
-		// The row's poleward edge, where a km spans the most longitude.
-		const south = index.minY + r * index.rowHeight;
-		const edge = Math.max(Math.abs(south), Math.abs(south + index.rowHeight));
-		const kx = KM_PER_DEGREE * Math.max(0.01, Math.cos((Math.min(90, edge) * Math.PI) / 180));
-		const reachX = reach / kx;
-		const width = index.columnWidth[r]!;
-		const n = index.columns[r]!;
-		let c0 = Math.floor((spans.minX[s]! - reachX - index.minX) / width);
-		let c1 = Math.floor((spans.maxX[s]! + reachX - index.minX) / width);
-		if (index.wrap) {
-			if (c1 - c0 + 1 >= n) {
-				c0 = 0;
-				c1 = n - 1;
-			}
-			for (let c = c0; c <= c1; c++) visit(index.rowStart[r]! + (((c % n) + n) % n));
-		} else {
-			c0 = Math.max(0, c0);
-			c1 = Math.min(n - 1, c1);
-			for (let c = c0; c <= c1; c++) visit(index.rowStart[r]! + c);
-		}
-	}
 }
 
 function fullestBucket(index: BucketIndex): number {
@@ -2243,7 +2313,7 @@ function growTributary(
 	let kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y0 * Math.PI) / 180));
 	const tx = (p.x[j + 1]! - p.x[j]!) * kx;
 	const ty = (p.y[j + 1]! - p.y[j]!) * KM_PER_DEGREE;
-	const tl = Math.hypot(tx, ty);
+	const tl = hypot(tx, ty);
 	if (tl < 1e-9) return false;
 	// Upstream, and away from the parent on this bank.
 	const ux = tx / tl;
@@ -2282,7 +2352,7 @@ function growTributary(
 		const wander = 0.35 * valueNoise2(k * 0.37, 0.5, salt);
 		let nx = dirX + 0.5 * (aimX - dirX);
 		let ny = dirY + 0.5 * (aimY - dirY);
-		const nl = Math.hypot(nx, ny) || 1;
+		const nl = hypot(nx, ny) || 1;
 		nx /= nl;
 		ny /= nl;
 		dirX = nx * Math.cos(wander) - ny * Math.sin(wander);
@@ -2293,7 +2363,7 @@ function growTributary(
 		if (distanceTo(parent, j, qx, qy, 2 * farthest) > farthest) break;
 		const ex = (qx - ox) * kx;
 		const ey = (qy - oy) * KM_PER_DEGREE;
-		if (Math.hypot(ex, ey) + reachBound > budget) break;
+		if (hypot(ex, ey) + reachBound > budget) break;
 		// Short of the ridge.
 		const qk = KM_PER_DEGREE * Math.max(1e-3, Math.cos((qy * Math.PI) / 180));
 		ridge = nearestRidge(prepared, qx, qy, qk);
@@ -2313,7 +2383,7 @@ function growTributary(
 	for (let k = 1; k < n; k++) {
 		const mk = KM_PER_DEGREE * Math.cos((((ys[k]! + ys[k - 1]!) / 2) * Math.PI) / 180);
 		along[k] =
-			along[k - 1]! + Math.hypot((xs[k]! - xs[k - 1]!) * mk, (ys[k]! - ys[k - 1]!) * KM_PER_DEGREE);
+			along[k - 1]! + hypot((xs[k]! - xs[k - 1]!) * mk, (ys[k]! - ys[k - 1]!) * KM_PER_DEGREE);
 	}
 	const length = along[n - 1]! || 1;
 
@@ -2955,7 +3025,9 @@ export function valleyPlace(
 		const qx = frameX(prepared, spans, s, x);
 		const ex = Math.max(0, spans.minX[s]! - qx, qx - spans.maxX[s]!) * kx;
 		const ey = Math.max(0, spans.minY[s]! - y, y - spans.maxY[s]!) * KM_PER_DEGREE;
-		if (Math.hypot(ex, ey) >= bestDistance) continue;
+		const box2 = ex * ex + ey * ey;
+		// Well past the nearest, without the root; else by the distance itself.
+		if (box2 > bestDistance * bestDistance * 1.000001 || hypot(ex, ey) >= bestDistance) continue;
 		for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
 			const distance = segmentDistance(prepared, j, x, y);
 			if (distance < bestDistance) {
@@ -2996,7 +3068,7 @@ export function valleyPlaces(
 			// moved, plus how far it and the last one lie from the curve.
 			const kx = KM_PER_DEGREE * Math.cos((y * Math.PI) / 180);
 			const qx = prepared.globe ? x - 360 * Math.round((x - px) / 360) : x;
-			const moved = Math.hypot((qx - px) * kx, (y - py) * KM_PER_DEGREE);
+			const moved = hypot((qx - px) * kx, (y - py) * KM_PER_DEGREE);
 			const from = previous.along;
 			let best = j;
 			let bestDistance = segmentDistance(prepared, j, x, y);
@@ -3064,7 +3136,7 @@ function segmentDistance(prepared: PreparedSkeleton, j: number, x: number, y: nu
 	let t = length2 > 0 ? -(ax * sx + ay * sy) / length2 : 0;
 	t = t < 0 ? 0 : t > 1 ? 1 : t;
 	scratchT = t;
-	return Math.hypot(ax + t * sx, ay + t * sy);
+	return hypot(ax + t * sx, ay + t * sy);
 }
 
 /** The place nearest (x, y) on segment `j` of valley `c`. */
@@ -3138,7 +3210,7 @@ function channelPoint(
 	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
 	const tx = (lines.x[j + 1]! - lines.x[j]!) * kx;
 	const ty = (lines.y[j + 1]! - lines.y[j]!) * KM_PER_DEGREE;
-	const tangent = Math.hypot(tx, ty) || 1;
+	const tangent = hypot(tx, ty) || 1;
 	const floor = interpolate(lines.floor!, j, t);
 	const along = interpolate(lines.along, j, t) / LAB_KM;
 	const wave = valueNoise2(along * 26, 2, seedWord + prepared.valleySalt[c]! * 51);

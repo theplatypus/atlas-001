@@ -1,5 +1,7 @@
 import { DIRECTION_COL, DIRECTION_ROW } from '../flow/types.js';
 import { wrapColumn } from '../flow/computeFlow.js';
+import { flowSplitter } from '../flow/mfd.js';
+import type { FlowGeometry } from '../flow/types.js';
 
 /**
  * The water-balance boundary: plain numbers and TypedArrays only, like the
@@ -29,14 +31,16 @@ export interface WaterInput {
 	wrapX: boolean;
 	/** D8 codes from flow routing; 0 for no outflow. */
 	direction: Float32Array;
+	/** How the flow stage shared water among lower neighbours, as `mfd.ts` codes it, and the grid's geometry. */
+	diffuse?: { spread: Float32Array; geometry: FlowGeometry };
 	/** Elevation, and the same after depression filling, in metres. */
 	elevation: Float32Array;
 	filled: Float32Array;
 	/** 1 on land, 0 at sea. */
 	landMask: Float32Array;
-	/** Annual precipitation in mm, and mean annual temperature in degrees C. */
+	/** Annual precipitation and potential evaporation, in mm. */
 	precipitation: Float32Array;
-	temperature: Float32Array;
+	evaporation: Float32Array | Float64Array;
 	params: WaterParams;
 }
 
@@ -87,11 +91,6 @@ const INCISION_REFERENCE = 100;
 /** Open water evaporates a little faster than the land around it transpires. */
 const OPEN_WATER_FACTOR = 1.2;
 
-/** Potential evapotranspiration, mm a year, from the mean temperature. */
-export function potentialEvaporation(temperature: number): number {
-	return Math.max(100, 300 + 50 * temperature);
-}
-
 /**
  * Runoff, mm a year: what is left of the rain once the ground has taken what
  * it can evaporate. Pike's form of the Budyko curve: in a wet climate nearly
@@ -99,6 +98,7 @@ export function potentialEvaporation(temperature: number): number {
  */
 export function runoff(precipitation: number, evaporation: number): number {
 	const p = Math.max(0, precipitation);
+	if (evaporation <= 0) return p;
 	return p - p / Math.sqrt(1 + (p / Math.max(evaporation, 1)) ** 2);
 }
 
@@ -139,15 +139,36 @@ export function computeWater(input: WaterInput): WaterOutput {
 		downstream[i] = j;
 		inDegree[j] = inDegree[j]! + 1;
 	}
+	// Where the flow stage spread a cell's water, it runs to several cells.
+	const spread = input.diffuse?.spread;
+	const splitter = input.diffuse && flowSplitter(input.diffuse.geometry, width, height, filled);
+	const splits = (i: number): boolean => spread !== undefined && spread[i]! > 0;
+	if (splitter) {
+		for (let i = 0; i < cells; i++) {
+			if (!splits(i)) continue;
+			inDegree[downstream[i]!] = inDegree[downstream[i]!]! - 1;
+			splitter.lower(i);
+			for (let d = 1; d <= 8; d++) {
+				const j = splitter.to[d]!;
+				if (j >= 0) inDegree[j] = inDegree[j]! + 1;
+			}
+		}
+	}
 	const order = new Int32Array(cells);
 	let head = 0;
 	let tail = 0;
 	for (let i = 0; i < cells; i++) if (inDegree[i] === 0) order[tail++] = i;
-	while (head < tail) {
-		const j = downstream[order[head++]!]!;
-		if (j < 0) continue;
+	const passOn = (j: number): void => {
+		if (j < 0) return;
 		inDegree[j] = inDegree[j]! - 1;
 		if (inDegree[j] === 0) order[tail++] = j;
+	};
+	while (head < tail) {
+		const i = order[head++]!;
+		if (splitter && splits(i)) {
+			splitter.lower(i);
+			for (let d = 1; d <= 8; d++) passOn(splitter.to[d]!);
+		} else passOn(downstream[i]!);
 	}
 	const rank = new Int32Array(cells).fill(-1);
 	for (let k = 0; k < tail; k++) rank[order[k]!] = k;
@@ -159,9 +180,10 @@ export function computeWater(input: WaterInput): WaterOutput {
 	for (let i = 0; i < cells; i++) {
 		if (landMask[i]! < 0.5) continue;
 		const p = input.precipitation[i]!;
-		const pet = potentialEvaporation(input.temperature[i]!);
+		const pet = input.evaporation[i]!;
 		shed[i] = 1 - influence + (influence * runoff(p, pet)) / REFERENCE_RUNOFF;
-		dryness[i] = Math.min(1, Math.max(0, 1 - p / pet));
+		// Where nothing evaporates, nothing is dry.
+		dryness[i] = pet > 0 ? Math.min(1, Math.max(0, 1 - p / pet)) : 0;
 		evaporation[i] = (influence * (OPEN_WATER_FACTOR * pet - p)) / REFERENCE_RUNOFF;
 	}
 
@@ -228,6 +250,14 @@ export function computeWater(input: WaterInput): WaterOutput {
 			q = root > 0 ? root * root : 0;
 		}
 		discharge[i] = q;
+		if (splitter && splits(i)) {
+			splitter.shares(i, direction[i]!, spread![i]!);
+			for (let d = 1; d <= 8; d++) {
+				const j = splitter.to[d]!;
+				if (j >= 0) discharge[j] = discharge[j]! + q * splitter.share[d]!;
+			}
+			continue;
+		}
 		const j = downstream[i]!;
 		if (j >= 0) discharge[j] = discharge[j]! + q;
 	}

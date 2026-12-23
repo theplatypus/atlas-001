@@ -32,6 +32,8 @@ import {
 	ARTIFACT_RIVERS,
 	ARTIFACT_SKELETON,
 	FIELD_BIOME,
+	FIELD_DELTA_LAND,
+	FIELD_SEDIMENT,
 	FIELD_TECTONICS,
 	FIELD_HEIGHT,
 	FIELD_GROWING_SEASON,
@@ -55,6 +57,8 @@ import {
 	setStepParameter
 } from '$world/model/world.js';
 import type { WorldFootprint } from '$world/model/world.js';
+import { installBrowserRowPool } from '$world/parallel/browserPool.js';
+import { startStageWorkers } from '$world/pipeline/stageWorkers.js';
 import { STEPS, getStep } from '$world/pipeline/registry.js';
 import {
 	artifactState,
@@ -938,6 +942,10 @@ class EditorStore {
 				return this.#world.fields.get(FIELD_BIOME);
 			case 'tectonics':
 				return this.#world.fields.get(FIELD_TECTONICS);
+			case 'sediment':
+				return this.#world.fields.get(FIELD_SEDIMENT);
+			case 'deltaLand':
+				return this.#world.fields.get(FIELD_DELTA_LAND);
 			default:
 				return undefined;
 		}
@@ -966,6 +974,10 @@ function formatCounts(counts: Record<string, number>): string {
 	if (entries.length === 0) return 'done';
 	return entries.map(([k, v]) => `${v} ${k}`).join(', ');
 }
+
+// The pipeline's row kernels run on threads here, unlike in Node.
+installBrowserRowPool();
+startStageWorkers();
 
 export const editor = new EditorStore();
 

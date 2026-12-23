@@ -1,5 +1,7 @@
 import { DIRECTION_COL, DIRECTION_ROW } from './types.js';
 import type { FlowGeometry, FlowInput, FlowOutput } from './types.js';
+import { accumulateDiffuse, channelCells } from './mfd.js';
+import { hypot } from '../../geometry/hypot.js';
 
 /**
  * A grid water is routed over: its size, its geometry, and which cells are
@@ -30,6 +32,8 @@ export interface RoutingGrid extends FlowGeometry {
  *      valid topological order, which is why no cycle detection is needed here.
  *      The flood in step 1 already visits cells in that order, so it is
  *      recorded there and replayed backwards rather than sorted for.
+ *      With "Diffuse flow", water on open ground that no channel drains yet
+ *      is shared among all its lower neighbours instead (`mfd.ts`).
  *
  * Each pass is exported on its own: erosion in the height kernel routes water
  * the same way, many times over.
@@ -60,7 +64,21 @@ export function computeFlow(input: FlowInput): FlowOutput {
 	);
 	const direction = steepestDescent(grid, filled, params.wander ?? 0, input.seed ?? 0);
 	if (input.route) followRoute(grid, direction, input.route, order, reached);
-	const accumulation = accumulate(grid, direction, order, reached, filled);
+	const spread = Math.min(1, Math.max(0, params.diffuseFlow ?? 0));
+	const { accumulation, diffuse } =
+		spread > 0
+			? accumulateDiffuse(
+					grid,
+					direction,
+					order,
+					reached,
+					filled,
+					input.height,
+					input.burn,
+					spread,
+					channelCells(input.extent, cells, params.channelArea ?? 0)
+				)
+			: { accumulation: accumulate(grid, direction, order, reached, filled), diffuse: undefined };
 	let filledCells = 0;
 	for (let i = 0; i < cells; i++) {
 		if (filled[i]! > surface[i]! + 1e-6) filledCells += 1;
@@ -74,6 +92,7 @@ export function computeFlow(input: FlowInput): FlowOutput {
 	return {
 		direction,
 		accumulation,
+		...(diffuse ? { diffuse } : {}),
 		filled,
 		width: grid.width,
 		height: grid.height,
@@ -97,7 +116,7 @@ export function stepLength(grid: FlowGeometry, row: number, d: number): number {
 	const here = grid.cellWidth[row]!;
 	if (dRow === 0) return here;
 	const dx = (here + (grid.cellWidth[row + dRow] ?? here)) / 2;
-	return Math.hypot(dx, grid.cellHeight);
+	return hypot(dx, grid.cellHeight);
 }
 
 /** The cell a D8 code leads to from a cell, or -1 off the grid or for no outflow. */
@@ -132,7 +151,9 @@ export function steepestDescent(
 	const { width, height, wrapX, landMask } = grid;
 	const wander = Math.min(2, Math.max(0, wanderParam));
 	const seed = seedParam | 0;
+	const steps = new Float64Array(9);
 	for (let row = 0; row < height; row++) {
+		for (let d = 1; d <= 8; d++) steps[d] = stepLength(grid, row, d);
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
 			out[i] = 0;
@@ -144,7 +165,7 @@ export function steepestDescent(
 				const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
 				if (nr < 0 || nc < 0 || nr >= height) continue;
 				const j = nr * width + nc;
-				let slope = (filled[i]! - filled[j]!) / stepLength(grid, row, d);
+				let slope = (filled[i]! - filled[j]!) / steps[d]!;
 				if (wander > 0 && slope > 0) slope *= 1 + wander * (cellNoise(i, d, seed) - 0.5);
 				if (slope > bestSlope) {
 					bestSlope = slope;
@@ -219,20 +240,24 @@ export function accumulate(
 		if (j >= 0) out[j] = out[j]! + out[i]!;
 	};
 	for (let k = reached - 1; k >= 0; k--) handOn(order[k]!);
-	// Cells the flood never reached - possible only with no ocean and no
-	// draining edge - form basins with no reached neighbour, since the flood
-	// visits every neighbour of everything it pops. They exchange water only
-	// among themselves, so they are ordered on their own, which is rare enough
-	// that a sort is fine.
-	if (reached < cells) {
-		const stranded: number[] = [];
-		const seen = new Uint8Array(cells);
-		for (let k = 0; k < reached; k++) seen[order[k]!] = 1;
-		for (let i = 0; i < cells; i++) if (!seen[i]) stranded.push(i);
-		stranded.sort((a, b) => filled[b]! - filled[a]!);
-		for (const i of stranded) handOn(i);
-	}
+	for (const i of strandedCells(order, reached, filled)) handOn(i);
 	return out;
+}
+
+/**
+ * Cells the flood never reached, highest first: possible only with no ocean
+ * and no draining edge. They form basins with no reached neighbour, since the
+ * flood visits every neighbour of everything it pops, and exchange water only
+ * among themselves, so they are ordered on their own. That is rare enough for
+ * a sort.
+ */
+export function strandedCells(order: Int32Array, reached: number, filled: Float32Array): number[] {
+	const stranded: number[] = [];
+	if (reached >= filled.length) return stranded;
+	const seen = new Uint8Array(filled.length);
+	for (let k = 0; k < reached; k++) seen[order[k]!] = 1;
+	for (let i = 0; i < filled.length; i++) if (!seen[i]) stranded.push(i);
+	return stranded.sort((a, b) => filled[b]! - filled[a]!);
 }
 
 /**

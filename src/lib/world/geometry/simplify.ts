@@ -1,4 +1,5 @@
 import type { Position } from './geometry.js';
+import { hypot } from './hypot.js';
 
 /**
  * Douglas-Peucker simplification with fixed anchors.
@@ -54,15 +55,13 @@ export function simplifyPolyline(
 		const [bx, by] = at(to);
 		const dx = bx - ax;
 		const dy = by - ay;
-		const length = Math.hypot(dx, dy);
+		const length = hypot(dx, dy);
 		let worst = -1;
 		let index = -1;
 		for (let i = from + 1; i < to; i++) {
 			const [px, py] = at(i);
 			const distance =
-				length > 0
-					? Math.abs(dy * (px - ax) - dx * (py - ay)) / length
-					: Math.hypot(px - ax, py - ay);
+				length > 0 ? Math.abs(dy * (px - ax) - dx * (py - ay)) / length : hypot(px - ax, py - ay);
 			if (distance > worst) {
 				worst = distance;
 				index = i;

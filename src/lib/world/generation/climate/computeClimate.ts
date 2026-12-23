@@ -2,6 +2,7 @@ import { Delaunay } from 'd3-delaunay';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
 import { wrapColumn } from '../flow/computeFlow.js';
+import { runoff } from '../water/computeWater.js';
 import { circulationFactor, localLapseRate, moistureSupply } from './circulation.js';
 import { latitudeTemperature } from './insolation.js';
 import {
@@ -10,7 +11,9 @@ import {
 	responseTime,
 	seasonalAnomaly
 } from './seasons.js';
-import type { ClimateInput, ClimateOutput } from './types.js';
+import { potentialEvaporation, seasonalEvaporation } from './evaporation.js';
+import { estimateLakes } from './lakes.js';
+import type { ClimateBudget, ClimateInput, ClimateOutput } from './types.js';
 import { runInline } from '../../parallel/rows.js';
 import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
 
@@ -38,6 +41,11 @@ import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
  * seasonal pass swings the temperature about that mean by however much a
  * surface with that much heat capacity can follow the sunlight.
  *
+ * With "Conserve moisture" on, the wind then walks the rows a second time to
+ * settle the rainfall: rain is exactly what the air loses, and the sea, lakes
+ * and land put back what they evaporate. The temperatures keep to the first
+ * walk's rainfall, so they do not depend on the switch.
+ *
  * Not an atmospheric simulation: one zonal pass, no feedback, and in
  * particular no snow albedo - which is why the deep continental interiors come
  * out milder than the real Siberia.
@@ -46,6 +54,26 @@ import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
 const GROWING_THRESHOLD = 5;
 /** Width of the microclimate pattern, in cells. */
 const MICROCLIMATE_CELLS = 3;
+/**
+ * How much faster than "Drying per degree" air dries over land while moisture
+ * is conserved, and how many degrees of travel wring as much water from it as
+ * a climb of one kilometre, at an "Orographic drying" of 1.
+ *
+ * The two parameters are quoted for rain and drying as separate rates, where
+ * a climb takes twenty times the water it rains and so does most of the
+ * drying. Here all the water a climb takes falls on the slope: it has to take
+ * far less, and the plains more, for coasts, interiors and rain shadows to
+ * keep the rainfall they had.
+ */
+const CONSERVED_DRYING = 4.5;
+const CLIMB_DEGREES = 5;
+/**
+ * How the moist layer over open water deepens with the overturning. Sinking
+ * air holds it shallow, so the air loads less water under the subtropical
+ * ridge than under the belts either side; without this the ridge's air would
+ * carry as much inland, rain it all out in the end, and leave no dry belt.
+ */
+const MOIST_LAYER_EXPONENT = 0.5;
 export function computeClimate(input: ClimateInput): ClimateOutput {
 	return runInline(climateSteps(input));
 }
@@ -72,12 +100,12 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 		width
 	};
 	const continentality = air.continentality as Float32Array;
-	const moisture = air.moisture as Float32Array;
+	const airMoisture = air.moisture as Float32Array;
+	let moisture = airMoisture;
+	const supply = air.supply as Float64Array;
 	const seaLevelTemperature = latitudeTemperature(params);
 
 	// --- moisture ---
-	let minMoisture = Infinity;
-	let maxMoisture = -Infinity;
 	// Eddies mix air across latitudes, and without that this pass leaves each
 	// row to carry its own rainfall history from one side of the world to the
 	// other. Two neighbouring rows whose land happens to differ - one crossing a
@@ -91,13 +119,8 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 	// geometric fact about where a cell sits, not something the air carries, so
 	// there is nothing for an eddy to mix - and smearing it would make interiors
 	// behave as though the sea were closer than it is.
-	blurRows(moisture, width, height, params.moistureMixing / Math.max(geometry.cellHeight, 1e-6));
-
-	for (let i = 0; i < cells; i++) {
-		const value = moisture[i]!;
-		if (value < minMoisture) minMoisture = value;
-		if (value > maxMoisture) maxMoisture = value;
-	}
+	const mixing = params.moistureMixing / Math.max(geometry.cellHeight, 1e-6);
+	blurRows(moisture, width, height, mixing);
 
 	const surface = yield {
 		name: 'climateSurface',
@@ -115,7 +138,45 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 	const summerTemperature = surface.summerTemperature as Float32Array;
 	const winterTemperature = surface.winterTemperature as Float32Array;
 	const growingSeason = surface.growingSeason as Float32Array;
+	const evaporation = surface.evaporation as Float32Array;
 	const siteOf = surface.siteOf as Int32Array;
+
+	// --- rain again, the air keeping its water ---
+	let lakes: Uint8Array | undefined;
+	let budget: ClimateBudget | undefined;
+	if (params.conserveMoisture) {
+		const walk = (lakes: Uint8Array) => ({
+			name: 'climateWater',
+			kernel: climateWater as RowKernel<never>,
+			shared: { input, temperature, evaporation, supply, lakes } satisfies ClimateWaterShared,
+			rows: height,
+			width
+		});
+		lakes = new Uint8Array(cells);
+		if (input.drainage) {
+			// Lakes are foreseen from the rain there would be without them.
+			const rain = (yield walk(lakes)).moisture as Float32Array;
+			blurRows(rain, width, height, mixing);
+			lakes = estimateLakes(input, input.drainage, rain, evaporation);
+		}
+		const water = yield walk(lakes);
+		moisture = water.moisture as Float32Array;
+		blurRows(moisture, width, height, mixing);
+		budget = {
+			entered: water.entered as Float64Array,
+			taken: water.taken as Float64Array,
+			rained: water.rained as Float64Array,
+			left: water.left as Float64Array
+		};
+	}
+	let minMoisture = Infinity;
+	let maxMoisture = -Infinity;
+	for (let i = 0; i < cells; i++) {
+		const value = moisture[i]!;
+		if (value < minMoisture) minMoisture = value;
+		if (value > maxMoisture) maxMoisture = value;
+	}
+
 	let minTemperature = Infinity;
 	let maxTemperature = -Infinity;
 	for (let i = 0; i < cells; i++) {
@@ -168,6 +229,12 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 		growingSeason,
 		continentality,
 		moisture,
+		evaporation,
+		...(lakes ? { lakes } : {}),
+		...(budget ? { budget } : {}),
+		...(input.keepAir
+			? { air: { temperature: air.temperature as Float32Array, moisture: airMoisture } }
+			: {}),
 		width,
 		height,
 		temperatureRange: [finite(minTemperature), finite(maxTemperature)],
@@ -204,6 +271,8 @@ export function climateAir(
 	const temperature = new Float32Array(cells);
 	const continentality = new Float32Array(cells);
 	const moisture = new Float32Array(cells);
+	// What the sea would load the air with, kept for the second walk.
+	const supply = new Float64Array(cells);
 	const noise = remember(memo, 'temperature', () =>
 		createSurfaceNoise(rngFromString(`${input.seed}::temperature`), extent)
 	);
@@ -274,7 +343,7 @@ export function climateAir(
 					// Over water the air takes moisture back up towards what it could
 					// hold at this temperature, and forgets the ranges it crossed
 					// before. Warm seas load it far more heavily than cold ones.
-					const capacity = moistureSupply(temperature[i - offset]!);
+					const capacity = (supply[i - offset] ||= moistureSupply(temperature[i - offset]!));
 					const uptake = 1 - Math.exp(-params.evaporationPerDegree * stepDegrees);
 					carried = Math.max(0, carried + (capacity - carried) * uptake);
 					crest = 0;
@@ -305,7 +374,7 @@ export function climateAir(
 			}
 		}
 	}
-	return { temperature, continentality, moisture };
+	return { temperature, continentality, moisture, supply };
 }
 
 /** What the cooling and seasonal pass reads besides the input: the first pass's results, rainfall mixed. */
@@ -317,10 +386,111 @@ interface ClimateSurfaceShared {
 	continentality: Float32Array;
 }
 
+/** What the second walk reads besides the input: the ground's climate, and the lakes. */
+interface ClimateWaterShared {
+	input: ClimateInput;
+	/** Annual mean at the ground. */
+	temperature: Float32Array;
+	evaporation: Float32Array;
+	/** What each sea cell would load the air with, 0 on land. */
+	supply: Float64Array;
+	/** 1 in a lake. */
+	lakes: Uint8Array;
+}
+
+/**
+ * Rows `from` to `to - 1` of the rainfall of air that keeps its water, before
+ * eddies mix it across latitudes, with each row's account of it.
+ *
+ * The wind walks each row as in `climateAir`, and carries the same measure of
+ * water, 1 being saturated air at 15 C. That much air brings
+ * `baseRainfall / drying` mm of rain, times degrees, across the map, which
+ * turns a share lost into a rainfall: a flat coast gets the rain it has
+ * without the switch, and it falls off with exactly the water the air has left.
+ */
+export function climateWater(shared: ClimateWaterShared, from: number, to: number): RowOutput {
+	const { input, temperature, evaporation, supply, lakes } = shared;
+	const { extent, params, geometry } = input;
+	const width = input.width;
+	const height = input.gridHeight;
+	const spanY = extent.maxY - extent.minY;
+	const offset = from * width;
+	const moisture = new Float32Array((to - from) * width);
+	const entered = new Float64Array(to - from);
+	const taken = new Float64Array(to - from);
+	const rained = new Float64Array(to - from);
+	const left = new Float64Array(to - from);
+	// Air that never dried would hold an endless store of water.
+	const drying = Math.max(CONSERVED_DRYING * params.dryingPerDegree, 1e-6);
+	const flux = params.baseRainfall / drying;
+	const climbDegrees = CLIMB_DEGREES * params.orographicDrying;
+	const recycling = Math.min(1, Math.max(0, params.recycling ?? 0));
+	const passes = geometry.wrapX ? 2 : 1;
+	for (let row = from; row < to; row++) {
+		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
+		const direction = prevailingWind(latitude);
+		const overturning = circulationFactor(latitude, params.circulationStrength);
+		const start = direction > 0 ? 0 : width - 1;
+		const stepDegrees = Math.max(geometry.cellWidth[row] ?? 1, 1e-6);
+		const uptake = 1 - Math.exp(-params.evaporationPerDegree * stepDegrees);
+		const depth = overturning ** MOIST_LAYER_EXPONENT;
+		let carried = 0.5;
+		for (let pass = 0; pass < passes; pass++) {
+			// Only the last lap counts: a planet's first one finds what the air comes round with.
+			const came = carried;
+			let gained = 0;
+			let fallen = 0;
+			let crest = 0;
+			for (let step = 0; step < width; step++) {
+				const col = wrapColumn(start + direction * step, width, geometry.wrapX);
+				if (col < 0) break;
+				const i = row * width + col;
+				let rain: number;
+				if (input.landMask[i]! < 0.5 || lakes[i]) {
+					// Open water rains as the air over it would, and evaporates that
+					// and whatever else fills the air towards what it can hold. Air
+					// too wet for a colder sea sheds the difference as rain.
+					const next =
+						carried + ((supply[i]! || moistureSupply(temperature[i]!)) * depth - carried) * uptake;
+					const usual = next * overturning * drying * stepDegrees;
+					const evaporated = Math.max(0, next - carried + usual);
+					rain = carried + evaporated - next;
+					gained += evaporated;
+					carried = next;
+					// A lake lies on the ground the air has climbed to; the sea does not.
+					crest = input.landMask[i]! < 0.5 ? 0 : Math.max(crest, input.height[i]!);
+				} else {
+					const elevation = Math.max(0, input.height[i]!);
+					const liftKm = Math.max(0, elevation - crest) / 1000;
+					crest = Math.max(crest, elevation);
+					// Travel and climb both take a share of what the air holds, and
+					// that share is the rain.
+					rain =
+						carried * -Math.expm1(-drying * (overturning * stepDegrees + climbDegrees * liftKm));
+					carried -= rain;
+					// What the ground does not shed evaporates, and part of it rejoins
+					// the air to fall again further on.
+					const fall = (rain * flux) / stepDegrees;
+					const back = (recycling * (fall - runoff(fall, evaporation[i]!)) * stepDegrees) / flux;
+					carried += back;
+					gained += back;
+				}
+				moisture[i - offset] = (rain * flux) / stepDegrees;
+				fallen += rain;
+			}
+			entered[row - from] = came * flux;
+			taken[row - from] = gained * flux;
+			rained[row - from] = fallen * flux;
+			left[row - from] = carried * flux;
+		}
+	}
+	return { moisture, entered, taken, rained, left };
+}
+
 /**
  * Rows `from` to `to - 1` of the temperature cooled with height, of the
- * seasons, and of the region each cell is in; with each row's widest
- * seasonal swing.
+ * seasons, of the potential evaporation, and of the region each cell is in;
+ * with each row's widest seasonal swing.
  */
 export function climateSurface(
 	shared: ClimateSurfaceShared,
@@ -342,6 +512,7 @@ export function climateSurface(
 	const summerTemperature = new Float32Array(cells);
 	const winterTemperature = new Float32Array(cells);
 	const growingSeason = new Float32Array(cells);
+	const evaporation = new Float32Array(cells);
 	const widest = new Float64Array(to - from);
 
 	// --- cooling with height ---
@@ -450,6 +621,29 @@ export function climateSurface(
 			if (high - low > maxSeasonalRange) maxSeasonalRange = high - low;
 		}
 		widest[row - from] = maxSeasonalRange;
+
+		if (params.evaporationModel !== 'seasonal') {
+			for (let i = row * width - offset, end = i + width; i < end; i++) {
+				evaporation[i] = potentialEvaporation(temperature[i]!);
+			}
+			continue;
+		}
+		const seasonal = seasonalEvaporation(latitude, params.axialTilt);
+		// Every sea cell of a row swings alike, so only its mean tells it apart.
+		const atSea = tabulate((mean) => seasonal(mean, mean + oceanHigh, mean + oceanLow));
+		for (let col = 0; col < width; col++) {
+			const i = row * width + col;
+			evaporation[i - offset] =
+				input.landMask[i]! < 0.5
+					? summerTemperature[i - offset]! > 0
+						? atSea(temperature[i - offset]!)
+						: 0
+					: seasonal(
+							temperature[i - offset]!,
+							summerTemperature[i - offset]!,
+							winterTemperature[i - offset]!
+						);
+		}
 	}
 
 	// The region of each cell, by its nearest site: walking row-major makes
@@ -468,7 +662,40 @@ export function climateSurface(
 			}
 		}
 	}
-	return { temperature, summerTemperature, winterTemperature, growingSeason, widest, siteOf };
+	return {
+		temperature,
+		summerTemperature,
+		winterTemperature,
+		growingSeason,
+		evaporation,
+		widest,
+		siteOf
+	};
+}
+
+/** Steps of the table, in Celsius: over a step, evaporation is straight to within a millimetre. */
+const TABLE_STEP = 0.25;
+
+/** `f` read off a table of its values, each worked out the first time it is needed. */
+function tabulate(f: (x: number) => number): (x: number) => number {
+	const values = new Map<number, number>();
+	const at = (k: number) => {
+		let value = values.get(k);
+		if (value === undefined) values.set(k, (value = f(k * TABLE_STEP)));
+		return value;
+	};
+	let last = NaN;
+	let low = 0;
+	let high = 0;
+	return (x) => {
+		const k = Math.floor(x / TABLE_STEP);
+		if (k !== last) {
+			last = k;
+			low = at(k);
+			high = at(k + 1);
+		}
+		return low + (high - low) * (x / TABLE_STEP - k);
+	};
 }
 
 /** What `memo` holds under `key`, made by `make` the first time. */
@@ -533,7 +760,7 @@ function localRelief(
 /**
  * Blurs a field along the column direction only, with a Gaussian of `sigma`
  * rows. Separable and one-dimensional, so it costs a handful of multiplies per
- * cell and needs one scratch row rather than a second grid.
+ * cell.
  */
 function blurRows(field: Float32Array, width: number, height: number, sigma: number): void {
 	if (!(sigma > 0.05) || height < 3) return;
@@ -547,17 +774,17 @@ function blurRows(field: Float32Array, width: number, height: number, sigma: num
 	}
 	for (let k = 0; k < kernel.length; k++) kernel[k] = kernel[k]! / total;
 
-	const column = new Float64Array(height);
-	for (let col = 0; col < width; col++) {
-		for (let row = 0; row < height; row++) column[row] = field[row * width + col]!;
-		for (let row = 0; row < height; row++) {
-			let sum = 0;
-			for (let k = -radius; k <= radius; k++) {
-				// Clamped at the poles: there is nothing beyond them to mix with.
-				const source = Math.min(Math.max(row + k, 0), height - 1);
-				sum += column[source]! * kernel[k + radius]!;
-			}
-			field[row * width + col] = sum;
+	// Row by row, each output row summing the source rows in the same order.
+	const source = field.slice();
+	const sums = new Float64Array(width);
+	for (let row = 0; row < height; row++) {
+		sums.fill(0);
+		for (let k = -radius; k <= radius; k++) {
+			// Clamped at the poles: there is nothing beyond them to mix with.
+			const from = Math.min(Math.max(row + k, 0), height - 1) * width;
+			const weight = kernel[k + radius]!;
+			for (let col = 0; col < width; col++) sums[col] = sums[col]! + source[from + col]! * weight;
 		}
+		field.set(sums, row * width);
 	}
 }

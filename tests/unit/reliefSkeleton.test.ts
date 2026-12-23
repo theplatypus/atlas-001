@@ -16,6 +16,8 @@ import {
 import { chooseSpacing, latticePoints } from '../../src/lib/world/skeleton/points.js';
 import { offsetKm } from '../../src/lib/world/skeleton/graph.js';
 import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
+import { iceBalance } from '../../src/lib/world/skeleton/massBalance.js';
+import { preclimateSampler } from '../../src/lib/world/skeleton/preclimate.js';
 import { ICE_FLOOR } from '../../src/lib/world/skeleton/relief.js';
 import type {
 	SkeletonInput,
@@ -468,58 +470,76 @@ describe('skeleton density', () => {
 	}, 120_000);
 });
 
-describe('glaciers on the skeleton', () => {
-	// A belt far enough north for its valleys to reach above the snowline.
-	const north = (glaciation: number, maxElevation = 7000): SkeletonInput =>
-		beltInput({
-			params: { glaciation },
-			height: { maxElevation },
-			extent: { minX: 0, minY: 55, maxX: 24, maxY: 71 },
-			upliftAt: (_x, y) => 0.6 * Math.exp(-(((y - 63) / 1.6) ** 2))
+describe.each(['latitude', 'climate'] as const)(
+	'glaciers on the skeleton, snowline by %s',
+	(snowline) => {
+		// A belt far enough north for its valleys to reach above the snowline.
+		const north = (glaciation: number, maxElevation = 7000): SkeletonInput =>
+			beltInput({
+				params: { glaciation, snowline },
+				climate: {},
+				height: { maxElevation },
+				extent: { minX: 0, minY: 55, maxX: 24, maxY: 71 },
+				upliftAt: (_x, y) => 0.6 * Math.exp(-(((y - 63) / 1.6) ** 2))
+			});
+
+		it('turns valleys ice runs through into lower troughs, all those above the snowline', () => {
+			const iced = generateSkeleton(north(1));
+			const bare = generateSkeleton(north(0));
+			const climate = preclimateSampler(
+				buildSkeleton(north(0)).preclimate!,
+				north(0).extent,
+				false
+			);
+			const here = { mean: 0, warmest: 0, coldest: 0, lapse: 0, rainfall: 0 };
+			const aboveSnowline = (x: number, y: number, z: number): boolean =>
+				snowline === 'latitude'
+					? z > latitudeSnowline(y)
+					: iceBalance(climate.at(x, y, here), z) > 0;
+			expect(Array.from(iced.valleys.cell)).toEqual(Array.from(bare.valleys.cell));
+			let full = 0;
+			let troughs = 0;
+			for (let a = 0; a < iced.valleys.count; a++) {
+				if (iced.valleys.order[a]! < 2 || iced.valleys.outlet[a]) continue;
+				expect(iced.valleys.z[a]!).toBeLessThanOrEqual(bare.valleys.z[a]!);
+				// Enough ice for a floor half as wide again: a trough, its bed lowered.
+				if (iced.valleys.glacial[a]! >= 0.625 && bare.valleys.z[a]! > ICE_FLOOR) {
+					full++;
+					if (iced.valleys.z[a]! < bare.valleys.z[a]!) troughs++;
+				}
+				if (aboveSnowline(iced.valleys.x[a]!, iced.valleys.y[a]!, bare.valleys.z[a]!)) {
+					expect(iced.valleys.glacial[a]!).toBeGreaterThan(0);
+				}
+			}
+			expect(full).toBeGreaterThan(20);
+			expect(troughs / full).toBeGreaterThanOrEqual(0.99);
+			expect(bare.valleys.glacial.every((g) => g === 0)).toBe(true);
 		});
 
-	it('turns valleys ice runs through into lower troughs, all those above the snowline', () => {
-		const iced = generateSkeleton(north(1));
-		const bare = generateSkeleton(north(0));
-		expect(Array.from(iced.valleys.cell)).toEqual(Array.from(bare.valleys.cell));
-		let full = 0;
-		let troughs = 0;
-		for (let a = 0; a < iced.valleys.count; a++) {
-			if (iced.valleys.order[a]! < 2 || iced.valleys.outlet[a]) continue;
-			expect(iced.valleys.z[a]!).toBeLessThanOrEqual(bare.valleys.z[a]!);
-			// Enough ice for a floor half as wide again: a trough, its bed lowered.
-			if (iced.valleys.glacial[a]! >= 0.625 && bare.valleys.z[a]! > ICE_FLOOR) {
-				full++;
-				if (iced.valleys.z[a]! < bare.valleys.z[a]!) troughs++;
-			}
-			if (bare.valleys.z[a]! > latitudeSnowline(iced.valleys.y[a]!)) {
-				expect(iced.valleys.glacial[a]!).toBeGreaterThan(0);
-			}
-		}
-		expect(full).toBeGreaterThan(20);
-		expect(troughs / full).toBeGreaterThanOrEqual(0.99);
-		expect(bare.valleys.glacial.every((g) => g === 0)).toBe(true);
-	});
+		it('leaves basins where glaciers ended, and none without ice', () => {
+			const basins = (output: SkeletonOutput): number => {
+				let count = 0;
+				for (let a = 0; a < output.valleys.count; a++) {
+					const d = output.valleys.down[a]!;
+					if (d >= 0 && output.valleys.z[a]! < output.valleys.z[d]!) count++;
+				}
+				return count;
+			};
+			expect(basins(generateSkeleton(north(1)))).toBeGreaterThan(0);
+			expect(basins(generateSkeleton(north(0)))).toBe(0);
+		});
 
-	it('leaves basins where glaciers ended, and none without ice', () => {
-		const basins = (output: SkeletonOutput): number => {
-			let count = 0;
-			for (let a = 0; a < output.valleys.count; a++) {
-				const d = output.valleys.down[a]!;
-				if (d >= 0 && output.valleys.z[a]! < output.valleys.z[d]!) count++;
-			}
-			return count;
-		};
-		expect(basins(generateSkeleton(north(1)))).toBeGreaterThan(0);
-		expect(basins(generateSkeleton(north(0)))).toBe(0);
-	});
-
-	it('changes nothing where no valley reaches the snowline', () => {
-		const low = (glaciation: number): SkeletonInput =>
-			beltInput({ params: { glaciation }, height: { maxElevation: 2500, baseRelief: 800 } });
-		const iced = generateSkeleton(low(1));
-		const bare = generateSkeleton(low(0));
-		expect(Array.from(iced.valleys.z)).toEqual(Array.from(bare.valleys.z));
-		expect(Array.from(iced.valleys.glacial)).toEqual(Array.from(bare.valleys.glacial));
-	});
-});
+		it('changes nothing where no valley reaches the snowline', () => {
+			const low = (glaciation: number): SkeletonInput =>
+				beltInput({
+					params: { glaciation, snowline },
+					climate: {},
+					height: { maxElevation: 2500, baseRelief: 800 }
+				});
+			const iced = generateSkeleton(low(1));
+			const bare = generateSkeleton(low(0));
+			expect(Array.from(iced.valleys.z)).toEqual(Array.from(bare.valleys.z));
+			expect(Array.from(iced.valleys.glacial)).toEqual(Array.from(bare.valleys.glacial));
+		});
+	}
+);

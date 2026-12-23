@@ -1,3 +1,5 @@
+import { hypot } from '../geometry/hypot.js';
+
 /**
  * Chamfer distance transform.
  *
@@ -49,8 +51,8 @@ export function chamferDistance(
 	const diagonalDown = new Float64Array(height);
 	for (let row = 0; row < height; row++) across[row] = widthAt(row);
 	for (let row = 0; row < height; row++) {
-		if (row > 0) diagonalUp[row] = Math.hypot((across[row]! + across[row - 1]!) / 2, dy);
-		if (row < height - 1) diagonalDown[row] = Math.hypot((across[row]! + across[row + 1]!) / 2, dy);
+		if (row > 0) diagonalUp[row] = hypot((across[row]! + across[row - 1]!) / 2, dy);
+		if (row < height - 1) diagonalDown[row] = hypot((across[row]! + across[row + 1]!) / 2, dy);
 	}
 	const last = width - 1;
 
@@ -178,7 +180,7 @@ export function chamferNearest(
 				const dx = widthAt(row);
 				const otherRow = forward ? row - 1 : row + 1;
 				const hasOther = otherRow >= 0 && otherRow < height;
-				const dd = hasOther ? Math.hypot((dx + widthAt(otherRow)) / 2, dy) : 0;
+				const dd = hasOther ? hypot((dx + widthAt(otherRow)) / 2, dy) : 0;
 				const base = otherRow * width;
 				for (let m = 0; m < width; m++) {
 					const col = forward ? m : last - m;

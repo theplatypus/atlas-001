@@ -20,6 +20,7 @@ import {
 import type { SkeletonFloor } from '../skeleton/evaluate.js';
 import { EROSION_CELL_KM, finishingErosion } from '../skeleton/finishing.js';
 import type { PreparedSkeleton } from '../skeleton/evaluate.js';
+import { hypot } from '../geometry/hypot.js';
 
 /** A stored cell is drawn as is until it spans this many screen pixels. */
 export const DETAIL_THRESHOLD_PX = 8;
@@ -515,7 +516,12 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 				}
 				if (share > 0) {
 					const fade = ease(reliefLevel / SKELETON_FADE_LEVELS);
-					value += fade * (mountainsAt(x, y, share, reliefLevel) - stored);
+					// The mountains are shaped without the sediment laid on them since:
+					// without it back, the ground would step down where they begin.
+					const laid = skeleton!.sediment
+						? (1 - share) * sampleBicubic(skeleton!.sediment, x, y)
+						: 0;
+					value += fade * (mountainsAt(x, y, share, reliefLevel) + laid - stored);
 				}
 			}
 			// The coast decides; elevation never contradicts it.
@@ -591,9 +597,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		if (level <= 0 || run.length < 2) return run;
 		const along = [0];
 		for (let i = 1; i < run.length; i++) {
-			along.push(
-				along[i - 1]! + Math.hypot(run[i]![0] - run[i - 1]![0], run[i]![1] - run[i - 1]![1])
-			);
+			along.push(along[i - 1]! + hypot(run[i]![0] - run[i - 1]![0], run[i]![1] - run[i - 1]![1]));
 		}
 		const total = along[along.length - 1]!;
 		if (total <= 0) return run;
@@ -618,7 +622,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			const nb = normals[segment + 1]!;
 			let nx = na[0] + (nb[0] - na[0]) * t;
 			let ny = na[1] + (nb[1] - na[1]) * t;
-			const n = Math.hypot(nx, ny) || 1;
+			const n = hypot(nx, ny) || 1;
 			nx /= n;
 			ny /= n;
 			let push = 0;
@@ -950,7 +954,7 @@ function vertexNormals(line: Position[]): Position[] {
 	const segment = (i: number): Position => {
 		const dx = line[i + 1]![0] - line[i]![0];
 		const dy = line[i + 1]![1] - line[i]![1];
-		const n = Math.hypot(dx, dy) || 1;
+		const n = hypot(dx, dy) || 1;
 		return [-dy / n, dx / n];
 	};
 	return line.map((_p, i) => {
@@ -958,7 +962,7 @@ function vertexNormals(line: Position[]): Position[] {
 		const after = i < line.length - 1 ? segment(i) : undefined;
 		const nx = (before?.[0] ?? 0) + (after?.[0] ?? 0);
 		const ny = (before?.[1] ?? 0) + (after?.[1] ?? 0);
-		const n = Math.hypot(nx, ny) || 1;
+		const n = hypot(nx, ny) || 1;
 		return [nx / n, ny / n];
 	});
 }
@@ -994,7 +998,7 @@ function distanceToSegment(p: Position, a: Position, b: Position): number {
 	const length = dx * dx + dy * dy;
 	const t =
 		length > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length)) : 0;
-	return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
+	return hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
 }
 
 const segmentKey = (a: Position, b: Position) => `${a[0]},${a[1]}|${b[0]},${b[1]}`;

@@ -2,6 +2,7 @@ import type { Position } from '../../geometry/geometry.js';
 import { arcDistance } from '../../model/types.js';
 import { lengthBetween, lineBetween, pointAt } from './joinStems.js';
 import type { JoinedStems, Stem } from './joinStems.js';
+import { hypot } from '../../geometry/hypot.js';
 
 /** The cells a stem's water runs through, as flow routing found them. */
 export interface StemCourse {
@@ -128,7 +129,7 @@ export function splitStems(
 		for (let i = from; i <= to; i++) {
 			let dx = path[i]![0] - point[0];
 			if (span > 0) dx -= span * Math.round(dx / span);
-			const d = Math.hypot(dx, path[i]![1] - point[1]);
+			const d = hypot(dx, path[i]![1] - point[1]);
 			if (d < least) {
 				least = d;
 				best = i;
@@ -159,7 +160,9 @@ export function splitStems(
 		const apex = deltas.get(k);
 		for (const cut of list) {
 			if (apex && near(placed[k]!.line, cut.at, apex.at) <= AT_NODE * cell && !apexes.has(k)) {
-				cut.id = apex.node;
+				// An apex at a confluence that has since moved leaves it its id.
+				const held = holder.get(apex.node);
+				cut.id = held && held.cut !== cut ? `${apex.node}_a` : apex.node;
 				apexes.set(k, { id: cut.id, at: cut.at });
 				continue;
 			}

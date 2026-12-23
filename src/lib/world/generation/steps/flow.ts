@@ -11,6 +11,7 @@ import {
 	GRAPH_SKELETON_VALLEYS,
 	FIELD_FILLED_HEIGHT,
 	FIELD_FLOW_ACCUMULATION,
+	FIELD_FLOW_DIFFUSE,
 	FIELD_FLOW_DIRECTION,
 	FIELD_HEIGHT
 } from '../../model/types.js';
@@ -33,16 +34,24 @@ export type { FlowParams };
 export const flowStep: GenerationStep<FlowParams> = {
 	id: STEP_ID,
 	label: 'Flow routing',
-	description: 'Fills depressions, then computes D8 flow direction and accumulation.',
+	description: 'Fills depressions, then finds which way water runs and how much gathers.',
 	inputs: [ARTIFACT_HEIGHT, ARTIFACT_SKELETON],
 	outputs: [ARTIFACT_FLOW_DIRECTION, ARTIFACT_FLOW_ACCUMULATION],
 	contents: {
 		// The filled surface is what the directions descend, so it goes with them.
-		[ARTIFACT_FLOW_DIRECTION]: { fields: [FIELD_FLOW_DIRECTION, FIELD_FILLED_HEIGHT] },
+		[ARTIFACT_FLOW_DIRECTION]: {
+			fields: [FIELD_FLOW_DIRECTION, FIELD_FILLED_HEIGHT, FIELD_FLOW_DIFFUSE]
+		},
 		[ARTIFACT_FLOW_ACCUMULATION]: { fields: [FIELD_FLOW_ACCUMULATION] }
 	},
 
-	defaultParams: { fillEpsilon: 0.01, drainAtBorder: true, wander: 1 },
+	defaultParams: {
+		fillEpsilon: 0.01,
+		drainAtBorder: true,
+		wander: 1,
+		diffuseFlow: 1,
+		channelArea: 0.3
+	},
 
 	paramSpecs: [
 		{
@@ -70,6 +79,26 @@ export const flowStep: GenerationStep<FlowParams> = {
 			min: 0,
 			max: 2,
 			step: 0.05
+		},
+		{
+			key: 'diffuseFlow',
+			label: 'Diffuse flow',
+			summary: 'How broadly water spreads over gentle ground before it gathers into channels.',
+			kind: 'number',
+			min: 0,
+			max: 1,
+			step: 0.05
+		},
+		{
+			key: 'channelArea',
+			label: 'Channel area',
+			summary: 'Land it takes to gather a channel, below which water still spreads.',
+			unit: 'deg²',
+			scale: 'log',
+			kind: 'number',
+			min: 0.05,
+			max: 5,
+			step: 0.05
 		}
 	],
 
@@ -80,7 +109,8 @@ export const flowStep: GenerationStep<FlowParams> = {
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_FLOW_DIRECTION },
 					{ kind: 'removeField', fieldId: FIELD_FLOW_ACCUMULATION },
-					{ kind: 'removeField', fieldId: FIELD_FILLED_HEIGHT }
+					{ kind: 'removeField', fieldId: FIELD_FILLED_HEIGHT },
+					{ kind: 'removeField', fieldId: FIELD_FLOW_DIFFUSE }
 				],
 				counts: { cells: 0 }
 			};
@@ -141,7 +171,17 @@ export const flowStep: GenerationStep<FlowParams> = {
 					height: output.height,
 					extent,
 					data: output.filled
-				}
+				},
+				output.diffuse
+					? {
+							kind: 'setField',
+							fieldId: FIELD_FLOW_DIFFUSE,
+							width: output.width,
+							height: output.height,
+							extent,
+							data: output.diffuse
+						}
+					: { kind: 'removeField', fieldId: FIELD_FLOW_DIFFUSE }
 			],
 			counts: {
 				cells: output.width * output.height,

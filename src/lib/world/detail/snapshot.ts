@@ -2,6 +2,7 @@ import type { ReadonlyWorld, WorldExtent } from '../model/types.js';
 import {
 	FIELD_HEIGHT,
 	FIELD_LAND_POTENTIAL,
+	FIELD_SEDIMENT,
 	FIELD_TEMPERATURE_SUMMER,
 	FIELD_SKELETON_BASE,
 	FIELD_SKELETON_SHARE,
@@ -80,6 +81,8 @@ export interface DetailSkeleton {
 	base: DetailField;
 	/** The share of the skeleton's elevation in each cell, 0 off its domain. */
 	share: DetailField;
+	/** Thickness of the sediment laid on the stored elevation since, m; absent where none was. */
+	sediment?: DetailField;
 	/**
 	 * Whether close zoom wears the mountains with finishing erosion; on when
 	 * absent. Off, a detail answers far faster wherever it first reaches.
@@ -126,6 +129,7 @@ function skeletonFor(world: ReadonlyWorld): DetailSkeleton | undefined {
 	const base = fieldOf(world, FIELD_SKELETON_BASE);
 	const share = fieldOf(world, FIELD_SKELETON_SHARE);
 	if (!valleys || !ridges || valleys.order === 0 || !target || !base || !share) return undefined;
+	const sediment = fieldOf(world, FIELD_SEDIMENT);
 	const params = { ...DEFAULT_SKELETON_PARAMS, ...(world.pipeline.stepParams.skeleton ?? {}) };
 	return {
 		curves: skeletonCurves(valleys, ridges),
@@ -133,7 +137,8 @@ function skeletonFor(world: ReadonlyWorld): DetailSkeleton | undefined {
 		variation: Number(params.variation),
 		target,
 		base,
-		share
+		share,
+		...(sediment?.data.some((v) => v > 0) ? { sediment } : {})
 	};
 }
 

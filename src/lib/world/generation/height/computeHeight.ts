@@ -5,8 +5,9 @@ import { createTerrain, prepareTerrainGrid } from './landTerrain.js';
 import type { LandSample, Terrain, TerrainGrid } from './landTerrain.js';
 import { runInline } from '../../parallel/rows.js';
 import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
+import { deposit } from './deposition.js';
 import { computeDomain } from '../../skeleton/domain.js';
-import { forThread, prepareSkeleton, skeletonElevation } from '../../skeleton/evaluate.js';
+import { forThread, prepareSkeletonSteps, skeletonElevation } from '../../skeleton/evaluate.js';
 import type { PreparedSkeleton } from '../../skeleton/evaluate.js';
 import { ISLAND_ARC, ISLAND_COASTAL, ISLAND_HOTSPOT } from '../../model/types.js';
 
@@ -111,7 +112,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		mountain: halfRows.mountain as Float32Array,
 		province: halfRows.province as Float32Array
 	};
-	const skeleton = skeletonFor(input);
+	const skeleton = yield* skeletonFor(input);
 	const weight = skeleton ? computeDomain(prepared, extent).weight : undefined;
 	const shared: HeightRowsShared = {
 		terrain,
@@ -132,7 +133,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		width: prepared.width,
 		memo: new Map<string, unknown>([...memo(), ['skeleton', skeleton]])
 	};
-	return finishHeight({ prepared, shared }, rows, started);
+	return finishHeight(input, { prepared, shared }, rows, started);
 }
 
 /** What the terrain is built from on any thread: `createTerrain`'s arguments. */
@@ -347,7 +348,12 @@ export function heightRows(
 }
 
 /** The whole field from its rows: islands kept or drowned, and each region's elevation. */
-function finishHeight(job: HeightJob, rows: RowOutput, started: number): HeightOutput {
+function finishHeight(
+	input: HeightInput,
+	job: HeightJob,
+	rows: RowOutput,
+	started: number
+): HeightOutput {
 	const { prepared, shared } = job;
 	const { width: gridWidth, height: gridHeight, grid } = prepared;
 	const data = rows.data as Float32Array;
@@ -369,6 +375,29 @@ function finishHeight(job: HeightJob, rows: RowOutput, started: number): HeightO
 	}
 	// Islands too small to read stay shoals just below the surface.
 	keepIslands(data, islands, gridWidth, gridHeight, grid.wrapX);
+
+	// The rock the skeleton cut out of the ranges settles where the ground
+	// levels out, last of all: islands and shoals stand by now.
+	const deposited =
+		shaped && input.skeleton && (input.params.deposition ?? 0) > 0
+			? deposit({
+					extent: input.extent,
+					width: gridWidth,
+					height: gridHeight,
+					geometry: grid,
+					elevation: data,
+					mask: prepared.mask,
+					target: shaped.target,
+					share: shaped.share,
+					curves: input.skeleton.curves,
+					...(input.runoff ? { runoff: input.runoff } : {}),
+					deposition: input.params.deposition!
+				})
+			: undefined;
+	if (deposited) {
+		const { sediment } = deposited;
+		for (let i = 0; i < data.length; i++) if (sediment[i]! > 0) data[i] = data[i]! + sediment[i]!;
+	}
 
 	let min = Infinity;
 	let max = -Infinity;
@@ -403,6 +432,8 @@ function finishHeight(job: HeightJob, rows: RowOutput, started: number): HeightO
 
 	return {
 		data,
+		sediment: deposited?.sediment ?? new Float32Array(data.length),
+		...(deposited ? { deltaLand: deposited.deltaLand } : {}),
 		width: gridWidth,
 		height: gridHeight,
 		octaves: prepared.terrain.octaves,
@@ -428,10 +459,10 @@ const MOUNTAIN_FROM = 100;
 const MOUNTAIN_FULL = 600;
 
 /** The skeleton, prepared for its elevation function; none if there is no valley. */
-function skeletonFor(input: HeightInput): PreparedSkeleton | undefined {
+function* skeletonFor(input: HeightInput): RowSteps<PreparedSkeleton | undefined> {
 	const skeleton = input.skeleton;
 	if (!skeleton || skeleton.curves.valleys.offsets.length < 2) return undefined;
-	return prepareSkeleton(skeleton.curves, {
+	return yield* prepareSkeletonSteps(skeleton.curves, {
 		extent: input.extent,
 		seed: skeleton.seed,
 		variation: skeleton.variation
@@ -467,10 +498,11 @@ function cutChannels(
 	height: number,
 	wrapX: boolean
 ): void {
+	const coastal = ISLAND_COASTAL;
 	for (let row = 0; row < height; row++) {
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
-			if (islands[i] !== ISLAND_COASTAL) continue;
+			if (islands[i] !== coastal) continue;
 			let cut = !wrapX && (col === 0 || col === width - 1 || row === 0 || row === height - 1);
 			for (let dr = -1; dr <= 1 && !cut; dr++) {
 				const r = row + dr;

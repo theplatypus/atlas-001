@@ -9,7 +9,9 @@ import {
 	ARTIFACT_TEMPERATURE,
 	ARTIFACT_WATER,
 	FIELD_DISCHARGE,
+	FIELD_EVAPORATION,
 	FIELD_FILLED_HEIGHT,
+	FIELD_FLOW_DIFFUSE,
 	FIELD_FLOW_DIRECTION,
 	FIELD_HEIGHT,
 	FIELD_LAKES,
@@ -25,6 +27,7 @@ import { traceAreas } from '../vector/contour.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { computeWater } from '../water/computeWater.js';
 import type { LakeKind, WaterParams } from '../water/computeWater.js';
+import { potentialEvaporation } from '../climate/evaporation.js';
 import { landFromElevation } from '../land.js';
 
 const STEP_ID = 'water';
@@ -123,6 +126,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		const elevation = world.fields.get(FIELD_HEIGHT);
 		const temperature = world.fields.get(FIELD_TEMPERATURE);
 		const moisture = world.fields.get(FIELD_MOISTURE);
+		const evaporation = world.fields.get(FIELD_EVAPORATION);
 		const removeAll: GeometryPatch = { kind: 'removeGeometryPrefix', prefix: LAKE_GEOMETRY_PREFIX };
 		if (!direction || !filled || !elevation || !temperature || !moisture) {
 			return {
@@ -138,7 +142,9 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 
 		const { width, height } = direction;
 		const extent = world.metadata.extent;
-		const { wrapX } = gridGeometry(extent, width, height);
+		const geometry = gridGeometry(extent, width, height);
+		const { wrapX } = geometry;
+		const spread = world.fields.get(FIELD_FLOW_DIFFUSE);
 		const onGrid = (field: { data: Float32Array | Float64Array; width: number; height: number }) =>
 			resampleBilinear(field.data as Float32Array, field.width, field.height, width, height);
 		const output = computeWater({
@@ -146,11 +152,15 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			height,
 			wrapX,
 			direction: direction.data as Float32Array,
+			...(spread ? { diffuse: { spread: spread.data as Float32Array, geometry } } : {}),
 			elevation: elevation.data as Float32Array,
 			filled: filled.data as Float32Array,
 			landMask: landFromElevation(world, width, height),
 			precipitation: onGrid(moisture),
-			temperature: onGrid(temperature),
+			evaporation: evaporationOf(
+				onGrid(temperature),
+				evaporation ? onGrid(evaporation) : undefined
+			),
 			params
 		});
 
@@ -223,6 +233,25 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		};
 	}
 };
+
+/**
+ * The potential evaporation to balance the water with, at full precision.
+ *
+ * The field holds 32 bits a value. That is enough for the seasonal model,
+ * which it is the only record of, but the "Mean temperature" one was worked
+ * out here at 64 before the field existed, and rounding it moves the last
+ * bits of every river of a world saved then. So where the field holds that
+ * model's value, it is worked out again; and where a world has no field yet,
+ * that model is the one it was made with.
+ */
+function evaporationOf(temperature: Float32Array, field?: Float32Array): Float64Array {
+	const out = new Float64Array(temperature.length);
+	for (let i = 0; i < out.length; i++) {
+		const mean = potentialEvaporation(temperature[i]!);
+		out[i] = field && field[i] !== Math.fround(mean) ? field[i]! : mean;
+	}
+	return out;
+}
 
 /**
  * A lake's cells as smooth polygons, traced over just the window around them.

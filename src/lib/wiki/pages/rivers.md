@@ -26,32 +26,33 @@ Where a river reaches the sea, its current spreads out and slows, and drops the 
 
 ## How the generator does it
 
-Rivers and lakes come from four stages. **Flow routing** gives every land cell one downhill neighbour and counts the cells upstream of each, as [Valleys & erosion](#topic:valleys) explains. **Climate** gives each cell its rainfall and temperature. **Lakes & discharge** turns those into water, and **Rivers** draws the network.
+Rivers and lakes come from four stages. **Flow routing** gives every land cell its way downhill and counts the cells upstream of each, as [Valleys & erosion](#topic:valleys) explains. **Climate** gives each cell its rainfall and temperature. **Lakes & discharge** turns those into water, and **Rivers** draws the network.
 
 **Lakes & discharge.**
 
-1. Each land cell sheds runoff, worked out from its rainfall and its potential evaporation with Pike's form of the Budyko curve. Potential evaporation comes from the mean temperature alone: 300 mm a year plus 50 mm for every degree, and at least 100 mm.
+1. Each land cell sheds runoff, worked out from its rainfall and its potential evaporation with Pike's form of the Budyko curve. Potential evaporation comes from the [Climate](#topic:climate) stage, month by month or from the mean temperature alone ([Evaporation model](#climate.evaporationModel)).
 2. Runoff is counted against a reference of 450 mm a year, about the mean of a generated world's land. Discharge is measured in cells of that reference: a temperate cell sheds about 1, a desert cell next to nothing. With [Climate influence](#water.climateInfluence) below 1, every cell sheds part of the same water whatever its climate.
-3. The water is walked down the flow directions, upstream cells first. Wherever rain falls short of potential evaporation, a channel loses water to the dry ground: the square root of its discharge falls a little with every cell it crosses, by [Channel loss](#water.channelLoss) times how dry the ground is.
+3. The water is walked down the flow directions, upstream cells first, and spreads where flow routing [spread it](#flow.diffuseFlow). Wherever rain falls short of potential evaporation, a channel loses water to the dry ground: the square root of its discharge falls a little with every cell it crosses, by [Channel loss](#water.channelLoss) times how dry the ground is.
 4. Each hollow that flow routing filled can keep a lake. The lake fills from its lowest cell upwards until its surface evaporates what reaches it; open water evaporates a fifth more than the land's potential evaporation, less the rain falling on it. A lake that fills to its rim overflows as a freshwater lake, and its outflow cuts the rim by [Sill erosion](#water.sillErosion), so the lake settles below the cut. A lake that evaporates everything first is saline, with no outlet, and one too small to cover three cells becomes a salt flat. A hollow shallower than 8 m keeps no lake.
 5. In a closed basin, nothing reaches the rim: all of the basin's water ends in its lake.
 
 **Rivers.**
 
-1. A cell carries a river when its discharge reaches [Min catchment](#rivers.minCatchment), and it is land outside any lake. Using discharge rather than bare catchment means a river needs rain to start, and stops where dry ground has taken its water.
+1. A cell carries a river when its discharge reaches [Min catchment](#rivers.minCatchment), it is land outside any lake, and its water has gathered into a channel ([Channel area](#flow.channelArea)). Using discharge rather than bare catchment means a river needs rain to start, and stops where dry ground has taken its water.
 2. The cells where the network changes shape become its nodes: sources, confluences, mouths into the sea, a lake or the edge of the world, sinks where a river dries up on land, and delta apexes. The runs between them become reaches, each with its length, drop, discharge and Strahler order. Only an overflowing lake has an outflow river. The network is checked to be a valid tree in which every path ends at a mouth or a sink.
 3. A reach that ends at a sink, or with less than 85 % of the most water it carried, is drawn as an intermittent, seasonal stream.
-4. A river reaching the sea with at least [Delta catchment](#rivers.deltaCatchment), over ground no higher than 120 m, splits into a delta: its own channel plus one to three side branches fanning out to the sea.
+4. A river reaching the sea with at least [Delta catchment](#rivers.deltaCatchment), over ground no higher than 120 m, splits into a delta: its own channel plus one to three side branches fanning out to the sea. A river that has built a lobe of new land ([Deposition](#height.deposition)) splits where the lobe begins, however small it is, as long as its branches find room to reach the shore.
 5. River lines are smoothed along whole rivers, through every confluence, so they do not kink where tributaries join. Where a river runs down a valley of the relief skeleton, its line is that valley's channel. Elsewhere it is bent into [meanders](#rivers.meander), and then simplified for storage as [Map drawing](#topic:drawing) sets.
 
 **Shortcuts.** This is a water balance for an average year, not a hydrological model.
 
 - There are no seasons, floods or droughts. "Intermittent" marks a reach that loses water on the way; it is not worked out from monthly flows.
 - Groundwater, springs and karst are not modelled. The loss to dry ground stands for seepage and evaporation from the channel together.
-- No sediment moves. Meanders are drawn, not migrated: they never change where water goes, and there are no oxbow lakes or braided channels. Deltas are drawn branches; they build no land.
-- Lakes form only in hollows of the terrain. There are no lakes behind landslides, ice or moraines, and a lake changes neither the climate nor the land around it.
-- Each cell drains to one neighbour, so a river splits only in a delta, and only at the sea: inland deltas such as the Okavango are not made.
-- Lake evaporation depends on the mean temperature and rainfall alone, not on wind, cloud or the lake's depth.
+- Rivers move no sediment here: it is laid down once, before them, by [Deposition](#height.deposition). Meanders are drawn, not migrated: they never change where water goes, and there are no oxbow lakes or braided channels.
+- The branches of a delta are drawn on its land. No wave, tide or current along the shore shapes it.
+- Lakes form only in hollows of the terrain. There are no lakes behind landslides, ice or moraines, and a lake does not change the land around it. The lakes that water the air are the [Climate](#topic:climate) stage's own estimate, not these.
+- A channel runs to one neighbour, so a river splits only in a delta, and only at the sea: inland deltas such as the Okavango are not made.
+- Lake evaporation depends on temperature, daylight and rainfall alone, not on wind, cloud or the lake's depth.
 
 ## Parameters
 

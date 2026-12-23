@@ -1,3 +1,4 @@
+import type Graph from 'graphology';
 import type { SerializedGraph } from 'graphology-types';
 import type { ArtifactId, GeometryId, GraphId } from '../model/ids.js';
 import type { Geometry } from '../geometry/geometry.js';
@@ -9,7 +10,8 @@ import type { Geometry } from '../geometry/geometry.js';
  * changed, and `applyPatch` is the single place that mutates the world.
  */
 export type GraphPatch =
-	| { kind: 'replaceGraph'; graphId: GraphId; graph: SerializedGraph }
+	/** A graph given whole becomes the world's own: the step must not keep or change it. */
+	| { kind: 'replaceGraph'; graphId: GraphId; graph: SerializedGraph | Graph }
 	| { kind: 'removeGraph'; graphId: GraphId }
 	| {
 			kind: 'setNodeAttributes';

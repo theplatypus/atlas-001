@@ -25,6 +25,7 @@ import {
 import { arcDistance, extentWidth, spansGlobe, wrapLongitude } from '../../model/types.js';
 import { rngFromString } from '../rng.js';
 import { quantize } from '../../geometry/simplify.js';
+import { hypot } from '../../geometry/hypot.js';
 
 const STEP_ID = 'regions';
 
@@ -414,7 +415,7 @@ function curveBorders(
 		const p = ring[k]!;
 		const q = ring[(k + 1) % ring.length]!;
 		out.push(p);
-		const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+		const length = hypot(q[0] - p[0], q[1] - p[1]);
 		// Too short to see, and too short to curve: its triangles are needles
 		// whose room is set by the far sites, not by the edge, and a curve sized
 		// to that would fold over itself once coordinates are rounded.
@@ -422,12 +423,12 @@ function curveBorders(
 		// The neighbour across this edge is the one the edge's midpoint is as
 		// far from as it is from this cell's own site.
 		const mid: Position = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-		const ownDistance = Math.hypot(mid[0] - own[0], mid[1] - own[1]);
+		const ownDistance = hypot(mid[0] - own[0], mid[1] - own[1]);
 		let across = -1;
 		let best = Infinity;
 		for (const raw of neighbours) {
 			const s = site(raw);
-			const gap = Math.abs(Math.hypot(mid[0] - s[0], mid[1] - s[1]) - ownDistance);
+			const gap = Math.abs(hypot(mid[0] - s[0], mid[1] - s[1]) - ownDistance);
 			if (gap < best) {
 				best = gap;
 				across = raw;
@@ -480,7 +481,7 @@ function borderCurve(
 		0;
 	const [e1, e2] = forward ? [p, q] : [q, p];
 	const axis = [secondSite[0] - firstSite[0], secondSite[1] - firstSite[1]];
-	const axisLength = Math.hypot(axis[0]!, axis[1]!) || 1;
+	const axisLength = hypot(axis[0]!, axis[1]!) || 1;
 	const normal: Position = [axis[0]! / axisLength, axis[1]! / axisLength];
 
 	const random = rngFromString(`${seed}::border::${first}::${second}`);

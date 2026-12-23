@@ -6,6 +6,7 @@ import type { SkeletonRidges, SkeletonValleys } from './types.js';
 import type { WorldExtent } from '../model/types.js';
 import { KM_PER_DEGREE } from './domain.js';
 import { lonDelta, spansGlobe } from '../model/types.js';
+import { hypot } from '../geometry/hypot.js';
 
 /** Simplification tolerance, as a share of the local point spacing: valleys, then ridges. */
 const SIMPLIFY = 0.3;
@@ -292,7 +293,7 @@ function extractRidges(
 		const p = links[l]!;
 		const q = links[l + 1]!;
 		const [dx, dy] = offsetKm(rx[p]!, ry[p]!, rx[q]!, ry[q]!);
-		linkLength[l / 2] = Math.hypot(dx, dy);
+		linkLength[l / 2] = hypot(dx, dy);
 		const fp = find(p);
 		const fq = find(q);
 		if (fp !== fq) parent[Math.max(fp, fq)] = Math.min(fp, fq);
@@ -494,7 +495,7 @@ function douglasPeucker(
 			const py = ys[k]! - ay;
 			let t = len2 > 0 ? (px * dx + py * dy) / len2 : 0;
 			t = Math.max(0, Math.min(1, t));
-			const distance = Math.hypot(px - t * dx, py - t * dy);
+			const distance = hypot(px - t * dx, py - t * dy);
 			const excess = distance - tolerance[k]!;
 			if (excess > worstExcess) {
 				worstExcess = excess;
@@ -514,14 +515,28 @@ function douglasPeucker(
 function clearValleys(ridges: SkeletonRidges, valleys: SkeletonValleys, reachKm: number): void {
 	if (ridges.count === 0 || valleys.count === 0) return;
 	const size = reachKm / KM_PER_DEGREE;
-	const buckets = new Map<number, number[]>();
-	const keyOf = (col: number, row: number): number => row * 1_000_003 + col;
+	// The anchors by cell of a grid over them: the first of each, then each one's next.
+	let minCol = Infinity;
+	let maxCol = -Infinity;
+	let minRow = Infinity;
+	let maxRow = -Infinity;
 	for (let a = 0; a < valleys.count; a++) {
 		const col = Math.floor(valleys.x[a]! / size);
 		const row = Math.floor(valleys.y[a]! / size);
-		const list = buckets.get(keyOf(col, row));
-		if (list) list.push(a);
-		else buckets.set(keyOf(col, row), [a]);
+		minCol = Math.min(minCol, col);
+		maxCol = Math.max(maxCol, col);
+		minRow = Math.min(minRow, row);
+		maxRow = Math.max(maxRow, row);
+	}
+	const cols = maxCol - minCol + 1;
+	const heads = new Int32Array(cols * (maxRow - minRow + 1)).fill(-1);
+	const nexts = new Int32Array(valleys.count);
+	for (let a = 0; a < valleys.count; a++) {
+		const cell =
+			(Math.floor(valleys.y[a]! / size) - minRow) * cols +
+			(Math.floor(valleys.x[a]! / size) - minCol);
+		nexts[a] = heads[cell]!;
+		heads[cell] = a;
 	}
 	for (let r = 0; r < ridges.count; r++) {
 		const x = ridges.x[r]!;
@@ -531,12 +546,16 @@ function clearValleys(ridges: SkeletonRidges, valleys: SkeletonValleys, reachKm:
 		const col = Math.floor(x / size);
 		const row = Math.floor(y / size);
 		let highest = ridges.z[r]!;
-		for (let dr = -1; dr <= 1; dr++) {
-			for (let dc = -across; dc <= across; dc++) {
-				for (const a of buckets.get(keyOf(col + dc, row + dr)) ?? []) {
+		const west = Math.max(col - across, minCol);
+		const east = Math.min(col + across, maxCol);
+		for (let j = Math.max(row - 1, minRow); j <= Math.min(row + 1, maxRow); j++) {
+			for (let i = west; i <= east; i++) {
+				for (let a = heads[(j - minRow) * cols + i - minCol]!; a >= 0; a = nexts[a]!) {
+					// Only an anchor that would raise the crest is worth measuring.
+					if (!(valleys.z[a]! + CLEARANCE > highest)) continue;
 					const [dx, dy] = offsetKm(x, y, valleys.x[a]!, valleys.y[a]!);
 					if (dx * dx + dy * dy > reachKm * reachKm) continue;
-					highest = Math.max(highest, valleys.z[a]! + CLEARANCE);
+					highest = valleys.z[a]! + CLEARANCE;
 				}
 			}
 		}

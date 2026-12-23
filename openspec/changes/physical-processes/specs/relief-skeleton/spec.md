@@ -83,7 +83,7 @@ Where the ground a valley drains, halfway between its bed and the high ground ab
 #### Scenario: The climate's snowline is Earth-like
 
 - **WHEN** a world with Earth's defaults is generated with "Snowline" set to "Climate"
-- **THEN** on ranges between 40 and 50 degrees of latitude with at least 800 mm of preliminary rainfall, the lowest bed of an anchor with a glacial weight above 0.5 lies between 1500 and 3500 m
+- **THEN** over the anchors between 40 and 50 degrees of latitude with at least 800 mm of preliminary rainfall, the median height at which the ice balance crosses zero lies between 2000 and 4000 m
 
 #### Scenario: Latitude is today's ice
 

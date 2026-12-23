@@ -49,7 +49,7 @@ Everything but the micro-relief changes slowly, so it is worked out on a grid of
 **Shortcuts.** This is shaped noise, not geology.
 
 - No rock is modelled. Plateaus come from terracing the height, not from hard layers, so their steps are level everywhere and never tilt with the strata.
-- Apart from the provinces, the statistics are the same everywhere. The noise has as many closed hollows as peaks; only the relief skeleton cuts valleys, in the mountains, and the hollows are left to the drainage stages of [Valleys & erosion](#topic:valleys) and [Rivers & lakes](#topic:rivers).
+- Apart from the provinces, the statistics are the same everywhere. The noise has as many closed hollows as peaks; only the relief skeleton cuts valleys, in the mountains. Sediment fills some of the hollows ([Deposition](#height.deposition)), and the rest are left to the drainage stages of [Valleys & erosion](#topic:valleys) and [Rivers & lakes](#topic:rivers).
 - Ridges are a sum of folded noise octaves. They do not branch like real drainage divides.
 - The shelf is a smooth ramp to the basin floor, with no flat shelf, sharp break or continental slope, and the deep sea floor has no abyssal hills, fracture zones or sediment.
 

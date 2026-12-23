@@ -27,12 +27,12 @@ The change lands in four groups, in this order. Each group can be merged and tes
    - the preliminary runoff is stored, so the height stage can use it for deposition;
    - the skeleton reads the climate stage's parameters, so changing one regenerates the relief.
 3. **Sediment and deltas** (height stage):
-   - a transport-limited deposition pass on the stored grid, after the skeleton is sampled;
+   - a transport-limited deposition pass on the stored grid, after the skeleton is sampled, carried down the skeleton's valleys as the rivers are;
    - its sediment is the rock the skeleton removed (target minus stored elevation), scaled by "Deposition" (0 to 3, default 1);
    - sediment settles where the slope can no longer carry it: fans at mountain fronts, graded alluvial floors, and closed basins filled towards, never above, their spill point;
    - sediment reaching the sea builds **delta lobes**: shallow sea cells next to a big mouth are raised above the sea, which makes them land downstream, as it does islands. A new field records where they are;
-   - the sediment thickness is stored, and close zoom keeps alluvial floors flat;
-   - the river stage starts a delta at the lobe's root and ends its branches at the lobe's shore.
+   - the sediment thickness is stored, and close zoom keeps alluvial floors flat, with the rivers and lakes still cut into them;
+   - a river that runs out over a lobe starts its delta at the lobe's root and ends its branches at the lobe's shore, under the rules that keep rivers from meeting anywhere but at a node.
 4. **Diffuse flow on flat ground** (flow and water stages):
    - multiple-flow-direction routing (MFD, with an exponent that grows with slope) splits water among lower neighbours;
    - this applies only on land that is not filled, not burned by a skeleton valley, and below a channel area ("Channel area", default 0.3 deg²);
@@ -70,8 +70,10 @@ None. Every process extends an existing capability.
   - sediment deposition (fans, alluvial floors, filled basins);
   - delta lobes;
   - the stored-mountains requirement lets the coast move at delta lobes only.
-- `rivers`: deltas start at the lobe's root and end at the lobe's shore.
-- `zoom-detail`: alluvial fill keeps close-zoom floors flat and never cuts below the sediment surface.
+- `rivers`:
+  - a delta on a lobe starts at the lobe's root and ends at the lobe's shore;
+  - a river starts no earlier than the channel area.
+- `zoom-detail`: alluvial fill keeps close-zoom floors flat, and only rivers and lakes cut below the sediment surface.
 - `generation-pipeline`: the skeleton depends on the climate's parameters, and the climate on the flow stage's filled surface.
 - `world-model`: a saved world without the new parameters regenerates as it was made.
 
@@ -92,7 +94,7 @@ None. Every process extends an existing capability.
   - `skeleton/generate.ts`, `skeleton/solver.ts`, `skeleton/relief.ts`, `skeleton/types.ts`, `steps/skeleton.ts`;
   - `height/computeHeight.ts`, `height/types.ts`, `steps/height.ts`;
   - `flow/computeFlow.ts`, `flow/types.ts`, `steps/flow.ts`;
-  - `steps/rivers.ts` (deltas, channel threshold);
+  - `steps/rivers.ts` and `rivers/deltaBranch.ts` (deltas, channel threshold);
   - `detail/snapshot.ts` and `detail/detail.ts` (alluvial fill);
   - `serialization/migrate.ts` (neutral values for saved worlds);
   - the parameter panel's layout and the wiki pages, for the new parameters;
@@ -122,8 +124,10 @@ None. Every process extends an existing capability.
   - bit-for-bit equality with every switch neutral;
   - saved-world loading.
 - **Other changes in flight:**
-  - `spherical-grid` would replace the grid that deposition, MFD and the climate's row walk run on. The order between the two is an open question in `design.md`. It also modifies the "Whole-world serialization" and "Flow routing" requirements: whichever is archived second starts from the other's text.
+  - `close-zoom-water-and-light` is nearly done in its own branch. It adds detailed lakes and an inner river channel to `detail.ts`, the file group 3 changes, so it lands first and group 3 builds on it. The two touch no requirement in common.
+  - `spherical-grid` would replace the grid that deposition, MFD and the climate's row walk run on. This change goes first, so it is `spherical-grid` that ports them. Both modify "Whole-world serialization" and "Flow routing": it starts from the text this change leaves.
 - **Landed since this was proposed**, and taken into account:
   - `calibrate-relief-skeleton`, which tuned constants this change's group 2 feeds;
   - `land-from-elevation`, which makes land the ground above the sea, so lobes need no rule of their own;
-  - `binary-world-format`: version 2 files, recipes, and control points from a Poisson-disc sampler.
+  - `binary-world-format`: version 2 files, recipes, and control points from a Poisson-disc sampler;
+  - `join-rivers-where-they-meet`, which rewrote the "Deltas" requirement and how branches are drawn: a lobe's delta follows the same rules.

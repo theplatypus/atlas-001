@@ -14,6 +14,9 @@ import {
 	FIELD_ARC_RELIEF,
 	FIELD_HOTSPOT_RELIEF,
 	FIELD_ISLANDS,
+	FIELD_SEDIMENT,
+	FIELD_DELTA_LAND,
+	FIELD_PRECLIMATE_RUNOFF,
 	FIELD_SKELETON_BASE,
 	FIELD_SKELETON_SHARE,
 	FIELD_SKELETON_TARGET,
@@ -65,7 +68,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 				FIELD_ISLANDS,
 				FIELD_SKELETON_TARGET,
 				FIELD_SKELETON_BASE,
-				FIELD_SKELETON_SHARE
+				FIELD_SKELETON_SHARE,
+				FIELD_SEDIMENT,
+				FIELD_DELTA_LAND
 			]
 		}
 	},
@@ -97,7 +102,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 		hotspotIslands: true,
 		arcVolcanoes: 4000,
 		coastalIslands: 0.5,
-		ancientRelief: 1500
+		ancientRelief: 1500,
+		deposition: 1
 	},
 
 	paramSpecs: [
@@ -353,6 +359,15 @@ export const heightStep: GenerationStep<HeightParams> = {
 			min: 0,
 			max: 4000,
 			step: 50
+		},
+		{
+			key: 'deposition',
+			label: 'Deposition',
+			summary: 'How much eroded rock settles again as fans, basin floors and delta lobes.',
+			kind: 'number',
+			min: 0,
+			max: 3,
+			step: 0.1
 		}
 	],
 
@@ -364,6 +379,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 				fieldChanges: [
 					{ kind: 'removeField', fieldId: FIELD_HEIGHT },
 					{ kind: 'removeField', fieldId: FIELD_ISLANDS },
+					{ kind: 'removeField', fieldId: FIELD_SEDIMENT },
+					{ kind: 'removeField', fieldId: FIELD_DELTA_LAND },
 					...SKELETON_FIELDS.map((fieldId) => ({ kind: 'removeField' as const, fieldId }))
 				],
 				counts: { cells: 0 }
@@ -411,6 +428,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 						variation: skeletonParams.variation
 					}
 				: undefined;
+		const runoff = world.fields.get(FIELD_PRECLIMATE_RUNOFF);
+
 		const generator = getHeightGenerator();
 		const output = await generator.generate({
 			seed: context.seedNamespace,
@@ -421,6 +440,9 @@ export const heightStep: GenerationStep<HeightParams> = {
 			params,
 			sites,
 			...(skeleton ? { skeleton } : {}),
+			...(runoff
+				? { runoff: { data: runoff.data, width: runoff.width, height: runoff.height } }
+				: {}),
 			...(tectonics
 				? {
 						tectonics: tectonics.data,
@@ -438,6 +460,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 
 		let islandCells = 0;
 		for (let i = 0; i < output.islands.length; i++) if (output.islands[i]) islandCells++;
+		let lobeCells = 0;
+		for (const cell of output.deltaLand ?? []) if (cell) lobeCells++;
 
 		const graphChanges: GraphPatch[] = regionIds.map((regionId, index) => ({
 			kind: 'setNodeAttributes' as const,
@@ -470,6 +494,24 @@ export const heightStep: GenerationStep<HeightParams> = {
 					extent: world.metadata.extent,
 					data: Float32Array.from(output.islands)
 				},
+				{
+					kind: 'setField',
+					fieldId: FIELD_SEDIMENT,
+					width: output.width,
+					height: output.height,
+					extent: world.metadata.extent,
+					data: output.sediment
+				},
+				output.deltaLand
+					? {
+							kind: 'setField',
+							fieldId: FIELD_DELTA_LAND,
+							width: output.width,
+							height: output.height,
+							extent: world.metadata.extent,
+							data: Float32Array.from(output.deltaLand)
+						}
+					: { kind: 'removeField', fieldId: FIELD_DELTA_LAND },
 				...SKELETON_FIELDS.map((fieldId, k) => {
 					const shaped = output.skeleton;
 					if (!shaped) return { kind: 'removeField' as const, fieldId };
@@ -487,6 +529,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			counts: {
 				cells: output.width * output.height,
 				islandCells: islandCells,
+				lobeCells,
 				minElevation: Math.round(output.min),
 				maxElevation: Math.round(output.max)
 			},

@@ -1,6 +1,7 @@
 import type { Position } from '../geometry/geometry.js';
 import type { WorldExtent } from '../model/types.js';
 import { spansGlobe } from '../model/types.js';
+import { hypot } from '../geometry/hypot.js';
 
 /** Half-width of a valley against the stored cell: a share for every stream order. */
 const WIDTH_BASE = 0.06;
@@ -281,5 +282,5 @@ function segmentDistance(
 	const qy = py - ay;
 	const length = dx * dx + dy * dy;
 	const t = length > 0 ? Math.max(0, Math.min(1, (qx * dx + qy * dy) / length)) : 0;
-	return Math.hypot(qx - t * dx, qy - t * dy);
+	return hypot(qx - t * dx, qy - t * dy);
 }

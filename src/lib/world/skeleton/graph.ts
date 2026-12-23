@@ -3,6 +3,7 @@ import { KM_PER_DEGREE } from './domain.js';
 import type { LatticePoints } from './points.js';
 import type { WorldExtent } from '../model/types.js';
 import { lonDelta, spansGlobe } from '../model/types.js';
+import { hypot } from '../geometry/hypot.js';
 
 /** Degrees either side of the antimeridian copied across it, so a planet's graph closes. */
 const SEAM_BAND = 12;
@@ -61,9 +62,15 @@ export function buildGraph(points: LatticePoints, extent: WorldExtent): PointGra
 		}
 	}
 
-	const edgeA: number[] = [];
-	const edgeB: number[] = [];
-	const triangles: number[] = [];
+	// A triangulation of p points has fewer than 3p edges and 2p triangles.
+	const edgeA = new Int32Array(3 * source.length);
+	const edgeB = new Int32Array(3 * source.length);
+	/** Each edge's offset from `edgeA` to `edgeB`, km. */
+	const edgeX = new Float64Array(3 * source.length);
+	const edgeY = new Float64Array(3 * source.length);
+	const triangles = new Int32Array(6 * source.length);
+	let m = 0;
+	let corners = 0;
 	if (n >= 3) {
 		const delaunay = new Delaunay(Float64Array.from(coords));
 		const tri = delaunay.triangles;
@@ -79,9 +86,11 @@ export function buildGraph(points: LatticePoints, extent: WorldExtent): PointGra
 			const [dx, dy] = offsetKm(points.x[a]!, points.y[a]!, points.x[b]!, points.y[b]!);
 			const limit = LONGEST_EDGE * Math.max(points.spacingKm[a]!, points.spacingKm[b]!);
 			if (dx * dx + dy * dy > limit * limit) return -1;
-			edgeA.push(a);
-			edgeB.push(b);
-			return edgeA.length - 1;
+			edgeA[m] = a;
+			edgeB[m] = b;
+			edgeX[m] = dx;
+			edgeY[m] = dy;
+			return m++;
 		};
 		const UNSET = -3;
 		const edgeOfHalf = new Int32Array(tri.length).fill(UNSET);
@@ -130,11 +139,12 @@ export function buildGraph(points: LatticePoints, extent: WorldExtent): PointGra
 				if (seen.has(key)) continue;
 				seen.add(key);
 			}
-			triangles.push(ab, bc, ca);
+			triangles[corners++] = ab;
+			triangles[corners++] = bc;
+			triangles[corners++] = ca;
 		}
 	}
 
-	const m = edgeA.length;
 	const degree = new Int32Array(n + 1);
 	for (let e = 0; e < m; e++) {
 		degree[edgeA[e]!]!++;
@@ -151,8 +161,9 @@ export function buildGraph(points: LatticePoints, extent: WorldExtent): PointGra
 	for (let e = 0; e < m; e++) {
 		const a = edgeA[e]!;
 		const b = edgeB[e]!;
-		const [dx, dy] = offsetKm(points.x[a]!, points.y[a]!, points.x[b]!, points.y[b]!);
-		const length = Math.max(Math.hypot(dx, dy), 1e-6);
+		const dx = edgeX[e]!;
+		const dy = edgeY[e]!;
+		const length = Math.max(hypot(dx, dy), 1e-6);
 		const sa = fill[a]!++;
 		neighbors[sa] = b;
 		lengthKm[sa] = length;
@@ -178,9 +189,9 @@ export function buildGraph(points: LatticePoints, extent: WorldExtent): PointGra
 		dirX,
 		dirY,
 		edgeOf,
-		edgeA: Int32Array.from(edgeA),
-		edgeB: Int32Array.from(edgeB),
-		triangles: Int32Array.from(triangles)
+		edgeA: edgeA.slice(0, m),
+		edgeB: edgeB.slice(0, m),
+		triangles: triangles.slice(0, corners)
 	};
 }
 

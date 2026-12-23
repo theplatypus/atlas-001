@@ -10,6 +10,7 @@ import {
 	ARTIFACT_LAND_MASK,
 	ARTIFACT_REGIONS,
 	FIELD_BIOME,
+	FIELD_DELTA_LAND,
 	FIELD_HEIGHT,
 	FIELD_ISLANDS,
 	FIELD_LAKES,
@@ -25,13 +26,14 @@ import type { World } from '../../src/lib/world/model/types.js';
 
 /**
  * The elevation keeps the land mask's plan: every mask cell stands above the
- * sea, and nothing else does but the islands. This is what lets every stage
+ * sea, and nothing else does but the islands and the delta lobes. This is what lets every stage
  * after the height read land from the elevation alone.
  */
 function planKept(world: World): { maskBelow: number; strayAbove: number } {
 	const height = world.fields.require(FIELD_HEIGHT);
 	const mask = world.fields.require(FIELD_LAND_MASK);
 	const islands = world.fields.require(FIELD_ISLANDS);
+	const lobes = world.fields.require(FIELD_DELTA_LAND);
 	expect([mask.width, mask.height]).toEqual([height.width, height.height]);
 	expect([islands.width, islands.height]).toEqual([height.width, height.height]);
 	let maskBelow = 0;
@@ -40,7 +42,7 @@ function planKept(world: World): { maskBelow: number; strayAbove: number } {
 		const land = mask.data[i]! >= 0.5;
 		const above = height.data[i]! > 0;
 		if (land && !above) maskBelow += 1;
-		if (above && !land && islands.data[i]! < 0.5) strayAbove += 1;
+		if (above && !land && islands.data[i]! < 0.5 && !lobes.data[i]) strayAbove += 1;
 	}
 	return { maskBelow, strayAbove };
 }

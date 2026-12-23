@@ -213,4 +213,38 @@ The region (about 1.08 s) and the continent (1.93–2.0 s) do not change. Their 
 
   Together they would bring the planet to about 5.3–5.5 s on a quiet machine: still not under 5 s.
 
-- **Not wired yet:** threads in the browser. The pool would need Web Workers started inside the stage workers. It would also need the page served cross-origin isolated (COOP and COEP headers) to share memory; without that, every thread gets its own copy.
+- **Not wired at the time:** threads in the browser (they are now, see below). The pool would need Web Workers started inside the stage workers. It would also need the page served cross-origin isolated (COOP and COEP headers) to share memory; without that, every thread gets its own copy.
+
+## Generation in the browser
+
+Done during `physical-processes`, whose sediment made the height slower. All of it leaves every world identical to the bit: `npm run hashes` matches on the nine bench worlds, with saved-world settings and with new-world ones, inline and on 6 threads.
+
+### What changed
+
+- **The build keeps private class fields** (`build.target` in `vite.config.ts`). Vite's default target rewrote `#field` as a `WeakMap` lookup. The flood's heap and the hashing use them in their inner loops, so the built app was far slower than Node, and the bench could not show it. Flow on a planet went from 2.28 s to 0.27 s.
+- **The row kernels run on threads in the browser** (`parallel/browserPool.ts`). The page starts up to 8 and lends them to the stage workers. Light work on grids under 700,000 cells stays inline, since sending it out took longer. If a thread fails, the kernel runs where it was called.
+- **Two more kernels take rows:** sampling the skeleton's curves, and the climate run before the relief.
+- **`hypot` for two arguments** (`geometry/hypot.ts`) gives `Math.hypot`'s result to the last bit in a third of the time.
+- **Graphs handed over as they are.** The skeleton stage no longer exports its graphs for the world to rebuild them.
+- **Work no longer repeated:** the distance to raised islands is measured once for the four stages that ask for it, and a row's step lengths once per row.
+- **Plain arrays** in the skeleton's points, graph, curves and ridges in place of maps and growing lists.
+
+### Timings
+
+The built app in Chrome on the M3 Pro, median of three, in ms. Other programs loaded the machine, and single runs varied by up to 45%. "Before" is `934b3ed`, without sediment or any of this.
+
+| World             | Stages before | Stages now | Ready map before | Ready map now |
+| ----------------- | ------------: | ---------: | ---------------: | ------------: |
+| region bench-1    |          1768 |       1122 |             3191 |          1687 |
+| region bench-2    |          1681 |       1291 |             3045 |          1566 |
+| region bench-3    |          1695 |       1210 |             3079 |          1473 |
+| continent bench-1 |          2685 |       2010 |             4359 |          2474 |
+| continent bench-2 |          2527 |       2012 |             4153 |          2403 |
+| continent bench-3 |          2913 |       1865 |             4905 |          2298 |
+| planet bench-1    |          9739 |       5150 |            14140 |          7003 |
+
+`npm run bench` runs on one thread, as the budget test does: 1.5 s, 2.2 s and 8.6 s.
+
+### What is left
+
+On a region, the skeleton takes about 0.45 s for some 100,000 points and the height 0.35 to 0.45 s, much of it preparing that skeleton. Fewer points would bring it well within budget, and change every region: with a point budget of 60,000 instead of 120,000, a region took 0.6 to 0.7 s on 8 threads against 1.0 to 1.4 s, its points 6.4 to 9 km apart instead of 4.5 to 6.4.

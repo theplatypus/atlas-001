@@ -1,5 +1,8 @@
 import type { WorldExtent } from '../../model/types.js';
 import type { GridGeometry } from '../gridGeometry.js';
+import type { WaterParams } from '../water/computeWater.js';
+
+export type EvaporationModel = 'seasonal' | 'mean';
 
 /**
  * The climate boundary.
@@ -78,6 +81,19 @@ export interface ClimateParams extends Record<string, unknown> {
 	 * never share, and the result combs the map into east-west streaks.
 	 */
 	moistureMixing: number;
+	/**
+	 * Whether the air keeps its water: rain is exactly what the air loses, and
+	 * the sea, lakes and land put back what they evaporate. Absent is off,
+	 * where rain and drying are two separate rates.
+	 */
+	conserveMoisture?: boolean;
+	/** Share of the water land evaporates that goes back to the air above it, 0 to 1. */
+	recycling?: number;
+	/**
+	 * Where the potential evaporation comes from: `seasonal` sums the year's
+	 * months, `mean` reads the annual mean alone. Absent is `mean`.
+	 */
+	evaporationModel?: EvaporationModel;
 
 	// --- seasons ---
 	/** Orbital eccentricity: 0 is a circle, Earth is 0.0167. */
@@ -105,6 +121,28 @@ export interface ClimateParams extends Record<string, unknown> {
 	maritimeReach: number;
 }
 
+/** Where the ground drains, for the lakes the climate waters the air from. */
+export interface ClimateDrainage {
+	/** The flow stage's D8 codes and filled surface, on the climate's grid. */
+	direction: Float32Array;
+	filled: Float32Array;
+	/** The water stage's parameters: its lakes are the ones to foresee. */
+	params: WaterParams;
+}
+
+/**
+ * The air's water along each row of the grid, in mm a year times degrees of
+ * travel: what it came onto the map with, what the sea, lakes and land gave
+ * it, what it rained and what it left the map with. What came in equals what
+ * went out.
+ */
+export interface ClimateBudget {
+	entered: Float64Array;
+	taken: Float64Array;
+	rained: Float64Array;
+	left: Float64Array;
+}
+
 export interface ClimateInput {
 	seed: string;
 	extent: WorldExtent;
@@ -116,6 +154,10 @@ export interface ClimateInput {
 	params: ClimateParams;
 	/** Region generating sites, as x,y pairs, for the per-region aggregates. */
 	sites: Float64Array;
+	/** Absent before flow is routed: then no lake gives the air water. */
+	drainage?: ClimateDrainage;
+	/** Whether to give back the air the ground's temperature was cooled through. */
+	keepAir?: boolean;
 }
 
 export interface ClimateOutput {
@@ -131,6 +173,13 @@ export interface ClimateOutput {
 	continentality: Float32Array;
 	/** Annual precipitation in mm. */
 	moisture: Float32Array;
+	/** Potential evaporation in mm a year. */
+	evaporation: Float32Array;
+	/** The cells taken for lakes, and the air's account of its water, where moisture is conserved. */
+	lakes?: Uint8Array;
+	budget?: ClimateBudget;
+	/** Annual mean at sea level, and the rainfall that set the lapse rate: with `keepAir`. */
+	air?: { temperature: Float32Array; moisture: Float32Array };
 	width: number;
 	height: number;
 	temperatureRange: [number, number];

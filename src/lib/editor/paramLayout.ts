@@ -189,9 +189,14 @@ export const TOPICS: readonly Topic[] = [
 				params: [
 					main('skeleton', 'erosion', ['valleys', 'canyon']),
 					main('skeleton', 'glaciation', ['glacier', 'ice', 'trough']),
+					main('height', 'deposition', ['sediment', 'alluvial', 'fan', 'delta']),
+					p('skeleton', 'snowline', { aliases: ['glacier', 'ice', 'climate'] }),
+					p('skeleton', 'rainErosion', { aliases: ['rainfall', 'runoff', 'climate'] }),
 					p('skeleton', 'strikeAlignment', { aliases: ['folded'] }),
 					p('skeleton', 'variation', { aliases: ['ridges'] }),
 					p('flow', 'wander', { aliases: ['streams', 'drainage'] }),
+					p('flow', 'diffuseFlow', { aliases: ['multiple flow', 'spread', 'sheet'] }),
+					p('flow', 'channelArea', { aliases: ['channel', 'spread', 'river head'] }),
 					p('water', 'sillErosion', { aliases: ['lakes', 'basin'] }),
 					p('flow', 'fillEpsilon', { aliases: ['depression', 'basin'] }),
 					p('flow', 'drainAtBorder', { aliases: ['edge', 'outlet'] })
@@ -248,7 +253,10 @@ export const TOPICS: readonly Topic[] = [
 					p('climate', 'dryingPerDegree', { aliases: ['moisture', 'continental', 'desert'] }),
 					p('climate', 'orographicDrying', { aliases: ['rain shadow', 'moisture'] }),
 					p('climate', 'evaporationPerDegree', { aliases: ['moisture', 'ocean'] }),
-					p('climate', 'moistureMixing', { aliases: ['eddies'] })
+					p('climate', 'moistureMixing', { aliases: ['eddies'] }),
+					p('climate', 'conserveMoisture', { aliases: ['water balance', 'budget', 'lakes'] }),
+					p('climate', 'recycling', { aliases: ['evapotranspiration', 'forest', 'interior'] }),
+					p('climate', 'evaporationModel', { aliases: ['thornthwaite', 'seasons', 'lakes'] })
 				]
 			},
 			{

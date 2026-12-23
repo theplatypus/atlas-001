@@ -148,6 +148,25 @@ export const MOISTURE_RAMP: RampStop[] = [
 	{ at: 3500, color: [24, 70, 130] }
 ];
 
+/**
+ * Thickness of sediment, in metres. Its stops are steps of about ten, as
+ * most fills are a few metres thick and a few are hundreds: the legend shows
+ * them evenly spaced.
+ */
+export const SEDIMENT_RAMP: RampStop[] = [
+	{ at: 0, color: [92, 98, 110] },
+	{ at: 1, color: [232, 222, 190] },
+	{ at: 10, color: [226, 188, 110] },
+	{ at: 100, color: [190, 112, 50] },
+	{ at: 1000, color: [104, 42, 30] }
+];
+
+/** Where the height stage built delta lobes: 1 on them, 0 elsewhere. */
+export const DELTA_LAND_RAMP: RampStop[] = [
+	{ at: 0, color: [92, 98, 110] },
+	{ at: 1, color: [240, 176, 64] }
+];
+
 export function sampleRamp(stops: RampStop[], value: number): [number, number, number] {
 	const first = stops[0]!;
 	if (value <= first.at) return first.color;

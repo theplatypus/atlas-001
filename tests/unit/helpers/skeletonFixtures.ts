@@ -1,3 +1,5 @@
+import { climateStep } from '../../../src/lib/world/generation/steps/climate.js';
+import type { ClimateParams } from '../../../src/lib/world/generation/climate/types.js';
 import { heightStep } from '../../../src/lib/world/generation/steps/height.js';
 import type { HeightParams } from '../../../src/lib/world/generation/height/types.js';
 import type { WorldExtent } from '../../../src/lib/world/model/types.js';
@@ -10,12 +12,7 @@ import type {
 import { offsetKm } from '../../../src/lib/world/skeleton/graph.js';
 import { createWorld, WORLD_PRESETS } from '../../../src/lib/world/model/world.js';
 import { orderedSteps, runStep } from '../../../src/lib/world/pipeline/pipeline.js';
-import {
-	FIELD_HOTSPOT_RELIEF,
-	FIELD_LAND_MASK,
-	FIELD_SUTURE_RELIEF,
-	FIELD_TECTONICS
-} from '../../../src/lib/world/model/types.js';
+import { skeletonInput } from '../../../src/lib/world/generation/steps/skeleton.js';
 
 export const BELT_EXTENT: WorldExtent = { minX: 0, minY: 30, maxX: 24, maxY: 46 };
 /** Latitude of the belt's crest line. */
@@ -31,6 +28,10 @@ export interface BeltOptions {
 	extent?: WorldExtent;
 	/** Uplift as a function of position, replacing the straight belt. */
 	upliftAt?: (x: number, y: number) => number;
+	/** Whether a point is land; everywhere by default. */
+	landAt?: (x: number, y: number) => boolean;
+	/** Climate parameters over the defaults; without it the relief reads no climate. */
+	climate?: Partial<ClimateParams>;
 }
 
 /** A world that is all land, with one straight collision belt running east-west. */
@@ -39,6 +40,7 @@ export function beltInput(options: BeltOptions = {}): SkeletonInput {
 	const width = 96;
 	const height = Math.round((width * (extent.maxY - extent.minY)) / (extent.maxX - extent.minX));
 	const tectonics = new Float32Array(width * height);
+	const landMask = new Float32Array(width * height).fill(1);
 	const peak = options.uplift ?? 0.6;
 	const half = options.halfWidth ?? 1.6;
 	for (let row = 0; row < height; row++) {
@@ -48,13 +50,14 @@ export function beltInput(options: BeltOptions = {}): SkeletonInput {
 			tectonics[row * width + col] = options.upliftAt
 				? options.upliftAt(x, y)
 				: peak * Math.exp(-(((y - BELT_LATITUDE) / half) ** 2));
+			if (options.landAt && !options.landAt(x, y)) landMask[row * width + col] = 0;
 		}
 	}
 	return {
 		seed: 'belt',
 		heightSeed: 'belt::height',
 		extent,
-		landMask: new Float32Array(width * height).fill(1),
+		landMask,
 		landMaskWidth: width,
 		landMaskHeight: height,
 		heightParams: {
@@ -63,6 +66,12 @@ export function beltInput(options: BeltOptions = {}): SkeletonInput {
 			...options.height
 		} as HeightParams,
 		params: { ...DEFAULT_SKELETON_PARAMS, pointBudget: 30_000, ...options.params },
+		...(options.climate
+			? {
+					climateSeed: 'belt::climate',
+					climateParams: { ...climateStep.defaultParams, ...options.climate }
+				}
+			: {}),
 		tectonics,
 		tectonicsWidth: width,
 		tectonicsHeight: height
@@ -110,25 +119,5 @@ export async function presetInput(
 		await runStep(world, step.id);
 		if (step.id === 'intraplate') break;
 	}
-	const landMask = world.fields.require(FIELD_LAND_MASK);
-	const tectonics = world.fields.require(FIELD_TECTONICS);
-	const hotspot = world.fields.require(FIELD_HOTSPOT_RELIEF);
-	const suture = world.fields.require(FIELD_SUTURE_RELIEF);
-	return {
-		seed: 'bench-1',
-		heightSeed: 'bench-1::height',
-		extent,
-		landMask: landMask.data,
-		landMaskWidth: landMask.width,
-		landMaskHeight: landMask.height,
-		heightParams: world.pipeline.stepParams.height as HeightParams,
-		params: { ...DEFAULT_SKELETON_PARAMS, ...params },
-		tectonics: tectonics.data,
-		tectonicsWidth: tectonics.width,
-		tectonicsHeight: tectonics.height,
-		hotspotRelief: hotspot.data,
-		sutureRelief: suture.data,
-		intraplateWidth: hotspot.width,
-		intraplateHeight: hotspot.height
-	};
+	return skeletonInput(world, { ...DEFAULT_SKELETON_PARAMS, ...params }, 'bench-1::skeleton')!;
 }

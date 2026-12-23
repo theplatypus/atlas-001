@@ -31,7 +31,7 @@ Finally, the sea moderates the seasons. Water stores heat in a mixed surface lay
 
 ## How the generator does it
 
-The **Climate** stage turns the elevation into four fields on the map grid: annual mean temperature, summer and winter temperatures, the length of the growing season, and annual rainfall. It also gives each region its averages. Its results feed [Biomes](#topic:biomes) and the water balance of [Rivers & lakes](#topic:rivers).
+The **Climate** stage turns the elevation into fields on the map grid: annual mean temperature, summer and winter temperatures, the length of the growing season, annual rainfall, and potential evaporation, which is how much water the air could take in a year from ground that never dries. It also gives each region its averages. Its results feed [Biomes](#topic:biomes) and the water balance of [Rivers & lakes](#topic:rivers).
 
 **Temperature.**
 
@@ -46,6 +46,9 @@ The **Climate** stage turns the elevation into four fields on the map grid: annu
 3. Over land it rains a share of what it carries at every step, more where the ground climbs. It loses moisture as it goes, and much more when it climbs above any ridge it has already crossed.
 4. A rain multiplier for the latitude, from the three-cell overturning, makes the wet and dry belts.
 5. Eddies then blur rainfall across latitudes only, so neighbouring rows don't keep separate histories.
+6. With [Conserve moisture](#climate.conserveMoisture) on, the air is walked again to settle the rainfall, and keeps an account of its water. The rain on each cell is the water the air loses there; the sea and the lakes add what evaporates from them; the land returns part of its own evaporation. The temperatures keep the first walk's rain.
+
+**Evaporation.** Each month gets a temperature, on a smooth curve between the coldest and the warmest, and the hours of daylight of its latitude. [Thornthwaite's formula](https://en.wikipedia.org/wiki/Potential_evaporation) turns them into millimetres, and the twelve months are added up. A month that stays frozen adds nothing.
 
 **Seasons.**
 
@@ -57,6 +60,9 @@ The **Climate** stage turns the elevation into four fields on the map grid: annu
 
 - There is one pass along each row with a fixed wind. Air pressure, monsoons, ocean currents, cloud and weather are not modelled, and the rain never feeds back on the temperature.
 - Snow on land does not brighten the surface. That is why the deep continental interiors come out milder than the real Siberia.
+- The lakes that water the air are foreseen rather than read. The stage that settles them needs the climate first, so the climate works them out by the same rule from the rain there would be without lakes. On a continent, the lakes on the map can cover half as much again as the foreseen ones, or half as much.
+- The air over warm open water is taken to hold less where it sinks, which is what keeps the subtropics dry. In reality sinking air caps a shallow moist layer, the trade-wind inversion.
+- Evaporation is worked out from temperature and daylight alone. Wind and dry air raise it in reality, so hot deserts come out low.
 - Winds blow only east or west. A range running east to west casts no rain shadow, where on Earth the rain would come round it from the north or south.
 
 ## Parameters
@@ -107,7 +113,7 @@ How strongly the three cells of the atmosphere overturn, which is how pronounced
 
 ### climate.orographicRainfall
 
-The extra rain that falls for every kilometre the air climbs. It is what soaks windward slopes, and what makes a coastal range the wettest place on a continent. At 0 mountains get no more rain than plains, though they still dry the air passing over them through [Orographic drying](#climate.orographicDrying).
+The extra rain that falls for every kilometre the air climbs. It is what soaks windward slopes, and what makes a coastal range the wettest place on a continent. At 0 mountains get no more rain than plains, though they still dry the air passing over them through [Orographic drying](#climate.orographicDrying). It is not used while [Conserve moisture](#climate.conserveMoisture) is on: the rain on a slope is then the water the climb takes from the air, which Orographic drying sets.
 
 ### climate.dryingPerDegree
 
@@ -115,7 +121,7 @@ The share of its moisture an air mass loses for every degree it travels over lan
 
 ### climate.orographicDrying
 
-The extra moisture lost for every kilometre the air climbs above anything it has crossed since it left the sea. This is what leaves a rain shadow behind a range. Only new height counts: once a range has wrung the air out, a second range of the same height takes nothing more. Raise it for starker deserts behind mountains.
+The extra moisture lost for every kilometre the air climbs above anything it has crossed since it left the sea. This is what leaves a rain shadow behind a range. Only new height counts: once a range has wrung the air out, a second range of the same height takes nothing more. Raise it for starker deserts behind mountains. While [Conserve moisture](#climate.conserveMoisture) is on, the water a climb takes falls on the slope, so raising it also soaks the windward side.
 
 ### climate.evaporationPerDegree
 
@@ -124,6 +130,18 @@ How quickly air takes moisture back up as it crosses open water. High values rec
 ### climate.moistureMixing
 
 How far eddies mix air between latitudes, in degrees. Since the wind walks each row of the map on its own, two neighbouring rows can end up with very different air if their land differs a little; without mixing that shows as thin east–west streaks of rain. A degree or two removes the streaks; much more starts blurring real contrasts between the wet and dry belts.
+
+### climate.conserveMoisture
+
+Whether the air keeps an account of its water. On, the rain that falls on a place is exactly the water the air passing over it loses there, the sea and the lakes add what evaporates from them, and the land gives part of its rain back ([Recycling](#climate.recycling)). A large lake then waters the land downwind of it, and a coast that takes most of the rain leaves less for the interior. Off, rain and drying are two separate rates that need not agree, as in worlds made before this setting existed.
+
+### climate.recycling
+
+How much of the water that evaporates from the land, from its soil and its plants, goes back into the air to fall again further on. At 0 all the rain of a continent comes straight from the sea. Higher values carry rain deeper inland, as the Amazon forest does for the land to its west. It only matters while [Conserve moisture](#climate.conserveMoisture) is on.
+
+### climate.evaporationModel
+
+How the stage works out how much water the air could take from wet ground in a year. **Seasonal** adds up the twelve months, each from its own temperature and its hours of daylight, so a place with hot summers loses more than an even one with the same yearly mean, and months that never thaw lose nothing. **Mean temperature** reads the yearly mean alone, as in worlds made before this setting existed. More evaporation means less water in the rivers and smaller lakes, more of them closed and salt.
 
 ### climate.seasonalDamping
 

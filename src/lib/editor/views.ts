@@ -17,7 +17,9 @@ export interface MapViewSettings {
 		| 'growingSeason'
 		| 'moisture'
 		| 'biomes'
-		| 'tectonics';
+		| 'tectonics'
+		| 'sediment'
+		| 'deltaLand';
 	baseLayer: 'plain' | 'land' | 'plate' | 'debug';
 	hillshade: boolean;
 	showRegions: boolean;

@@ -8,6 +8,10 @@ export function applyPatch(world: World, patch: WorldPatch): void {
 	for (const change of patch.graphChanges ?? []) {
 		switch (change.kind) {
 			case 'replaceGraph': {
+				if (change.graph instanceof Graph) {
+					world.graphs.set(change.graphId, change.graph);
+					break;
+				}
 				const graph = new Graph({ type: change.graph.options?.type ?? 'undirected' });
 				graph.import(change.graph);
 				world.graphs.set(change.graphId, graph);

@@ -1,4 +1,5 @@
 import { heightSteps } from './computeHeight.js';
+import { lendRowThreads } from '../../parallel/browserPool.js';
 import { runRows } from '../../parallel/rows.js';
 import type { HeightGenerator, HeightInput, HeightOutput } from './types.js';
 import type { HeightResponse } from './height.worker.js';
@@ -21,6 +22,7 @@ export const inlineHeightGenerator: HeightGenerator = {
  */
 export function createWorkerHeightGenerator(): HeightGenerator {
 	const worker = new Worker(new URL('./height.worker.ts', import.meta.url), { type: 'module' });
+	lendRowThreads(worker);
 	const pending = new Map<
 		number,
 		{ resolve: (value: HeightOutput) => void; reject: (reason: Error) => void }
@@ -57,6 +59,9 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 					: undefined;
 				const sutureRelief = input.sutureRelief ? new Float32Array(input.sutureRelief) : undefined;
 				const arcRelief = input.arcRelief ? new Float32Array(input.arcRelief) : undefined;
+				const runoff = input.runoff
+					? { ...input.runoff, data: new Float32Array(input.runoff.data) }
+					: undefined;
 				worker.postMessage(
 					{
 						id,
@@ -67,7 +72,8 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 							...(tectonics ? { tectonics } : {}),
 							...(hotspotRelief ? { hotspotRelief } : {}),
 							...(sutureRelief ? { sutureRelief } : {}),
-							...(arcRelief ? { arcRelief } : {})
+							...(arcRelief ? { arcRelief } : {}),
+							...(runoff ? { runoff } : {})
 						}
 					},
 					[
@@ -77,6 +83,7 @@ export function createWorkerHeightGenerator(): HeightGenerator {
 						...(hotspotRelief ? [hotspotRelief.buffer] : []),
 						...(sutureRelief ? [sutureRelief.buffer] : []),
 						...(arcRelief ? [arcRelief.buffer] : []),
+						...(runoff ? [runoff.data.buffer] : []),
 						// Made for this run alone: sent without a copy.
 						...(input.skeleton ? curveTransfers(input.skeleton.curves) : [])
 					]

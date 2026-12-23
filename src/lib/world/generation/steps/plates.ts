@@ -14,6 +14,7 @@ import type { RegionAttributes, RegionEdgeAttributes } from './regions.js';
 import { regionOrder } from '../regionRaster.js';
 import { hashString } from '../rng.js';
 import type { Rng } from '../rng.js';
+import { hypot } from '../../geometry/hypot.js';
 
 const STEP_ID = 'plates';
 
@@ -393,7 +394,7 @@ function describePlate(
 	}
 	const centroid: Position = [
 		round(Math.atan2(sy, sx) / toRad, 4),
-		round(Math.atan2(sz, Math.hypot(sx, sy)) / toRad, 4)
+		round(Math.atan2(sz, hypot(sx, sy)) / toRad, 4)
 	];
 	const landShare = area > 0 ? land / area : 0;
 
@@ -422,7 +423,7 @@ function describePlate(
 		density: round(random.next(), 6)
 	};
 	const [east, north] = plateVelocity(plate, centroid[0], centroid[1]);
-	plate.speed = round(Math.hypot(east, north), 2);
+	plate.speed = round(hypot(east, north), 2);
 	plate.heading = round((Math.atan2(east, north) / toRad + 360) % 360, 1);
 	return plate;
 }

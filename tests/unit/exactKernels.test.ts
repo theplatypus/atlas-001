@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { gaussianBlur } from '../../src/lib/world/generation/vector/smooth.js';
 import { chamferNearest } from '../../src/lib/world/generation/distanceField.js';
 import type { DistanceOptions } from '../../src/lib/world/generation/distanceField.js';
+import { hypot } from '../../src/lib/world/geometry/hypot.js';
 import { rngFromString } from '../../src/lib/world/generation/rng.js';
 
 /**
@@ -189,3 +190,25 @@ function referenceNearest(
 	}
 	return { distance: dist, source };
 }
+
+describe('the two-argument hypotenuse', () => {
+	it('is Math.hypot to the last bit', () => {
+		const rng = rngFromString('hypot');
+		let differ = 0;
+		for (let i = 0; i < 1_000_000; i++) {
+			// Sizes from far below a cell to far beyond a world, of either sign.
+			const a = (rng.next() * 2 - 1) * 10 ** (rng.next() * 24 - 12);
+			const b = (rng.next() * 2 - 1) * 10 ** (rng.next() * 24 - 12);
+			if (!Object.is(hypot(a, b), Math.hypot(a, b))) differ++;
+		}
+		expect(differ).toBe(0);
+	});
+
+	it('agrees at the ends of the range', () => {
+		const ends = [0, -0, 1, -1, 5e-324, 1e-200, 1e200, Infinity, -Infinity];
+		for (const a of ends)
+			for (const b of ends) expect(Object.is(hypot(a, b), Math.hypot(a, b))).toBe(true);
+		expect(hypot(NaN, 1)).toBeNaN();
+		expect(hypot(0, NaN)).toBeNaN();
+	});
+});

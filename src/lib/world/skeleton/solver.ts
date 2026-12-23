@@ -45,6 +45,11 @@ export interface SolverOptions {
 	seedWord: number;
 	iterations?: number;
 	rerouteEvery?: number;
+	/**
+	 * How much water each point sheds, against the mean: its area counts as
+	 * that much more in the power to erode. Absent, every point sheds alike.
+	 */
+	wetness?: Float64Array;
 }
 
 /**
@@ -118,6 +123,9 @@ export function solveStreamPower(
 	const receiverSlot = new Int32Array(n).fill(-1);
 	const order = new Int32Array(n);
 	const area = new Float64Array(n);
+	const { wetness } = options;
+	/** Area weighted by the water it sheds: the area itself when all shed alike. */
+	const water = wetness ? new Float64Array(n) : area;
 	const filled = new Float64Array(n);
 	const factor = new Float64Array(n);
 	const heap = new IndexHeap(n);
@@ -186,10 +194,18 @@ export function solveStreamPower(
 			const r = receiver[i]!;
 			if (r >= 0) area[r] = area[r]! + area[i]!;
 		}
+		if (wetness) {
+			for (let i = 0; i < n; i++) water[i] = points.areaKm2[i]! * wetness[i]!;
+			for (let k = n - 1; k >= 0; k--) {
+				const i = order[k]!;
+				const r = receiver[i]!;
+				if (r >= 0) water[r] = water[r]! + water[i]!;
+			}
+		}
 		// The stream-power factor of each point's edge to its receiver.
 		for (let i = 0; i < n; i++) {
 			const s = receiverSlot[i]!;
-			factor[i] = s < 0 ? 0 : (erodibility(i, s) * TIME_STEP * Math.sqrt(area[i]!)) / lengthKm[s]!;
+			factor[i] = s < 0 ? 0 : (erodibility(i, s) * TIME_STEP * Math.sqrt(water[i]!)) / lengthKm[s]!;
 		}
 		for (let i = 0; i < n; i++) {
 			const t = (Math.log2(area[i]! / finest) - GRAIN_FROM) / (GRAIN_TO - GRAIN_FROM);

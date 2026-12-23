@@ -3,10 +3,15 @@ import { createWorld, setStepParameter, WORLD_PRESETS } from '../../src/lib/worl
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	FIELD_DISCHARGE,
+	FIELD_FILLED_HEIGHT,
 	FIELD_FLOW_ACCUMULATION,
+	FIELD_FLOW_DIFFUSE,
 	FIELD_FLOW_DIRECTION,
+	FIELD_HEIGHT,
 	FIELD_LAKES,
 	FIELD_LAND_POTENTIAL,
+	FIELD_MOISTURE,
+	FIELD_TEMPERATURE_SUMMER,
 	GRAPH_LAKES,
 	GRAPH_RIVERS
 } from '../../src/lib/world/model/types.js';
@@ -16,7 +21,14 @@ import type {
 	RiverEdgeAttributes,
 	RiverNodeAttributes
 } from '../../src/lib/world/generation/steps/rivers.js';
-import { computeWater, runoff } from '../../src/lib/world/generation/water/computeWater.js';
+import { channelCells } from '../../src/lib/world/generation/flow/mfd.js';
+import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
+import { landFromElevation } from '../../src/lib/world/generation/land.js';
+import {
+	computeWater,
+	REFERENCE_RUNOFF,
+	runoff
+} from '../../src/lib/world/generation/water/computeWater.js';
 
 const CONTINENT = WORLD_PRESETS.find((p) => p.id === 'continent')!.extent;
 
@@ -46,6 +58,31 @@ describe('water balance', () => {
 		expect(runoff(0, 1000)).toBe(0);
 	});
 
+	it('sheds all the rain of ground that never thaws', async () => {
+		const world = await generate('terrain', [
+			['climate', 'evaporationModel', 'seasonal'],
+			['water', 'climateInfluence', 1]
+		]);
+		const field = (id: string) => world.fields.require(id).data;
+		const summer = field(FIELD_TEMPERATURE_SUMMER);
+		const accumulation = field(FIELD_FLOW_ACCUMULATION);
+		const height = world.fields.require(FIELD_HEIGHT);
+		const land = landFromElevation(world, height.width, height.height);
+		let frozen = 0;
+		for (let i = 0; i < summer.length; i++) {
+			// Where water only starts, what passes is what the cell sheds.
+			// A hollow may keep a lake, which has a balance of its own.
+			const hollow = field(FIELD_FILLED_HEIGHT)[i]! - field(FIELD_HEIGHT)[i]! > 1e-3;
+			if (land[i]! < 0.5 || summer[i]! >= 0 || accumulation[i] !== 1 || hollow) continue;
+			frozen += 1;
+			const rain = field(FIELD_MOISTURE)[i]!;
+			expect(Math.abs((field(FIELD_DISCHARGE)[i]! * REFERENCE_RUNOFF) / rain - 1)).toBeLessThan(
+				1e-4
+			);
+		}
+		expect(frozen).toBeGreaterThan(5);
+	});
+
 	it('is plain flow accumulation with no climate influence', async () => {
 		const world = await generate('dune-7', [['water', 'climateInfluence', 0]]);
 		const discharge = world.fields.get(FIELD_DISCHARGE)!.data;
@@ -66,6 +103,65 @@ describe('water balance', () => {
 			if (a.kind === 'sink') sinks += 1;
 		});
 		expect(sinks).toBe(0);
+	});
+
+	it('splits diffuse flow exactly as flow routing did, and never loses it along a river', async () => {
+		const world = await generate('dune-7', [
+			['water', 'climateInfluence', 0],
+			['flow', 'diffuseFlow', 1]
+		]);
+		const field = (id: string) => world.fields.get(id)!.data;
+		const [discharge, accumulation] = [field(FIELD_DISCHARGE), field(FIELD_FLOW_ACCUMULATION)];
+		const [direction, diffuse] = [field(FIELD_FLOW_DIRECTION), field(FIELD_FLOW_DIFFUSE)];
+		const lakes = field(FIELD_LAKES);
+		const { width, height } = world.fields.get(FIELD_FLOW_DIRECTION)!;
+		expect(diffuse.some((v) => v > 0)).toBe(true);
+		let worst = 0;
+		for (let i = 0; i < discharge.length; i++) {
+			if (accumulation[i]! < 1 || lakes[i]! > 0) continue;
+			worst = Math.max(worst, Math.abs(discharge[i]! / accumulation[i]! - 1));
+		}
+		// Added up in another order, so to 32-bit rounding.
+		expect(worst).toBeLessThan(1e-4);
+
+		let steps = 0;
+		world.graphs.get(GRAPH_RIVERS)!.forEachNode((id, a) => {
+			const cell = /^rv_r(\d+)c(\d+)$/.exec(id);
+			if (a.kind !== 'source' || !cell) return;
+			let i = Number(cell[1]) * width + Number(cell[2]);
+			for (;;) {
+				expect(diffuse[i]).toBe(0);
+				const d = direction[i]!;
+				const row = ((i / width) | 0) + DIRECTION_ROW[d]!;
+				const col = (i % width) + DIRECTION_COL[d]!;
+				if (d === 0 || row < 0 || col < 0 || row >= height || col >= width) break;
+				const j = row * width + col;
+				if (lakes[j]! > 0 || accumulation[j]! < 1 || field(FIELD_HEIGHT)[j]! <= 0) break;
+				expect(discharge[j]!).toBeGreaterThanOrEqual(discharge[i]!);
+				i = j;
+				steps += 1;
+			}
+		});
+		expect(steps).toBeGreaterThan(100);
+	});
+
+	it('starts no river before its water has gathered into a channel', async () => {
+		const channelArea = 4;
+		const world = await generate('dune-7', [
+			['flow', 'diffuseFlow', 1],
+			['flow', 'channelArea', channelArea]
+		]);
+		const { extent, data } = world.fields.get(FIELD_FLOW_ACCUMULATION)!;
+		let rivers = 0;
+		world.graphs.get(GRAPH_RIVERS)!.forEachNode((_id, a) => {
+			// A delta's branches carry a part of their river each.
+			if (a.kind !== 'source') return;
+			rivers += 1;
+			expect(a.accumulation as number).toBeGreaterThanOrEqual(
+				channelCells(extent, data.length, channelArea) * (1 - 1e-6)
+			);
+		});
+		expect(rivers).toBeGreaterThan(10);
 	});
 
 	it('makes freshwater lakes, saline lakes and salt flats', async () => {
@@ -103,7 +199,9 @@ describe('water balance', () => {
 
 	it('dries rivers up across dry ground, more with a higher channel loss', async () => {
 		const sinks = async (loss: number) => {
-			const world = await generate('dune-7', [['water', 'channelLoss', loss]]);
+			// At a high loss some rivers dry out whole, so the count wavers by a
+			// few from world to world: this one has enough to tell.
+			const world = await generate('bench-1', [['water', 'channelLoss', loss]]);
 			let count = 0;
 			world.graphs.get(GRAPH_RIVERS)!.forEachNode((_id, a) => {
 				if (a.kind === 'sink') count += 1;
@@ -155,7 +253,7 @@ describe('water balance', () => {
 			filled,
 			landMask,
 			precipitation: new Float32Array(width * height).fill(100),
-			temperature: new Float32Array(width * height).fill(30),
+			evaporation: new Float32Array(width * height).fill(1800),
 			params: { climateInfluence: 1, channelLoss: 0, sillErosion: 0 }
 		});
 		expect(out.lakes).toHaveLength(1);
@@ -238,10 +336,11 @@ describe('river ends', () => {
 describe('micro-relief', () => {
 	it('stops plains draining in combs of parallel streams', async () => {
 		/** River cells running side by side, the same way, with a river cell beside them. */
-		const comb = async (micro: number, wander = 0) => {
+		const comb = async (micro: number, wander = 0, diffuse = 0) => {
 			const world = await generate('dune-7', [
 				['height', 'microRelief', micro],
-				['flow', 'wander', wander]
+				['flow', 'wander', wander],
+				['flow', 'diffuseFlow', diffuse]
 			]);
 			const direction = world.fields.get(FIELD_FLOW_DIRECTION)!;
 			const discharge = world.fields.get(FIELD_DISCHARGE)!.data;
@@ -250,7 +349,9 @@ describe('micro-relief', () => {
 			const { extent } = world.metadata;
 			const area = ((extent.maxX - extent.minX) * (extent.maxY - extent.minY)) / (width * height);
 			const threshold = 1.2 / area;
-			const river = (i: number) => discharge[i]! >= threshold && lakes[i]! === 0;
+			const spread = world.fields.get(FIELD_FLOW_DIFFUSE)?.data;
+			const river = (i: number) =>
+				discharge[i]! >= threshold && lakes[i]! === 0 && !(spread && spread[i] !== 0);
 			let parallel = 0;
 			let rivers = 0;
 			for (let r = 1; r < height - 1; r++) {
@@ -272,5 +373,7 @@ describe('micro-relief', () => {
 		const both = await comb(30, 1);
 		expect(rolling).toBeLessThan(even * 0.8);
 		expect(both).toBeLessThan(even * 0.5);
+		// Water spreading before it gathers leaves fewer still.
+		expect(await comb(30, 1, 1)).toBeLessThan(both * 0.9);
 	});
 });

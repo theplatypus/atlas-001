@@ -76,12 +76,12 @@ function curvesOf(valleys: [number, number, number][][]): SkeletonCurves {
 const EXTENT = { minX: -10, minY: -10, maxX: 10, maxY: 10 };
 
 /**
- * Region `bench-3`, generated once for the whole file. The bands are for the
+ * Region `bench-7`, generated once for the whole file. The bands are for the
  * median of many worlds, and this one is close to it: single worlds can stand
- * just outside, as `bench-1` does (docs/binary-world-format/measurements.md).
+ * just outside, as `bench-1` and `bench-3` do with ice by the climate.
  */
 let regionWorld: Promise<CalibrationWorld> | undefined;
-const regionBench = () => (regionWorld ??= calibrationWorld('region', 'bench-3'));
+const regionBench = () => (regionWorld ??= calibrationWorld('region', 'bench-7'));
 
 /** A band check. */
 function bandCheck(id: string, value: () => number | Promise<number>, timeout?: number) {
@@ -104,13 +104,13 @@ describe('calibration windows', () => {
 	}, 60_000);
 
 	it('are the same every time, in the same order', async () => {
-		const again = await calibrationWorld('region', 'bench-3');
+		const again = await calibrationWorld('region', 'bench-7');
 		expect(again.windows.map((w) => [w.x, w.y])).toEqual(region.windows.map((w) => [w.x, w.y]));
 	}, 60_000);
 
 	it('are at least four on the region, each where the skeleton alone shapes the ground', () => {
 		console.log(
-			`region bench-3: ${region.windows.length} windows, beds ${region.windows.map((w) => w.z.toFixed(0)).join(', ')} m`
+			`region bench-7: ${region.windows.length} windows, beds ${region.windows.map((w) => w.z.toFixed(0)).join(', ')} m`
 		);
 		expect(region.windows.length).toBeGreaterThanOrEqual(4);
 		for (const w of region.windows) expect(fullShare(region.skeleton.share, w.x, w.y)).toBe(true);
@@ -120,7 +120,7 @@ describe('calibration windows', () => {
 		const hack = hackFit(region.curves, region.prepared);
 		const ratios = bifurcationRatios(hortonCounts(region.curves.valleys.order));
 		console.log(
-			`region bench-3: Hack exponent ${hack.exponent.toFixed(3)} over ${hack.count} anchors, ` +
+			`region bench-7: Hack exponent ${hack.exponent.toFixed(3)} over ${hack.count} anchors, ` +
 				`bifurcation ratios ${ratios.map((r) => r.toFixed(2)).join(', ')}`
 		);
 		expect(hack.count).toBeGreaterThan(50);
@@ -258,7 +258,7 @@ describe('close-zoom measures', () => {
 	});
 });
 
-describe('region bench-3 against real ranges', () => {
+describe('region bench-7 against real ranges', () => {
 	let region: CalibrationWorld;
 	beforeAll(async () => {
 		region = await regionBench();

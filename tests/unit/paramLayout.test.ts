@@ -92,6 +92,7 @@ describe('parameter layout', () => {
 			'Plates & mountains',
 			'Volcanoes & islands',
 			'Terrain texture',
+			'Valleys & erosion',
 			'Quality'
 		]);
 	});

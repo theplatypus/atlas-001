@@ -18,7 +18,8 @@ scope.onmessage = (event: MessageEvent<FlowRequest>) => {
 		scope.postMessage({ id, output } satisfies FlowResponse, [
 			output.direction.buffer,
 			output.accumulation.buffer,
-			output.filled.buffer
+			output.filled.buffer,
+			...(output.diffuse ? [output.diffuse.buffer] : [])
 		]);
 	} catch (error) {
 		scope.postMessage({

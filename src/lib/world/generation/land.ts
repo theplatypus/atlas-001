@@ -110,18 +110,54 @@ function raiseToRaisedGround(
 		}
 	}
 	if (!any) return false;
-	const distance = signedCoastDistance(raised, {
-		width: mask.width,
-		height: mask.height,
-		cellWidth: 1,
-		cellHeight: 1,
-		wrapX: gridGeometry(world.metadata.extent, mask.width, mask.height).wrapX
-	});
+	const distance = raisedDistance(
+		raised,
+		mask.width,
+		mask.height,
+		gridGeometry(world.metadata.extent, mask.width, mask.height).wrapX
+	);
 	for (let i = 0; i < values.length; i++) {
 		const island = distance[i]! * ISLAND_SLOPE;
 		if (island > values[i]!) values[i] = island;
 	}
 	return true;
+}
+
+/** The last raised ground measured, and its distances. */
+let lastRaised:
+	{ raised: Float32Array; width: number; wrapX: boolean; distance: Float32Array } | undefined;
+
+/**
+ * Signed distance to the shores of the raised ground, in cells. Four stages
+ * and the close-zoom detail ask for the same one in turn: it is kept, and
+ * given again only for ground that is the same cell for cell.
+ */
+function raisedDistance(
+	raised: Float32Array,
+	width: number,
+	height: number,
+	wrapX: boolean
+): Float32Array {
+	const last = lastRaised;
+	if (
+		last &&
+		last.width === width &&
+		last.wrapX === wrapX &&
+		last.raised.length === raised.length
+	) {
+		let i = 0;
+		while (i < raised.length && raised[i] === last.raised[i]) i++;
+		if (i === raised.length) return last.distance;
+	}
+	const distance = signedCoastDistance(raised, {
+		width,
+		height,
+		cellWidth: 1,
+		cellHeight: 1,
+		wrapX
+	});
+	lastRaised = { raised, width, wrapX, distance };
+	return distance;
 }
 
 /**
