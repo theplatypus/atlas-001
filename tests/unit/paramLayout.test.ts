@@ -72,6 +72,7 @@ describe('parameter layout', () => {
 				'height.hotspotIslands',
 				'height.arcVolcanoes',
 				'height.coastalIslands',
+				'height.islandsOffEdges',
 				'landMask.continentalIslands',
 				'landMask.straitWidth'
 			].sort()

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
-import { invalidateDownstream, runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
+import {
+	artifactState,
+	invalidateDownstream,
+	orderedSteps,
+	runStale,
+	runStep
+} from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
 	ARTIFACT_LAND_MASK,
@@ -278,6 +284,39 @@ describe('closed edges', () => {
 		}
 		// Without it the frame does cut land, on at least one of these worlds.
 		expect(open).toBeGreaterThan(0);
+	}, 60_000);
+
+	it('keeps every island off the frame, where open edges cut some', async () => {
+		/** Island cells on the frame and one cell in, where a shore shaved along it would run. */
+		const islandsByFrame = async (world: World) => {
+			for (const step of orderedSteps()) {
+				if (step.outputs.some((o) => artifactState(world, o) !== 'valid')) {
+					await runStep(world, step.id);
+				}
+				// The islands rise in the height stage: nothing after it is needed.
+				if (step.id === 'height') break;
+			}
+			const { width, height, data } = world.fields.get(FIELD_ISLANDS)!;
+			const found = [0, 0];
+			for (let i = 0; i < data.length; i++) {
+				const row = Math.floor(i / width);
+				const col = i % width;
+				const inward = Math.min(row, col, height - 1 - row, width - 1 - col);
+				if (data[i] && inward <= 1) found[inward]! += 1;
+			}
+			return found;
+		};
+		// Worlds with hotspot and arc volcanoes standing on the edge.
+		for (const seed of ['frame-7', 'frame-16']) {
+			const world = createWorld({ seed });
+			setStepParameter(world, 'height', 'resolution', 256);
+			expect(await islandsByFrame(world), seed).toEqual([0, 0]);
+			setStepParameter(world, 'height', 'islandsOffEdges', false);
+			expect((await islandsByFrame(world))[0], seed).toBeGreaterThan(0);
+			setStepParameter(world, 'height', 'islandsOffEdges', true);
+			setStepParameter(world, 'landMask', 'closedEdges', false);
+			expect((await islandsByFrame(world))[0], seed).toBeGreaterThan(0);
+		}
 	}, 60_000);
 
 	it('still lets a region on the edge be made land by hand', async () => {

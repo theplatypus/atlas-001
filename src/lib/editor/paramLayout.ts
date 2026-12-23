@@ -136,7 +136,8 @@ export const TOPICS: readonly Topic[] = [
 					main('height', 'coastalIslands', ['archipelago', 'drowned']),
 					main('landMask', 'continentalIslands', ['strait', 'archipelago']),
 					p('intraplate', 'trackAge', { aliases: ['hotspot', 'chain', 'volcano'] }),
-					p('landMask', 'straitWidth', { aliases: ['continental islands'] })
+					p('landMask', 'straitWidth', { aliases: ['continental islands'] }),
+					p('height', 'islandsOffEdges', { aliases: ['border', 'frame', 'closed edges'] })
 				]
 			}
 		]

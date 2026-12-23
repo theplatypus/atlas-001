@@ -86,6 +86,12 @@ export interface HeightParams extends Record<string, unknown> {
 	 */
 	coastalIslands?: number;
 	/**
+	 * Whether islands sink near the closed edges of a bounded world, so that
+	 * the frame cuts none in two. Optional so worlds saved before it existed
+	 * still load; absent is off, where volcanic islands may be cut.
+	 */
+	islandsOffEdges?: boolean;
+	/**
 	 * Height of the worn-down old ranges along sutures, in metres. Optional
 	 * so worlds saved before it existed still load; absent is none.
 	 */
@@ -106,6 +112,11 @@ export interface HeightInput {
 	landMaskWidth: number;
 	landMaskHeight: number;
 	params: HeightParams;
+	/**
+	 * The land mask's "Closed edges": with `islandsOffEdges`, no island of a
+	 * bounded world reaches the frame. Absent is off; no effect on a planet.
+	 */
+	closedEdges?: boolean;
 	/**
 	 * Region generating sites as x,y pairs. Every grid cell is attributed to the
 	 * nearest site, so the per-region statistics are computed here rather than

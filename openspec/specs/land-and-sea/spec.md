@@ -38,10 +38,22 @@ The coast SHALL follow region borders to the degree set by "region influence" (d
 
 On a bounded world with "closed edges" on (the default), every region holding a cell on the frame of the grid, and any clip margin outside the regions, SHALL be sea, so each continent ends on a coast of its own instead of being cut by the frame. The option SHALL have no effect on a planet. A manual override SHALL still make such a region land.
 
+With closed edges and the height stage's "Keep islands off edges" (on by default for a new world) both on, no island of any origin SHALL reach the frame either: within 0.6 of the spacing between regions from it, the relief that raises hotspot, arc and coastal islands SHALL be sunk, the more the nearer the frame and entirely on it, so an island there ends on a round shore of its own or stays below the sea. Volcanoes and drowned relief farther in SHALL be unchanged. With either off, a volcanic island MAY be cut by the frame. A world saved without "Keep islands off edges" SHALL treat it as off, and regenerate the islands it had.
+
 #### Scenario: No land on the frame
 
 - **WHEN** a bounded world is generated with closed edges on
 - **THEN** no land cell lies on the outermost rows or columns of the mask
+
+#### Scenario: No island on the frame
+
+- **WHEN** a bounded world whose volcanoes stand at its edge is generated with closed edges and "Keep islands off edges" on
+- **THEN** no island cell lies on the outermost rows or columns of the elevation, and with either off some do
+
+#### Scenario: A world saved before islands were kept off the edges
+
+- **WHEN** a world saved, whole or as a recipe, without "Keep islands off edges" is loaded and regenerated
+- **THEN** the switch is off, and its elevation and islands are identical to those it was saved with
 
 #### Scenario: Open edges cut land
 

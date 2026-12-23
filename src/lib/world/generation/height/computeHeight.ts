@@ -123,6 +123,10 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		...arcOptional,
 		half,
 		...(skeleton ? { skeleton, weight } : {}),
+		edgeWidth:
+			input.closedEdges && input.params.islandsOffEdges === true && !prepared.grid.wrapX
+				? edgeWidth(extent, input.sites)
+				: 0,
 		sites: input.sites
 	};
 	const rows = yield {
@@ -175,6 +179,8 @@ export interface HeightRowsShared {
 	half: HalfLandGrid;
 	skeleton?: PreparedSkeleton;
 	weight?: Float32Array;
+	/** How far from the frame islands start to sink, in world units; 0 where they may reach it. */
+	edgeWidth: number;
 	sites: Float64Array;
 }
 
@@ -193,7 +199,7 @@ export function heightRows(
 	to: number,
 	memo: Map<string, unknown>
 ): RowOutput {
-	const { width: gridWidth, height: gridHeight, coast, weight } = shared;
+	const { width: gridWidth, height: gridHeight, coast, weight, edgeWidth } = shared;
 	const { extent, params } = shared.terrain;
 	// Every query writes to the skeleton's scratch: each thread has its own.
 	let skeleton = memo.get('skeleton') as PreparedSkeleton | undefined;
@@ -284,6 +290,7 @@ export function heightRows(
 				if (value < LAND_FLOOR) value = LAND_FLOOR;
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
+				const sunk = edgeWidth > 0 ? edgeSink(col, row, shared, edgeWidth) : 0;
 				const [wx, wy] = terrain.warp(x, y, warped);
 				const basin = toUnit(basinNoise.fbm(wx, wy, fbmParams));
 				value = -params.maxDepth * offshore * (0.35 + 0.65 * basin);
@@ -301,6 +308,12 @@ export function heightRows(
 					// as hotspot volcanoes are.
 					if (arcField) arcAdded = arcHeight * rangeShare * arcField[i]! * offshore;
 					if (islandsOn) {
+						// Near a closed edge, sunk clear of the frame.
+						if (sunk > 0) {
+							const share = sunk * rangeShare * offshore;
+							hotAdded = Math.max(0, hotAdded - share * hotspotHeight);
+							arcAdded = Math.max(0, arcAdded - share * arcHeight);
+						}
 						// The sea floor first, held under the sea as ever; then the
 						// volcanoes set on it, which break the surface where a cone
 						// is taller than the water is deep.
@@ -319,6 +332,7 @@ export function heightRows(
 				const reach = terrain.drownedReach(-distance);
 				if (reach > 0 && value + reach > 0) {
 					coastAdded = terrain.drowned(x, y, half.province(col, row), -distance);
+					if (sunk > 0) coastAdded = Math.max(0, coastAdded - sunk * reach);
 					value += coastAdded;
 				}
 			}
@@ -453,6 +467,38 @@ function finishHeight(
  * above 0 m, so the mask's land must never sit on it.
  */
 export const LAND_FLOOR = 1;
+
+/**
+ * How far from a closed edge islands start to sink, in region spacings. Land
+ * regions stop one region short of the frame; islands stop within one too.
+ */
+const EDGE_WIDTH = 0.6;
+
+function edgeWidth(extent: HeightInput['extent'], sites: Float64Array): number {
+	const area = (extent.maxX - extent.minX) * (extent.maxY - extent.minY);
+	return EDGE_WIDTH * Math.sqrt(area / Math.max(sites.length / 2, 1));
+}
+
+/**
+ * How far islands are sunk at a cell near a closed edge, as a share of the
+ * tallest their relief can be: 1 on the frame, so none can stand there, down
+ * to 0 `reach` world units in, easing in so the sea floor shows no crease
+ * there. Subtracted, not multiplied: a cone less a slope
+ * still has a round shore, where a cone scaled down has one along the frame.
+ */
+function edgeSink(
+	col: number,
+	row: number,
+	shared: Pick<HeightRowsShared, 'terrain' | 'width' | 'height'>,
+	reach: number
+): number {
+	const { width, height } = shared;
+	const { extent } = shared.terrain;
+	const dx = (Math.min(col, width - 1 - col) / width) * (extent.maxX - extent.minX);
+	const dy = (Math.min(row, height - 1 - row) / height) * (extent.maxY - extent.minY);
+	const near = Math.max(0, 1 - Math.min(dx, dy) / reach);
+	return near * near;
+}
 
 /** Mountain relief, m, from which the skeleton starts to shape the ground, and by which it does entirely. */
 const MOUNTAIN_FROM = 100;

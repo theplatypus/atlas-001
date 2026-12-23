@@ -102,6 +102,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 		hotspotIslands: true,
 		arcVolcanoes: 4000,
 		coastalIslands: 0.5,
+		islandsOffEdges: true,
 		ancientRelief: 1500,
 		deposition: 1
 	},
@@ -341,6 +342,12 @@ export const heightStep: GenerationStep<HeightParams> = {
 			step: 0.05
 		},
 		{
+			key: 'islandsOffEdges',
+			label: 'Keep islands off edges',
+			summary: 'With closed edges, sinks islands near the edge of the map so none is cut in two.',
+			kind: 'boolean'
+		},
+		{
 			key: 'arcVolcanoes',
 			label: 'Arc volcanoes',
 			summary: 'Height of the volcanoes behind a trench where two oceanic plates meet.',
@@ -438,6 +445,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			landMaskWidth: landMask.width,
 			landMaskHeight: landMask.height,
 			params,
+			closedEdges: world.pipeline.stepParams.landMask?.closedEdges === true,
 			sites,
 			...(skeleton ? { skeleton } : {}),
 			...(runoff

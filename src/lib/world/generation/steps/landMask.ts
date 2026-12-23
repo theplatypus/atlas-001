@@ -70,6 +70,7 @@ export interface LandMaskParams extends Record<string, unknown> {
 	/**
 	 * Make every region touching the edge of a bounded world sea, so each
 	 * continent ends on a coast of its own instead of being cut by the frame.
+	 * The height stage reads it too, to keep islands off the frame.
 	 * No effect on a planet, which has no edge. Optional so worlds saved
 	 * before it existed load as they were.
 	 */

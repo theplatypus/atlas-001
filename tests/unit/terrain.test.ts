@@ -1,5 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createWorld, recordEdit, setStepParameter } from '../../src/lib/world/model/world.js';
+import {
+	createWorld,
+	recordEdit,
+	setStepParameter,
+	WORLD_PRESETS
+} from '../../src/lib/world/model/world.js';
 import { artifactState, runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	ARTIFACT_HEIGHT,
@@ -454,6 +459,7 @@ function heightInputFor(world: World, withSkeleton = true): HeightInput {
 		landMaskWidth: landMask.width,
 		landMaskHeight: landMask.height,
 		params: { ...(world.pipeline.stepParams.height as HeightParams) },
+		closedEdges: world.pipeline.stepParams.landMask?.closedEdges === true,
 		sites,
 		...(withSkeleton && valleys && ridges
 			? {
@@ -1331,6 +1337,60 @@ describe('coastal islands', () => {
 		}
 		expect(cells).toBeGreaterThan(0);
 		expect(kept / cells).toBeGreaterThanOrEqual(2 / 3);
+	});
+});
+
+/** Depth of an island set back under the sea, m. */
+const SHOAL = -1;
+
+describe('islands at closed edges', () => {
+	it('sinks islands near the frame alone, and leaves the land and the rest of the sea as they were', async () => {
+		const world = createWorld({ seed: 'frame-16' });
+		await runStale(world);
+		const input = heightInputFor(world, false);
+		const open = computeHeight({ ...input, closedEdges: false });
+		const closed = computeHeight({ ...input, closedEdges: true });
+		const mask = maskOn(world, open);
+		const { width, height } = open;
+		const { extent } = world.metadata;
+		const spanX = extent.maxX - extent.minX;
+		const spanY = extent.maxY - extent.minY;
+		const band = 0.6 * Math.sqrt((spanX * spanY) / (input.sites.length / 2));
+		let cut = 0;
+		let kept = 0;
+		for (let i = 0; i < open.data.length; i++) {
+			const row = Math.floor(i / width);
+			const col = i % width;
+			const inward = Math.min(
+				(Math.min(col, width - 1 - col) / width) * spanX,
+				(Math.min(row, height - 1 - row) / height) * spanY
+			);
+			if (inward === 0) {
+				expect(closed.islands[i], `cell ${i}`).toBe(0);
+				if (open.islands[i]) cut += 1;
+			}
+			if (mask[i]! >= 0.5 || inward >= band) {
+				expect(closed.data[i]!, `cell ${i}`).toBe(open.data[i]!);
+				if (closed.islands[i]) kept += 1;
+			} else if (closed.data[i] !== SHOAL) {
+				// A shoal is what is left of an island under two cells.
+				expect(closed.data[i]!, `cell ${i}`).toBeLessThanOrEqual(open.data[i]!);
+			}
+		}
+		expect(cut).toBeGreaterThan(0);
+		expect(kept).toBeGreaterThan(0);
+	});
+
+	it('does nothing on a planet, which has no frame', async () => {
+		const extent = WORLD_PRESETS.find((p) => p.id === 'planet')!.extent;
+		const world = createWorld({ seed: 'frame-planet', extent });
+		setStepParameter(world, 'height', 'resolution', 128);
+		await runStale(world);
+		const input = heightInputFor(world, false);
+		const open = computeHeight({ ...input, closedEdges: false });
+		const closed = computeHeight({ ...input, closedEdges: true });
+		expect(open.islands.some((v) => v > 0)).toBe(true);
+		expect(closed.data).toEqual(open.data);
 	});
 });
 

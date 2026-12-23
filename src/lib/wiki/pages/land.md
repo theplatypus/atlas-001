@@ -68,7 +68,7 @@ How many control points seed the regions, and so how many regions there are. Few
 
 ### landMask.closedEdges
 
-Makes every region that touches the frame of a bounded world sea, so each continent ends on a coast of its own instead of being cut off by the edge of the map. Because land is still decided region by region, a continent that would have run off the map stops one region short of it, on a coast bent and roughened like any other. Off, land can run straight into the frame. It has no effect on a planet that wraps all the way round, which has no edge.
+Makes every region that touches the frame of a bounded world sea, so each continent ends on a coast of its own instead of being cut off by the edge of the map. Because land is still decided region by region, a continent that would have run off the map stops one region short of it, on a coast bent and roughened like any other. Islands rise later, from the sea floor; [Keep islands off edges](#height.islandsOffEdges) does the same for them. Off, land and islands can run straight into the frame. It has no effect on a planet that wraps all the way round, which has no edge.
 
 ### landMask.continentBias
 

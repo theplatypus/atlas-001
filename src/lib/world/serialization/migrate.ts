@@ -46,6 +46,9 @@ export function migrateLoaded(world: World): void {
 	}
 	// So did volcanic islands: off, so seamounts stay under the sea.
 	if (heightParams && !('hotspotIslands' in heightParams)) heightParams.hotspotIslands = false;
+	// And keeping islands off the edges: off, so the islands the frame cuts
+	// regenerate as they were.
+	if (heightParams && !('islandsOffEdges' in heightParams)) heightParams.islandsOffEdges = false;
 	// Hotspots were placed by the intra-plate stage, which held their count.
 	// They have a stage of their own now; the count moves to it.
 	const intraplateParams = pipeline?.stepParams?.intraplate;

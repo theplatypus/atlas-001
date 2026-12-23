@@ -178,6 +178,7 @@ describe('world serialization', () => {
 		expect(world.pipeline.stepParams.hotspots).toEqual({ count: 3 });
 		expect(world.pipeline.stepParams.intraplate).not.toHaveProperty('hotspotCount');
 		expect(world.pipeline.stepParams.height!.hotspotIslands).toBe(false);
+		expect(world.pipeline.stepParams.height!.islandsOffEdges).toBe(false);
 		expect(world.metadata.counters.manualHotspot).toBe(0);
 		expect(world.pipeline.artifacts[ARTIFACT_HOTSPOTS]).toBeUndefined();
 		const savedHeight = Array.from(world.fields.require(FIELD_HEIGHT).data);
@@ -222,6 +223,7 @@ describe('world serialization', () => {
 		});
 		const restored = await roundTrip(world);
 		expect(restored.pipeline.stepParams.height!.hotspotIslands).toBe(true);
+		expect(restored.pipeline.stepParams.height!.islandsOffEdges).toBe(true);
 		expect(restored.pipeline.stepParams.hotspots).toEqual(world.pipeline.stepParams.hotspots);
 		expect(restored.metadata.counters.manualHotspot).toBe(1);
 		expect(restored.graphs.require(GRAPH_HOTSPOTS).export()).toEqual(
