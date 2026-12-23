@@ -125,6 +125,11 @@ A world SHALL be saved as a versioned binary file, format version 2: a header ho
 - **WHEN** a document saved with intra-plate relief but without the hotspots stage, "Volcanic islands" or the hand-added hotspot counter is loaded and regenerated
 - **THEN** it keeps its hotspot count, has the same hotspots, an identical elevation and no island, and a hotspot added afterwards is `hs_m0000`
 
+#### Scenario: A world saved before the physical processes
+
+- **WHEN** a world saved, whole or as a recipe, without "Conserve moisture", the evaporation model, "Snowline", "Rain-driven erosion", "Deposition" or "Diffuse flow" is loaded and regenerated
+- **THEN** moisture is not conserved, evaporation follows the mean temperature, the snowline follows latitude, rain-driven erosion, deposition and diffuse flow are 0, every field, graph and geometry the world had when it was saved is regenerated identical, and of the new fields, sediment is 0 everywhere and no cell is a delta lobe
+
 ### Requirement: Custom world footprints
 
 Besides the presets, a world SHALL be creatable at a custom footprint given as a width and a height in degrees and a centre latitude and longitude. A custom footprint SHALL always be a bounded region: width from 5 to 359 degrees, height from 5 to 170 degrees, lying within ±180 degrees of longitude and ±85 degrees of latitude. A centre that would put the footprint past a limit SHALL be moved just far enough to bring it inside, keeping the width and height. Width and height outside their ranges SHALL be clamped to them. Detail defaults SHALL follow from a custom footprint exactly as from a preset.

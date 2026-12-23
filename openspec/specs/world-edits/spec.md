@@ -84,7 +84,7 @@ Overriding a region's land state SHALL set the region's land state and stamp tha
 #### Scenario: An override sinks land
 
 - **WHEN** a land region is set to sea by hand and the world regenerates
-- **THEN** the plates and tectonics treat it as oceanic crust, the mask holds sea over its polygon, and every cell of its polygon is at or below 0 m in the regenerated elevation except island cells
+- **THEN** the plates and tectonics treat it as oceanic crust, the mask holds sea over its polygon, and every cell of its polygon is at or below 0 m in the regenerated elevation except island cells and delta lobes
 
 ### Requirement: Hotspot edits
 
