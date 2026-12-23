@@ -293,9 +293,19 @@ describe('river network', () => {
 		const filled = world.fields.require(FIELD_FILLED_HEIGHT);
 		// Read at each node's cell: nodes are drawn on the smoothed river,
 		// a fraction of a cell off the cell centres the water ran through.
+		// A confluence moved down its river, to where a side valley comes in,
+		// keeps its id: it is read where it now lies.
+		const { extent } = world.metadata;
 		const atCell = (nodeId: string): number | undefined => {
 			const match = /^rv_r(\d+)c(\d+)$/.exec(nodeId);
-			return match ? filled.data[Number(match[1]) * filled.width + Number(match[2])] : undefined;
+			if (!match) return undefined;
+			const { x, y } = rivers.getNodeAttributes(nodeId) as { x: number; y: number };
+			const col = ((x - extent.minX) / (extent.maxX - extent.minX)) * filled.width;
+			const row = ((y - extent.minY) / (extent.maxY - extent.minY)) * filled.height;
+			let r = Number(match[1]);
+			let c = Number(match[2]);
+			if (Math.hypot(col - c - 0.5, row - r - 0.5) > 1) [r, c] = [Math.floor(row), Math.floor(col)];
+			return filled.data[r * filled.width + c];
 		};
 		rivers.forEachEdge((edgeId, _attributes, source, target) => {
 			const upstream = atCell(source);

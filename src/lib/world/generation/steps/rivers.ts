@@ -1141,6 +1141,18 @@ export const riversStep: GenerationStep<RiverParams> = {
 					let last = course.length - 1;
 					while (last > first && !inside(last)) last--;
 					if (last <= first) continue;
+					// From its valley's mouth on, it has left it. Its own line starts at
+					// its cell, which may lie a little up the valley: not back there.
+					const back = places[last]!.along - places[0]!.along;
+					if (
+						first === 0 &&
+						last < course.length - 1 &&
+						places[0]!.along * 1000 < 1 &&
+						back < near
+					) {
+						smoothed.set(r, [course[0]!, ...course.slice(last + 1)]);
+						continue;
+					}
 					const channel: Position[] = valleyChannel(
 						prepared,
 						c,
