@@ -115,7 +115,7 @@ The map SHALL switch between a flat map and a globe, framing a planet whole rath
 
 ### Requirement: Relief drawn from elevation tiles
 
-The relief map SHALL be drawn from tiles of elevation - stored elevation at far zoom, detailed elevation at close zoom - coloured and hillshaded cartographically. Below 1,200 m the colours SHALL be the elevation colours as before. Above that, ground SHALL turn to bare rock tones where the warmest month at the detailed elevation is cool enough to be above the treeline, and snow SHALL lie only where the warmest month stays below freezing at the detailed elevation - the world's stored summer temperature corrected by the lapse rate for the difference between detailed and stored elevation, or a latitude-based snowline when the world has no climate - and only on slopes gentle enough to hold it, steep faces staying rock, with no hard edge between snow and rock. The hillshading SHALL take slope in metres of rise per metre of ground, with a vertical exaggeration that decreases as one zooms in and is no more than 20× at any zoom, exaggerated slopes compressed so that the steepest stay short of vertical, light from several weighted directions around the north-west, and gentle darkening of steep slopes. Flat ground SHALL keep its unshaded colour exactly, slopes turned away from the main light SHALL stay readable rather than black, and steep slopes facing the light SHALL stay about as bright as flat ground. "Shade the relief" SHALL turn the shading on and off. Neighbouring tiles SHALL show no seam in colour or shading, and nothing SHALL be drawn outside a bounded world. Other field maps (temperature, moisture, growing season, tectonic uplift) SHALL be drawn as before.
+The relief map SHALL be drawn from tiles of elevation - stored elevation at far zoom, detailed elevation at close zoom - coloured and hillshaded cartographically. Below 1,200 m the colours SHALL be the elevation colours as before. Above that, ground SHALL turn to bare rock tones where the warmest month at the detailed elevation is cool enough to be above the treeline, and snow SHALL lie only where the warmest month stays below freezing at the detailed elevation - the world's stored summer temperature corrected by the lapse rate for the difference between detailed and stored elevation, or a latitude-based snowline when the world has no climate - and only on slopes gentle enough to hold it, steep faces staying rock, with no hard edge between snow and rock. The hillshading SHALL take slope in metres of rise per metre of ground, with a vertical exaggeration that decreases as one zooms in and is no more than 20× at any zoom, exaggerated slopes compressed so that the steepest stay short of vertical, light from several weighted directions around the north-west, and gentle darkening of steep slopes. Flat ground SHALL keep its unshaded colour exactly, slopes turned away from the main light SHALL stay readable rather than black, and steep slopes facing the light SHALL stay about as bright as flat ground. Inside a lake - its stored outline at far zoom, its detailed outline past the stored scale - the relief SHALL keep the colour of the lake bed, as the sea keeps the colour of its depth, and SHALL NOT be shaded. In 3D relief this shading SHALL give way to the light that follows the view (see `terrain-3d`). "Shade the relief" SHALL turn the shading on and off. Neighbouring tiles SHALL show no seam in colour or shading, and nothing SHALL be drawn outside a bounded world. Other field maps (temperature, moisture, growing season, tectonic uplift) SHALL be drawn as before.
 
 #### Scenario: The relief sharpens as one zooms
 
@@ -136,6 +136,11 @@ The relief map SHALL be drawn from tiles of elevation - stored elevation at far 
 
 - **WHEN** shaded relief is drawn over flat land
 - **THEN** each pixel has exactly its unshaded colour
+
+#### Scenario: Lakes are not shaded
+
+- **WHEN** shaded relief is drawn over a lake whose bed slopes, at far zoom and at level 6
+- **THEN** each pixel inside the lake has exactly the unshaded colour of its bed
 
 #### Scenario: Lowland colours are unchanged
 
