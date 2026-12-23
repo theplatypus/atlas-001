@@ -96,13 +96,21 @@ export class TileService {
 		return `${TILE_PROTOCOL}://dem/${this.version}/{z}/{x}/{y}`;
 	}
 
+	/**
+	 * The same tiles for the light that shades 3D relief. A source of its own,
+	 * as MapLibre advises, and never held back: it raises no ground.
+	 */
+	lightUrl(): string {
+		return `${this.demUrl()}?light=1`;
+	}
+
 	async #load(url: string): Promise<{ data: ArrayBuffer }> {
 		const match =
-			/^wb:\/\/(vector|relief|dem)\/(\d+)\/(\d+)\/(\d+)\/(\d+)(?:\?(?:interval=(\d+)|shade=(\d)))?/.exec(
+			/^wb:\/\/(vector|relief|dem)\/(\d+)\/(\d+)\/(\d+)\/(\d+)(?:\?(?:interval=(\d+)|shade=(\d)|(light)=1))?/.exec(
 				url
 			);
 		if (!match) throw new Error(`Unknown tile ${url}`);
-		const [, kind, version, z, x, y, interval, shade] = match;
+		const [, kind, version, z, x, y, interval, shade, light] = match;
 		const id = this.#nextId++;
 		const worker = this.#workers[workerFor(Number(z), Number(x), Number(y), this.#workers.length)]!;
 		const response = await new Promise<TileResponse>((resolve) => {
@@ -129,7 +137,7 @@ export class TileService {
 			if (this.timings.length > 500) this.timings.shift();
 		}
 		// Built, but given to the map only once its camera rests.
-		if (kind === 'dem' && this.#elevationHeld) {
+		if (kind === 'dem' && !light && this.#elevationHeld) {
 			await new Promise<void>((resolve) => this.#heldElevation.push(resolve));
 		}
 		if (response.data) return { data: response.data };

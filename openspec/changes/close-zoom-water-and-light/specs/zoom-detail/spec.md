@@ -6,7 +6,7 @@
 
 At level 0 a river reach SHALL be its stored line. At each finer level it SHALL be its stored line, smoothed through the stored vertices, plus finer meanders keyed by the reach, each level's smaller than the one before. Each level's meanders SHALL fade in over about two levels. A detailed reach SHALL start and end on its nodes, except at a mouth into the sea or a lake, which moves to the detailed shore (see "Ends drawn where water meets water" in `rivers`).
 
-- **Bounds.** A detailed reach SHALL stay within a quarter of its valley's half-width of its stored line. No detailed reach SHALL cross another reach, or itself, except where reaches meet at a node.
+- **Bounds.** A detailed reach SHALL stay within a quarter of its valley's half-width of its stored line. No detailed reach SHALL cross another reach, or itself, except where reaches meet at a node or where their stored lines already cross or touch.
 - **Skeleton valleys.** Where a reach runs down a relief skeleton valley, its line SHALL be its stored line at every level. The added detail SHALL fade out over at most one stored cell before such a stretch, so the line stays continuous.
 - **Valleys.** Outside the skeleton domain, valleys SHALL be carved along the detailed line of the same level the relief is taken at, not along the stored line. Each valley SHALL have a narrow inner channel along that line, deep enough that the line is the lowest ground across the valley floor.
 - **Saved data.** Detailed rivers SHALL be computed, never stored.
@@ -19,7 +19,7 @@ At level 0 a river reach SHALL be its stored line. At each finer level it SHALL 
 #### Scenario: No corners up close
 
 - **WHEN** a reach outside the skeleton domain is detailed at level 6
-- **THEN** no two consecutive segments of it turn by more than 30 degrees, and it passes within a tenth of a stored cell of every stored vertex
+- **THEN** no two consecutive segments of it turn by more than 30 degrees, except where its stored line folds back on itself or runs beside another river with no room to round the bend, and it passes within a tenth of a stored cell of every stored vertex
 
 #### Scenario: Reaches keep to their nodes
 
@@ -34,7 +34,7 @@ At level 0 a river reach SHALL be its stored line. At each finer level it SHALL 
 #### Scenario: No crossings
 
 - **WHEN** every reach of a continent is detailed at level 9
-- **THEN** no two reaches cross, and no reach crosses itself
+- **THEN** no two reaches cross, and no reach crosses itself, that do not already cross or touch in the stored lines
 
 #### Scenario: Mountain rivers stay on their channel
 

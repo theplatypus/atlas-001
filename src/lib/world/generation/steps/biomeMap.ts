@@ -1,6 +1,7 @@
 import Graph from 'graphology';
 import type { GenerationStep } from '../../pipeline/step.js';
 import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
+import type { ReadonlyWorld, WorldExtent } from '../../model/types.js';
 import {
 	ARTIFACT_BIOMES,
 	ARTIFACT_BIOME_MAP,
@@ -307,24 +308,13 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		});
 
 		// Sea ice against open water, among water cells, cut along the coast.
-		const iceIndex = BIOME_INDEX.seaIce;
-		const water = new Float32Array(cells);
-		const ice = new Float32Array(cells);
-		let anyIce = false;
-		let reach = 0;
-		for (let i = 0; i < cells; i++) {
-			water[i] = land[i] ? 0 : 1;
-			ice[i] = !land[i] && biomes.data[i] === iceIndex ? 1 : 0;
-			if (ice[i]) anyIce = true;
-			reach = Math.max(reach, Math.abs(coast[i]!));
-		}
-		if (anyIce) {
-			const waterSupport = blur(water);
-			const iceSpread = blur(ice);
+		const cover = coverOf(biomes.data, land, blur);
+		if (cover) {
+			let reach = 0;
+			for (let i = 0; i < cells; i++) reach = Math.max(reach, Math.abs(coast[i]!));
 			const cut = new Float32Array(cells);
 			for (let i = 0; i < cells; i++) {
-				const share = waterSupport[i]! > MIN_SUPPORT ? iceSpread[i]! / waterSupport[i]! : 0;
-				cut[i] = Math.min(2 * share - 1, (COAST_CUT * -coast[i]!) / Math.max(reach, 1e-9));
+				cut[i] = Math.min(cover.values[i]!, (COAST_CUT * -coast[i]!) / Math.max(reach, 1e-9));
 			}
 			add('seaIce', 'ice', cut);
 		}
@@ -337,3 +327,92 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		};
 	}
 };
+
+/**
+ * Sea ice's share of the water within reach of each cell, as -1 for none to 1
+ * for all of it, and which cells have water within reach. Undefined without
+ * any ice.
+ */
+function coverOf(
+	biomes: ArrayLike<number>,
+	land: Float32Array,
+	blur: (values: Float32Array) => Float32Array
+): { values: Float64Array; known: Uint8Array } | undefined {
+	const iceIndex = BIOME_INDEX.seaIce;
+	const cells = land.length;
+	const water = new Float32Array(cells);
+	const ice = new Float32Array(cells);
+	let anyIce = false;
+	for (let i = 0; i < cells; i++) {
+		water[i] = land[i] ? 0 : 1;
+		ice[i] = !land[i] && biomes[i] === iceIndex ? 1 : 0;
+		if (ice[i]) anyIce = true;
+	}
+	if (!anyIce) return undefined;
+	const waterSupport = blur(water);
+	const iceSpread = blur(ice);
+	// In doubles, so the stage's cut rounds once, as it always has.
+	const values = new Float64Array(cells);
+	const known = new Uint8Array(cells);
+	for (let i = 0; i < cells; i++) {
+		const near = waterSupport[i]! > MIN_SUPPORT;
+		values[i] = 2 * (near ? iceSpread[i]! / waterSupport[i]! : 0) - 1;
+		known[i] = near ? 1 : 0;
+	}
+	return { values, known };
+}
+
+/** Cells inland that the cover is carried on over, so ice fills coves close zoom cuts there. */
+const COVER_INLAND = 3;
+
+/**
+ * The sea-ice cover the biome map traces its ice from, as a field close zoom
+ * can cut along its own, finer coast: positive in the ice, negative on open
+ * water, and carried on a few cells inland. Undefined without sea ice.
+ */
+export function seaIceCover(
+	world: ReadonlyWorld,
+	smoothing: number
+): { width: number; height: number; extent: WorldExtent; data: Float32Array } | undefined {
+	const biomes = world.fields.get(FIELD_BIOME);
+	const landMask = world.fields.get(FIELD_LAND_MASK);
+	if (!biomes || !landMask) return undefined;
+	const { width, height, extent } = biomes;
+	const { wrapX } = gridGeometry(extent, width, height);
+	const coast = resampleNearest(signedLand(world), landMask.width, landMask.height, width, height);
+	const land = Float32Array.from(coast, (v) => (v > 0 ? 1 : 0));
+	const cover = coverOf(biomes.data, land, (values) =>
+		gaussianBlur(values, width, height, Math.max(0, smoothing), wrapX)
+	);
+	if (!cover) return undefined;
+	const data = Float32Array.from(cover.values);
+	let known = cover.known;
+	for (let pass = 0; pass < COVER_INLAND; pass++) {
+		const next = known.slice();
+		for (let r = 0; r < height; r++) {
+			for (let c = 0; c < width; c++) {
+				const i = r * width + c;
+				if (known[i]) continue;
+				let sum = 0;
+				let count = 0;
+				for (let dr = -1; dr <= 1; dr++) {
+					for (let dc = -1; dc <= 1; dc++) {
+						const rr = r + dr;
+						const cc = wrapX ? (c + dc + width) % width : c + dc;
+						if (rr < 0 || rr >= height || cc < 0 || cc >= width) continue;
+						const k = rr * width + cc;
+						if (!known[k]) continue;
+						sum += data[k]!;
+						count++;
+					}
+				}
+				if (count > 0) {
+					data[i] = sum / count;
+					next[i] = 1;
+				}
+			}
+		}
+		known = next;
+	}
+	return { width, height, extent, data };
+}

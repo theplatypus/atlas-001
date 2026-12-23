@@ -27,6 +27,8 @@
 		riversToGeoJSON
 	} from '$rendering/geojson.js';
 	import { DEFAULT_CONTOURS, traceContours } from '$rendering/contours.js';
+	import { contourPaint } from '$rendering/contourPaint.js';
+	import { viewLightDirections, viewLightPaint } from '$rendering/viewLight.js';
 	import { TileService } from '$rendering/tiles/tileService.js';
 	import {
 		anchorOf,
@@ -36,7 +38,14 @@
 		skeletonLayout
 	} from '$rendering/skeletonHandles.js';
 	import type { IncidentCurves, SkeletonAnchor } from '$rendering/skeletonHandles.js';
-	import { ARTIFACT_REGIONS, GRAPH_PLATES, GRAPH_REGIONS, spansGlobe } from '$world/model/types.js';
+	import {
+		ARTIFACT_REGIONS,
+		FIELD_LAKES,
+		GRAPH_PLATES,
+		GRAPH_REGIONS,
+		spansGlobe
+	} from '$world/model/types.js';
+	import { storedLakes } from '$world/detail/index.js';
 	import type { WorldExtent } from '$world/model/types.js';
 	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
 	import type { PlateAttributes } from '$world/generation/steps/plates.js';
@@ -71,6 +80,9 @@
 	const ELEVATION_LAYER = 'elevation-raster';
 	/** The 3D relief's elevation (DEM) tiles. */
 	const TERRAIN_SOURCE = 'terrain-dem';
+	/** The light over 3D relief: its source, on the same elevation, and its layer. */
+	const LIGHT_SOURCE = 'light-dem';
+	const LIGHT_LAYER = 'view-light';
 	/** Relief and DEM tiles stop here: 256-pixel tiles one step past the last level of detail. */
 	const RELIEF_MAX_ZOOM = 19;
 	/** How far the map may tilt in 3D relief, and how far turning it on tilts it. */
@@ -128,6 +140,8 @@
 	let tiles: TileService | undefined;
 	/** Bumped whenever the tiles' world changes, for whatever reads the detail. */
 	let detailVersion = $state(0);
+	/** The map's bearing when it last came to rest, which illuminated contours are lit for. */
+	let bearing = $state(0);
 	const ruler = new RulerControl();
 	let pinFrame = 0;
 	detailsPopup.on('close', () => {
@@ -230,6 +244,11 @@
 	const vectorLayer = $derived(
 		editor.fieldLayer === 'elevation' ? 'relief' : editor.fieldLayer === 'biomes' ? 'biomes' : null
 	);
+	/**
+	 * Whether maps carry their own shading, lit from the north-west. In 3D
+	 * relief they do not: the light that follows the view shades them all.
+	 */
+	const baked = $derived(editor.hillshade && !editor.terrain3d);
 	const heightImage = $derived.by(() => {
 		trackWorld();
 		const layer = editor.fieldLayer;
@@ -239,12 +258,12 @@
 		if (vectorLayer === 'relief') return undefined;
 		if (vectorLayer) {
 			const relief = editor.heightField;
-			return editor.hillshade && relief ? renderShadeImage(relief) : undefined;
+			return baked && relief ? renderShadeImage(relief) : undefined;
 		}
 		// Every layer is shaded by the terrain, not by itself: a temperature or
 		// biome map reads far better with the relief showing through.
 		const options = {
-			hillshade: editor.hillshade,
+			hillshade: baked,
 			hillshadeStrength: 1.4,
 			reliefField: editor.heightField,
 			discrete: layer === 'biomes' || layer === 'deltaLand'
@@ -334,17 +353,28 @@
 		trackWorld();
 		const field = editor.heightField;
 		if (!editor.showContours || !field) return emptyCollection();
-		const key = [field, editor.contourInterval, editor.contourSimplify, editor.extent];
+		const key = [
+			field,
+			editor.world.fields.get(FIELD_LAKES),
+			editor.contourInterval,
+			editor.contourSimplify,
+			editor.extent
+		];
 		if (!contourCache || key.some((k, i) => k !== contourCache!.key[i])) {
 			contourCache = {
 				key,
-				lines: traceContours(field, editor.extent, {
-					...DEFAULT_CONTOURS,
-					// One interval on land and at sea, as the menu says.
-					interval: editor.contourInterval,
-					depthInterval: editor.contourInterval,
-					simplify: editor.contourSimplify
-				})
+				lines: traceContours(
+					field,
+					editor.extent,
+					{
+						...DEFAULT_CONTOURS,
+						// One interval on land and at sea, as the menu says.
+						interval: editor.contourInterval,
+						depthInterval: editor.contourInterval,
+						simplify: editor.contourSimplify
+					},
+					storedLakes(editor.world)
+				)
 			};
 		}
 		return contourCache.lines;
@@ -736,7 +766,7 @@
 				filter: ['!=', ['get', 'label'], true],
 				// Round caps: lines come in stretches by how they face the light.
 				layout: { 'line-join': 'round', 'line-cap': 'round' },
-				paint: contourPaint(editor.contourStyle)
+				paint: contourPaint(editor.contourStyle, bearing)
 			});
 			map.addLayer({
 				id: 'coastline-line',
@@ -1042,7 +1072,9 @@
 						: undefined) ??
 					map.queryRenderedFeatures(box, { layers: ['river-nodes'] })[0] ??
 					map.queryRenderedFeatures(box, { layers: ['control-points'] })[0] ??
-					map.queryRenderedFeatures(box, { layers: ['rivers', 'rivers-intermittent'] })[0];
+					map.queryRenderedFeatures(box, {
+						layers: RIVER_LINES.flatMap((id) => [id, twinOf(id)]).filter((id) => map!.getLayer(id))
+					})[0];
 				// The region is the one whose border, as drawn at this zoom,
 				// contains the click: read from the detail, not the stored fill.
 				const shown = shownDetail();
@@ -1090,7 +1122,7 @@
 					const id = hit.properties?.nodeId as string;
 					if (editor.isSelected('riverNode', id)) editor.clearSelection();
 					else editor.selectRiverNode(id);
-				} else if (hit.layer.id === 'rivers' || hit.layer.id === 'rivers-intermittent') {
+				} else if (RIVER_LINES.some((id) => hit.layer.id === id || hit.layer.id === twinOf(id))) {
 					const id = hit.properties?.edgeId as string;
 					if (editor.isSelected('riverEdge', id)) editor.clearSelection();
 					else editor.selectRiverEdge(id);
@@ -1366,6 +1398,10 @@
 			// The same hover on the regions drawn from close-zoom tiles.
 			map.on('mousemove', twinOf('region-fill'), onHover);
 			map.on('mouseleave', twinOf('region-fill'), onLeave);
+			map.on('rotate', turnLight);
+			map.on('rotateend', () => {
+				if (map) bearing = map.getBearing();
+			});
 			// Pinned details follow the zoom: they report what is drawn.
 			map.on('zoomend', () => {
 				if (pin && detailsPopup.isOpen()) describePin();
@@ -1438,7 +1474,17 @@
 		map.setLayoutProperty('biome-water', 'visibility', biomesShown);
 		map.setLayoutProperty('biome-land', 'visibility', byRegion ? 'none' : 'visible');
 		map.setLayoutProperty('region-biome', 'visibility', byRegion ? 'visible' : 'none');
-		map.setLayoutProperty('biome-ice', 'visibility', editor.showSeaIce ? 'visible' : 'none');
+		// Their stored shapes are only set while shown; the tiles always carry
+		// them, so close up it is the layers that show or hide.
+		const ice = (shown: boolean) => (editor.showSeaIce && shown ? 'visible' : 'none');
+		map.setLayoutProperty('biome-ice', 'visibility', ice(vectorLayer === 'biomes'));
+		map.setLayoutProperty('sea-ice', 'visibility', ice(vectorLayer !== 'biomes'));
+		for (const id of ['river-path', ...RIVER_LINES, 'river-selected']) {
+			map.setLayoutProperty(id, 'visibility', editor.showRivers ? 'visible' : 'none');
+		}
+		for (const id of ['lake-fill', 'lake-line']) {
+			map.setLayoutProperty(id, 'visibility', editor.showLakes ? 'visible' : 'none');
+		}
 		map.setLayoutProperty(
 			'coastline-line',
 			'visibility',
@@ -1638,8 +1684,8 @@
 				source: ELEVATION_LAYER,
 				paint: { 'raster-opacity': 1, 'raster-fade-duration': 0, 'raster-resampling': 'linear' }
 			},
-			// Always underneath the vector regions.
-			'region-fill'
+			// Always underneath the vector regions, and the light on 3D relief.
+			LIGHT_LAYER
 		);
 	});
 	/**
@@ -1703,8 +1749,18 @@
 		'region-biome': 'regions',
 		'contour-line': 'contours',
 		'contour-label': 'contours',
-		'coastline-line': 'shore'
+		'coastline-line': 'shore',
+		'river-path': 'rivers',
+		rivers: 'rivers',
+		'rivers-intermittent': 'rivers',
+		'river-selected': 'rivers',
+		'lake-fill': 'lakes',
+		'lake-line': 'lakes',
+		'sea-ice': 'seaIce',
+		'biome-ice': 'seaIce'
 	};
+	/** The layers that draw rivers, and that a click on one hits. */
+	const RIVER_LINES = ['rivers', 'rivers-intermittent'];
 	const twinOf = (id: string) => `${id}-detail`;
 
 	/** The extent the relief source is bounded to. */
@@ -1722,7 +1778,7 @@
 		reliefExtent = extentKey(e);
 		target.addSource('relief-tiles', {
 			type: 'raster',
-			tiles: [tiles.reliefUrl(editor.hillshade)],
+			tiles: [tiles.reliefUrl(baked)],
 			tileSize: 256,
 			maxzoom: RELIEF_MAX_ZOOM,
 			...(spansGlobe(e) ? {} : { bounds: [e.minX, e.minY, e.maxX, e.maxY] })
@@ -1741,7 +1797,7 @@
 
 	/**
 	 * The 3D relief's elevation (DEM) tiles, on the relief tiles' lattice and
-	 * bounds. Re-made rather than re-pointed for a new world: MapLibre drops
+	 * bounds, and the light over them. Re-made rather than re-pointed for a new world: MapLibre drops
 	 * the answer to a DEM tile asked for again while its first request is
 	 * still out, so re-pointing mid-regeneration could keep a half-built
 	 * world's heights.
@@ -1749,14 +1805,28 @@
 	function addTerrainSource(target: maplibregl.Map): void {
 		if (!tiles) return;
 		const e = editor.extent;
-		target.addSource(TERRAIN_SOURCE, {
+		const elevation = (url: string): maplibregl.RasterDEMSourceSpecification => ({
 			type: 'raster-dem',
-			tiles: [tiles.demUrl()],
+			tiles: [url],
 			encoding: 'terrarium',
 			tileSize: 256,
 			maxzoom: RELIEF_MAX_ZOOM,
 			...(spansGlobe(e) ? {} : { bounds: [e.minX, e.minY, e.maxX, e.maxY] })
 		});
+		target.addSource(TERRAIN_SOURCE, elevation(tiles.demUrl()));
+		target.addSource(LIGHT_SOURCE, elevation(tiles.lightUrl()));
+		// Over every map, under the regions' tint. Hidden, it asks for nothing:
+		// see the light effect.
+		target.addLayer(
+			{
+				id: LIGHT_LAYER,
+				type: 'hillshade',
+				source: LIGHT_SOURCE,
+				layout: { visibility: 'none' },
+				paint: viewLightPaint(target.getBearing())
+			},
+			'region-fill'
+		);
 	}
 
 	/**
@@ -1799,69 +1869,6 @@
 		applyDetailZoom(target);
 	}
 
-	/**
-	 * How contour lines are painted. Plain: brown on land and blue at sea, as on
-	 * any topographic chart. Illuminated (Tanaka): each stretch lighter the more
-	 * squarely its slope faces the light, darker the more it turns away, and
-	 * wider the more it does either - read from the `facing` every stretch
-	 * carries, so switching style restyles without tracing anything again.
-	 */
-	function contourPaint(style: 'plain' | 'illuminated'): {
-		'line-color': maplibregl.ExpressionSpecification;
-		'line-opacity': maplibregl.ExpressionSpecification;
-		'line-width': maplibregl.ExpressionSpecification;
-	} {
-		const expression = (value: unknown) => value as maplibregl.ExpressionSpecification;
-		const depth = ['==', ['get', 'kind'], 'depth'];
-		const index = ['get', 'index'];
-		if (style === 'plain') {
-			return {
-				'line-color': expression(['case', depth, '#4f86b8', '#5b4a32']),
-				'line-opacity': expression(['case', index, 0.7, 0.4]),
-				'line-width': expression([
-					'interpolate',
-					['linear'],
-					['zoom'],
-					2,
-					['case', index, 0.8, 0.4],
-					7,
-					['case', index, 1.8, 0.9]
-				])
-			};
-		}
-		const facing = ['coalesce', ['get', 'facing'], 0];
-		const spread = ['+', 0.5, ['*', 1.2, ['abs', facing]]];
-		const tone = (dark: string, plain: string, light: string) => [
-			'interpolate',
-			['linear'],
-			facing,
-			-1,
-			dark,
-			0,
-			plain,
-			1,
-			light
-		];
-		return {
-			'line-color': expression([
-				'case',
-				depth,
-				tone('#1c3a58', '#4f86b8', '#a8c8e6'),
-				tone('#2a2118', '#5b4a32', '#fbf6e8')
-			]),
-			'line-opacity': expression(['case', index, 0.95, 0.8]),
-			'line-width': expression([
-				'interpolate',
-				['linear'],
-				['zoom'],
-				2,
-				['*', ['case', index, 0.8, 0.4], spread],
-				7,
-				['*', ['case', index, 1.8, 0.9], spread]
-			])
-		};
-	}
-
 	/** Contour interval asked of vector tiles: 0 when contours are off, so none are traced. */
 	const contourParam = () => (editor.showContours ? editor.contourInterval : 0);
 
@@ -1897,13 +1904,15 @@
 			// world (see addTerrainSource); the terrain effect raises it again.
 			target.setTerrain(null);
 			target.removeSource(TERRAIN_SOURCE);
+			target.removeLayer(LIGHT_LAYER);
+			target.removeSource(LIGHT_SOURCE);
 			if (extentKey(editor.extent) !== reliefExtent) {
 				target.removeLayer('relief-raster');
 				target.removeSource('relief-tiles');
 				addRelief(target);
 			} else {
 				(target.getSource('relief-tiles') as maplibregl.RasterTileSource).setTiles([
-					tiles!.reliefUrl(editor.hillshade)
+					tiles!.reliefUrl(baked)
 				]);
 				addTerrainSource(target);
 			}
@@ -1914,10 +1923,27 @@
 			detailVersion += 1;
 		});
 	});
-	// A new contour style restyles the lines, far and close (the twin follows).
+	// The light that follows the view, over any map in 3D relief.
+	$effect(() => {
+		if (!ready || !map || !tiles) return;
+		// Re-applied when the elevation is re-made for a new world.
+		void detailVersion;
+		const lit = editor.terrain3d && editor.hillshade && editor.fieldLayer !== 'none';
+		map.setLayoutProperty(LIGHT_LAYER, 'visibility', lit ? 'visible' : 'none');
+	});
+	/** Turns the light with the map: only its paint changes, and no tile is built. */
+	const turnLight = () => {
+		map?.setPaintProperty(
+			LIGHT_LAYER,
+			'hillshade-illumination-direction',
+			viewLightDirections(map.getBearing())
+		);
+	};
+	// A new contour style, or a turn once it ends, restyles the lines, far and
+	// close (the twin follows).
 	$effect(() => {
 		if (!ready || !map) return;
-		const paint = contourPaint(editor.contourStyle);
+		const paint = contourPaint(editor.contourStyle, bearing);
 		map.setPaintProperty('contour-line', 'line-color', paint['line-color']);
 		map.setPaintProperty('contour-line', 'line-opacity', paint['line-opacity']);
 		map.setPaintProperty('contour-line', 'line-width', paint['line-width']);
@@ -1948,7 +1974,7 @@
 			editor.fieldLayer === 'elevation' ? 'visible' : 'none'
 		);
 		(map.getSource('relief-tiles') as maplibregl.RasterTileSource).setTiles([
-			tiles.reliefUrl(editor.hillshade)
+			tiles.reliefUrl(baked)
 		]);
 	});
 

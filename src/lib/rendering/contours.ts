@@ -6,7 +6,8 @@ import { traceLines } from '$world/generation/vector/contour.js';
 import { quantize } from '$world/geometry/simplify.js';
 import type { Position } from '$world/geometry/geometry.js';
 import { sampleBilinear } from '$world/detail/bicubic.js';
-import { splitByFacing } from './facing.js';
+import type { DetailLakes } from '$world/detail/index.js';
+import { splitByAspect } from './aspect.js';
 
 /** More levels than this would draw a solid mat of lines, not a map. */
 const MAX_LEVELS = 200;
@@ -36,9 +37,9 @@ export const DEFAULT_CONTOURS: ContourOptions = {
  * field when the map asks for them, at whatever interval the view says, and
  * never stored in the world. Sea level itself is left to the coastline, which
  * draws it from the land mask so it agrees with what everything else calls
- * land.
+ * land. Lakes, when given, are level at their water, so no line crosses one.
  *
- * Each feature is one level and facing class, with its height, whether it is
+ * Each feature is one level and slope aspect, with its height, whether it is
  * above or below the sea, and whether it is an index line. Each index level
  * also has one feature of its whole lines, marked `label`, that only the
  * height labels draw.
@@ -46,8 +47,12 @@ export const DEFAULT_CONTOURS: ContourOptions = {
 export function traceContours(
 	height: ScalarField,
 	extent: WorldExtent,
-	options: ContourOptions
+	options: ContourOptions,
+	lakes?: DetailLakes
 ): FeatureCollection {
+	const values = lakes
+		? levelAtLakes(height.data as Float32Array, lakes)
+		: (height.data as Float32Array);
 	const [min, max] = height.minMax();
 	const levels = [
 		...series(options.interval, max).map((level) => ({ level, kind: 'elevation' as const })),
@@ -62,7 +67,7 @@ export function traceContours(
 	);
 	const traced = traceLines(
 		{
-			values: height.data as Float32Array,
+			values,
 			width: height.width,
 			height: height.height,
 			extent,
@@ -80,7 +85,7 @@ export function traceContours(
 		width: height.width,
 		height: height.height,
 		extent,
-		data: height.data as Float32Array
+		data: values
 	};
 	const slope = (x: number, y: number): [number, number] => [
 		(sampleBilinear(field, x + half, y) - sampleBilinear(field, x - half, y)) /
@@ -92,18 +97,18 @@ export function traceContours(
 		if (lines.length === 0) continue;
 		const magnitude = Math.abs(level);
 		const step = kind === 'elevation' ? options.interval : options.depthInterval;
-		// One feature per level and facing class: illuminated contours colour
-		// each stretch by how its slope faces the light.
-		const byFacing = new Map<number, Position[][]>();
+		// One feature per level and aspect: illuminated contours colour each
+		// stretch by how its slope faces the light.
+		const byAspect = new Map<number | undefined, Position[][]>();
 		for (const line of lines) {
-			for (const run of splitByFacing(line, slope)) {
-				const runs = byFacing.get(run.facing) ?? [];
+			for (const run of splitByAspect(line, slope)) {
+				const runs = byAspect.get(run.aspect) ?? [];
 				runs.push(quantize(run.points));
-				byFacing.set(run.facing, runs);
+				byAspect.set(run.aspect, runs);
 			}
 		}
 		const index = Math.round(magnitude / step) % every === 0;
-		// Index lines also come whole, for their height labels: the facing
+		// Index lines also come whole, for their height labels: the aspect
 		// stretches are too short to carry one.
 		if (index) {
 			const labelId = `ct_${kind === 'elevation' ? 'e' : 'd'}${magnitude}_label`;
@@ -114,8 +119,8 @@ export function traceContours(
 				properties: { contourId: labelId, label: true, level, kind, height: magnitude }
 			});
 		}
-		for (const [facing, runs] of [...byFacing].sort((a, b) => a[0] - b[0])) {
-			const contourId = `ct_${kind === 'elevation' ? 'e' : 'd'}${magnitude}_f${facing}`;
+		for (const [aspect, runs] of [...byAspect].sort((a, b) => (a[0] ?? -1) - (b[0] ?? -1))) {
+			const contourId = `ct_${kind === 'elevation' ? 'e' : 'd'}${magnitude}_a${aspect ?? 'flat'}`;
 			features.push({
 				type: 'Feature',
 				id: contourId,
@@ -125,12 +130,18 @@ export function traceContours(
 					level,
 					kind,
 					index,
-					facing
+					...(aspect === undefined ? {} : { aspect })
 				}
 			});
 		}
 	}
 	return { type: 'FeatureCollection', features };
+}
+
+/** The heights with every lake cell at its lake's level. */
+function levelAtLakes(heights: Float32Array, { field, list }: DetailLakes): Float32Array {
+	const levels = new Map(list.map((lake) => [lake.index + 1, lake.level]));
+	return heights.map((height, i) => levels.get(field.data[i]!) ?? height);
 }
 
 /**

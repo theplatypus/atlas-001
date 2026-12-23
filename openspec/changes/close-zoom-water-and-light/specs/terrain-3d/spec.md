@@ -25,12 +25,12 @@ In 3D relief, the sea SHALL lie flat at sea level, while its colours still show 
 
 ### Requirement: Light follows the view
 
-While 3D relief is on, the shading of every map SHALL be lit from the top-left of the screen, whatever the map's bearing, with light from several weighted directions as on the flat map, and SHALL leave the sea and lakes unshaded. Turning or tilting the map SHALL NOT rebuild or request any tile. Turning 3D relief off SHALL bring back the flat map's own shading, lit from the north-west.
+While 3D relief is on, the shading of every map SHALL be lit from the top-left of the screen, whatever the map's bearing, with light from several weighted directions as on the flat map, and SHALL leave the sea and lakes unshaded. Turning or tilting the map SHALL NOT rebuild any tile, nor request any but those of ground newly in view. Turning 3D relief off SHALL bring back the flat map's own shading, lit from the north-west.
 
 #### Scenario: A turned map is lit from the top-left
 
 - **WHEN** 3D relief is on over a range and the map is turned to a bearing of 90 degrees
-- **THEN** slopes facing east, towards the top of the screen, are lighter than flat ground, and slopes facing west are darker
+- **THEN** slopes facing north-east, towards the top-left of the screen, are lighter than flat ground, and slopes facing south-west are darker
 
 #### Scenario: Turning builds nothing
 

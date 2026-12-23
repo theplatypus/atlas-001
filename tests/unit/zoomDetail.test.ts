@@ -301,18 +301,31 @@ function coastPoint(): Position {
 	throw new Error('no coast');
 }
 
+/** Whether a river's valley, or a lake's bank, can shape the ground at a place. */
+const waterNear = (snap: DetailSnapshot): ((x: number, y: number) => boolean) => {
+	const { extent } = snap;
+	const cell = (extent.maxX - extent.minX) / snap.height!.width;
+	const valleys = createValleys(snap.rivers, extent, cell);
+	const model = createWorldDetail({ ...snap, rivers: [] });
+	// A river may be lengthened by a cell to the shore, its valley with it.
+	const around = [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => [i * cell, j * cell] as const));
+	return (x, y) =>
+		model.nearLake(x, y) || around.some(([dx, dy]) => valleys.distance(x + dx, y + dy) < cell);
+};
+
 describe('detail model foundations', () => {
 	it('snapshots plain data, and keeps the detail model free of the UI', () => {
 		const snapshot = snapshotForDetail(world);
 		const copy = structuredClone(snapshot);
 		expect(copy.regions.length).toBe(snapshot.regions.length);
 		expect(copy.rivers.length).toBe(snapshot.rivers.length);
-		let reaches = 0;
-		world.graphs.get(GRAPH_RIVERS)!.forEachEdge((_e, a) => {
-			if (!a.distributary) reaches++;
+		// Every reach, a delta's branches marked: no valley is carved along those.
+		const reaches = new Map<string, boolean>();
+		world.graphs.get(GRAPH_RIVERS)!.forEachEdge((id, a) => {
+			reaches.set(id, a.distributary === true);
 		});
-		expect(snapshot.rivers.length).toBe(reaches);
-		expect(reaches).toBeGreaterThan(10);
+		expect(new Map(snapshot.rivers.map((r) => [r.id, r.distributary]))).toEqual(reaches);
+		expect(reaches.size).toBeGreaterThan(10);
 		expect(copy.height!.data.length).toBe(snapshot.height!.data.length);
 		const dir = join(process.cwd(), 'src/lib/world/detail');
 		for (const file of readdirSync(dir)) {
@@ -637,12 +650,16 @@ describe('detailed elevation', () => {
 		const { extent } = world.metadata;
 		const cell = heightCell();
 		const { amplitude, mountain } = reliefFields(snapshotForDetail(world).height!);
-		// Inland places, well clear of the coast at every level: calm plains.
+		// Inland places, well clear of the coast at every level: calm plains,
+		// off the rivers' valleys, whose channels narrow from level to level.
+		const snap = snapshotForDetail(world);
+		const valleys = createValleys(snap.rivers!, snap.extent, cell);
 		const plains: Position[] = [];
 		for (let k = 0; plains.length < 150 && k < 60000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
 			if (detail.potential(x, y, 0) <= 0.3 || detail.elevation(x, y, 0) <= 20) continue;
+			if (valleys.at(x, y, 1, { carve: 0, near: 1 }).near < 1) continue;
 			if (sampleBSpline(mountain, x, y) === 0 && sampleBSpline(amplitude, x, y) < 120) {
 				plains.push([x, y]);
 			}
@@ -709,7 +726,8 @@ describe('detailed elevation', () => {
 	it('keeps the added relief within its amplitude off the skeleton, and plains as they were', () => {
 		const snap = snapshotForDetail(world);
 		const share = snap.skeleton!.share;
-		const plain = createWorldDetail({ ...snap, rivers: [] });
+		// The relief alone: no valleys, and no lakes to hold their banks up.
+		const plain = createWorldDetail({ ...snap, rivers: [], lakes: undefined });
 		const field = snap.height!;
 		const { amplitude, mountain } = reliefFields(field);
 		const cell = heightCell();
@@ -1137,9 +1155,6 @@ describe('river-guided valleys', () => {
 	it('cuts valleys without drowning the ground, and not at the stored scale', () => {
 		const s = snap();
 		const plain = createWorldDetail({ ...s, rivers: [] });
-		const valleys = createValleys(s.rivers, s.extent, heightCell());
-		const { amplitude } = reliefFields(s.height!);
-		const sample: ValleySample = { carve: 0, near: 1 };
 		let carved = 0;
 		let mountain = 0;
 		for (const { points } of s.rivers) {
@@ -1164,10 +1179,9 @@ describe('river-guided valleys', () => {
 					const base = sampleBicubic(s.height!, x, y);
 					const free = plain.elevation(x, y, level);
 					if (free < 2) continue;
-					// The uncarved height: the same fine relief, calmed on the valley floor.
-					valleys.at(x, y, sampleBSpline(amplitude, x, y), sample);
-					const t = Math.min(1, sample.near);
-					const uncarved = base + (free - base) * (0.3 + 0.7 * t * t * (3 - 2 * t));
+					// The uncarved height: the same fine relief, calmed on the valley
+					// floor, by 70% at most.
+					const uncarved = Math.min(free, base + (free - base) * 0.3);
 					expect(value).toBeGreaterThanOrEqual(Math.max(1, 0.3 * uncarved) - 1e-6);
 					if (value < uncarved - 1) carved++;
 				}
@@ -1438,7 +1452,7 @@ describe('calm stored valleys', () => {
 		}
 	}, 120_000);
 
-	it('leaves plains exactly as they were', () => {
+	it('leaves plains exactly as they were, away from rivers and lakes', () => {
 		for (const [name, w] of [
 			['region', plainRegion],
 			['planet', planet]
@@ -1447,13 +1461,17 @@ describe('calm stored valleys', () => {
 			const d = createWorldDetail(snap);
 			const { points, levels } = plains[name]!;
 			// Off the skeleton's domain and its edge: the plains' own detail.
+			const water = waterNear(snap);
 			const off = points.filter(([x, y]) => sampleBicubic(snap.skeleton!.share, x, y) === 0);
 			expect(off.length, name).toBeGreaterThan(0.8 * points.length);
 			for (let level = 1; level <= 9; level++) {
+				let checked = 0;
 				points.forEach(([x, y], k) => {
-					if (sampleBicubic(snap.skeleton!.share, x, y) > 0) return;
+					if (sampleBicubic(snap.skeleton!.share, x, y) > 0 || water(x, y)) return;
+					checked++;
 					expect(d.elevation(x, y, level), `${name} level ${level}`).toBe(levels[level - 1]![k]);
 				});
+				expect(checked, name).toBeGreaterThan(0.3 * points.length);
 			}
 		}
 	});
@@ -1553,11 +1571,14 @@ describe('mountains from the relief skeleton', () => {
 		const snap = snapshotForDetail(world);
 		const without = createWorldDetail({ ...snap, skeleton: undefined });
 		const { extent } = world.metadata;
+		// Rivers keep to the channels of the skeleton's valleys a little way
+		// outside it too, and the ground beside them follows.
+		const water = waterNear(snap);
 		let off = 0;
 		for (let k = 0; k < 4000; k++) {
 			const x = extent.minX + ((k * 0.6180339) % 1) * (extent.maxX - extent.minX);
 			const y = extent.minY + ((k * 0.4142135) % 1) * (extent.maxY - extent.minY);
-			if (sampleBicubic(snap.skeleton!.share, x, y) > 0) continue;
+			if (sampleBicubic(snap.skeleton!.share, x, y) > 0 || water(x, y)) continue;
 			for (const level of [1, 4, 9]) {
 				expect(detail.elevation(x, y, level)).toBe(without.elevation(x, y, level));
 			}

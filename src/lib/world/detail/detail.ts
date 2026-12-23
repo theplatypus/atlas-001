@@ -7,10 +7,13 @@ import { createSurfaceNoise } from '../generation/surfaceNoise.js';
 import { createNoise2D } from '../generation/noise.js';
 import { hashString, rngFromString } from '../generation/rng.js';
 import { sampleBicubic, sampleBilinear, sampleBSplines } from './bicubic.js';
-import { createValleys } from './valleys.js';
+import { createValleys, valleyHalfWidth } from './valleys.js';
+import { createRiverLines } from './rivers.js';
+import type { RiverWater } from './rivers.js';
+import { createLakes } from './lakes.js';
 import { latitudeSnowline } from '../generation/snowline.js';
 import type { Valleys, ValleySample } from './valleys.js';
-import type { DetailField, DetailSnapshot } from './snapshot.js';
+import type { DetailField, DetailLake, DetailRiver, DetailSnapshot } from './snapshot.js';
 import {
 	generationSpacings,
 	MAX_GENERATIONS,
@@ -138,6 +141,13 @@ const EROSION_FADE_LEVELS = 2;
 const EROSION_FLOOR_EASE = 0.2;
 const KM_PER_DEGREE = 111.32;
 
+/** Skeleton share from which a cell's ground counts as the skeleton's, for the rivers in its valleys. */
+const SKELETON_CELL_SHARE = 0.01;
+/** Bicubic interpolation passes its samples' range by at most this share of it. */
+const BICUBIC_OVERSHOOT = 0.29;
+/** The sea ice is cut along this much of the coast's potential, so the cut wins at the shore. */
+const ICE_COAST_CUT = 0.25;
+
 /** How tall a border wiggle is against its wavelength. */
 const BORDER_STEEPNESS = 0.06;
 /** Share of a border's room - its distance to the rest of both outlines - a wiggle may use. */
@@ -192,6 +202,29 @@ export interface WorldDetail {
 	 * `level`.
 	 */
 	elevation(x: number, y: number, level: number, reliefLevel?: number): number;
+	/** The rivers, in the order `riverLine` numbers them. */
+	readonly rivers: readonly DetailRiver[];
+	/**
+	 * A river's line at a level: from level 1 smoothed, with finer meanders,
+	 * and cut or lengthened at the sea and at lakes to their detailed shores.
+	 * Only the stretches near `near` are detailed when it is given. Empty
+	 * where the water covers all of it.
+	 */
+	riverLine(river: number, level: number, near?: Bounds): Position[];
+	/** Indices of the rivers whose lines can reach into `bounds`. */
+	riversIn(bounds: Bounds): number[];
+	/** Lake potential: positive in a lake, negative outside every lake. */
+	lakePotential(x: number, y: number, level: number): number;
+	/** The lake whose stored cells lie nearest a place, when they lie next to it. */
+	lakeNear(x: number, y: number): DetailLake | undefined;
+	/** The lake at a place at a level; none at sea. */
+	lakeAt(x: number, y: number, level: number): DetailLake | undefined;
+	/** Whether a place can be in, or on the shore of, a lake at some level. */
+	nearLake(x: number, y: number): boolean;
+	/** Whether the world has any sea ice. */
+	readonly icy: boolean;
+	/** Sea ice: positive in it, negative on open water and on land. */
+	seaIce(x: number, y: number, level: number): number;
 	/**
 	 * The warmest month's mean temperature, in degrees, on ground at
 	 * `elevation` metres at a place: the stored summer temperature, corrected
@@ -361,8 +394,75 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 					);
 				}
 			: undefined;
-	const valleys = createValleys(snapshot.rivers ?? [], extent, heightCell, glacial);
-	const valley: ValleySample = { carve: 0, near: 1 };
+	// --- lakes and sea ice ---
+	const lakes = createLakes(snapshot.lakes, seed, extent);
+	const lakeAt = (x: number, y: number, level: number): DetailLake | undefined => {
+		const lake = lakes?.at(x, y, level);
+		return lake && landAt(x, y, level) ? lake : undefined;
+	};
+	const iceField = snapshot.seaIce;
+	let iceCut = 0;
+	const seaIce = (x: number, y: number, level: number): number => {
+		if (!iceField || !potentialField) return -1;
+		if (iceCut === 0) {
+			let most = 1e-9;
+			for (const v of potentialField.data) most = Math.max(most, Math.abs(v));
+			iceCut = ICE_COAST_CUT / most;
+		}
+		return Math.min(sampleBicubic(iceField, x, y), -iceCut * potential(x, y, level));
+	};
+
+	// --- rivers and their valleys ---
+	const rivers = snapshot.rivers ?? [];
+	const seaPossible = potentialField ? cellwiseLowest(potentialField, planet) : undefined;
+	const channelField = snapshot.skeleton ? aroundShare(snapshot.skeleton.share, planet) : undefined;
+	const lines = createRiverLines(rivers, {
+		seed,
+		extent,
+		cell: heightCell,
+		halfWidth: (order) => valleyHalfWidth(heightCell, order),
+		...(snapshot.skeleton
+			? {
+					share: (x, y) => sampleBicubic(snapshot.skeleton!.share, x, y),
+					channel: (x, y) => sampleBilinear(channelField!, x, y)
+				}
+			: {}),
+		inWater: (water: RiverWater, x, y, level) =>
+			water === 'sea' ? !landAt(x, y, level) : lakeAt(x, y, level)?.index === water,
+		mayBeWater: (water, box, level) => {
+			if (!potentialField) return false;
+			const reach = (reachByLevel[level] ??= coastReach(level));
+			const cellX = (extent.maxX - extent.minX) / potentialField.width;
+			const cellY = (extent.maxY - extent.minY) / potentialField.height;
+			for (let y = box.minY; ; y = Math.min(box.maxY, y + cellY)) {
+				for (let x = box.minX; ; x = Math.min(box.maxX, x + cellX)) {
+					if (water === 'sea' ? seaPossible!(x, y) <= reach : lakes?.close(x, y)) return true;
+					if (x >= box.maxX) break;
+				}
+				if (y >= box.maxY) break;
+			}
+			return false;
+		}
+	});
+	const valleys = createValleys(rivers, extent, heightCell, glacial, lines);
+	const valley: ValleySample = { carve: 0, near: 1, channel: 0 };
+	const riverBounds: Bounds[] = [];
+	const riversIn = (box: Bounds): number[] => {
+		const out: number[] = [];
+		rivers.forEach(({ points, order }, r) => {
+			const b = (riverBounds[r] ??= boundsOf(points));
+			// Past its stored line, a river strays a little, or a cell into water.
+			const grow = heightCell + lines.stray(order);
+			if (b.minY - grow > box.maxY || b.maxY + grow < box.minY) return;
+			for (const dx of planet ? [0, turn, -turn] : [0]) {
+				if (b.minX - grow + dx <= box.maxX && b.maxX + grow + dx >= box.minX) {
+					out.push(r);
+					break;
+				}
+			}
+		});
+		return out;
+	};
 	// The relief skeleton: inside its domain, the mountains are its own.
 	// Prepared on first use, once per thread.
 	const skeleton = snapshot.skeleton;
@@ -461,11 +561,12 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			// Calm in the valleys the stored erosion cut.
 			fine *= valleyCalm(storedValley(value, reliefAt[2]!, reliefAt[3]!), mountain);
 		}
-		valleys.at(x, y, amplitude, valley);
+		valleys.along(reliefLevel).at(x, y, amplitude, valley);
 		if (valley.near < 1) {
 			// Valley floors are calm, and the valley cuts but never drowns the ground.
 			value += fine * (VALLEY_FLOOR_RELIEF + (1 - VALLEY_FLOOR_RELIEF) * ease(valley.near));
-			const carve = valley.carve * Math.min(1, reliefLevel / VALLEY_FADE_LEVELS);
+			const carve =
+				(valley.carve + valley.channel!) * Math.min(1, reliefLevel / VALLEY_FADE_LEVELS);
 			value -= Math.min(carve, VALLEY_MAX_CUT * Math.max(0, value));
 		} else {
 			value += fine;
@@ -524,8 +625,10 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 					value += fade * (mountainsAt(x, y, share, reliefLevel) + laid - stored);
 				}
 			}
-			// The coast decides; elevation never contradicts it.
-			return landAt(x, y, level) ? Math.max(value, 1) : Math.min(value, -1);
+			// The coast decides; elevation never contradicts it. Lakes likewise.
+			if (!landAt(x, y, level)) return Math.min(value, -1);
+			if (level > 0 && lakes) value = lakes.hold(x, y, level, value);
+			return Math.max(value, 1);
 		};
 	const elevation = elevationWith(valleys);
 
@@ -768,6 +871,15 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		potential,
 		isLand: landAt,
 		elevation,
+		rivers,
+		riverLine: lines.line,
+		riversIn,
+		lakePotential: (x, y, level) => lakes?.potential(x, y, level) ?? -1,
+		lakeNear: (x, y) => lakes?.nearest(x, y),
+		lakeAt,
+		nearLake: (x, y) => lakes?.close(x, y) ?? false,
+		icy: iceField !== undefined,
+		seaIce,
 		warmestMonth,
 		regionRing,
 		regionAt,
@@ -776,6 +888,54 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		within: (bounds) => ({ ...detail, elevation: elevationWith(valleys.within(bounds)) })
 	};
 	return detail;
+}
+
+/**
+ * For a place, a value its field's interpolation cannot fall below anywhere
+ * within a cell of it.
+ */
+function cellwiseLowest(field: DetailField, planet: boolean): (x: number, y: number) => number {
+	const { width, height, data, extent } = field;
+	const kept = new Map<number, number>();
+	return (x, y) => {
+		const c = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * width);
+		const r = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * height);
+		const key = r * (width + 8) + c;
+		let lowest = kept.get(key);
+		if (lowest === undefined) {
+			let lo = Infinity;
+			let hi = -Infinity;
+			for (let j = r - 3; j <= r + 3; j++) {
+				for (let i = c - 3; i <= c + 3; i++) {
+					const col = planet ? ((i % width) + width) % width : Math.min(width - 1, Math.max(0, i));
+					const v = data[Math.min(height - 1, Math.max(0, j)) * width + col]!;
+					if (v < lo) lo = v;
+					if (v > hi) hi = v;
+				}
+			}
+			lowest = lo - BICUBIC_OVERSHOOT * (hi - lo);
+			kept.set(key, lowest);
+		}
+		return lowest;
+	};
+}
+
+/** 1 in and around every cell the skeleton has a share of, 0 elsewhere. */
+function aroundShare(share: DetailField, planet: boolean): DetailField {
+	const { width, height, data } = share;
+	const out = new Float32Array(width * height);
+	for (let r = 0; r < height; r++) {
+		for (let c = 0; c < width; c++) {
+			if (!(data[r * width + c]! > SKELETON_CELL_SHARE)) continue;
+			for (let j = Math.max(0, r - 1); j <= Math.min(height - 1, r + 1); j++) {
+				for (let i = c - 1; i <= c + 1; i++) {
+					const col = planet ? (i + width) % width : i;
+					if (col >= 0 && col < width) out[j * width + col] = 1;
+				}
+			}
+		}
+	}
+	return { ...share, data: out };
 }
 
 /**

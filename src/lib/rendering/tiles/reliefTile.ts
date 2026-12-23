@@ -25,6 +25,8 @@ export interface ElevationGrid {
 	lats: Float64Array;
 	/** (width + 2) by (height + 2) samples, rows from the north. */
 	elevation: Float32Array;
+	/** The water level of the lake at each sample, NaN outside lakes; absent when none is near. */
+	lake?: Float32Array;
 }
 
 /**
@@ -58,10 +60,17 @@ export function reliefElevation(
 		maxY: lats[0]!
 	});
 	const elevation = new Float32Array(w * h);
+	let lake: Float32Array | undefined;
 	for (let j = 0; j < h; j++) {
-		for (let i = 0; i < w; i++) elevation[j * w + i] = area.elevation(lons[i]!, lats[j]!, level);
+		for (let i = 0; i < w; i++) {
+			const lon = lons[i]!;
+			const lat = lats[j]!;
+			elevation[j * w + i] = area.elevation(lon, lat, level);
+			const water = detail.nearLake(lon, lat) ? detail.lakeAt(lon, lat, level) : undefined;
+			if (water) (lake ??= new Float32Array(w * h).fill(NaN))[j * w + i] = water.level;
+		}
 	}
-	return { z, left, top, width, height, lons, lats, elevation };
+	return { z, left, top, width, height, lons, lats, elevation, ...(lake ? { lake } : {}) };
 }
 
 /** One relief tile's elevation grid. */
@@ -77,7 +86,8 @@ export function tileElevation(detail: WorldDetail, z: number, x: number, y: numb
  * so a pixel comes out the same whichever tile it is drawn in: tiles meet
  * without a seam. Its colour follows its elevation and, high up, the warmest
  * month there and its true slope (snow and rock); its shade follows the
- * slope, exaggerated for the zoom. Outside a bounded world pixels are
+ * slope, exaggerated for the zoom. Lakes keep the plain colour of their beds,
+ * as the sea keeps its depth's. Outside a bounded world pixels are
  * transparent.
  */
 export function colourRelief(
@@ -85,7 +95,7 @@ export function colourRelief(
 	grid: ElevationGrid,
 	shade: boolean
 ): Uint8ClampedArray {
-	const { z, width, height, lons, lats, elevation } = grid;
+	const { z, width, height, lons, lats, elevation, lake } = grid;
 	const world = detail.extent;
 	const planet = spansGlobe(world);
 	const w = width + 2;
@@ -102,6 +112,7 @@ export function colourRelief(
 				continue;
 			}
 			const e = elevation[j * w + i]!;
+			const underwater = lake !== undefined && !Number.isNaN(lake[j * w + i]!);
 			// Slope in metres per metre: a degree of longitude shrinks with latitude.
 			let dzdx = 0;
 			let dzdy = 0;
@@ -115,7 +126,7 @@ export function colourRelief(
 			// The warmest month only matters high up, where snow and rock begin.
 			const warmest = e > 1200 ? detail.warmestMonth(lon, lat, e) : 0;
 			let [r, g, b] = reliefColour(e, warmest, Math.hypot(dzdx, dzdy));
-			if (shade && e > 0) {
+			if (shade && e > 0 && !underwater) {
 				const s = shadeRelief(dzdx, dzdy, z);
 				r *= s;
 				g *= s;

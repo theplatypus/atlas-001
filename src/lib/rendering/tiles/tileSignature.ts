@@ -4,7 +4,7 @@ import { digestField } from '$world/pipeline/digest.js';
 
 /**
  * Stages whose output decides what close-zoom tiles hold: `water` for the
- * lakes that flatten the 3D relief, `skeleton` for the mountains.
+ * lakes, `skeleton` for the mountains, `biomeMap` for the sea ice's outline.
  */
 const TILE_INPUTS = [
 	'regions',
@@ -14,7 +14,8 @@ const TILE_INPUTS = [
 	'height',
 	'rivers',
 	'water',
-	'biomes'
+	'biomes',
+	'biomeMap'
 ];
 
 /**

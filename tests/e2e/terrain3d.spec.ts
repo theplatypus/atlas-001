@@ -7,6 +7,8 @@ interface Detail {
 	levelForZoom(zoom: number): number;
 	elevation(x: number, y: number, level: number): number;
 	regionAt(x: number, y: number, level: number): string | undefined;
+	lakeAt(x: number, y: number, level: number): { level: number } | undefined;
+	isLand(x: number, y: number, level: number): boolean;
 }
 /**
  * The page's test hooks, by a name of this file's own: another spec declares
@@ -348,6 +350,58 @@ test('jumping back and forth over a high peak keeps the zoom asked for', async (
 		expect(Math.max(...drawn), `zoom ${zoom}`).toBeCloseTo(zoom, 6);
 		await settle(page);
 		expect(await page.evaluate(() => window.__atlas001Map.getZoom())).toBeCloseTo(zoom, 6);
+	}
+});
+
+test('raised ground meets a lake with no step at its shore', async ({ page }) => {
+	await generate(page);
+	const zoom = 11;
+	// Where a line running east leaves a lake, by the detail drawn at this zoom.
+	const shore = await page.evaluate((z) => {
+		const detail = (window as unknown as Hooks).__atlas001Detail()!;
+		const level = detail.levelForZoom(z - 1);
+		const { minX, minY, maxX, maxY } = detail.extent;
+		for (let r = 10; r < 290; r++) {
+			const y = minY + ((maxY - minY) * r) / 300;
+			for (let c = 10; c < 290; c++) {
+				let inside = minX + ((maxX - minX) * c) / 300;
+				const lake = detail.lakeAt(inside, y, level);
+				let outside = inside + (maxX - minX) / 300;
+				if (!lake || detail.lakeAt(outside, y, level) || !detail.isLand(outside, y, level))
+					continue;
+				for (let k = 0; k < 30; k++) {
+					const x = (inside + outside) / 2;
+					if (detail.lakeAt(x, y, level)) inside = x;
+					else outside = x;
+				}
+				return { x: inside, y, water: lake.level };
+			}
+		}
+		return undefined;
+	}, zoom);
+	expect(shore).toBeTruthy();
+	await page.evaluate(
+		([x, y, z]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
+		[shore!.x, shore!.y, zoom]
+	);
+	await setTerrain(page, true);
+	const profile = await page.evaluate(({ x, y }) => {
+		const map = window.__atlas001Map;
+		const { exaggeration } = map.getTerrain()!;
+		const metre = 1 / (111_195 * Math.cos((y * Math.PI) / 180));
+		const out: { metres: number; height: number }[] = [];
+		for (let metres = -400; metres <= 200; metres += 50) {
+			const height = map.queryTerrainElevation([x + metres * metre, y]);
+			out.push({ metres, height: (height ?? NaN) / exaggeration! });
+		}
+		return out;
+	}, shore!);
+	// A sample of the raised ground is up to a pixel of the tile across.
+	const pixel = (40_075_017 * Math.cos((shore!.y * Math.PI) / 180)) / (512 * 2 ** (zoom - 1)) / 0.5;
+	for (const { metres, height } of profile) {
+		if (metres < -pixel) expect(height, `${metres} m`).toBeCloseTo(shore!.water, 0);
+		if (metres > pixel) expect(height, `${metres} m`).toBeGreaterThan(shore!.water);
+		expect(height).toBeLessThan(shore!.water + 250);
 	}
 });
 
@@ -733,4 +787,195 @@ test('relief, vector and elevation tiles build within budget over the highest ra
 		);
 		expect(median, kind).toBeLessThanOrEqual(budget[kind]);
 	}
+});
+
+/** The page as it looks, for comparing pixels in the page itself. */
+const picture = async (page: Page) => (await page.screenshot()).toString('base64');
+
+/** Turns the map on the spot and waits for it to rest. */
+async function turnTo(page: Page, bearing: number, duration = 400): Promise<void> {
+	await page.evaluate(
+		([b, d]) => window.__atlas001Map.rotateTo(b!, { duration: d! }),
+		[bearing, duration]
+	);
+	await settle(page);
+}
+
+test('a turned map in 3D relief is lit from the top-left of the screen', async ({ page }) => {
+	await generate(page);
+	const { summit } = await summitAndPlain(page);
+	await page.evaluate(
+		([x, y]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 8 }),
+		[summit.x, summit.y]
+	);
+	await setTerrain(page, true);
+	await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		// Only the relief and its light, so pixels compare.
+		for (const { id } of map.getStyle().layers) {
+			if (!['relief-raster', 'view-light', 'background'].includes(id)) {
+				map.setLayoutProperty(id, 'visibility', 'none');
+			}
+		}
+	});
+	/** Median brightness of slopes falling to the screen's top-left and away, against the same ground unlit. */
+	const lit = async (bearing: number) => {
+		await page.evaluate((b) => window.__atlas001Map.jumpTo({ pitch: 0, bearing: b }), bearing);
+		await settle(page);
+		const light = (visibility: string) =>
+			page.evaluate(
+				(v) =>
+					window.__atlas001Map.setLayoutProperty('view-light', 'visibility', v as 'visible'),
+				visibility
+			);
+		const on = await picture(page);
+		await light('none');
+		await settle(page);
+		const off = await picture(page);
+		await light('visible');
+		await settle(page);
+		return page.evaluate(
+			async ([a, b, bearing]) => {
+				const pixels = async (png: string) => {
+					const image = new Image();
+					image.src = `data:image/png;base64,${png}`;
+					await image.decode();
+					const canvas = document.createElement('canvas');
+					canvas.width = image.width;
+					canvas.height = image.height;
+					const context = canvas.getContext('2d')!;
+					context.drawImage(image, 0, 0);
+					return context.getImageData(0, 0, image.width, image.height);
+				};
+				const [on, off] = [await pixels(a as string), await pixels(b as string)];
+				const map = window.__atlas001Map;
+				const detail = (window as unknown as Hooks).__atlas001Detail()!;
+				const zoom = map.getZoom();
+				const level = detail.levelForZoom(zoom);
+				const rect = map.getCanvas().getBoundingClientRect();
+				const h = 360 / (512 * 2 ** zoom);
+				const found: Record<string, number[]> = { towards: [], away: [] };
+				for (let y = 150; y < 700; y += 5) {
+					for (let x = 350; x < 850; x += 5) {
+						const { lng, lat } = map.unproject([x - rect.left, y - rect.top]);
+						const e = detail.elevation(lng, lat, level);
+						if (e < 0) continue;
+						const c = Math.cos((lat * Math.PI) / 180);
+						const run = 2 * h * 111_195 * c;
+						const slope = (dx: number, dy: number) =>
+							(detail.elevation(lng + dx, lat + dy, level) -
+								detail.elevation(lng - dx, lat - dy, level)) /
+							run;
+						const east = slope(h, 0);
+						const north = slope(0, h * c);
+						if (Math.hypot(east, north) < 0.02) continue;
+						const fall = (Math.atan2(-east, -north) * 180) / Math.PI;
+						const facing = Math.cos(((fall - 315 - (bearing as number)) * Math.PI) / 180);
+						if (Math.abs(facing) < 0.9) continue;
+						const side = facing > 0 ? 'towards' : 'away';
+						const k = (y * on.width + x) * 4;
+						const sum = (d: ImageData) => d.data[k]! + d.data[k + 1]! + d.data[k + 2]!;
+						found[side]!.push(sum(on) / sum(off));
+					}
+				}
+				const median = (v: number[]) => v.sort((p, q) => p - q)[v.length >> 1] ?? NaN;
+				return {
+					towards: median(found.towards!),
+					away: median(found.away!),
+					fewest: Math.min(found.towards!.length, found.away!.length)
+				};
+			},
+			[on, off, bearing] as const
+		);
+	};
+	// North-west with north up; north-east with the map turned to face east.
+	const north = await lit(0);
+	const turned = await lit(90);
+	console.log('lit', JSON.stringify({ north, turned }));
+	expect(Math.min(north.fewest, turned.fewest)).toBeGreaterThan(50);
+	expect(north.towards).toBeGreaterThan(1);
+	expect(north.away).toBeLessThan(0.9);
+	expect(turned.towards).toBeGreaterThan(1);
+	expect(turned.away).toBeLessThan(0.9);
+});
+
+test('turning the map in 3D relief builds nothing once it has been round', async ({ page }) => {
+	await generate(page);
+	const { summit } = await summitAndPlain(page);
+	await page.evaluate(
+		([x, y]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 9 }),
+		[summit.x, summit.y]
+	);
+	await setTerrain(page, true);
+	await openLayers(page);
+	await page.getByTestId('contour-style').selectOption('illuminated');
+	await closeLayers(page);
+	const round = async () => {
+		for (const bearing of [90, 180, 270, 360]) await turnTo(page, bearing);
+	};
+	const builds = () =>
+		page.evaluate(() => ((window as unknown as Hooks).__atlas001TileTimings() ?? []).length);
+	await round();
+	const before = await builds();
+	expect(before).toBeGreaterThan(0);
+	expect(before).toBeLessThan(500);
+	await round();
+	expect(await builds()).toBe(before);
+
+	// Illuminated contours are lit from the screen's top-left once at rest.
+	const colour = () =>
+		page.evaluate(() =>
+			['contour-line', 'contour-line-detail'].map((id) =>
+				JSON.stringify(window.__atlas001Map.getPaintProperty(id, 'line-color'))
+			)
+		);
+	const north = await colour();
+	await turnTo(page, 90);
+	await expect.poll(colour).not.toEqual(north);
+	const [far, near] = await colour();
+	expect(far).toBe(near);
+	expect(far).toContain('["-",["get","aspect"],405]');
+	expect(await builds()).toBe(before);
+});
+
+test('turning 3D relief off brings back the flat map as it was shaded', async ({ page }) => {
+	await generate(page);
+	const { summit } = await summitAndPlain(page);
+	await page.evaluate(
+		([x, y]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 8 }),
+		[summit.x, summit.y]
+	);
+	await settle(page);
+	const camera = await page.evaluate(() => {
+		const map = window.__atlas001Map;
+		return { center: map.getCenter().toArray(), zoom: map.getZoom() };
+	});
+	// The map below its buttons, one of which stays highlighted once clicked.
+	const box = (await page.getByTestId('map').boundingBox())!;
+	const clip = { x: box.x, y: box.y + 100, width: box.width, height: box.height - 160 };
+	const canvas = async () => (await page.screenshot({ clip })).toString('base64');
+	const flat = await canvas();
+	const state = () =>
+		page.evaluate(() => {
+			const map = window.__atlas001Map;
+			return {
+				light: map.getLayoutProperty('view-light', 'visibility'),
+				baked: (map.getSource('relief-tiles') as unknown as { tiles: string[] }).tiles[0]!.endsWith(
+					'shade=1'
+				)
+			};
+		});
+	expect(await state()).toEqual({ light: 'none', baked: true });
+	await setTerrain(page, true);
+	expect(await state()).toEqual({ light: 'visible', baked: false });
+	await turnTo(page, 60);
+	await setTerrain(page, false);
+	expect(await state()).toEqual({ light: 'none', baked: true });
+	await page.waitForFunction(() => window.__atlas001Map.getMaxPitch() === 0);
+	await page.evaluate((c) => window.__atlas001Map.jumpTo({ ...c, bearing: 0, pitch: 0 }), {
+		center: camera.center as [number, number],
+		zoom: camera.zoom
+	});
+	await settle(page);
+	expect((await canvas()) === flat).toBe(true);
 });

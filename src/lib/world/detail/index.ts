@@ -1,5 +1,12 @@
-export { snapshotForDetail } from './snapshot.js';
-export type { DetailField, DetailLake, DetailSkeleton, DetailSnapshot } from './snapshot.js';
+export { snapshotForDetail, storedLakes } from './snapshot.js';
+export type {
+	DetailField,
+	DetailLake,
+	DetailLakes,
+	DetailRiver,
+	DetailSkeleton,
+	DetailSnapshot
+} from './snapshot.js';
 export {
 	createWorldDetail,
 	DETAIL_THRESHOLD_PX,

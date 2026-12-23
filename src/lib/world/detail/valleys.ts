@@ -1,7 +1,8 @@
 import type { Position } from '../geometry/geometry.js';
 import type { WorldExtent } from '../model/types.js';
 import { spansGlobe } from '../model/types.js';
-import { hypot } from '../geometry/hypot.js';
+import { stretchDistanceSq } from './rivers.js';
+import type { RiverLines, Stretch } from './rivers.js';
 
 /** Half-width of a valley against the stored cell: a share for every stream order. */
 const WIDTH_BASE = 0.06;
@@ -21,6 +22,24 @@ const FLOOR_CAP = 0.45;
 const TROUGH_WIDENING = 0.8;
 const TROUGH_FLOOR = 0.6;
 const TROUGH_WALL = 4;
+/**
+ * The river's own channel along the valley's axis: this many metres to either
+ * side per stream order, at least the first; and this deep against the relief
+ * amplitude, at least the last in metres. Deeper than the relief left on the
+ * valley's floor (`VALLEY_FLOOR_RELIEF` in `detail.ts`), so the river is the
+ * lowest ground across it.
+ */
+const CHANNEL_MIN_HALF_WIDTH = 30;
+const CHANNEL_HALF_WIDTH_PER_ORDER = 10;
+const CHANNEL_DEPTH = 0.45;
+const CHANNEL_MIN_DEPTH = 2;
+/** At levels too coarse to show it, the channel is a pixel wide - but no more than this share of its valley. */
+const CHANNEL_VALLEY_SHARE = 0.3;
+/** Pixels a stored cell spans at least at level 1, twice as many each level on. */
+const CELL_PIXELS = 8;
+const METRES_PER_DEGREE = 111_195;
+/** Parts across the grid an area's segments are shared out over. */
+const AREA_GRID = 16;
 /** Longitude is scaled by cos(latitude), no less than this near the poles. */
 const MIN_LON_SCALE = 0.2;
 
@@ -30,6 +49,8 @@ export interface ValleySample {
 	carve: number;
 	/** Distance to the nearest valley's axis over its half-width, 1 when outside every valley. */
 	near: number;
+	/** Metres the river's own channel is cut below that; 0 along stored lines. */
+	channel?: number;
 }
 
 export interface Valleys {
@@ -45,6 +66,12 @@ export interface Valleys {
 	 * a map tile gathers its rivers once. Points outside fall back to the whole.
 	 */
 	within(bounds: { minX: number; minY: number; maxX: number; maxY: number }): Valleys;
+	/**
+	 * The valleys along the rivers' detailed lines at a level, each with its
+	 * river's channel: these ones, along the stored lines, at level 0 or when
+	 * made without detailed lines.
+	 */
+	along(level: number): Valleys;
 }
 
 /**
@@ -58,19 +85,22 @@ export interface Valleys {
  * around it. Columns wrap on a planet.
  */
 export function createValleys(
-	rivers: { points: Position[]; order: number }[],
+	rivers: readonly { points: Position[]; order: number; distributary?: boolean }[],
 	extent: WorldExtent,
 	cell: number,
-	glacial?: (x: number, y: number) => number
+	glacial?: (x: number, y: number) => number,
+	lines?: RiverLines
 ): Valleys {
 	const planet = spansGlobe(extent);
 	const turn = extent.maxX - extent.minX;
-	const halfWidth = (order: number) => cell * (WIDTH_BASE + WIDTH_PER_ORDER * order);
+	const halfWidth = (order: number) => valleyHalfWidth(cell, order);
 
 	let segments = 0;
 	let maxOrder = 1;
 	for (const river of rivers) {
-		segments += river.points.length - 1;
+		if (river.distributary) continue;
+		// Past the stored segments, the two it may be lengthened by into water.
+		segments += river.points.length + 1;
 		maxOrder = Math.max(maxOrder, river.order);
 	}
 	const ax = new Float64Array(segments);
@@ -81,9 +111,34 @@ export function createValleys(
 	// Each segment's glacial weight, and its valley's half-width with it.
 	const ice = new Float32Array(segments);
 	const width = new Float64Array(segments);
+	// Which river each is part of, and which of its segments: -1 and past the
+	// last are its lengthenings, held as the node they start from.
+	const riverOf = new Int32Array(segments);
+	const segmentOf = new Int32Array(segments);
+	const extra = new Uint8Array(segments);
 	let n = 0;
-	for (const river of rivers) {
+	for (const [r, river] of rivers.entries()) {
+		// Deltas stay flat.
+		if (river.distributary) continue;
+		for (const [end, i] of [
+			['head', -1],
+			['tail', river.points.length - 1]
+		] as const) {
+			const node = lines?.waterNode(r, end);
+			if (!node) continue;
+			ax[n] = bx[n] = node[0];
+			ay[n] = by[n] = node[1];
+			order[n] = Math.min(255, river.order);
+			ice[n] = glacial ? Math.min(1, Math.max(0, glacial(node[0], node[1]))) : 0;
+			width[n] = halfWidth(order[n]!) * (1 + TROUGH_WIDENING * ice[n]!);
+			riverOf[n] = r;
+			segmentOf[n] = i;
+			extra[n] = 1;
+			n++;
+		}
 		for (let i = 1; i < river.points.length; i++) {
+			riverOf[n] = r;
+			segmentOf[n] = i - 1;
 			const [x0, y0] = river.points[i - 1]!;
 			let x1 = river.points[i]![0];
 			const y1 = river.points[i]![1];
@@ -101,8 +156,15 @@ export function createValleys(
 	}
 
 	// Buckets, compressed: the segments of bucket b are entries[starts[b]] to entries[starts[b + 1]].
+	// Large enough that a segment whose valley reaches a point, its line astray
+	// as far as it may be, is in a bucket next to the point's.
+	const stray = new Float64Array(segments);
+	if (lines) for (let k = 0; k < n; k++) stray[k] = lines.stray(order[k]!);
+	// How near a point must be to a stored segment for its valley to reach it.
+	const reaches = new Float64Array(segments);
+	for (let k = 0; k < n; k++) reaches[k] = width[k]! + (extra[k] ? cell : stray[k]!);
 	let size = halfWidth(maxOrder);
-	for (let k = 0; k < n; k++) size = Math.max(size, width[k]!);
+	for (let k = 0; k < n; k++) size = Math.max(size, width[k]! + stray[k]!);
 	const columns = Math.max(1, Math.ceil(turn / size));
 	const rows = Math.max(1, Math.ceil((extent.maxY - extent.minY) / size));
 	const column = (x: number) => {
@@ -112,10 +174,12 @@ export function createValleys(
 	const row = (y: number) => Math.min(rows - 1, Math.max(0, Math.floor((y - extent.minY) / size)));
 	const counts = new Uint32Array(columns * rows + 1);
 	const visit = (k: number, f: (bucket: number) => void) => {
-		const r0 = row(Math.min(ay[k]!, by[k]!));
-		const r1 = row(Math.max(ay[k]!, by[k]!));
-		const x0 = Math.min(ax[k]!, bx[k]!);
-		const span = Math.min(columns, Math.floor((Math.max(ax[k]!, bx[k]!) - x0) / size) + 2);
+		// A lengthening may run up to a cell from its node, any way.
+		const grow = extra[k] ? cell : 0;
+		const r0 = row(Math.min(ay[k]!, by[k]!) - grow);
+		const r1 = row(Math.max(ay[k]!, by[k]!) + grow);
+		const x0 = Math.min(ax[k]!, bx[k]!) - grow;
+		const span = Math.min(columns, Math.floor((Math.max(ax[k]!, bx[k]!) + grow - x0) / size) + 2);
 		const c0 = column(x0);
 		for (let r = r0; r <= r1; r++) {
 			for (let d = 0; d < span; d++) {
@@ -152,7 +216,7 @@ export function createValleys(
 		return segmentDistance(px, y, ax[k]!, ay[k]!, bx[k]!, by[k]!, scale);
 	};
 
-	/** The segments within one bucket of the point, with their distances; returns how many. */
+	/** The segments within one bucket of the point, in `found`; returns how many. */
 	const around = (x: number, y: number): number => {
 		stamp++;
 		if (stamp === 0xffffffff) {
@@ -176,26 +240,73 @@ export function createValleys(
 					const k = entries[e]!;
 					if (seen[k] === stamp) continue;
 					seen[k] = stamp;
-					found[count] = k;
-					distances[count++] = measure(k, x, y, scale);
+					found[count++] = k;
 				}
 			}
 		}
 		return count;
 	};
 
-	/** The segments of a list, with their distances; returns how many. */
-	const among = (list: Uint32Array, x: number, y: number): number => {
-		const scale = Math.max(MIN_LON_SCALE, Math.cos((y * Math.PI) / 180));
-		for (let e = 0; e < list.length; e++) {
-			const k = list[e]!;
-			found[e] = k;
-			distances[e] = measure(k, x, y, scale);
-		}
+	/** The segments of a list, in `found`; returns how many. */
+	const among = (list: Uint32Array): number => {
+		found.set(list);
 		return list.length;
 	};
 
-	const valleysFrom = (search: (x: number, y: number) => number): Omit<Valleys, 'within'> => ({
+	type Search = (x: number, y: number) => number;
+
+	/** Keeps, of the segments a search finds, those of stored lines, with their distances. */
+	const onStored =
+		(search: Search): Search =>
+		(x, y) => {
+			const scale = Math.max(MIN_LON_SCALE, Math.cos((y * Math.PI) / 180));
+			const all = search(x, y);
+			let count = 0;
+			for (let e = 0; e < all; e++) {
+				const k = found[e]!;
+				if (extra[k]) continue;
+				found[count] = k;
+				distances[count++] = measure(k, x, y, scale);
+			}
+			return count;
+		};
+
+	/** The same on detailed lines: only those whose valley the point is in, by the distance to them. */
+	const onDetailed = (search: Search, level: number, area: boolean): Search => {
+		// A tile asks for the same few stretches at every sample: kept at hand
+		// for as long as the view of its area lives.
+		const held: (Stretch | null | undefined)[] = [];
+		const stretchOf = (k: number): Stretch | null => {
+			if (!area) return stretchAt(k, level) ?? null;
+			let stretch = held[k];
+			if (stretch === undefined) stretch = held[k] = stretchAt(k, level) ?? null;
+			return stretch;
+		};
+		return (x, y) => {
+			const scale = Math.max(MIN_LON_SCALE, Math.cos((y * Math.PI) / 180));
+			const all = search(x, y);
+			let count = 0;
+			for (let e = 0; e < all; e++) {
+				const k = found[e]!;
+				const w = width[k]!;
+				// The detailed line is no further from the stored one than it may stray.
+				if (measure(k, x, y, scale) >= reaches[k]!) continue;
+				const stretch = stretchOf(k);
+				if (!stretch) continue;
+				let px = x;
+				if (planet) px += Math.round(((ax[k]! + bx[k]!) / 2 - px) / turn) * turn;
+				const near = stretchDistanceSq(stretch, px, y, scale, w * w);
+				if (near >= w * w) continue;
+				found[count] = k;
+				distances[count++] = Math.sqrt(near);
+			}
+			return count;
+		};
+	};
+	const stretchAt = (k: number, level: number): Stretch | undefined =>
+		lines!.stretch(riverOf[k]!, segmentOf[k]!, level);
+
+	const measured = (search: Search, channels?: number): Omit<Valleys, 'within' | 'along'> => ({
 		halfWidth,
 		distance(x, y) {
 			let best = Infinity;
@@ -206,12 +317,14 @@ export function createValleys(
 		at(x, y, amplitude, out) {
 			let carve = 0;
 			let near = 1;
+			let channel = 0;
 			const count = search(x, y);
 			for (let e = 0; e < count; e++) {
 				const k = found[e]!;
 				const o = order[k]!;
 				const g = ice[k]!;
-				const t = distances[e]! / width[k]!;
+				const w = width[k]!;
+				const t = distances[e]! / w;
 				if (t >= 1) continue;
 				if (t < near) near = t;
 				const riverFloor = Math.min(FLOOR_CAP, Math.max(0, (o - 2) * FLOOR_PER_ORDER));
@@ -221,48 +334,99 @@ export function createValleys(
 				const shape = g > 0 ? river + (1 - u ** TROUGH_WALL - river) * g : river;
 				const depth = Math.min(DEPTH_CAP, DEPTH_BASE + DEPTH_PER_ORDER * o) * amplitude;
 				if (depth * shape > carve) carve = depth * shape;
+				if (channels !== undefined) {
+					const half = Math.max(
+						Math.max(CHANNEL_MIN_HALF_WIDTH, CHANNEL_HALF_WIDTH_PER_ORDER * o) / METRES_PER_DEGREE,
+						Math.min(CHANNEL_VALLEY_SHARE * w, channels)
+					);
+					const c = distances[e]! / half;
+					if (c < 1) {
+						const cut =
+							Math.max(CHANNEL_MIN_DEPTH, CHANNEL_DEPTH * amplitude) * (1 - c * c * (3 - 2 * c));
+						if (cut > channel) channel = cut;
+					}
+				}
 			}
 			out.carve = carve;
 			out.near = near;
+			out.channel = channel;
 			return out;
 		}
 	});
 
-	const whole = valleysFrom(around);
-	return {
-		...whole,
-		within(bounds) {
-			// Segments whose box, grown by their own valley's half-width (wider in
-			// longitude towards the poles), meets the bounds: every segment that can
-			// carve inside them. `distance` inside them is exact only that close.
-			const lat = Math.max(Math.abs(bounds.minY), Math.abs(bounds.maxY));
-			const scale = Math.max(MIN_LON_SCALE, Math.cos((Math.min(90, lat + size) * Math.PI) / 180));
-			const picked: number[] = [];
-			for (let k = 0; k < n; k++) {
-				const grow = width[k]!;
-				if (Math.min(ay[k]!, by[k]!) - grow > bounds.maxY) continue;
-				if (Math.max(ay[k]!, by[k]!) + grow < bounds.minY) continue;
-				let x0 = Math.min(ax[k]!, bx[k]!) - grow / scale;
-				let x1 = Math.max(ax[k]!, bx[k]!) + grow / scale;
-				if (planet) {
-					const shift = Math.round(((bounds.minX + bounds.maxX) / 2 - (x0 + x1) / 2) / turn) * turn;
-					x0 += shift;
-					x1 += shift;
-				}
-				if (x0 > bounds.maxX || x1 < bounds.minX) continue;
-				picked.push(k);
-			}
-			const list = Uint32Array.from(picked);
-			const inside = (x: number, y: number) =>
-				y >= bounds.minY &&
-				y <= bounds.maxY &&
-				(planet
-					? (((x - bounds.minX) % turn) + turn) % turn <= bounds.maxX - bounds.minX
-					: x >= bounds.minX && x <= bounds.maxX);
-			const restricted = valleysFrom((x, y) => (inside(x, y) ? among(list, x, y) : around(x, y)));
-			return { ...restricted, within: this.within };
-		}
+	/** Valleys from a search of the segments: along stored lines, or detailed ones at a level. */
+	const from = (search: Search, level: number, area: boolean): Valleys => {
+		const valleys: Valleys = {
+			...(level > 0
+				? measured(onDetailed(search, level, area), cell / (2 * CELL_PIXELS * 2 ** (level - 1)))
+				: measured(onStored(search))),
+			within: (bounds) => from(near(bounds, search), level, true),
+			along: (at) => (lines && at > 0 ? byLevel(at) : stored)
+		};
+		const levels: Valleys[] = [];
+		const stored = level > 0 ? from(search, 0, area) : valleys;
+		const byLevel = (at: number) => (levels[at] ??= from(search, at, area));
+		return valleys;
 	};
+
+	/** A search answering inside `bounds` from the segments that can reach into them. */
+	const near = (
+		bounds: { minX: number; minY: number; maxX: number; maxY: number },
+		elsewhere: Search
+	): Search => {
+		// Segments whose box, grown by their own valley's half-width (wider in
+		// longitude towards the poles), meets the bounds: every segment that can
+		// carve inside them. `distance` inside them is exact only that close.
+		const lat = Math.max(Math.abs(bounds.minY), Math.abs(bounds.maxY));
+		const scale = Math.max(MIN_LON_SCALE, Math.cos((Math.min(90, lat + size) * Math.PI) / 180));
+		const picked: number[] = [];
+		for (let k = 0; k < n; k++) {
+			const grow = reaches[k]!;
+			if (Math.min(ay[k]!, by[k]!) - grow > bounds.maxY) continue;
+			if (Math.max(ay[k]!, by[k]!) + grow < bounds.minY) continue;
+			let x0 = Math.min(ax[k]!, bx[k]!) - grow / scale;
+			let x1 = Math.max(ax[k]!, bx[k]!) + grow / scale;
+			if (planet) {
+				const shift = Math.round(((bounds.minX + bounds.maxX) / 2 - (x0 + x1) / 2) / turn) * turn;
+				x0 += shift;
+				x1 += shift;
+			}
+			if (x0 > bounds.maxX || x1 < bounds.minX) continue;
+			picked.push(k);
+		}
+		// Shared out over a grid across the bounds, each part of it listing only
+		// those that reach into it, when first asked.
+		const across = (bounds.maxX - bounds.minX) / AREA_GRID;
+		const down = (bounds.maxY - bounds.minY) / AREA_GRID;
+		const parts: (Uint32Array | undefined)[] = [];
+		const partAt = (x: number, y: number): Uint32Array => {
+			const dx = planet ? (((x - bounds.minX) % turn) + turn) % turn : x - bounds.minX;
+			const c = Math.min(AREA_GRID - 1, Math.floor(dx / across) || 0);
+			const r = Math.min(AREA_GRID - 1, Math.floor((y - bounds.minY) / down) || 0);
+			return (parts[r * AREA_GRID + c] ??= Uint32Array.from(
+				picked.filter(
+					(k) =>
+						// The smallest longitude scale of the area measures short, never long.
+						measure(k, bounds.minX + (c + 0.5) * across, bounds.minY + (r + 0.5) * down, scale) <
+						reaches[k]! + 0.51 * Math.hypot(across, down)
+				)
+			));
+		};
+		const inside = (x: number, y: number) =>
+			y >= bounds.minY &&
+			y <= bounds.maxY &&
+			(planet
+				? (((x - bounds.minX) % turn) + turn) % turn <= bounds.maxX - bounds.minX
+				: x >= bounds.minX && x <= bounds.maxX);
+		return (x, y) => (inside(x, y) ? among(partAt(x, y)) : elsewhere(x, y));
+	};
+
+	return from(around, 0, false);
+}
+
+/** Half-width in degrees of a valley of a stream order, on stored cells of `cell` degrees. */
+export function valleyHalfWidth(cell: number, order: number): number {
+	return cell * (WIDTH_BASE + WIDTH_PER_ORDER * order);
 }
 
 /** Distance from a point to a segment, longitude scaled by `scale`. */
@@ -282,5 +446,7 @@ function segmentDistance(
 	const qy = py - ay;
 	const length = dx * dx + dy * dy;
 	const t = length > 0 ? Math.max(0, Math.min(1, (qx * dx + qy * dy) / length)) : 0;
-	return hypot(qx - t * dx, qy - t * dy);
+	const ex = qx - t * dx;
+	const ey = qy - t * dy;
+	return Math.sqrt(ex * ex + ey * ey);
 }

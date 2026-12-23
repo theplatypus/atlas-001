@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { createWorldDetail } from '$world/detail/index.js';
-import type { DetailLake, DetailSnapshot, WorldDetail } from '$world/detail/index.js';
+import type { DetailSnapshot, WorldDetail } from '$world/detail/index.js';
 import { buildVectorTile } from './vectorTile.js';
 import { colourRelief, RELIEF_TILE_SIZE, tileElevation } from './reliefTile.js';
 import type { ElevationGrid } from './reliefTile.js';
@@ -38,7 +38,6 @@ const scope = self as unknown as DedicatedWorkerGlobalScope;
 let detail: WorldDetail | undefined;
 let version = -1;
 let regionProps: Record<string, Record<string, unknown>> = {};
-let lakes: readonly DetailLake[] = [];
 const cache = new Map<string, ArrayBuffer>();
 const grids = new Map<string, ElevationGrid>();
 
@@ -68,7 +67,6 @@ scope.onmessage = async (event: MessageEvent<TileRequest>) => {
 		detail = createWorldDetail(message.snapshot);
 		version = message.version;
 		regionProps = message.regionProps;
-		lakes = message.snapshot.lakes;
 		cache.clear();
 		grids.clear();
 		return;
@@ -96,7 +94,7 @@ scope.onmessage = async (event: MessageEvent<TileRequest>) => {
 		const started = performance.now();
 		const grid = gridAt(detail, z, x, y);
 		const pixels =
-			kind === 'relief' ? colourRelief(detail, grid, shade) : buildDemPixels(detail, grid, lakes);
+			kind === 'relief' ? colourRelief(detail, grid, shade) : buildDemPixels(detail, grid);
 		ms = performance.now() - started;
 		data = await encodePng(pixels);
 	}
