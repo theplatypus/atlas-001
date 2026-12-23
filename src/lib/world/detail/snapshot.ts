@@ -48,6 +48,8 @@ export interface DetailSnapshot {
 	/** The land mask's coast roughness: how strongly its detail noise bends the coast. */
 	coastRoughness: number;
 	height?: DetailField;
+	/** Thickness of the sediment in the stored elevation, m; absent where none was laid. */
+	sediment?: DetailField;
 	potential?: DetailField;
 	/** Each region's stored outline, its first ring. */
 	regions: { id: string; ring: Position[] }[];
@@ -86,8 +88,6 @@ export interface DetailSkeleton {
 	base: DetailField;
 	/** The share of the skeleton's elevation in each cell, 0 off its domain. */
 	share: DetailField;
-	/** Thickness of the sediment laid on the stored elevation since, m; absent where none was. */
-	sediment?: DetailField;
 	/**
 	 * Whether close zoom wears the mountains with finishing erosion; on when
 	 * absent. Off, a detail answers far faster wherever it first reaches.
@@ -162,7 +162,6 @@ function skeletonFor(world: ReadonlyWorld): DetailSkeleton | undefined {
 	const base = fieldOf(world, FIELD_SKELETON_BASE);
 	const share = fieldOf(world, FIELD_SKELETON_SHARE);
 	if (!valleys || !ridges || valleys.order === 0 || !target || !base || !share) return undefined;
-	const sediment = fieldOf(world, FIELD_SEDIMENT);
 	const params = { ...DEFAULT_SKELETON_PARAMS, ...(world.pipeline.stepParams.skeleton ?? {}) };
 	return {
 		curves: skeletonCurves(valleys, ridges),
@@ -170,8 +169,7 @@ function skeletonFor(world: ReadonlyWorld): DetailSkeleton | undefined {
 		variation: Number(params.variation),
 		target,
 		base,
-		share,
-		...(sediment?.data.some((v) => v > 0) ? { sediment } : {})
+		share
 	};
 }
 
@@ -240,12 +238,14 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 	};
 	const seaIce = seaIceCover(world, Number(biomeMap.smoothing));
 	const skeleton = skeletonFor(world);
+	const sediment = fieldOf(world, FIELD_SEDIMENT);
 	return {
 		...(skeleton ? { skeleton } : {}),
 		seed: world.metadata.seed,
 		extent: world.metadata.extent,
 		coastRoughness: Number(params.coastRoughness) || 0,
 		height: fieldOf(world, FIELD_HEIGHT),
+		...(sediment?.data.some((v) => v > 0) ? { sediment } : {}),
 		potential: potentialWithIslands(world),
 		regions,
 		neighbours,

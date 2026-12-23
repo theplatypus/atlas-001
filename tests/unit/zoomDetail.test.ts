@@ -726,8 +726,14 @@ describe('detailed elevation', () => {
 	it('keeps the added relief within its amplitude off the skeleton, and plains as they were', () => {
 		const snap = snapshotForDetail(world);
 		const share = snap.skeleton!.share;
-		// The relief alone: no valleys, and no lakes to hold their banks up.
-		const plain = createWorldDetail({ ...snap, rivers: [], lakes: undefined });
+		// The relief alone: no valleys, no lakes to hold their banks up, and no
+		// sediment to calm it.
+		const plain = createWorldDetail({
+			...snap,
+			rivers: [],
+			lakes: undefined,
+			sediment: undefined
+		});
 		const field = snap.height!;
 		const { amplitude, mountain } = reliefFields(field);
 		const cell = heightCell();
@@ -1814,6 +1820,8 @@ describe('finer tributaries', () => {
 	});
 
 	it('joins each to its parent, at its bed, raises its bed upstream and stops short of the ridge', () => {
+		// The skeleton's own ground, without the sediment that fills some valleys.
+		const bare = createWorldDetail({ ...snapshotForDetail(world), sediment: undefined });
 		const prepared = preparedOf(world);
 		const share = snapshotForDetail(world).skeleton!.share;
 		const lines = prepared.valleys;
@@ -1899,7 +1907,7 @@ describe('finer tributaries', () => {
 				) {
 					const along = (u: number) => {
 						const k = from + Math.round(u * (to - from));
-						return detail.elevation(set.x[k]!, set.y[k]!, level);
+						return bare.elevation(set.x[k]!, set.y[k]!, level);
 					};
 					expect(Math.abs(along(0) - set.z[from]!)).toBeLessThan(70);
 					// Where its axis meets a lower neighbouring valley, that one wins.

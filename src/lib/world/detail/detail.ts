@@ -15,6 +15,7 @@ import { latitudeSnowline } from '../generation/snowline.js';
 import type { Valleys, ValleySample } from './valleys.js';
 import type { DetailField, DetailLake, DetailRiver, DetailSnapshot } from './snapshot.js';
 import {
+	CHANNEL_DEPTH,
 	generationSpacings,
 	MAX_GENERATIONS,
 	prepareSkeleton,
@@ -123,6 +124,9 @@ const VALLEY_FADE_LEVELS = 3;
 const VALLEY_MAX_CUT = 0.7;
 /** Share of the fine relief left on a valley floor. */
 const VALLEY_FLOOR_RELIEF = 0.3;
+/** Sediment calms the fine relief laid on it by up to this share, from this thickness in metres. */
+const FILL_CALM = 0.9;
+const FILL_CALM_FULL = 50;
 /** Levels over which detail moves from the stored elevation to the relief skeleton's. */
 const SKELETON_FADE_LEVELS = 3;
 /**
@@ -540,17 +544,22 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		skeleton?.finishingErosion === false
 			? 0
 			: ease((reliefLevel - (erosionLevel - 1)) / EROSION_FADE_LEVELS);
-	const floor: SkeletonFloor = { blend: 1, bed: -Infinity };
+	const floor: SkeletonFloor = { blend: 1, bed: -Infinity, channel: 0 };
+	// Sediment laid flat stays flat: the stored elevation, smoothly
+	// interpolated, is the ground's floor there, which only water cuts into.
+	const sediment = snapshot.sediment;
+	const filled = sediment ? filledShare(sediment, planet) : undefined;
 	/**
 	 * The plains' detail at a place: the fine relief, calmed in stored
-	 * valleys, and the valleys cut along the rivers.
+	 * valleys and on sediment, and the valleys cut along the rivers.
 	 */
 	const plainsAt = (
 		valleys: Valleys,
 		x: number,
 		y: number,
 		stored: number,
-		reliefLevel: number
+		reliefLevel: number,
+		fill: number
 	): number => {
 		let value = stored;
 		sampleBSplines(reliefLayers, x, y, reliefAt);
@@ -560,6 +569,11 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		if (mountain > 0) {
 			// Calm in the valleys the stored erosion cut.
 			fine *= valleyCalm(storedValley(value, reliefAt[2]!, reliefAt[3]!), mountain);
+		}
+		if (fill > 0) {
+			fine *= 1 - FILL_CALM * smoothstep(0, FILL_CALM_FULL, sampleBilinear(sediment!, x, y));
+			// Never below the fill, before the rivers cut into it.
+			if (fine < 0) fine *= 1 - fill;
 		}
 		valleys.along(reliefLevel).at(x, y, amplitude, valley);
 		if (valley.near < 1) {
@@ -575,9 +589,16 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	};
 	/**
 	 * The skeleton's ground at a place, as the height stage blends it into
-	 * the terrain: towards its elevation function by the stored share.
+	 * the terrain: towards its elevation function by the stored share. With
+	 * `fill`, `floor` tells how deep the valley's channel is there.
 	 */
-	const mountainsAt = (x: number, y: number, share: number, reliefLevel: number): number => {
+	const mountainsAt = (
+		x: number,
+		y: number,
+		share: number,
+		reliefLevel: number,
+		fill: number
+	): number => {
 		const target = sampleBicubic(skeleton!.target, x, y);
 		const base = Math.max(0, Math.min(target, sampleBicubic(skeleton!.base, x, y)));
 		const prepared = prepareOnce();
@@ -592,8 +613,8 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			// The finer octaves of the high ground's texture, one a level from
 			// where erosion shows: octave k half there at erosionLevel + k - 1.
 			Math.max(0, reliefLevel - erosionLevel + 2),
-			// Where the stored valleys' floors lie only matters to erosion.
-			worn > 0 ? floor : undefined
+			// Where the stored valleys' floors lie only matters to erosion and sediment.
+			worn > 0 || fill > 0 ? floor : undefined
 		);
 		if (worn > 0 && floor.blend > 0) {
 			// None on the floors, and never below the valley's bed.
@@ -612,17 +633,28 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 				const share = skeleton ? Math.min(1, Math.max(0, sampleBicubic(skeleton.share, x, y))) : 0;
 				// The plains' detail where the skeleton leaves the ground its own;
 				// the skeleton's, faded in over its first levels, where it shapes it.
+				const fill = filled ? filled(x, y) : 0;
 				if (share < 1) {
-					value += (1 - share) * (plainsAt(valleys, x, y, stored, reliefLevel) - stored);
+					value += (1 - share) * (plainsAt(valleys, x, y, stored, reliefLevel, fill) - stored);
 				}
 				if (share > 0) {
 					const fade = ease(reliefLevel / SKELETON_FADE_LEVELS);
 					// The mountains are shaped without the sediment laid on them since:
 					// without it back, the ground would step down where they begin.
-					const laid = skeleton!.sediment
-						? (1 - share) * sampleBicubic(skeleton!.sediment, x, y)
-						: 0;
-					value += fade * (mountainsAt(x, y, share, reliefLevel) + laid - stored);
+					const laid = sediment ? (1 - share) * sampleBicubic(sediment, x, y) : 0;
+					let ground = mountainsAt(x, y, share, reliefLevel, fill) + laid;
+					// Sediment fills the valleys to its own level, but for their channels.
+					if (fill > 0) {
+						// A river off the skeleton's own valleys cuts a channel as deep.
+						sampleBSplines(reliefLayers, x, y, reliefAt);
+						valleys.along(reliefLevel).at(x, y, reliefAt[0]!, valley);
+						const channel = Math.max(floor.channel, Math.min(CHANNEL_DEPTH, valley.channel ?? 0));
+						const level = stored - share * channel;
+						// Where the ground stands above the sediment, only its channel cuts down to it.
+						const cut = ground > level ? channel / CHANNEL_DEPTH : 1;
+						ground += fill * cut * (level - ground);
+					}
+					value += fade * (ground - stored);
 				}
 			}
 			// The coast decides; elevation never contradicts it. Lakes likewise.
@@ -917,6 +949,31 @@ function cellwiseLowest(field: DetailField, planet: boolean): (x: number, y: num
 			kept.set(key, lowest);
 		}
 		return lowest;
+	};
+}
+
+/**
+ * How much of a place is filled with sediment: 1 all over the cells holding
+ * any, falling smoothly to 0 one stored cell away from them.
+ */
+function filledShare(sediment: DetailField, planet: boolean): (x: number, y: number) => number {
+	const { width, height, data, extent } = sediment;
+	return (x, y) => {
+		const u = ((x - extent.minX) / (extent.maxX - extent.minX)) * width;
+		const v = ((y - extent.minY) / (extent.maxY - extent.minY)) * height;
+		const c = Math.floor(u);
+		const r = Math.floor(v);
+		let nearest = 1;
+		for (let j = Math.max(0, r - 1); j <= Math.min(height - 1, r + 1); j++) {
+			const dy = Math.max(0, j - v, v - j - 1);
+			for (let i = c - 1; i <= c + 1; i++) {
+				const column = planet ? ((i % width) + width) % width : i;
+				if (column < 0 || column >= width || !(data[j * width + column]! > 0)) continue;
+				const dx = Math.max(0, i - u, u - i - 1);
+				nearest = Math.min(nearest, dx * dx + dy * dy);
+			}
+		}
+		return ease(1 - Math.sqrt(nearest));
 	};
 }
 

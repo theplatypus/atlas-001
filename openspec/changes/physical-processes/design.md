@@ -210,7 +210,12 @@ As built, calibrated on `bench-1` to `bench-3` of each preset:
 - **Mountains** (`mountainsAt`): the skeleton's elevation is clamped from below by the alluvial surface less the depth of the inner channel at that place, which `skeletonElevation` returns through `SkeletonFloor`. A filled trough is therefore flat but for its channel, which is where the stored river line runs, and the skeleton's bed shows only where no sediment was stored.
 - **Finishing erosion** only lowers ground, so the clamp comes after it.
 
-As built so far, with group 3: `DetailSkeleton` holds the sediment, and the blend at the skeleton's edge adds back the share of it that lies on the plains' side. The skeleton's own elevation knows nothing of the sediment, so without this the ground stepped down by its thickness, along stored cells, where the mountains begin. The rest of this decision waits for `close-zoom-water-and-light`.
+As built:
+
+- The sediment is `DetailSnapshot`'s own, not the skeleton's, so worlds without a skeleton have it too. The fill is whole over every cell that holds any, and fades by the distance to the nearest such cell, over one stored cell.
+- The blend at the skeleton's edge adds back the share of the sediment that lies on the plains' side. The skeleton's own elevation knows nothing of the sediment, so without this the ground stepped down by its thickness, along stored cells, where the mountains begin.
+- A river in the mountains does not always run down one of the skeleton's valleys, and then had no channel in the fill. Every river there now cuts one, as deep as the inner channel (22 m). Where the skeleton's own ground stands above the fill, the channel cuts down through it.
+- "Filled floors stay flat" is measured about the stored elevation. The filled surface has a slope of its own, a fan's most of all, which is no detail and which the raw spread of the samples counted. Over a region (`bench-3`), what detail adds to filled ground is a median 4% of what it adds without the sediment.
 
 - _Alternative: clamp the finished elevation._ It is one line, but it erases every river valley and lake bed on filled ground, which "Rivers run in valleys" and `close-zoom-water-and-light` both require.
 

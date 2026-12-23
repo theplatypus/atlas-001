@@ -64,7 +64,8 @@ every detailed river line the ground is lowered into a valley that is wider and
 deeper the higher the river's stream order - V-shaped for streams, flat-floored
 for big rivers - with the fine relief calmed on its floor and a narrow channel
 under the river itself, never cutting away more than 70% of the ground's
-height. The relief map keeps its elevation colours below 1,200 m;
+height. Ground filled with sediment stays smooth at every zoom, at the level it
+was filled to, and only rivers and lakes cut into it. The relief map keeps its elevation colours below 1,200 m;
 above, ground turns to bare rock where the warmest month is too cool for trees,
 and snow lies where the warmest month stays below freezing at the detailed
 height - the climate's summer temperature corrected by its lapse rate, or a
@@ -714,8 +715,7 @@ checksum tells which chunk of a damaged file is broken. The code is in
   hillslopes beyond the finishing erosion at close zoom.
 - Sediment is laid down in one pass, on the finished mountains: a graded fill,
   not a landscape that evolves. About a twentieth of the rock cut away is kept,
-  and rivers never cut into it again on the stored grid. Close zoom does not
-  know of it yet: finer relief is drawn over a filled valley floor.
+  and rivers never cut into it again on the stored grid.
 - Delta lobes are up to 3 m high and six cells long, whatever the waves, the
   tides or the drift along the shore.
 - Glaciers and rain-driven erosion follow a first climate on cells of about

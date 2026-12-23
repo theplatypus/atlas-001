@@ -74,7 +74,7 @@ const RIDGE_REACH = 0.27;
 /** A valley's floor rises this much (m) to its edges, and its inner channel is this deep. */
 const FLOOR_RISE = 20;
 const FLOOR_NOISE = 22;
-const CHANNEL_DEPTH = 22;
+export const CHANNEL_DEPTH = 22;
 /**
  * Glaciers widen the floor and the walls by up to these shares, and raise
  * the flank exponent by up to this: a trough half as wide again as the
@@ -903,6 +903,7 @@ export function skeletonElevation(
 	if (floor) {
 		floor.blend = lastBlend;
 		floor.bed = lastBed;
+		floor.channel = lastChannel;
 	}
 	return h;
 }
@@ -913,6 +914,8 @@ export interface SkeletonFloor {
 	blend: number;
 	/** That valley's bed there, m; -Infinity beyond every valley's walls. */
 	bed: number;
+	/** How deep that valley's inner channel is cut into its bed there, m. */
+	channel: number;
 }
 
 /**
@@ -970,12 +973,14 @@ const BOTH_GENERATIONS = [1, 1];
 
 /** The squared distance to the nearest ridge, km², at the last `highGround`. */
 let lastRidge2 = Infinity;
-/** The lowest share of the way up any stored valley's walls, at the last `carve`, and that valley's bed. */
+/** The lowest share of the way up any stored valley's walls, at the last `carve`, that valley's bed and its channel. */
 let lastBlend = 1;
 let lastBed = -Infinity;
-/** The share of the way up its walls and its bed, at the last `valleyValue`. */
+let lastChannel = 0;
+/** The share of the way up its walls, its bed and its channel's depth, at the last `valleyValue`. */
 let lastShare = 1;
 let lastValleyBed = -Infinity;
+let lastValleyChannel = 0;
 
 /** The high ground at (x, y), before any valley carves it; `point` is set to (x, y). */
 function highGround(
@@ -1034,7 +1039,7 @@ function belowCrest(share: number): number {
  * The high ground at (x, y) carved by every valley that reaches it: the
  * lowest wins. Finer tributaries carve it too, generation g + 1 by the
  * share `tributaries[g]`. Where the place lies in the
- * stored valleys, `lastBlend` and `lastBed`, is only kept with `needBlend`:
+ * stored valleys, `lastBlend`, `lastBed` and `lastChannel`, is only kept with `needBlend`:
  * without it, valleys that cannot lower the ground are passed over even
  * when they would lower the blend.
  */
@@ -1050,6 +1055,7 @@ function carve(
 	const lines = prepared.valleys;
 	lastBlend = 1;
 	lastBed = -Infinity;
+	lastChannel = 0;
 	const bucket = bucketAt(lines.index, x, y);
 	if (bucket < 0) return high;
 	const scratch = prepared.scratch;
@@ -1292,6 +1298,7 @@ function carve(
 		if (lastShare < lastBlend || (lastShare === lastBlend && lastShare < 1 && k < blendFrom)) {
 			lastBlend = lastShare;
 			lastBed = lastValleyBed;
+			lastChannel = lastValleyChannel;
 			blendFrom = k;
 		}
 	}
@@ -1300,6 +1307,7 @@ function carve(
 		// Growing tributaries evaluates elevations of its own.
 		const blend = lastBlend;
 		const bed = lastBed;
+		const channel = lastChannel;
 		h = carveTributaries(
 			prepared,
 			x,
@@ -1315,6 +1323,7 @@ function carve(
 		);
 		lastBlend = blend;
 		lastBed = bed;
+		lastChannel = channel;
 	}
 	return h;
 }
@@ -1525,13 +1534,11 @@ function valleyValue(
 	const floorEdge = Math.min(1, d / w);
 	const innerOffset = 0.38 * w * valueNoise2(along * 26, 2, prepared.seedWord + salt * 51);
 	const channel = (lateral - innerOffset) / (0.0015 * LAB_KM + 0.11 * w);
-	const bed =
-		bed0 +
-		FLOOR_RISE * floorEdge +
-		FLOOR_NOISE * floorNoise * floorEdge -
-		CHANNEL_DEPTH * Math.exp(-channel * channel) * (1 - floorEdge);
+	const cut = CHANNEL_DEPTH * Math.exp(-channel * channel) * (1 - floorEdge);
+	const bed = bed0 + FLOOR_RISE * floorEdge + FLOOR_NOISE * floorNoise * floorEdge - cut;
 	lastShare = f;
 	lastValleyBed = bed;
+	lastValleyChannel = cut;
 	return bed + f * (high - bed);
 }
 

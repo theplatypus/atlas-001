@@ -9,7 +9,7 @@ Where the height stage stored sediment, detailed elevation SHALL not fall below 
 #### Scenario: Filled floors stay flat
 
 - **WHEN** a valley floor with at least 50 m of sediment is sampled at level 8 over a 2 km square clear of river valleys, inner channels and lakes
-- **THEN** the spread of its samples is at most a fifth of the spread of the same square with deposition at 0
+- **THEN** the spread of its samples about the stored elevation, smoothly interpolated, is at most a fifth of that spread over the same square with deposition at 0
 
 #### Scenario: Never below the fill
 
