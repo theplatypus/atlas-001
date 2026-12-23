@@ -72,7 +72,16 @@ export interface PlaceDetails {
 	body?: { id: string; kind: 'land' | 'water'; areaKm2: number };
 	/** Surface water: the lake the point is in, and the water flowing past it. */
 	water?: {
-		lake?: { id: string; kind: LakeKind; areaKm2: number; depth: number; drains: boolean };
+		lake?: {
+			id: string;
+			kind: LakeKind;
+			areaKm2: number;
+			/** Its deepest water, metres. */
+			depth: number;
+			/** The water over its bed at this point, metres, at the level of detail asked for. */
+			depthHere?: number;
+			drains: boolean;
+		};
 		/** Mean flow past the point, cubic metres a second. */
 		flow?: number;
 	};
@@ -100,8 +109,9 @@ export function describePlace(
 	lon: number,
 	lat: number,
 	/**
-	 * The detail to read land or sea, elevation and the region from, at the
-	 * level the map is showing, so the details report what is drawn there.
+	 * The detail to read land or sea, lakes, elevation and the region from, at
+	 * the level the map is showing, so the details report what is drawn there.
+	 * In a lake, the elevation is its water level.
 	 */
 	shown?: { detail: WorldDetail; level: number }
 ): PlaceDetails {
@@ -136,10 +146,14 @@ export function describePlace(
 		}
 	};
 
+	const shownLake = shown?.detail.lakeAt(lon, lat, shown.level);
+	let depthHere: number | undefined;
 	if (shown) {
 		const land = shown.detail.isLand(lon, lat, shown.level);
 		details.here.surface = land ? 'land' : 'sea';
-		details.here.elevation = shown.detail.elevation(lon, lat, shown.level);
+		const ground = shown.detail.elevation(lon, lat, shown.level);
+		details.here.elevation = shownLake?.level ?? ground;
+		if (shownLake) depthHere = shownLake.level - ground;
 	}
 	const shownRegion = shown?.detail.regionAt(lon, lat, shown.level);
 
@@ -200,7 +214,8 @@ export function describePlace(
 	const discharge = field(FIELD_DISCHARGE);
 	if (lakes || discharge) {
 		details.water = {};
-		const index = lakes ? Math.round(lakes.sampleNormalized(u, v)) - 1 : -1;
+		const stored = lakes ? Math.round(lakes.sampleNormalized(u, v)) - 1 : -1;
+		const index = shown ? (shownLake?.index ?? -1) : stored;
 		world.graphs.get(GRAPH_LAKES)?.forEachNode((id, raw) => {
 			const a = raw as unknown as LakeAttributes;
 			if (a.index !== index) return;
@@ -209,6 +224,7 @@ export function describePlace(
 				kind: a.kind,
 				areaKm2: a.area * KM_PER_DEGREE * KM_PER_DEGREE,
 				depth: a.depth,
+				...(depthHere === undefined ? {} : { depthHere }),
 				drains: a.outflow > 0
 			};
 		});

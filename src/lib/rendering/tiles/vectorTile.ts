@@ -17,7 +17,16 @@ import {
 	wound
 } from './tileGrid.js';
 import type { TileLattice } from './tileGrid.js';
-import { splitByFacing } from '../facing.js';
+import { splitByAspect } from '../aspect.js';
+import { biomeColor, LAKE_COLORS } from '../geojson.js';
+import {
+	flattenAtLakes,
+	onExactCell,
+	outOfLakes,
+	sampleLakes,
+	sampleSeaIce,
+	tileRivers
+} from './tileWater.js';
 
 /** Lattice steps across a vector tile: four screen pixels each on a 512-pixel tile. */
 export const VECTOR_TILE_SAMPLES = 128;
@@ -49,13 +58,15 @@ export interface VectorTile {
 }
 
 /**
- * One vector tile of close-zoom detail: coast, contour lines and regions.
+ * One vector tile of close-zoom detail: coast, rivers, lakes, sea ice, contour
+ * lines and regions.
  *
  * Land and sea are sampled from the detail model on the zoom level's lattice,
  * a step beyond the tile on every side, and traced by marching squares, so a
  * shore crossing into the next tile is traced there from the very same
- * samples. Contours are traced from detailed elevation in the same way, and
- * regions are their detailed outlines, detailed only near the tile.
+ * samples. Lakes, sea ice and contours are traced from the detail in the same
+ * way. Rivers and regions are their detailed lines and outlines, detailed only
+ * near the tile.
  */
 export function buildVectorTile(
 	detail: WorldDetail,
@@ -70,6 +81,9 @@ export function buildVectorTile(
 		water: [],
 		shore: [],
 		contours: [],
+		rivers: [],
+		lakes: [],
+		seaIce: [],
 		regions: []
 	};
 	if (tileTouchesWorld(lattice, detail.extent)) {
@@ -83,7 +97,8 @@ export function buildVectorTile(
 		// The rivers that can reach the samples are gathered once for all of them.
 		const [west, north] = tilePointToLonLat(lattice, -1, -1);
 		const [east, south] = tilePointToLonLat(lattice, n - 2, n - 2);
-		const area = detail.within({ minX: west, maxX: east, minY: south, maxY: north });
+		const bounds = { minX: west, maxX: east, minY: south, maxY: north };
+		const area = detail.within(bounds);
 		for (let j = 0; j < n; j++) {
 			const lat = latticeLat(lattice, y * VECTOR_TILE_SAMPLES + j - 1);
 			for (let i = 0; i < n; i++) {
@@ -92,6 +107,13 @@ export function buildVectorTile(
 				if (elevation) elevation[j * n + i] = area.elevation(lon, lat, level, contourLevel);
 			}
 		}
+		const samples = { lattice, n, level, potential };
+		// Cells whose stretch of shore other shapes end on: kept as traced.
+		const exact = new Uint8Array(n * n);
+		const rivers = tileRivers(detail, samples, bounds, exact);
+		const ice = sampleSeaIce(detail, samples, exact);
+		const lakes = sampleLakes(detail, samples);
+		if (elevation && lakes) flattenAtLakes(elevation, lakes.at);
 		// Sample (i, j) sits at lattice offset (i - 1, j - 1) from the tile's
 		// corner; this extent makes traced vertices come out in those offsets.
 		const grid = (values: Float32Array) => ({
@@ -111,7 +133,9 @@ export function buildVectorTile(
 		const simplify = (points: Position[]) =>
 			simplifyPolyline(points, false, SIMPLIFY, (i) => {
 				const [px, py] = points[i]!;
-				return px === 0 || px === edge || py === 0 || py === edge;
+				return (
+					px === 0 || px === edge || py === 0 || py === edge || onExactCell(exact, n, points[i]!)
+				);
 			});
 		const toLonLat = (points: Position[], simplified = false) =>
 			(simplified ? points : simplify(points)).map(([px, py]) =>
@@ -163,6 +187,32 @@ export function buildVectorTile(
 			}
 		}
 
+		const areas = (values: Float32Array, layer: string, properties: Record<string, unknown>) => {
+			for (const polygon of traceAreas(grid(values), 0, 0)) {
+				const rings = clipPolygon(polygon.rings);
+				if (!rings) continue;
+				layers[layer]!.push({
+					type: 'Feature',
+					properties,
+					geometry: { type: 'Polygon', coordinates: rings }
+				});
+			}
+		};
+		for (const { lake, values } of lakes?.lakes ?? []) {
+			areas(values, 'lakes', { lakeId: lake.id, kind: lake.kind, color: LAKE_COLORS[lake.kind] });
+		}
+		if (ice) areas(ice, 'seaIce', { kind: 'ice', color: biomeColor('seaIce') });
+		for (const { river, line } of rivers) {
+			const { id, order, intermittent } = detail.rivers[river]!;
+			for (const part of planet ? [line] : clipLine(line, detail.extent)) {
+				layers.rivers!.push({
+					type: 'Feature',
+					properties: { edgeId: id, order, intermittent },
+					geometry: { type: 'LineString', coordinates: part }
+				});
+			}
+		}
+
 		if (elevation) {
 			const { levels, step } = contourLevels(elevation, options.contourInterval);
 			const traced = traceLines(grid(elevation), levels, 0);
@@ -193,7 +243,7 @@ export function buildVectorTile(
 					index: Math.round(Math.abs(level) / step) % every === 0
 				};
 				for (const chain of traced.get(level) ?? []) {
-					const simplified = simplify(chain);
+					const simplified = simplify(lakes ? outOfLakes(detail, samples, chain) : chain);
 					// Index chains also come whole, for their height labels.
 					if (properties.index) {
 						for (const line of lines(simplified, true)) {
@@ -209,11 +259,14 @@ export function buildVectorTile(
 							});
 						}
 					}
-					for (const run of splitByFacing(simplified, slope)) {
+					for (const run of splitByAspect(simplified, slope)) {
 						for (const line of lines(run.points, true)) {
 							layers.contours!.push({
 								type: 'Feature',
-								properties: { ...properties, facing: run.facing },
+								properties: {
+									...properties,
+									...(run.aspect === undefined ? {} : { aspect: run.aspect })
+								},
 								geometry: { type: 'LineString', coordinates: line }
 							});
 						}

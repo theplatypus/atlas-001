@@ -54,12 +54,17 @@ and from about 150 m a pixel a finishing erosion
 runs as the mountain-lab experiment does: nine passes of drainage and
 stream-power wear with the valley floors held fixed, in overlapping blocks
 cross-faded where they meet. None of it is stored, and each addition fades in
-over about two levels instead of popping in. Rivers
-carve their valleys: along every stored river line, past the stored scale, the
-ground is lowered into a valley that is wider and deeper the higher the
-river's stream order - V-shaped for streams, flat-floored for big rivers - with
-the fine relief calmed on its floor, never cutting away more than 70% of the
-ground's height. The relief map keeps its elevation colours below 1,200 m;
+over about two levels instead of popping in. Water is
+detailed with the land: rivers are smoothed through their stored points and
+gain finer meanders, except down the skeleton's valleys, where they keep to the
+channel; lake shores grow finer bays; sea ice stops at the detailed coast. A
+river ends exactly on the shore drawn, of the sea or of a lake, and the ground
+beside a lake is always above its water. Rivers carve their valleys: along
+every detailed river line the ground is lowered into a valley that is wider and
+deeper the higher the river's stream order - V-shaped for streams, flat-floored
+for big rivers - with the fine relief calmed on its floor and a narrow channel
+under the river itself, never cutting away more than 70% of the ground's
+height. The relief map keeps its elevation colours below 1,200 m;
 above, ground turns to bare rock where the warmest month is too cool for trees,
 and snow lies where the warmest month stays below freezing at the detailed
 height - the climate's summer temperature corrected by its lapse rate, or a
@@ -110,7 +115,9 @@ then the display (flat or globe, 3D relief, and one
 Detail control for how finely every vector feature is drawn). A click on the
 map closes the menu. 3D relief raises the map by its detailed elevation, on the
 flat map or the globe, with every map and overlay draped over it: the sea lies
-flat at sea level and each lake flat at its water level. Turning it on tilts the
+flat at sea level and each lake flat at its water level. The light stands at
+the top-left of the screen however the map is turned, on every map and on
+illuminated contours, which catch up once a turn ends. Turning it on tilts the
 camera and lets the map be tilted and turned (right-drag, touch, or the compass
 beside the zoom buttons); turning it off returns to straight above, north up,
 and the map stays that way. Heights are stretched by the zoom alone, with
@@ -124,8 +131,9 @@ plain or illuminated: illuminated (Tanaka) contours are light where their slope
 faces the light, dark where it turns away, and wider the more it does, which
 models the relief with lines alone. At close zoom contours are traced from the
 relief two levels of detail coarser, as any contour map generalises its lines,
-still on the detailed coast; switching style only repaints them. "Contour
-heights", on by default, labels every index contour (every fourth line) with
+still on the detailed coast and never across a lake; switching style only
+repaints them. "Contour heights", on by default, labels every index contour
+(every fourth line) with
 its height in metres - depths at sea as positive numbers, in blue - along the
 whole line, upright and never overlapping, at any zoom, on the globe and in 3D;
 turning it off only hides the labels.
@@ -681,18 +689,14 @@ would replace.
   Rows are sampled at Mercator-spaced latitudes so the raster lines up with the
   vector regions rather than drifting near the top and bottom of the world.
 - Without a climate, snow follows an Earth-like snowline by latitude.
-- Close-zoom detail covers the coast, relief and region borders. Rivers, lakes
-  and sea ice keep their stored lines, so a river mouth can sit slightly off the
-  detailed shore up close, and a carved valley follows its river's stored line,
-  corners included; biomes stop at the detailed coast but keep their
-  stored borders between each other.
+- At close zoom biomes stop at the detailed coast but keep their stored borders
+  between each other, and a delta's branches keep their stored lines.
 - 3D relief is raised by elevation tiles built in the same worker, on the same
-  lattice and from the same elevation as the relief tiles, which share it. Lakes
-  are flattened only there: the relief colours, contours and pin still read the
-  lake bed, and the detailed ground just outside a lake's outline can dip below
-  its level, leaving a small step at the shore. The relief shading stays baked
-  with its light from the north-west, so on a turned map the light comes from an
-  unusual side.
+  lattice and from the same elevation as the relief tiles, which share it. Its
+  light is the map library's own hillshade, so the shading looks a little
+  different from the flat map's - shadows are bluer, steep ground is not
+  darkened further - and as that hillshade keeps slopes in 8 bits, nearly flat
+  ground, snow above all, shows faint darker patches from about zoom 9.
 - Climate is a single zonal pass with seasons (the warmest and coldest month,
   from the orbit, damped by the ocean's thermal inertia): no meridional
   transport, no feedback between moisture and temperature. It is a plausible-looking heuristic,

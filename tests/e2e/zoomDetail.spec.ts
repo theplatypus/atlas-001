@@ -6,6 +6,11 @@ interface Detail {
 	levelForZoom(zoom: number): number;
 	isLand(x: number, y: number, level: number): boolean;
 	regionAt(x: number, y: number, level: number): string | undefined;
+	elevation(x: number, y: number, level: number): number;
+	extent: { minX: number; minY: number; maxX: number; maxY: number };
+	rivers: { id: string; order: number; tail?: 'sea' | number }[];
+	riverLine(river: number, level: number): [number, number][];
+	lakeAt(x: number, y: number, level: number): { id: string; level: number } | undefined;
 }
 declare global {
 	interface Window {
@@ -150,6 +155,18 @@ test('tiles follow the world when it changes while zoomed in', async ({ page }) 
 		timeout: 40_000
 	});
 	await expect.poll(url, { timeout: 20_000 }).not.toBe(before);
+	// The rivers drawn are the new world's.
+	const place = (await riverPlaces(page, threshold + 2))[0]!;
+	await zoomTo(page, place.at, threshold + 2);
+	await expect
+		.poll(() => drawn(page, ['rivers-detail', 'rivers-intermittent-detail'], 'edgeId'), {
+			timeout: 20_000
+		})
+		.toContain(place.id);
+	const known = await page.evaluate(() => window.__atlas001Detail()!.rivers.map((r) => r.id));
+	for (const id of await drawn(page, ['rivers-detail', 'rivers-intermittent-detail'], 'edgeId')) {
+		expect(known).toContain(id);
+	}
 });
 
 /** A place near the coast that is land at one level and sea at another, or the reverse. */
@@ -356,9 +373,9 @@ test('contours can be drawn illuminated, restyled without tracing again', async 
 			)
 		);
 	const plain = await paint();
-	expect(plain[0]).not.toContain('facing');
+	expect(plain[0]).not.toContain('aspect');
 	await page.getByTestId('contour-style').selectOption('illuminated');
-	await expect.poll(async () => (await paint()).every((p) => p.includes('facing'))).toBe(true);
+	await expect.poll(async () => (await paint()).every((p) => p.includes('aspect'))).toBe(true);
 	expect((await paint())[0]).toBe((await paint())[1]);
 	await page.getByTestId('contour-style').selectOption('plain');
 	await expect.poll(paint).toEqual(plain);
@@ -367,4 +384,151 @@ test('contours can be drawn illuminated, restyled without tracing again', async 
 	expect(await page.evaluate(() => (window as unknown as { __retraced: number }).__retraced)).toBe(
 		0
 	);
+});
+
+/** Middle of the largest rivers' detailed lines at a zoom, away from the world's edge. */
+async function riverPlaces(page: Page, zoom: number) {
+	return page.evaluate((z) => {
+		const detail = window.__atlas001Detail()!;
+		const level = detail.levelForZoom(z);
+		return detail.rivers
+			.map((river, i) => ({ river, i }))
+			.sort((a, b) => b.river.order - a.river.order)
+			.slice(0, 30)
+			.map(({ river, i }) => {
+				const line = detail.riverLine(i, level);
+				return { id: river.id, at: line[line.length >> 1] };
+			})
+			.filter((r) => r.at) as { id: string; at: [number, number] }[];
+	}, zoom);
+}
+
+/** Ids drawn by some layers in view. */
+const drawn = (page: Page, layers: string[], key: string) =>
+	page.evaluate(
+		([ls, k]) => [
+			...new Set(
+				window.__atlas001Map
+					.queryRenderedFeatures({ layers: ls as string[] })
+					.map((f) => f.properties[k as string] as string)
+			)
+		],
+		[layers, key] as const
+	);
+
+/** A place inside a lake at a zoom, at least 1.5 m deep, in a world with lakes. */
+async function placeInLake(page: Page, zoom: number) {
+	return page.evaluate((z) => {
+		const detail = window.__atlas001Detail()!;
+		const level = detail.levelForZoom(z);
+		const { minX, minY, maxX, maxY } = detail.extent;
+		for (let r = 5; r < 295; r++) {
+			for (let c = 5; c < 295; c++) {
+				const x = minX + ((maxX - minX) * c) / 300;
+				const y = minY + ((maxY - minY) * r) / 300;
+				const lake = detail.lakeAt(x, y, level);
+				if (lake) {
+					return { x, y, id: lake.id, level: lake.level, bed: detail.elevation(x, y, level) };
+				}
+			}
+		}
+		return undefined;
+	}, zoom);
+}
+
+test('close up, rivers, lakes and sea ice are drawn from tiles', async ({ page }) => {
+	await generate(page);
+	const zoom = 11;
+	// Far-zoom layers stop where their twins start.
+	const layers = [
+		'rivers',
+		'rivers-intermittent',
+		'river-path',
+		'river-selected',
+		'lake-fill',
+		'lake-line',
+		'sea-ice',
+		'biome-ice'
+	];
+	const ranges = await page.evaluate((ids) => {
+		const map = window.__atlas001Map;
+		return ids.map((id) => {
+			const far = map.getLayer(id)!;
+			const near = map.getLayer(`${id}-detail`)!;
+			return [far.maxzoom, near.minzoom, near.source];
+		});
+	}, layers);
+	const threshold = await page.evaluate(() => window.__atlas001Detail()!.thresholdZoom);
+	for (const range of ranges) expect(range).toEqual([threshold, threshold, 'detail']);
+
+	const river = (await riverPlaces(page, zoom))[0]!;
+	await zoomTo(page, river.at, zoom);
+	const rivers = ['rivers-detail', 'rivers-intermittent-detail'];
+	await expect.poll(() => drawn(page, rivers, 'edgeId'), { timeout: 20_000 }).toContain(river.id);
+	expect(await drawn(page, ['rivers', 'rivers-intermittent'], 'edgeId')).toEqual([]);
+
+	const lake = await placeInLake(page, zoom);
+	expect(lake).toBeTruthy();
+	await zoomTo(page, [lake!.x, lake!.y], zoom);
+	await expect
+		.poll(() => drawn(page, ['lake-fill-detail'], 'lakeId'), { timeout: 20_000 })
+		.toContain(lake!.id);
+	expect(await drawn(page, ['lake-fill'], 'lakeId')).toEqual([]);
+
+	// Hidden from the menu, they are hidden up close too.
+	await openLayers(page);
+	await page.getByTestId('show-lakes').uncheck();
+	await closeLayers(page);
+	await expect.poll(() => drawn(page, ['lake-fill-detail'], 'lakeId')).toEqual([]);
+});
+
+test('a river clicked up close is selected, with its path to the mouth', async ({ page }) => {
+	await generate(page);
+	const zoom = 12;
+	const river = (await riverPlaces(page, zoom))[0]!;
+	await zoomTo(page, river.at, zoom);
+	await expect
+		.poll(() => drawn(page, ['rivers-detail', 'rivers-intermittent-detail'], 'edgeId'), {
+			timeout: 20_000
+		})
+		.toContain(river.id);
+	const screen = await page.evaluate((at) => {
+		const map = window.__atlas001Map;
+		const rect = map.getCanvas().getBoundingClientRect();
+		const p = map.project(at);
+		return { x: rect.left + p.x, y: rect.top + p.y };
+	}, river.at);
+	await page.mouse.click(screen.x, screen.y);
+	await expect(page.getByTestId('river-edge-id')).toHaveText(river.id);
+	await expect
+		.poll(() => drawn(page, ['river-selected-detail'], 'edgeId'), { timeout: 20_000 })
+		.toEqual([river.id]);
+	await expect
+		.poll(() => drawn(page, ['river-path-detail'], 'edgeId'), { timeout: 20_000 })
+		.toContain(river.id);
+});
+
+test('a pin on a lake reports its water level and the depth of water there', async ({ page }) => {
+	await generate(page);
+	const zoom = 12;
+	const lake = (await placeInLake(page, zoom))!;
+	expect(lake).toBeTruthy();
+	await zoomTo(page, [lake.x, lake.y], zoom);
+	const screen = await page.evaluate(
+		([x, y]) => {
+			const map = window.__atlas001Map;
+			const rect = map.getCanvas().getBoundingClientRect();
+			const p = map.project([x!, y!]);
+			return { x: rect.left + p.x, y: rect.top + p.y };
+		},
+		[lake.x, lake.y] as const
+	);
+	await page.mouse.click(screen.x, screen.y, { button: 'right' });
+	const value = (label: string) =>
+		page.getByTestId('place-details').locator(`dt:text-is("${label}") + dd`).first().innerText();
+	await expect(page.getByTestId('place-details')).toContainText(/lake|Salt flat/i);
+	expect(Math.abs(parseFloat(await value('Elevation')) - lake.level)).toBeLessThanOrEqual(1);
+	const depth = parseFloat(await value('Depth here'));
+	expect(depth).toBeGreaterThanOrEqual(1);
+	expect(Math.abs(depth - (lake.level - lake.bed))).toBeLessThanOrEqual(1);
 });

@@ -8,7 +8,7 @@ A mouth into the sea SHALL lie on the coast as drawn; a mouth into a lake and a 
 
 Past the stored scale, river lines SHALL meet the detailed water of the level drawn:
 
-- a river into the sea SHALL end where the detailed land potential crosses zero. It SHALL be cut where it first reaches the detailed sea, or lengthened along its last segment until it reaches it, by at most one stored cell;
+- a river into the sea SHALL end where the detailed land potential crosses zero. It SHALL be cut where it first reaches the detailed sea, or lengthened until it reaches it, by at most one stored cell, along its last segment, or turned aside from it as little as it takes. A reach the detailed sea covers whole SHALL NOT be drawn, and the reach above it SHALL end on the shore in its place;
 - a river into a lake SHALL end on the lake's detailed shore, and a lake's outflow SHALL start on it, cut or lengthened in the same way.
 
 #### Scenario: Mouths on the coast

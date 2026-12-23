@@ -371,7 +371,7 @@ export function shadeFromGradient(dzdx: number, dzdy: number, strength: number):
 export const METRES_PER_DEGREE = 111_195;
 
 /** The lights of the relief map: azimuth clockwise from north and weight, all 45 degrees up. */
-const RELIEF_LIGHTS = [
+export const RELIEF_LIGHTS = [
 	[315, 0.45],
 	[270, 0.2],
 	[0, 0.2],
@@ -379,6 +379,7 @@ const RELIEF_LIGHTS = [
 ].map(([azimuth, weight]) => {
 	const a = (azimuth! * Math.PI) / 180;
 	return {
+		azimuth: azimuth!,
 		x: Math.sin(a) * Math.SQRT1_2,
 		y: Math.cos(a) * Math.SQRT1_2,
 		z: Math.SQRT1_2,

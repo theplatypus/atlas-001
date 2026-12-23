@@ -1,6 +1,7 @@
 import type { ReadonlyWorld, WorldExtent } from '../model/types.js';
 import {
 	FIELD_HEIGHT,
+	FIELD_LAKES,
 	FIELD_LAND_POTENTIAL,
 	FIELD_TEMPERATURE_SUMMER,
 	FIELD_SKELETON_BASE,
@@ -17,8 +18,10 @@ import type { SkeletonCurves } from '../skeleton/curves.js';
 import { DEFAULT_SKELETON_PARAMS } from '../skeleton/types.js';
 import type { Position } from '../geometry/geometry.js';
 import type { RegionAttributes } from '../generation/steps/regions.js';
-import type { RiverEdgeAttributes } from '../generation/steps/rivers.js';
+import type { RiverEdgeAttributes, RiverNodeAttributes } from '../generation/steps/rivers.js';
 import type { LakeAttributes } from '../generation/steps/water.js';
+import type { LakeKind } from '../generation/water/computeWater.js';
+import { biomeMapStep, seaIceCover } from '../generation/steps/biomeMap.js';
 import { landMaskStep } from '../generation/steps/landMask.js';
 import { climateStep } from '../generation/steps/climate.js';
 import { potentialWithLand } from '../generation/land.js';
@@ -49,13 +52,15 @@ export interface DetailSnapshot {
 	regions: { id: string; ring: Position[] }[];
 	/** Adjacent region pairs. */
 	neighbours: [string, string][];
+	/** Every river reach: its stored line, and what its detail needs to know of it. */
+	rivers: DetailRiver[];
+	/** The stored lake cells, and the lakes they belong to; absent without lakes. */
+	lakes?: DetailLakes;
 	/**
-	 * The rivers valleys are carved along: each reach's stored line and its
-	 * Strahler order. Delta distributaries are left out, so deltas stay flat.
+	 * How much sea ice covers the water around each cell, from -1 for none to 1
+	 * for all: 0 along the ice's edge. Absent without ice.
 	 */
-	rivers: { points: Position[]; order: number }[];
-	/** The lakes, each as every ring of its stored outline (islands included), its water level and its bounds. */
-	lakes: DetailLake[];
+	seaIce?: DetailField;
 	/** The warmest month's mean temperature at the stored surface, when the climate has run. */
 	summer?: DetailField;
 	/** The climate's lapse rate, degrees per kilometre of height. */
@@ -87,13 +92,41 @@ export interface DetailSkeleton {
 	finishingErosion?: boolean;
 }
 
-/** A lake as the 3D relief flattens it: inside its rings by even-odd, the ground is its level. */
+/** A river reach: an edge of the stored network. */
+export interface DetailRiver {
+	/** The reach's edge id, which its meanders are drawn from. */
+	id: string;
+	points: Position[];
+	/** Strahler order. */
+	order: number;
+	/** Nodes it runs from and to. */
+	source: string;
+	target: string;
+	/** Runs dry in season: drawn dashed. */
+	intermittent: boolean;
+	/** One of a delta's branches: it keeps its stored line, and no valley is carved along it. */
+	distributary: boolean;
+	/** Runs down a valley of the relief skeleton, drawn along its channel. */
+	valley: boolean;
+	/** The lake it flows out of, by its index. */
+	head?: number;
+	/** What it flows into: the sea, or a lake by its index. */
+	tail?: 'sea' | number;
+}
+
+/** A lake: its water is the stored lake cells holding its index plus one. */
 export interface DetailLake {
-	rings: Position[][];
+	id: string;
+	index: number;
+	kind: LakeKind;
 	/** Water surface, metres. */
 	level: number;
-	/** Bounds of the rings: [minX, minY, maxX, maxY]. */
-	bbox: [number, number, number, number];
+}
+
+export interface DetailLakes {
+	/** For each cell, the index of the lake on it plus one, 0 for none. */
+	field: DetailField;
+	list: DetailLake[];
 }
 
 const fieldOf = (world: ReadonlyWorld, id: string): DetailField | undefined => {
@@ -137,6 +170,17 @@ function skeletonFor(world: ReadonlyWorld): DetailSkeleton | undefined {
 	};
 }
 
+/** The world's lakes: their stored cells, kinds and water levels. None without any. */
+export function storedLakes(world: ReadonlyWorld): DetailLakes | undefined {
+	const field = fieldOf(world, FIELD_LAKES);
+	const list: DetailLake[] = [];
+	world.graphs.get(GRAPH_LAKES)?.forEachNode((id, raw) => {
+		const { index, kind, level } = raw as unknown as LakeAttributes;
+		list.push({ id, index, kind, level });
+	});
+	return field && list.length > 0 ? { field, list } : undefined;
+}
+
 /** The world's detail inputs, as plain data. */
 export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 	const params = { ...landMaskStep.defaultParams, ...(world.pipeline.stepParams.landMask ?? {}) };
@@ -154,38 +198,42 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 	graph?.forEachEdge((_edge, _attributes, a, b) => {
 		neighbours.push(a < b ? [a, b] : [b, a]);
 	});
-	const rivers: DetailSnapshot['rivers'] = [];
-	world.graphs.get(GRAPH_RIVERS)?.forEachEdge((_edge, raw) => {
+	const lakes = storedLakes(world);
+	const lakeIndex = new Map(lakes?.list.map((lake) => [lake.id, lake.index]));
+	const rivers: DetailRiver[] = [];
+	const network = world.graphs.get(GRAPH_RIVERS);
+	network?.forEachEdge((id, raw, source, target) => {
 		const attributes = raw as unknown as RiverEdgeAttributes;
-		if (attributes.distributary) return;
 		const geometry = world.geometries.get(attributes.geometryId);
-		if (geometry?.type === 'LineString' && geometry.coordinates.length > 1) {
-			rivers.push({ points: geometry.coordinates, order: attributes.order });
-		}
+		if (geometry?.type !== 'LineString' || geometry.coordinates.length < 2) return;
+		const from = network.getNodeAttributes(source) as unknown as RiverNodeAttributes;
+		const to = network.getNodeAttributes(target) as unknown as RiverNodeAttributes;
+		const head =
+			from.kind === 'source' && from.lake !== undefined ? lakeIndex.get(from.lake) : undefined;
+		const tail =
+			to.into === 'sea'
+				? 'sea'
+				: to.into === 'lake' && to.lake !== undefined
+					? lakeIndex.get(to.lake)
+					: undefined;
+		rivers.push({
+			id,
+			points: geometry.coordinates,
+			order: attributes.order,
+			source,
+			target,
+			intermittent: attributes.intermittent,
+			distributary: attributes.distributary,
+			valley: attributes.valley !== undefined,
+			...(head !== undefined ? { head } : {}),
+			...(tail !== undefined ? { tail } : {})
+		});
 	});
-	const lakes: DetailLake[] = [];
-	world.graphs.get(GRAPH_LAKES)?.forEachNode((_id, raw) => {
-		const attributes = raw as unknown as LakeAttributes;
-		const geometry = world.geometries.get(attributes.geometryId);
-		const polygons =
-			geometry?.type === 'MultiPolygon'
-				? geometry.coordinates
-				: geometry?.type === 'Polygon'
-					? [geometry.coordinates]
-					: [];
-		const rings = polygons.flat().filter((ring) => ring.length > 2);
-		if (rings.length === 0) return;
-		const bbox: DetailLake['bbox'] = [Infinity, Infinity, -Infinity, -Infinity];
-		for (const ring of rings) {
-			for (const [x, y] of ring) {
-				if (x! < bbox[0]) bbox[0] = x!;
-				if (y! < bbox[1]) bbox[1] = y!;
-				if (x! > bbox[2]) bbox[2] = x!;
-				if (y! > bbox[3]) bbox[3] = y!;
-			}
-		}
-		lakes.push({ rings, level: attributes.level, bbox });
-	});
+	const biomeMap = {
+		...biomeMapStep.defaultParams,
+		...(world.pipeline.stepParams.biomeMap ?? {})
+	};
+	const seaIce = seaIceCover(world, Number(biomeMap.smoothing));
 	const skeleton = skeletonFor(world);
 	return {
 		...(skeleton ? { skeleton } : {}),
@@ -197,7 +245,8 @@ export function snapshotForDetail(world: ReadonlyWorld): DetailSnapshot {
 		regions,
 		neighbours,
 		rivers,
-		lakes,
+		...(lakes ? { lakes } : {}),
+		...(seaIce ? { seaIce } : {}),
 		summer: fieldOf(world, FIELD_TEMPERATURE_SUMMER),
 		lapseRate: Number(climate.lapseRate) || 0,
 		glaciation: Number(world.pipeline.stepParams.skeleton?.glaciation) || 0

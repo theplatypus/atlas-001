@@ -29,27 +29,23 @@ beforeAll(async () => {
 }, 60_000);
 
 describe('lakes in the detail snapshot', () => {
-	it('holds every lake with its stored outline and water level', () => {
+	it('holds every lake with its cells and water level', () => {
 		const lakes = world.graphs.get(GRAPH_LAKES)!;
 		expect(lakes.order).toBeGreaterThan(0);
-		expect(snapshot.lakes).toHaveLength(lakes.order);
-		let k = 0;
-		lakes.forEachNode((_id, raw) => {
-			const attributes = raw as unknown as LakeAttributes;
-			const lake = snapshot.lakes[k++]!;
-			const geometry = world.geometries.get(attributes.geometryId)!;
-			const rings = geometry.type === 'MultiPolygon' ? geometry.coordinates.flat() : [];
-			expect(lake.level).toBe(attributes.level);
-			expect(lake.rings).toEqual(rings);
-			for (const ring of lake.rings) {
-				for (const [x, y] of ring) {
-					expect(x).toBeGreaterThanOrEqual(lake.bbox[0]);
-					expect(y).toBeGreaterThanOrEqual(lake.bbox[1]);
-					expect(x).toBeLessThanOrEqual(lake.bbox[2]);
-					expect(y).toBeLessThanOrEqual(lake.bbox[3]);
-				}
-			}
-		});
+		const { field, list } = snapshot.lakes!;
+		expect(list).toHaveLength(lakes.order);
+		const cells = new Map<number, number>();
+		for (const v of field.data) if (v > 0) cells.set(v - 1, (cells.get(v - 1) ?? 0) + 1);
+		for (const lake of list) {
+			const attributes = lakes.getNodeAttributes(lake.id) as unknown as LakeAttributes;
+			expect(lake).toEqual({
+				id: lake.id,
+				index: attributes.index,
+				kind: attributes.kind,
+				level: attributes.level
+			});
+			expect(cells.get(lake.index)).toBe(attributes.cells);
+		}
 	});
 });
 
@@ -97,18 +93,14 @@ function summit(): [number, number] {
 	];
 }
 
-/** Even-odd point in polygon over all of a lake's rings, independent of the DEM's scanline. */
-function inLake(lake: DetailLake, x: number, y: number): boolean {
-	let inside = false;
-	for (const ring of lake.rings) {
-		for (let k = 0, l = ring.length - 1; k < ring.length; l = k++) {
-			const [xi, yi] = ring[k]!;
-			const [xj, yj] = ring[l]!;
-			if (yi! > y !== yj! > y && x < ((xj! - xi!) * (y - yi!)) / (yj! - yi!) + xi!)
-				inside = !inside;
-		}
-	}
-	return inside;
+/** A place in the middle of one of a lake's cells. */
+function inLake(lake: DetailLake): [number, number] {
+	const { data, width, height, extent } = snapshot.lakes!.field;
+	const i = data.indexOf(lake.index + 1);
+	return [
+		extent.minX + (((i % width) + 0.5) / width) * (extent.maxX - extent.minX),
+		extent.minY + ((((i / width) | 0) + 0.5) / height) * (extent.maxY - extent.minY)
+	];
 }
 
 const sample = (grid: ElevationGrid, i: number, j: number) =>
@@ -126,7 +118,7 @@ describe('3D relief (DEM) tiles', () => {
 		] as const) {
 			const { x, y } = tileOf(lon, lat, z);
 			const grid = tileElevation(detail, z, x + dx, y + dy);
-			const pixels = buildDemPixels(detail, grid, []);
+			const pixels = buildDemPixels(detail, { ...grid, lake: undefined });
 			for (let j = 0; j < RELIEF_TILE_SIZE; j++) {
 				for (let i = 0; i < RELIEF_TILE_SIZE; i++) {
 					const e = sample(grid, i, j);
@@ -152,7 +144,7 @@ describe('3D relief (DEM) tiles', () => {
 		let sea = 0;
 		for (let dx = -2; dx <= 2; dx++) {
 			const grid = tileElevation(detail, z, x + dx, y);
-			const pixels = buildDemPixels(detail, grid, []);
+			const pixels = buildDemPixels(detail, { ...grid, lake: undefined });
 			for (let k = 0; k < RELIEF_TILE_SIZE * RELIEF_TILE_SIZE; k++) {
 				const e =
 					grid.elevation[
@@ -173,24 +165,13 @@ describe('3D relief (DEM) tiles', () => {
 		const { x, y } = tileOf(lon, lat, z);
 		const grid = tileElevation(detail, z, x, y);
 		// A square lake over the middle of the tile, on the mountainside.
-		const a = grid.lons[64]!;
-		const b = grid.lons[192]!;
-		const c = grid.lats[192]!;
-		const d = grid.lats[64]!;
-		const lake: DetailLake = {
-			rings: [
-				[
-					[a, c],
-					[b, c],
-					[b, d],
-					[a, d],
-					[a, c]
-				]
-			],
-			level: 1234.5,
-			bbox: [a, c, b, d]
-		};
-		const pixels = buildDemPixels(detail, grid, [lake]);
+		const w = RELIEF_TILE_SIZE + 2;
+		const lake = new Float32Array(w * w).fill(NaN);
+		const inSquare = (i: number, j: number) => i >= 64 && i < 192 && j >= 64 && j < 192;
+		for (let j = 0; j < w; j++) {
+			for (let i = 0; i < w; i++) if (inSquare(i - 1, j - 1)) lake[j * w + i] = 1234.5;
+		}
+		const pixels = buildDemPixels(detail, { ...grid, lake });
 		let inside = 0;
 		let min = Infinity;
 		let max = -Infinity;
@@ -198,7 +179,7 @@ describe('3D relief (DEM) tiles', () => {
 			for (let i = 0; i < RELIEF_TILE_SIZE; i++) {
 				const decoded = decodeTerrarium(pixels, (j * RELIEF_TILE_SIZE + i) * 4);
 				const e = sample(grid, i, j);
-				if (inLake(lake, grid.lons[i + 1]!, grid.lats[j + 1]!)) {
+				if (inSquare(i, j)) {
 					inside++;
 					min = Math.min(min, e);
 					max = Math.max(max, e);
@@ -213,25 +194,59 @@ describe('3D relief (DEM) tiles', () => {
 		expect(max - min).toBeGreaterThan(20);
 	});
 
-	it("lay the world's own lakes flat at their level", () => {
-		let checked = 0;
-		for (const lake of snapshot.lakes.slice(0, 6)) {
-			const z = detail.thresholdZoom + 2;
-			const cx = (lake.bbox[0] + lake.bbox[2]) / 2;
-			const cy = (lake.bbox[1] + lake.bbox[3]) / 2;
-			const { x, y } = tileOf(cx, cy, z);
-			const grid = tileElevation(detail, z, x, y);
-			const pixels = buildDemPixels(detail, grid, snapshot.lakes);
-			for (let j = 0; j < RELIEF_TILE_SIZE; j += 2) {
-				for (let i = 0; i < RELIEF_TILE_SIZE; i += 2) {
-					if (!inLake(lake, grid.lons[i + 1]!, grid.lats[j + 1]!)) continue;
-					checked++;
-					const decoded = decodeTerrarium(pixels, (j * RELIEF_TILE_SIZE + i) * 4);
-					expect(Math.abs(decoded - lake.level)).toBeLessThanOrEqual(1 / 256);
+	it("lay the world's own lakes flat at their level, inside their detailed shores", () => {
+		for (const up of [0, 2, 5]) {
+			let checked = 0;
+			for (const lake of snapshot.lakes!.list.slice(0, 6)) {
+				const z = Math.max(0, detail.thresholdZoom - 1) + up;
+				const level = detail.levelForZoom(z - 1);
+				const { x, y } = tileOf(...inLake(lake), z);
+				const grid = tileElevation(detail, z, x, y);
+				const pixels = buildDemPixels(detail, grid);
+				for (let j = 0; j < RELIEF_TILE_SIZE; j += 2) {
+					for (let i = 0; i < RELIEF_TILE_SIZE; i += 2) {
+						const at = detail.lakeAt(grid.lons[i + 1]!, grid.lats[j + 1]!, level);
+						const decoded = decodeTerrarium(pixels, (j * RELIEF_TILE_SIZE + i) * 4);
+						const ground = at?.level ?? Math.max(0, sample(grid, i, j));
+						expect(Math.abs(decoded - ground)).toBeLessThanOrEqual(1 / 256);
+						if (at) checked++;
+					}
 				}
 			}
+			expect(checked).toBeGreaterThan(0);
 		}
-		expect(checked).toBeGreaterThan(0);
+	});
+
+	it('leave lakes unshaded, in the colour of their beds', () => {
+		for (const level of [0, 6]) {
+			let z = 1;
+			while (detail.levelForZoom(z - 1) < level) z++;
+			if (level === 0) z = detail.thresholdZoom;
+			const { x, y } = tileOf(...inLake(snapshot.lakes!.list[0]!), z);
+			const grid = tileElevation(detail, z, x, y);
+			const shaded = colourRelief(detail, grid, true);
+			const plain = colourRelief(detail, grid, false);
+			let wet = 0;
+			let shadedLand = 0;
+			for (let j = 0; j < RELIEF_TILE_SIZE; j++) {
+				for (let i = 0; i < RELIEF_TILE_SIZE; i++) {
+					const k = (j * RELIEF_TILE_SIZE + i) * 4;
+					const same = [0, 1, 2].every((c) => shaded[k + c] === plain[k + c]);
+					const lake = detail.lakeAt(
+						grid.lons[i + 1]!,
+						grid.lats[j + 1]!,
+						detail.levelForZoom(z - 1)
+					);
+					if (lake) {
+						wet++;
+						expect(same).toBe(true);
+					} else if (!same) shadedLand++;
+				}
+			}
+			expect(wet, `level ${level}`).toBeGreaterThan(0);
+			// A tile up close may lie wholly in the lake.
+			if (level === 0) expect(shadedLand).toBeGreaterThan(1000);
+		}
 	});
 
 	it('agree with their neighbours along the edge they share', () => {
@@ -258,7 +273,7 @@ describe('3D relief (DEM) tiles', () => {
 		const { x, y } = tileOf(lon, lat, z);
 		const grid = tileElevation(detail, z, x, y);
 		const reliefFirst = colourRelief(detail, grid, true);
-		buildDemPixels(detail, grid, snapshot.lakes);
+		buildDemPixels(detail, grid);
 		const reliefAfter = colourRelief(detail, grid, true);
 		expect(reliefAfter).toEqual(reliefFirst);
 		expect(colourRelief(detail, tileElevation(detail, z, x, y), true)).toEqual(reliefFirst);
