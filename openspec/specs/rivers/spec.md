@@ -88,7 +88,9 @@ River lines SHALL be smoothed along whole stems - reaches joined through each co
 
 The stored lines of two reaches SHALL NOT cross, touch or share a stretch anywhere but at a node they share, and no reach's line SHALL cross or touch itself. Two rivers MAY end at the same place in the sea or a lake, and one MAY end where a lake's outflow starts.
 
-Where a river's line meets a bigger river's, it SHALL end there, at a confluence on the bigger river, even where flow routing joined them farther down or not at all. Nothing SHALL be drawn of the smaller river below that confluence. Rivers that join in the last cell before the sea or a lake SHALL meet at a junction, from which one reach runs to the mouth.
+Where a river's line meets a bigger river's, it SHALL end there, at a confluence on the bigger river, even where flow routing joined them farther down or not at all. Nothing SHALL be drawn of the smaller river below that confluence. Rivers that join in the last cell before the sea or a lake SHALL meet at a junction, from which one reach runs to the mouth. The exception is a river whose skeleton valley meets the other's only under the sea: it SHALL end at a mouth of its own, where its valley's channel reaches the coast, and its water SHALL NOT be counted on the other river.
+
+Where a side valley's river joins the river down another valley, their confluence SHALL be no farther up that valley than two floor half-widths above the side valley's mouth, unless it lies on the floors of both valleys. A river SHALL NOT turn back up a valley it runs down to reach a confluence or its mouth.
 
 A confluence's elevation SHALL be no higher than any node that flows into it and no lower than the node it flows into. A reach's discharge SHALL include every river that joins it above its downstream end.
 
@@ -111,6 +113,16 @@ A confluence's elevation SHALL be no higher than any node that flows into it and
 
 - **WHEN** two rivers drain into the same last cell before the sea or a lake
 - **THEN** they meet at a junction, and the mouth has a single inflow
+
+#### Scenario: Valleys that meet under the sea
+
+- **WHEN** the regions `s1`, `s8` and `s10` are generated, where two rivers drain into the same last cell down valleys that only meet below the coast
+- **THEN** each river has its own mouth, on the coast in its own valley
+
+#### Scenario: Side valleys in another order than flow routing's
+
+- **WHEN** the region `s23` is generated, where side valleys join a trunk in another order than flow routing has their rivers join
+- **THEN** each river keeps to its own valley down to where that valley comes in
 
 #### Scenario: Moved confluences stay downhill
 

@@ -16,6 +16,8 @@ interface River {
 	/** Nodes it runs through, by point. */
 	nodes?: Record<string, number>;
 	end: string;
+	/** The node its water is counted at, when it has a mouth of its own. */
+	routed?: string;
 	flow: number;
 	/** The river's own water at each point, joining rivers included. */
 	water: number[];
@@ -23,11 +25,12 @@ interface River {
 }
 
 function network(rivers: River[], span = 0) {
-	const stems: Stem[] = rivers.map(({ key, line, nodes, end, flow }) => ({
+	const stems: Stem[] = rivers.map(({ key, line, nodes, end, routed, flow }) => ({
 		key,
 		line,
 		marks: Object.entries(nodes ?? {}).map(([node, at]) => ({ node, at })),
 		end,
+		routed,
 		flow
 	}));
 	const joined = joinStems(stems, 1, span, (line, end) => [...line.slice(0, -1), end]);
@@ -263,6 +266,72 @@ describe('joining rivers where they first meet', () => {
 			side('two', 3.03, 5)
 		]);
 		expect(ids).toEqual(['big>join', 'join>sea', 'one>join', 'two>join']);
+	});
+
+	it('takes a river that starts on a bigger one, all but along it, for part of it', () => {
+		// The two only cross where a segment of each ends, a cell on.
+		const beside: River = {
+			key: 'beside',
+			line: [
+				[4.5, 0.005],
+				[5, 0],
+				[6, -1]
+			],
+			end: 'elsewhere',
+			flow: 10,
+			water: [10, 10, 10],
+			height: [55, 50, 40]
+		};
+		const { joined, ids } = network([trunk({}, steps(11, 0)), beside]);
+		expect(joined.stems[1]!.line).toEqual([]);
+		expect(ids).toEqual(['big>sea']);
+	});
+
+	it('keeps the water of a river that is all in one place on the one it joins', () => {
+		const point: River = {
+			key: 'point',
+			line: [[5, 0]],
+			end: 'n',
+			flow: 10,
+			water: [10],
+			height: [60]
+		};
+		const { joined, nodes, ids } = network([
+			trunk(
+				{ n: 5 },
+				steps(11, 0).map((w, x) => (x < 5 ? w : w + 10))
+			),
+			point
+		]);
+		expect(joined.stems[1]!.on?.stem).toBe(0);
+		expect(ids).not.toContain('point>n');
+		expect(nodes.get('sea')!.discharge).toBe(110);
+	});
+
+	it('takes the water of a river with its own mouth off the one it was to join', () => {
+		const apart: River = {
+			key: 'apart',
+			line: [
+				[5, 3],
+				[6, 3],
+				[7, 3]
+			],
+			end: 'own',
+			routed: 'n',
+			flow: 10,
+			water: [10, 10, 10],
+			height: [60, 50, 40]
+		};
+		const { nodes, ids } = network([
+			trunk(
+				{ n: 5 },
+				steps(11, 0).map((w, x) => (x < 5 ? w : w + 10))
+			),
+			apart
+		]);
+		expect(ids).toEqual(['apart>own', 'big>sea']);
+		expect(nodes.get('own')!.discharge).toBe(10);
+		expect(nodes.get('sea')!.discharge).toBe(100);
 	});
 
 	it('joins across the antimeridian', () => {

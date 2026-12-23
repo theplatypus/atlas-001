@@ -6,6 +6,8 @@ import { boundsOf, nearestOn, SegmentGrid } from './segmentGrid.js';
 export const MEETING_DISTANCE = 0.01;
 /** Rivers joining another within this far of each other along it, in cells, share a confluence. */
 const SHARED_CONFLUENCE = 0.05;
+/** A confluence keeps this far up a river from its end, in cells, or only a sliver would be left below it. */
+export const END_CLEARANCE = 1.2 * SHARED_CONFLUENCE;
 /** Two places this close, in degrees, are one: a tenth of the stored precision. */
 const SAME = 1e-6;
 /** The stored precision, in degrees. */
@@ -29,6 +31,8 @@ export interface Stem {
 	marks: StemMark[];
 	/** The node it ends at: one another stem runs through, or its own mouth or sink. */
 	end: string;
+	/** The node flow routing had it join, if it now has a mouth of its own instead. */
+	routed?: string;
 	/** The water it brings to its end: bigger rivers keep their course, smaller ones end on them. */
 	flow: number;
 }
@@ -94,8 +98,9 @@ export function lengthBetween(line: Position[], from: number, to: number): numbe
 }
 
 /**
- * Where segment a-b meets segment c-d, as shares of each: where they cross,
- * or else where an end of one comes within `pad` of the other.
+ * Where segment a-b meets segment c-d, as shares of each: at `a`, if that is
+ * already within `pad`, or where they cross, or else where an end of one
+ * comes within `pad` of the other.
  */
 function segmentsMeet(
 	a: Position,
@@ -125,7 +130,12 @@ function segmentsMeet(
 	if (Math.abs(across) > 1e-18) {
 		const t = ((cx - a[0]) * vy - (cy - a[1]) * vx) / across;
 		const u = ((cx - a[0]) * uy - (cy - a[1]) * ux) / across;
-		if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return [t, u];
+		if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+			// All but side by side, they may cross only at the far end.
+			const beside = nearestOn(a[0], a[1], cx, cy, dx, dy);
+			const gap = Math.hypot(a[0] - cx - vx * beside, a[1] - cy - vy * beside);
+			return gap <= pad ? [0, beside] : [t, u];
+		}
 	}
 	let best: [number, number] | undefined;
 	const near = (t: number, u: number): void => {
@@ -323,7 +333,10 @@ export function joinStems(
 		for (let n = out.length - 1; n >= 0; n--) {
 			const { node, at } = out[n]!;
 			if (lengthBetween(line, at, below) <= share) {
-				out[n] = { node, at: below === last ? placeBefore(line, last, 1.2 * share) : below };
+				out[n] = {
+					node,
+					at: below === last ? placeBefore(line, last, END_CLEARANCE * cell) : below
+				};
 			}
 			below = out[n]!.at;
 		}
@@ -354,6 +367,12 @@ export function joinStems(
 
 		const start = line[0]!;
 		const end = line[line.length - 1]!;
+		// All in one place, on the river it joins: part of it.
+		if (joins && line.length < 2) {
+			finish(k, [], 0, joins.stem, joins.at);
+			order.push(k);
+			return;
+		}
 		/** Whether a place is where both this river and another start or end. */
 		const endsTogether = (point: Position, owner: number): boolean => {
 			const other = placed[owner]!.line;
@@ -422,7 +441,7 @@ export function joinStems(
 		};
 		if (last > 1 && lengthBetween(target, at, last) <= share) {
 			// Off the other's own end, or a sliver of it would be left below.
-			const off = placeBefore(target, last, 1.2 * share);
+			const off = placeBefore(target, last, END_CLEARANCE * cell);
 			by.push({ at: off, gap: lengthBetween(target, off, at) });
 		}
 		for (const c of by) {

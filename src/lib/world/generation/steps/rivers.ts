@@ -34,6 +34,7 @@ import { computeStrahlerOrders, validateRiverDag } from '../../graph/riverDag.js
 import { landFromElevation, potentialWithLand, signedLand } from '../land.js';
 import { BRANCH_REACH, BRANCH_SPREADS, deltaBranch } from '../rivers/deltaBranch.js';
 import {
+	END_CLEARANCE,
 	joinStems,
 	lengthBetween,
 	lineBetween,
@@ -560,6 +561,8 @@ export const riversStep: GenerationStep<RiverParams> = {
 			inflow: number;
 			/** The channel of a delta, below its apex. */
 			delta?: boolean;
+			/** The node flow routing had it join, when it reaches the sea on its own instead. */
+			routed?: string;
 		}
 		const reaches: Reach[] = [];
 		/** Where the river's end at cell `end` is drawn, beside `last`, that cell's place on its line. */
@@ -828,13 +831,23 @@ export const riversStep: GenerationStep<RiverParams> = {
 				/**
 				 * How far up valley `c` its channel reaches the sea, going down it
 				 * from a cell above `along`: the last point on land, to within 1%
-				 * of a cell. Undefined if it stays on land for a cell below `along`.
+				 * of a cell. Undefined if it stays on land for `below` cells below
+				 * `along`.
 				 */
-				const channelCoast = (c: number, along: number, near: Position): number | undefined => {
+				const channelCoast = (
+					c: number,
+					along: number,
+					near: Position,
+					below = 1
+				): number | undefined => {
 					const cellKm = cellSize * KM_PER_DEGREE;
 					const step = cellKm / 16;
+					const lowest = Math.max(0, along - below * cellKm);
 					let dry = -1;
-					for (let s = along + cellKm; s >= Math.max(0, along - cellKm); s -= step) {
+					// Down to the lowest place itself, not to the last whole step above it.
+					for (let s = along + cellKm, on = true; on; s -= step) {
+						on = s > lowest;
+						s = Math.max(s, lowest);
 						if (sampleLand(channelAt(c, s, near)) >= 0.5) {
 							dry = s;
 							continue;
@@ -857,72 +870,190 @@ export const riversStep: GenerationStep<RiverParams> = {
 				// lying beyond its valley's end stays where it is.
 				const nodes = new Set<string>();
 				for (const r of valleyOf.keys()) nodes.add(r.from).add(r.to);
-				/** How far up its valley the coast lies, by the junction just above a shared mouth. */
-				const coastBelow = new Map<string, number>();
-				// Mouths first: a junction above one keeps up its valley from it.
-				const mouthsFirst = [...nodes].sort(
-					(a, b) => Number(outflowFrom.has(a)) - Number(outflowFrom.has(b))
-				);
-				for (const node of mouthsFirst) {
-					const attributes = found.getNodeAttributes(node) as RiverNodeAttributes;
-					if (attributes.lake || (attributes.into && attributes.into !== 'sea')) continue;
-					const p = nodePosition(node);
-					const out = outflowFrom.get(node);
-					const inflows = (inflowsTo.get(node) ?? [])
+				/** A place on a valley's channel. */
+				interface ChannelPlace {
+					valley: number;
+					along: number;
+				}
+				const putOn = (node: string, { valley, along }: ChannelPlace, near: Position): void => {
+					const q = channelAt(valley, along, near);
+					display.set(node, q);
+					found.mergeNodeAttributes(node, { x: q[0], y: q[1] });
+					moved.add(node);
+				};
+				/** The reaches down a valley that end at a node, the biggest first. */
+				const valleyInflows = (node: string): Reach[] =>
+					(inflowsTo.get(node) ?? [])
 						.filter((r) => valleyOf.has(r))
 						.sort((a, b) => b.inflow - a.inflow || (a.from < b.from ? -1 : 1));
-					let c: number | undefined;
+
+				// Mouths first. A valley reaching the sea: its river meets the coast
+				// where the channel does, if it does within a cell of the mouth.
+				/** Where each node's river, going on down the valley the node is on, meets the coast. */
+				const coastBelow = new Map<string, ChannelPlace>();
+				for (const node of nodes) {
+					const attributes = found.getNodeAttributes(node) as RiverNodeAttributes;
+					if (attributes.lake || attributes.into !== 'sea') continue;
+					const p = nodePosition(node);
+					const inflows = valleyInflows(node);
+					if (inflows.length === 0) continue;
+					const valley = valleyOf.get(inflows[0]!)!;
+					const place = valleyPlace(prepared, valley, p[0], p[1]);
+					// Past the valley's own mouth by less than a cell, it still ends in it.
+					const past = place.along === 0 && place.distance <= cellSize * KM_PER_DEGREE;
+					const beyond = place.end && place.distance > place.floor && !past;
+					const along = beyond ? undefined : channelCoast(valley, place.along, p);
+					if (along === undefined) {
+						const shared = inflows.find((r) => r.from === `${node}_c`);
+						if (shared) valleyOf.delete(shared);
+						continue;
+					}
+					coastBelow.set(node, { valley, along });
+					putOn(node, { valley, along }, p);
+				}
+				// Then the others, by the ground they drain: first up from the
+				// mouths, to know the coast below each, then down from the sources.
+				const downstreamFirst = [...nodes]
+					.filter((node) => !found.getNodeAttribute(node, 'into'))
+					.map((node) => ({ node, drains: found.getNodeAttribute(node, 'accumulation') as number }))
+					.sort((a, b) => b.drains - a.drains)
+					.map(({ node }) => node);
+				for (const node of downstreamFirst) {
+					const out = outflowFrom.get(node);
+					const coast = out && coastBelow.get(out.to);
+					if (coast && coast.valley === valleyOf.get(out)) coastBelow.set(node, coast);
+				}
+				/**
+				 * Gives a river that was to join another a mouth of its own, where its
+				 * valley's channel meets the sea below its last cell of its own.
+				 * False, and nothing changed, if that channel meets none.
+				 */
+				const endAtSea = (r: Reach): boolean => {
+					const s = valleyOf.get(r)!;
+					const own = r.cells.slice(0, -1);
+					const cell = own[own.length - 1]!;
+					const p = positionOf(cell);
+					// All the way down: a valley winds, and is drowned at its mouth.
+					const along = channelCoast(s, valleyPlace(prepared, s, p[0], p[1]).along, p, Infinity);
+					if (along === undefined) return false;
+					const node = `${nodeId(cell)}_m`;
+					const last = r.raw[r.raw.length - 2]!;
+					found.addNode(node, {
+						kind: 'mouth',
+						x: p[0],
+						y: p[1],
+						elevation: height.data[cell]!,
+						accumulation: accumulation.data[cell]!,
+						discharge: water[cell]!,
+						order: 1,
+						into: 'sea'
+					} satisfies RiverNodeAttributes);
+					putOn(node, { valley: s, along }, last);
+					inflowsTo.set(
+						r.to,
+						inflowsTo.get(r.to)!.filter((other) => other !== r)
+					);
+					inflowsTo.set(node, [r]);
+					r.routed = r.to;
+					r.to = node;
+					r.cells = own;
+					r.raw = [...r.raw.slice(0, -1), nodePosition(node)];
+					r.drop = Math.max(0, height.data[own[0]!]! - height.data[cell]!);
+					r.discharge = water[cell]!;
+					return true;
+				};
+				/** Side valley `s`'s mouth, and how far up valley `c` it is, if on its floor: else Infinity. */
+				const mouthOn = (
+					s: number,
+					c: number,
+					near: Position
+				): { mouth: Position; along: number } => {
+					const v = hosts.valleys;
+					const mouth = nearest([v.x[v.offsets[s]!]!, v.y[v.offsets[s]!]!], near);
+					const place = valleyPlace(prepared, c, mouth[0], mouth[1]);
+					return { mouth, along: place.distance <= place.floor ? place.along : Infinity };
+				};
+				/** Whether side valley `s` joins valley `c` only below where `c`, going down from a node, meets the sea. */
+				const drowned = (node: string, s: number, c: number): boolean => {
+					const coast = coastBelow.get(node);
+					return coast !== undefined && mouthOn(s, c, nodePosition(node)).along < coast.along;
+				};
+				/**
+				 * Where each node has been put, on the valley its river goes on
+				 * down, and how far up that one its cell is.
+				 */
+				const placeOf = new Map<string, ChannelPlace & { cell: number }>();
+				for (const node of downstreamFirst.reverse()) {
+					if (found.getNodeAttribute(node, 'lake')) continue;
+					const p = nodePosition(node);
+					const out = outflowFrom.get(node);
+					let inflows = valleyInflows(node);
+					let c = valleyOf.get(out && valleyOf.has(out) ? out : inflows[0]!);
+					if (c === undefined) continue;
+					const main = mainInflow.get(node);
+					const s = main && valleyOf.get(main);
+					if (s !== undefined && s !== c && drowned(node, s, c)) {
+						// The biggest river is the one from the side: it keeps the way
+						// on to the sea, down its own valley, and this valley's leaves.
+						const cell = positionOf(main!.cells[main!.cells.length - 2]!);
+						const from = valleyPlace(prepared, s, cell[0], cell[1]).along;
+						const along = channelCoast(s, from, cell, Infinity);
+						const others = inflows.filter((r) => valleyOf.get(r) === c);
+						if (along !== undefined && others.every(endAtSea)) {
+							const place = { valley: s, along };
+							coastBelow.set(node, place);
+							for (let r = out; r && valleyOf.get(r) === c; r = outflowFrom.get(r.to)) {
+								valleyOf.set(r, s);
+								coastBelow.set(r.to, place);
+								if (!outflowFrom.has(r.to)) putOn(r.to, place, nodePosition(r.to));
+							}
+							c = s;
+							inflows = valleyInflows(node);
+						}
+					}
+					const coast = coastBelow.get(node);
 					let anchor = p;
 					if (out && valleyOf.has(out)) {
-						c = valleyOf.get(out)!;
 						// The side valleys' rivers meet where the lowest of their
 						// mouths on this valley's floor joins it: one joining higher
 						// up runs on down this valley to it, and none can run up it.
 						// Failing any, at the biggest side valley's mouth.
-						const v = hosts.valleys;
 						let lowest = Infinity;
 						for (const side of inflows) {
 							const s = valleyOf.get(side)!;
 							if (s === c) continue;
-							const mouth = nearest([v.x[v.offsets[s]!]!, v.y[v.offsets[s]!]!], p);
-							const place = valleyPlace(prepared, c, mouth[0], mouth[1]);
-							const along = place.distance <= place.floor ? place.along : Infinity;
+							// The valleys only meet under the sea: so do their rivers.
+							if (side !== main && drowned(node, s, c) && endAtSea(side)) continue;
+							const { mouth, along } = mouthOn(s, c, p);
 							if (along < lowest || anchor === p) {
 								if (along < lowest) lowest = along;
 								anchor = mouth;
 							}
 						}
-					} else if (inflows.length > 0) {
-						c = valleyOf.get(inflows[0]!)!;
+						inflows = valleyInflows(node);
 					}
-					if (c === undefined) continue;
 					const place = valleyPlace(prepared, c, anchor[0], anchor[1]);
-					if (place.end && place.distance > place.floor) {
-						const shared = attributes.into && inflows.find((r) => r.from === `${node}_c`);
-						if (shared) valleyOf.delete(shared);
-						// Its valley's coast is known: up from there, not where its cell is.
-						if (!coastBelow.has(node)) continue;
-					}
-					let q: Position | undefined;
-					if (attributes.into === 'sea') {
-						// A valley reaching the sea: its river meets the coast where
-						// the channel does, if it does within a cell of the mouth.
-						const coast = channelCoast(c, place.along, p);
-						const shared = inflows.find((r) => r.from === `${node}_c`);
-						if (coast === undefined) {
-							if (shared) valleyOf.delete(shared);
-							continue;
+					// Unless its valley's coast is known: up from there, not where its cell is.
+					if (place.end && place.distance > place.floor && !coast) continue;
+					let { along } = place;
+					// Nor does this valley's own river turn back up it from the node
+					// above: flow routing may have side valleys join in another order
+					// than their mouths do. Where routing itself runs up the valley,
+					// over flat ground, so does the river.
+					const cell = valleyPlace(prepared, c, p[0], p[1]).along;
+					for (const r of inflows) {
+						const above = placeOf.get(r.from);
+						if (above?.valley === c && valleyOf.get(r) === c && above.cell > cell) {
+							along = Math.min(along, above.along);
 						}
-						if (shared) coastBelow.set(shared.from, coast);
-						q = channelAt(c, coast, p);
-					} else {
-						const coast = coastBelow.get(node);
-						const above = coast === undefined ? 0 : coast + (cellSize * KM_PER_DEGREE) / 4;
-						q = channelAt(c, Math.max(place.along, above), p);
 					}
-					display.set(node, q);
-					found.mergeNodeAttributes(node, { x: q[0], y: q[1] });
-					moved.add(node);
+					if (coast) {
+						// A source far enough up for a river to join below it.
+						const clear = (inflowsTo.has(node) ? 1 : 2) * END_CLEARANCE;
+						along = Math.max(along, coast.along + clear * cellSize * KM_PER_DEGREE);
+					}
+					placeOf.set(node, { valley: c, along, cell });
+					putOn(node, { valley: c, along }, p);
 				}
 				/**
 				 * The rest of a reach that has left its valley `own` at `fromAlong`
@@ -1117,7 +1248,14 @@ export const riversStep: GenerationStep<RiverParams> = {
 					course.cells.push(r.cells[Math.min(r.cells.length - 1, Math.max(0, i - lead))]!);
 				});
 			}
-			whole.push({ key: stem[0]!.from, line, marks, end: last.to, flow: last.inflow });
+			whole.push({
+				key: stem[0]!.from,
+				line,
+				marks,
+				end: last.to,
+				routed: last.routed,
+				flow: last.inflow
+			});
 			courses.push(course);
 		}
 		const joined = joinStems(whole, cellSize, span, (line, end) =>

@@ -191,7 +191,7 @@ export function splitStems(
 	// --- the water at a place on a stem, with every river where it now joins ---
 	/** Where the fields have a stem's water arrive: on which stem, and at which point of its course. */
 	const arrival = (k: number): { stem: number; step: number } | undefined => {
-		const { end } = stems[k]!;
+		const end = stems[k]!.routed ?? stems[k]!.end;
 		const stem = stemOf.get(end);
 		if (stem === undefined) return undefined;
 		const n = stems[stem]!.marks.findIndex((mark) => mark.node === end);
