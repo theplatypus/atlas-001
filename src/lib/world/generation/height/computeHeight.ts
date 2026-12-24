@@ -5,7 +5,9 @@ import { edgeSink, edgeWidth } from '../closedEdges.js';
 import type { HeightInput, HeightOutput } from './types.js';
 import { createTerrain, prepareTerrainGrid } from './landTerrain.js';
 import type { LandSample, Terrain, TerrainGrid } from './landTerrain.js';
-import { lonLatGrid, newLocated, readBetween } from '../../fields/grid.js';
+import { SIDES } from '../../fields/directions.js';
+import { asLonLat, atWorldEdge, gridOf, newLocated, readBetween } from '../../fields/grid.js';
+import type { FieldGrid, GridSpec } from '../../fields/grid.js';
 import type { LonLatGrid } from '../../fields/lonLatGrid.js';
 import { runInline } from '../../parallel/rows.js';
 import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
@@ -95,10 +97,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		kernel: halfLandRows as RowKernel<never>,
 		shared: {
 			terrain,
-			extent,
-			width: prepared.width,
-			height: prepared.height,
-			wrap: prepared.grid.wrapX,
+			grid: prepared.grid.spec,
 			mask: prepared.mask,
 			coast: prepared.coast,
 			...optional,
@@ -118,8 +117,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 	const siteNet = input.regionsOnSphere ? siteNetOf(input.sites) : undefined;
 	const shared: HeightRowsShared = {
 		terrain,
-		width: prepared.width,
-		height: prepared.height,
+		grid: prepared.grid.spec,
 		coast: prepared.coast,
 		...optional,
 		...arcOptional,
@@ -173,8 +171,7 @@ function terrainFor(spec: TerrainSpec, memo: Map<string, unknown>): Terrain {
 /** What the rows are computed from: plain values, sent as they are to other threads. */
 export interface HeightRowsShared extends RegionSites {
 	terrain: TerrainSpec;
-	width: number;
-	height: number;
+	grid: GridSpec;
 	coast: Float32Array;
 	tectonics?: Float32Array;
 	hotspot?: Float32Array;
@@ -201,9 +198,10 @@ export function heightRows(
 	to: number,
 	memo: Map<string, unknown>
 ): RowOutput {
-	const { width: gridWidth, height: gridHeight, coast, weight, edgeReach } = shared;
-	const { extent, params } = shared.terrain;
-	const frame = { width: gridWidth, height: gridHeight, extent };
+	const { coast, weight, edgeReach } = shared;
+	const { params } = shared.terrain;
+	const grid = asLonLat(gridOf(shared.grid));
+	const gridWidth = grid.columns;
 	// Every query writes to the skeleton's scratch: each thread has its own.
 	let skeleton = memo.get('skeleton') as PreparedSkeleton | undefined;
 	if (!skeleton && shared.skeleton) {
@@ -213,7 +211,7 @@ export function heightRows(
 	const terrain = terrainFor(shared.terrain, memo);
 	let half = memo.get('half') as HalfResolutionLand | undefined;
 	if (!half) {
-		half = halfReader(shared.half, lonLatGrid(extent, gridWidth, gridHeight));
+		half = halfReader(shared.half, grid);
 		memo.set('half', half);
 	}
 	const siteCount = shared.sites.length / 2;
@@ -222,16 +220,14 @@ export function heightRows(
 		finder = siteFinder(shared);
 		memo.set('sites', finder);
 	}
-	const worldWidth = extent.maxX - extent.minX;
-	const worldHeight = extent.maxY - extent.minY;
 	const tectonics = shared.tectonics;
 	const hotspotField = shared.hotspot;
 	const arcField = shared.arc;
 	const { tectonicWeight, rangeShare, hotspotHeight, arcHeight, islandsOn, fbmParams } = terrain;
 	const basinNoise = terrain.basinNoise;
 	const warped: [number, number] = [0, 0];
-	const quarterX = worldWidth / gridWidth / 4;
-	const quarterY = worldHeight / gridHeight / 4;
+	const quarterX = grid.columnDegrees / 4;
+	const quarterY = grid.cellHeight / 4;
 
 	const cells = (to - from) * gridWidth;
 	const offset = from * gridWidth;
@@ -253,11 +249,11 @@ export function heightRows(
 	const nearest = finder?.();
 
 	for (let row = from; row < to; row++) {
-		const y = extent.minY + ((row + 0.5) / gridHeight) * worldHeight;
+		const y = grid.latitude(row);
 		for (let col = 0; col < gridWidth; col++) {
 			const i = row * gridWidth + col;
 			const o = i - offset;
-			const x = extent.minX + ((col + 0.5) / gridWidth) * worldWidth;
+			const x = grid.longitude(col);
 			const distance = coast[i]!;
 			const tectonic = tectonics ? tectonics[i]! : 0;
 			let value: number;
@@ -292,7 +288,7 @@ export function heightRows(
 				if (value < LAND_FLOOR) value = LAND_FLOOR;
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
-				const sunk = edgeReach > 0 ? edgeSink(col, row, frame, edgeReach) : 0;
+				const sunk = edgeReach > 0 ? edgeSink(grid, i, edgeReach) : 0;
 				const [wx, wy] = terrain.warp(x, y, warped);
 				const basin = toUnit(basinNoise.fbm(wx, wy, fbmParams));
 				value = -params.maxDepth * offshore * (0.35 + 0.65 * basin);
@@ -384,20 +380,17 @@ function finishHeight(
 	// A channel to the mainland: coastal islands never touch the land mask's
 	// land, nor, on a bounded world, the frame.
 	if (prepared.terrain.coastalAmount > 0) {
-		cutChannels(data, islands, prepared.mask, gridWidth, gridHeight, grid.wrapX);
+		cutChannels(data, islands, prepared.mask, grid);
 	}
 	// Islands too small to read stay shoals just below the surface.
-	keepIslands(data, islands, gridWidth, gridHeight, grid.wrapX);
+	keepIslands(data, islands, grid);
 
 	// The rock the skeleton cut out of the ranges settles where the ground
 	// levels out, last of all: islands and shoals stand by now.
 	const deposited =
 		shaped && input.skeleton && (input.params.deposition ?? 0) > 0
 			? deposit({
-					extent: input.extent,
-					width: gridWidth,
-					height: gridHeight,
-					geometry: grid,
+					grid,
 					elevation: data,
 					mask: prepared.mask,
 					target: shaped.target,
@@ -504,35 +497,19 @@ function cutChannels(
 	data: Float32Array,
 	islands: Uint8Array,
 	mask: Float32Array,
-	width: number,
-	height: number,
-	wrapX: boolean
+	grid: LonLatGrid
 ): void {
-	const coastal = ISLAND_COASTAL;
-	for (let row = 0; row < height; row++) {
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			if (islands[i] !== coastal) continue;
-			let cut = !wrapX && (col === 0 || col === width - 1 || row === 0 || row === height - 1);
-			for (let dr = -1; dr <= 1 && !cut; dr++) {
-				const r = row + dr;
-				if (r < 0 || r >= height) continue;
-				for (let dc = -1; dc <= 1; dc++) {
-					let c = col + dc;
-					if (c < 0 || c >= width) {
-						if (!wrapX) continue;
-						c = (c + width) % width;
-					}
-					if (mask[r * width + c]! >= 0.5) {
-						cut = true;
-						break;
-					}
-				}
-			}
-			if (cut) {
-				islands[i] = 0;
-				data[i] = SHOAL_DEPTH;
-			}
+	for (let i = 0; i < grid.cellCount; i++) {
+		if (islands[i] !== ISLAND_COASTAL) continue;
+		// A planet's first and last rows are no frame.
+		let cut = !grid.wrapX && atWorldEdge(grid, i);
+		for (let d = 1; d <= 8 && !cut; d++) {
+			const j = grid.neighbour(i, d);
+			cut = j >= 0 && mask[j]! >= 0.5;
+		}
+		if (cut) {
+			islands[i] = 0;
+			data[i] = SHOAL_DEPTH;
 		}
 	}
 }
@@ -540,10 +517,8 @@ function cutChannels(
 /** What the half-resolution land is computed from. */
 export interface HalfLandShared {
 	terrain: TerrainSpec;
-	extent: HeightInput['extent'];
-	width: number;
-	height: number;
-	wrap: boolean;
+	/** The full grid the halves are taken of. */
+	grid: GridSpec;
 	mask: Float32Array;
 	coast: Float32Array;
 	tectonics?: Float32Array;
@@ -563,7 +538,9 @@ export function halfLandRows(
 	to: number,
 	memo: Map<string, unknown>
 ): RowOutput {
-	const { width, height, wrap, mask, coast, extent } = shared;
+	const { mask, coast } = shared;
+	const grid = asLonLat(gridOf(shared.grid));
+	const { columns: width, rows: height, extent } = grid;
 	const terrain = terrainFor(shared.terrain, memo);
 	const halfWidth = Math.ceil(width / 2);
 	const value = new Float32Array(halfWidth * (to - from));
@@ -574,17 +551,10 @@ export function halfLandRows(
 	const sample: LandSample = { value: 0, mountain: 0 };
 	// With coastal islands, the province is also wanted over the island band,
 	// a block's width beyond it so that reading it back bilinearly holds.
-	const bandReach =
-		terrain.coastalAmount > 0
-			? terrain.islandBand + 2 * Math.max(worldWidth / width, worldHeight / height)
-			: -1;
+	const bandReach = terrain.coastalAmount > 0 ? terrain.islandBand + 2 * grid.cellSize : -1;
 	const cell = (c: number, r: number): number => {
-		if (r < 0 || r >= height) return -1;
-		if (c < 0 || c >= width) {
-			if (!wrap) return -1;
-			c = (c + width) % width;
-		}
-		return r * width + c;
+		const col = grid.column(c);
+		return r < 0 || r >= height || col < 0 ? -1 : r * width + col;
 	};
 	for (let hr = from; hr < to; hr++) {
 		for (let hc = 0; hc < halfWidth; hc++) {
@@ -659,13 +629,7 @@ const SHOAL_DEPTH = -1;
  * as shoals, in `data` and in `islands`. Returns how many island cells are
  * left.
  */
-function keepIslands(
-	data: Float32Array,
-	islands: Uint8Array,
-	width: number,
-	height: number,
-	wrapX: boolean
-): number {
+function keepIslands(data: Float32Array, islands: Uint8Array, grid: FieldGrid): number {
 	const stack: number[] = [];
 	const component: number[] = [];
 	const seen = new Uint8Array(islands.length);
@@ -678,24 +642,13 @@ function keepIslands(
 		while (stack.length > 0) {
 			const i = stack.pop()!;
 			component.push(i);
-			const row = (i / width) | 0;
-			const col = i - row * width;
-			const visit = (c: number, r: number) => {
-				if (r < 0 || r >= height) return;
-				if (c < 0 || c >= width) {
-					if (!wrapX) return;
-					c = (c + width) % width;
-				}
-				const j = r * width + c;
-				if (islands[j] && !seen[j]) {
+			for (const d of SIDES) {
+				const j = grid.neighbour(i, d);
+				if (j >= 0 && islands[j] && !seen[j]) {
 					seen[j] = 1;
 					stack.push(j);
 				}
-			};
-			visit(col - 1, row);
-			visit(col + 1, row);
-			visit(col, row - 1);
-			visit(col, row + 1);
+			}
 		}
 		if (component.length >= MIN_ISLAND_CELLS) {
 			kept += component.length;

@@ -1,16 +1,15 @@
-import { DIRECTION_COL, DIRECTION_ROW } from './types.js';
-import type { FlowGeometry, FlowInput, FlowOutput } from './types.js';
+import { atWorldEdge, gridOf } from '../../fields/grid.js';
+import type { FieldGrid } from '../../fields/grid.js';
+import type { FlowInput, FlowOutput } from './types.js';
 import { accumulateDiffuse, channelCells } from './mfd.js';
-import { hypot } from '../../geometry/hypot.js';
 
 /**
- * A grid water is routed over: its size, its geometry, and which cells are
- * land. Plain data, shared by the flow stage and by erosion in the height
- * kernel, which route water the same way.
+ * What water is routed over: a grid, and which of its cells are land. Shared
+ * by the flow stage and by the sediment in the height kernel, which route
+ * water the same way.
  */
-export interface RoutingGrid extends FlowGeometry {
-	width: number;
-	height: number;
+export interface RoutingGrid {
+	grid: FieldGrid;
 	/** 1 for land, 0 for ocean. */
 	landMask: Float32Array;
 }
@@ -40,14 +39,10 @@ export interface RoutingGrid extends FlowGeometry {
  */
 export function computeFlow(input: FlowInput): FlowOutput {
 	const started = Date.now();
-	const grid: RoutingGrid = {
-		...input.geometry,
-		width: input.width,
-		height: input.height_,
-		landMask: input.landMask
-	};
-	const cells = grid.width * grid.height;
-	const { params } = input;
+	const grid = gridOf(input.grid);
+	const { landMask, params } = input;
+	const routing: RoutingGrid = { grid, landMask };
+	const cells = grid.cellCount;
 	// Water runs down the burned valleys; the elevation stays as it is.
 	let surface = input.height;
 	if (input.burn) {
@@ -57,18 +52,18 @@ export function computeFlow(input: FlowInput): FlowOutput {
 		}
 	}
 	const { filled, order, reached } = priorityFlood(
-		grid,
+		routing,
 		surface,
 		params.fillEpsilon,
 		params.drainAtBorder
 	);
-	const direction = steepestDescent(grid, filled, params.wander ?? 0, input.seed ?? 0);
-	if (input.route) followRoute(grid, direction, input.route, order, reached);
+	const direction = steepestDescent(routing, filled, params.wander ?? 0, input.seed ?? 0);
+	if (input.route) followRoute(routing, direction, input.route, order, reached);
 	const spread = Math.min(1, Math.max(0, params.diffuseFlow ?? 0));
 	const { accumulation, diffuse } =
 		spread > 0
 			? accumulateDiffuse(
-					grid,
+					routing,
 					direction,
 					order,
 					reached,
@@ -78,14 +73,17 @@ export function computeFlow(input: FlowInput): FlowOutput {
 					spread,
 					channelCells(input.extent, cells, params.channelArea ?? 0)
 				)
-			: { accumulation: accumulate(grid, direction, order, reached, filled), diffuse: undefined };
+			: {
+					accumulation: accumulate(routing, direction, order, reached, filled),
+					diffuse: undefined
+				};
 	let filledCells = 0;
 	for (let i = 0; i < cells; i++) {
 		if (filled[i]! > surface[i]! + 1e-6) filledCells += 1;
 	}
 	let maxAccumulation = 0;
 	for (let i = 0; i < cells; i++) {
-		if (grid.landMask[i]! >= 0.5 && accumulation[i]! > maxAccumulation) {
+		if (landMask[i]! >= 0.5 && accumulation[i]! > maxAccumulation) {
 			maxAccumulation = accumulation[i]!;
 		}
 	}
@@ -94,39 +92,12 @@ export function computeFlow(input: FlowInput): FlowOutput {
 		accumulation,
 		...(diffuse ? { diffuse } : {}),
 		filled,
-		width: grid.width,
-		height: grid.height,
+		width: grid.columns,
+		height: grid.rows,
 		filledCells,
 		maxAccumulation,
 		computeMs: Date.now() - started
 	};
-}
-
-/**
- * Length of a D8 step taken from a given row, in world units.
- *
- * Cell width varies by row because a degree of longitude covers less ground
- * towards the poles, and a diagonal step spans two rows, so it uses the mean
- * of their widths.
- */
-export function stepLength(grid: FlowGeometry, row: number, d: number): number {
-	const dRow = DIRECTION_ROW[d]!;
-	const dCol = DIRECTION_COL[d]!;
-	if (dCol === 0) return grid.cellHeight;
-	const here = grid.cellWidth[row]!;
-	if (dRow === 0) return here;
-	const dx = (here + (grid.cellWidth[row + dRow] ?? here)) / 2;
-	return hypot(dx, grid.cellHeight);
-}
-
-/** The cell a D8 code leads to from a cell, or -1 off the grid or for no outflow. */
-export function receiverOf(grid: RoutingGrid, i: number, d: number): number {
-	if (d === 0) return -1;
-	const row = (i / grid.width) | 0;
-	const nr = row + DIRECTION_ROW[d]!;
-	const nc = wrapColumn((i % grid.width) + DIRECTION_COL[d]!, grid.width, grid.wrapX);
-	if (nr < 0 || nc < 0 || nr >= grid.height) return -1;
-	return nr * grid.width + nc;
 }
 
 /**
@@ -142,38 +113,34 @@ export function receiverOf(grid: RoutingGrid, i: number, d: number): number {
  * still always drains.
  */
 export function steepestDescent(
-	grid: RoutingGrid,
+	{ grid, landMask }: RoutingGrid,
 	filled: Float32Array,
 	wanderParam: number,
 	seedParam: number,
-	out: Float32Array = new Float32Array(grid.width * grid.height)
+	out: Float32Array = new Float32Array(grid.cellCount)
 ): Float32Array {
-	const { width, height, wrapX, landMask } = grid;
+	const { offsets, steps, cellCount } = grid;
 	const wander = Math.min(2, Math.max(0, wanderParam));
 	const seed = seedParam | 0;
-	const steps = new Float64Array(9);
-	for (let row = 0; row < height; row++) {
-		for (let d = 1; d <= 8; d++) steps[d] = stepLength(grid, row, d);
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			out[i] = 0;
-			if (landMask[i]! < 0.5) continue;
-			let best = 0;
-			let bestSlope = 0;
-			for (let d = 1; d <= 8; d++) {
-				const nr = row + DIRECTION_ROW[d]!;
-				const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
-				if (nr < 0 || nc < 0 || nr >= height) continue;
-				const j = nr * width + nc;
-				let slope = (filled[i]! - filled[j]!) / steps[d]!;
-				if (wander > 0 && slope > 0) slope *= 1 + wander * (cellNoise(i, d, seed) - 0.5);
-				if (slope > bestSlope) {
-					bestSlope = slope;
-					best = d;
-				}
+	for (let i = 0; i < cellCount; i++) {
+		out[i] = 0;
+		if (landMask[i]! < 0.5) continue;
+		const inside = !grid.onEdge(i);
+		const from = 9 * grid.stepClass(i);
+		const here = filled[i]!;
+		let best = 0;
+		let bestSlope = 0;
+		for (let d = 1; d <= 8; d++) {
+			const j = inside ? i + offsets[d]! : grid.edgeNeighbour(i, d);
+			if (j < 0) continue;
+			let slope = (here - filled[j]!) / steps[from + d]!;
+			if (wander > 0 && slope > 0) slope *= 1 + wander * (cellNoise(i, d, seed) - 0.5);
+			if (slope > bestSlope) {
+				bestSlope = slope;
+				best = d;
 			}
-			out[i] = best;
 		}
+		out[i] = best;
 	}
 	return out;
 }
@@ -186,24 +153,20 @@ export function steepestDescent(
  * always drains, and no loop can form.
  */
 export function followRoute(
-	grid: RoutingGrid,
+	{ grid, landMask }: RoutingGrid,
 	direction: Float32Array,
 	route: Int32Array,
 	order: Int32Array,
 	reached: number
 ): void {
-	const { width, wrapX, landMask } = grid;
-	const rank = new Int32Array(width * grid.height).fill(-1);
+	const rank = new Int32Array(grid.cellCount).fill(-1);
 	for (let k = 0; k < reached; k++) rank[order[k]!] = k;
 	for (let i = 0; i < route.length; i++) {
 		const j = route[i]!;
 		if (j < 0 || landMask[i]! < 0.5 || rank[i]! < 0 || rank[j]! < 0) continue;
 		if (rank[j]! >= rank[i]!) continue;
-		const row = (i / width) | 0;
-		const col = i - row * width;
 		for (let d = 1; d <= 8; d++) {
-			const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
-			if (nc >= 0 && (row + DIRECTION_ROW[d]!) * width + nc === j) {
+			if (grid.neighbour(i, d) === j) {
 				direction[i] = d;
 				break;
 			}
@@ -222,21 +185,19 @@ export function followRoute(
  * that downstream cell passes its own on - a topological order at no cost.
  */
 export function accumulate(
-	grid: RoutingGrid,
+	{ grid, landMask }: RoutingGrid,
 	direction: Float32Array,
 	order: Int32Array,
 	reached: number,
 	filled: Float32Array,
 	weights?: Float32Array | Float64Array,
-	out: Float32Array = new Float32Array(grid.width * grid.height)
+	out: Float32Array = new Float32Array(grid.cellCount)
 ): Float32Array {
-	const cells = grid.width * grid.height;
-	const { landMask } = grid;
-	for (let i = 0; i < cells; i++) {
+	for (let i = 0; i < grid.cellCount; i++) {
 		out[i] = landMask[i]! >= 0.5 ? (weights ? weights[i]! : 1) : 0;
 	}
 	const handOn = (i: number): void => {
-		const j = receiverOf(grid, i, direction[i]!);
+		const j = grid.neighbour(i, direction[i]!);
 		if (j >= 0) out[j] = out[j]! + out[i]!;
 	};
 	for (let k = reached - 1; k >= 0; k--) handOn(order[k]!);
@@ -275,14 +236,13 @@ export function strandedCells(order: Int32Array, reached: number, filled: Float3
  * is the same, for a fraction of the work on a world that is mostly sea.
  */
 export function priorityFlood(
-	grid: RoutingGrid,
+	{ grid, landMask }: RoutingGrid,
 	elevation: Float32Array,
 	fillEpsilon: number,
 	drainAtBorder: boolean,
 	landOnly = false
 ): { filled: Float32Array; order: Int32Array; reached: number } {
-	const { width, height, wrapX, landMask } = grid;
-	const cells = width * height;
+	const { offsets, cellCount: cells } = grid;
 	const filled = new Float32Array(cells);
 	const order = new Int32Array(cells);
 	let reached = 0;
@@ -290,38 +250,27 @@ export function priorityFlood(
 	const heap = new MinHeap(cells);
 	const epsilon = Math.max(fillEpsilon, 0);
 
-	for (let row = 0; row < height; row++) {
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			const isOcean = landMask[i]! < 0.5;
-			// With a wrapped grid the left and right columns are interior, so only
-			// the poles can act as an edge outlet.
-			const atEdge = wrapX
-				? row === 0 || row === height - 1
-				: row === 0 || col === 0 || row === height - 1 || col === width - 1;
-			const isBorder = drainAtBorder && atEdge;
-			if (isOcean || isBorder) {
-				filled[i] = elevation[i]!;
-				visited[i] = 1;
-				if (!landOnly || isBorder || touchesLand(grid, row, col)) heap.push(i, filled[i]!);
-			} else {
-				filled[i] = Infinity;
-			}
+	for (let i = 0; i < cells; i++) {
+		// On a planet the first and last columns are interior, so only the
+		// poles can act as an edge outlet.
+		const isBorder = drainAtBorder && atWorldEdge(grid, i);
+		if (landMask[i]! < 0.5 || isBorder) {
+			filled[i] = elevation[i]!;
+			visited[i] = 1;
+			if (!landOnly || isBorder || touchesLand(grid, landMask, i)) heap.push(i, filled[i]!);
+		} else {
+			filled[i] = Infinity;
 		}
 	}
 
 	while (heap.size > 0) {
 		const i = heap.pop();
 		order[reached++] = i;
-		const row = (i / width) | 0;
-		const col = i % width;
+		const inside = !grid.onEdge(i);
 		const level = filled[i]!;
 		for (let d = 1; d <= 8; d++) {
-			const nr = row + DIRECTION_ROW[d]!;
-			const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
-			if (nr < 0 || nc < 0 || nr >= height) continue;
-			const j = nr * width + nc;
-			if (visited[j]) continue;
+			const j = inside ? i + offsets[d]! : grid.edgeNeighbour(i, d);
+			if (j < 0 || visited[j]) continue;
 			visited[j] = 1;
 			filled[j] = Math.max(elevation[j]!, level + epsilon);
 			// Water always drains, whatever the epsilon: at 0, or where it is
@@ -350,12 +299,10 @@ function nextHeightUp(value: number): number {
 }
 
 /** Whether any of a cell's eight neighbours is land. */
-function touchesLand(grid: RoutingGrid, row: number, col: number): boolean {
+function touchesLand(grid: FieldGrid, landMask: Float32Array, i: number): boolean {
 	for (let d = 1; d <= 8; d++) {
-		const nr = row + DIRECTION_ROW[d]!;
-		const nc = wrapColumn(col + DIRECTION_COL[d]!, grid.width, grid.wrapX);
-		if (nr < 0 || nc < 0 || nr >= grid.height) continue;
-		if (grid.landMask[nr * grid.width + nc]! >= 0.5) return true;
+		const j = grid.neighbour(i, d);
+		if (j >= 0 && landMask[j]! >= 0.5) return true;
 	}
 	return false;
 }
@@ -366,13 +313,6 @@ function cellNoise(cell: number, d: number, seed: number): number {
 	h = Math.imul(h ^ (h >>> 13), 1274126177);
 	h ^= h >>> 16;
 	return (h >>> 0) / 4294967296;
-}
-
-/** Column of a horizontal neighbour: wrapped, or -1 when off the grid. */
-export function wrapColumn(col: number, width: number, wrapX: boolean): number {
-	if (col >= 0 && col < width) return col;
-	if (!wrapX) return -1;
-	return (col + width) % width;
 }
 
 /** Binary min-heap over cell indices, keyed by elevation. */

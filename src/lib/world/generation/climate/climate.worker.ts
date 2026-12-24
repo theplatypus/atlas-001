@@ -18,7 +18,7 @@ scope.onmessage = async (event: MessageEvent<ClimateRequest | RowThreadsMessage>
 	if (takeRowThreads(event.data)) return;
 	const { id, input } = event.data;
 	try {
-		const output = await runRows(climateSteps(input), input.width * input.gridHeight);
+		const output = await runRows(climateSteps(input), input.height.length);
 		scope.postMessage({ id, output } satisfies ClimateResponse, [
 			output.temperature.buffer,
 			output.moisture.buffer,

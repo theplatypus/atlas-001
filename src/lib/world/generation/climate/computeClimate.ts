@@ -2,7 +2,8 @@ import { siteFinder, siteNetOf } from '../../geometry/sphericalVoronoi.js';
 import type { SiteNet } from '../../geometry/sphericalVoronoi.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
-import { wrapColumn } from '../flow/computeFlow.js';
+import { asLonLat, gridOf } from '../../fields/grid.js';
+import type { FieldGrid } from '../../fields/grid.js';
 import { runoff } from '../water/computeWater.js';
 import { circulationFactor, localLapseRate, moistureSupply } from './circulation.js';
 import { latitudeTemperature } from './insolation.js';
@@ -87,9 +88,9 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
  */
 export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 	const started = Date.now();
-	const { params, geometry } = input;
-	const width = input.width;
-	const height = input.gridHeight;
+	const { params } = input;
+	const grid = asLonLat(gridOf(input.grid));
+	const { columns: width, rows: height } = grid;
 	const cells = width * height;
 
 	// --- temperature at sea level, and the wind's walk ---
@@ -120,7 +121,7 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 	// geometric fact about where a cell sits, not something the air carries, so
 	// there is nothing for an eddy to mix - and smearing it would make interiors
 	// behave as though the sea were closer than it is.
-	const mixing = params.moistureMixing / Math.max(geometry.cellHeight, 1e-6);
+	const mixing = params.moistureMixing / Math.max(grid.cellHeight, 1e-6);
 	blurRows(moisture, width, height, mixing);
 
 	const siteNet = input.regionsOnSphere ? siteNetOf(input.sites) : undefined;
@@ -264,11 +265,9 @@ export function climateAir(
 	to: number,
 	memo: Map<string, unknown>
 ): RowOutput {
-	const { extent, params, geometry } = input;
-	const width = input.width;
-	const height = input.gridHeight;
-	const spanY = extent.maxY - extent.minY;
-	const spanX = extent.maxX - extent.minX;
+	const { params } = input;
+	const grid = asLonLat(gridOf(input.grid));
+	const width = grid.columns;
 	const offset = from * width;
 	const cells = (to - from) * width;
 	const temperature = new Float32Array(cells);
@@ -277,7 +276,7 @@ export function climateAir(
 	// What the sea would load the air with, kept for the second walk.
 	const supply = new Float64Array(cells);
 	const noise = remember(memo, 'temperature', () =>
-		createSurfaceNoise(rngFromString(`${input.seed}::temperature`), extent)
+		createSurfaceNoise(rngFromString(`${input.seed}::temperature`), grid.extent)
 	);
 	const noiseParams = {
 		octaves: 3,
@@ -296,11 +295,11 @@ export function climateAir(
 	// there is no height to cool through.
 	const seaLevelTemperature = remember(memo, 'latitude', () => latitudeTemperature(params));
 	for (let row = from; row < to; row++) {
-		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
+		const latitude = grid.latitude(row);
 		const base = seaLevelTemperature(latitude);
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
-			const longitude = extent.minX + ((col + 0.5) / width) * spanX;
+			const longitude = grid.longitude(col);
 			temperature[i - offset] =
 				base + params.temperatureNoise * noise.fbm(longitude, latitude, noiseParams);
 		}
@@ -309,9 +308,9 @@ export function climateAir(
 	// --- moisture ---
 	// Two passes on a wrapped world so an air mass that circles the globe
 	// arrives with the moisture it actually had, not a cold start.
-	const passes = geometry.wrapX ? 2 : 1;
+	const passes = grid.wrapX ? 2 : 1;
 	for (let row = from; row < to; row++) {
-		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
+		const latitude = grid.latitude(row);
 		const direction = prevailingWind(latitude);
 		// Rising air rains harder and so dries the air mass faster; sinking air
 		// does neither, which is why a desert's air is not actually dry - it
@@ -322,7 +321,7 @@ export function climateAir(
 		let carried = 0.5;
 
 		// Distance covered by one step along this row, in degrees of arc.
-		const stepDegrees = geometry.cellWidth[row] ?? 1;
+		const stepDegrees = grid.cellWidth[row]!;
 
 		for (let pass = 0; pass < passes; pass++) {
 			// Highest ground the air has crossed since it was last over water.
@@ -337,7 +336,7 @@ export function climateAir(
 			// what decides how hard the seasons bite here.
 			let landRun = 0;
 			for (let step = 0; step < width; step++) {
-				const col = wrapColumn(start + direction * step, width, geometry.wrapX);
+				const col = grid.column(start + direction * step);
 				if (col < 0) break;
 				const i = row * width + col;
 				const elevation = Math.max(0, input.height[i]!);
@@ -415,10 +414,9 @@ interface ClimateWaterShared {
  */
 export function climateWater(shared: ClimateWaterShared, from: number, to: number): RowOutput {
 	const { input, temperature, evaporation, supply, lakes } = shared;
-	const { extent, params, geometry } = input;
-	const width = input.width;
-	const height = input.gridHeight;
-	const spanY = extent.maxY - extent.minY;
+	const { params } = input;
+	const grid = asLonLat(gridOf(input.grid));
+	const width = grid.columns;
 	const offset = from * width;
 	const moisture = new Float32Array((to - from) * width);
 	const entered = new Float64Array(to - from);
@@ -430,13 +428,13 @@ export function climateWater(shared: ClimateWaterShared, from: number, to: numbe
 	const flux = params.baseRainfall / drying;
 	const climbDegrees = CLIMB_DEGREES * params.orographicDrying;
 	const recycling = Math.min(1, Math.max(0, params.recycling ?? 0));
-	const passes = geometry.wrapX ? 2 : 1;
+	const passes = grid.wrapX ? 2 : 1;
 	for (let row = from; row < to; row++) {
-		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
+		const latitude = grid.latitude(row);
 		const direction = prevailingWind(latitude);
 		const overturning = circulationFactor(latitude, params.circulationStrength);
 		const start = direction > 0 ? 0 : width - 1;
-		const stepDegrees = Math.max(geometry.cellWidth[row] ?? 1, 1e-6);
+		const stepDegrees = Math.max(grid.cellWidth[row]!, 1e-6);
 		const uptake = 1 - Math.exp(-params.evaporationPerDegree * stepDegrees);
 		const depth = overturning ** MOIST_LAYER_EXPONENT;
 		let carried = 0.5;
@@ -447,7 +445,7 @@ export function climateWater(shared: ClimateWaterShared, from: number, to: numbe
 			let fallen = 0;
 			let crest = 0;
 			for (let step = 0; step < width; step++) {
-				const col = wrapColumn(start + direction * step, width, geometry.wrapX);
+				const col = grid.column(start + direction * step);
 				if (col < 0) break;
 				const i = row * width + col;
 				let rain: number;
@@ -504,12 +502,9 @@ export function climateSurface(
 	memo: Map<string, unknown>
 ): RowOutput {
 	const { input, moisture, continentality } = shared;
-	const { extent, params, geometry } = input;
-	const width = input.width;
-	const height = input.gridHeight;
-	const spanY = extent.maxY - extent.minY;
-	const spanX = extent.maxX - extent.minX;
-	const cellSize = Math.max(spanX / width, spanY / height);
+	const { params } = input;
+	const grid = asLonLat(gridOf(input.grid));
+	const width = grid.columns;
 	const offset = from * width;
 	const cells = (to - from) * width;
 	// This band's own copy: the shared field is never written.
@@ -534,18 +529,18 @@ export function climateSurface(
 	// mountains - which is where the banding was - and leaves plains and
 	// coastlines as smooth as they were measured to be.
 	const microclimate = remember(memo, 'microclimate', () =>
-		createSurfaceNoise(rngFromString(`${input.seed}::microclimate`), extent)
+		createSurfaceNoise(rngFromString(`${input.seed}::microclimate`), grid.extent)
 	);
-	const microFrequency = 1 / Math.max(MICROCLIMATE_CELLS * cellSize, 1e-6);
+	const microFrequency = 1 / Math.max(MICROCLIMATE_CELLS * grid.cellSize, 1e-6);
 	for (let row = from; row < to; row++) {
-		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
+		const latitude = grid.latitude(row);
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
 			const altitudeKm = Math.max(0, input.height[i]!) / 1000;
 			if (altitudeKm > 0) {
 				const lapse = localLapseRate(params.lapseRate, moisture[i]!);
-				const longitude = extent.minX + ((col + 0.5) / width) * spanX;
-				const unresolved = localRelief(input.height, width, height, row, col, geometry.wrapX);
+				const longitude = grid.longitude(col);
+				const unresolved = localRelief(input.height, grid, i);
 				temperature[i - offset] =
 					temperature[i - offset]! -
 					lapse * altitudeKm +
@@ -569,7 +564,7 @@ export function climateSurface(
 	const anomaly = new Float64Array(samples);
 	const oceanTau = responseTime(params.oceanHeatDepth, params.seasonalDamping);
 	for (let row = from; row < to; row++) {
-		const latitude = extent.minY + ((row + 0.5) / height) * spanY;
+		const latitude = grid.latitude(row);
 		let maxSeasonalRange = 0;
 		equilibriumHarmonics(
 			latitude,
@@ -659,10 +654,9 @@ export function climateSurface(
 			siteFinder({ sites: input.sites, siteNet: shared.siteNet })
 		)();
 		for (let row = from; row < to; row++) {
-			const y = extent.minY + ((row + 0.5) / height) * spanY;
+			const y = grid.latitude(row);
 			for (let col = 0; col < width; col++) {
-				const x = extent.minX + ((col + 0.5) / width) * spanX;
-				siteOf[(row - from) * width + col] = nearest(x, y);
+				siteOf[(row - from) * width + col] = nearest(grid.longitude(col), y);
 			}
 		}
 	}
@@ -737,26 +731,15 @@ function finite(value: number): number {
  * cells differ by hundreds of metres, the ground inside any one of them does
  * too.
  */
-function localRelief(
-	height: Float32Array,
-	width: number,
-	gridHeight: number,
-	row: number,
-	col: number,
-	wrapX: boolean
-): number {
-	let low = Infinity;
-	let high = -Infinity;
-	for (let dr = -1; dr <= 1; dr++) {
-		const r = row + dr;
-		if (r < 0 || r >= gridHeight) continue;
-		for (let dc = -1; dc <= 1; dc++) {
-			const c = wrapColumn(col + dc, width, wrapX);
-			if (c < 0) continue;
-			const value = height[r * width + c]!;
-			if (value < low) low = value;
-			if (value > high) high = value;
-		}
+function localRelief(height: Float32Array, grid: FieldGrid, i: number): number {
+	let low = height[i]!;
+	let high = low;
+	for (let d = 1; d <= 8; d++) {
+		const j = grid.neighbour(i, d);
+		if (j < 0) continue;
+		const value = height[j]!;
+		if (value < low) low = value;
+		if (value > high) high = value;
 	}
 	return Number.isFinite(high - low) ? high - low : 0;
 }

@@ -81,7 +81,7 @@ describe('the preliminary climate', () => {
 			const ground = world.fields.require(FIELD_HEIGHT).data;
 			const rain = world.fields.require(FIELD_MOISTURE).data;
 			const mountains = Float32Array.from(cls, (c) => (c === OUTSIDE ? 0 : 1));
-			const near = boxBlur(mountains, width, height, wrapX, 3);
+			const near = boxBlur(mountains, { width, height, wrapX }, 3);
 			const ratios: number[] = [];
 			const here = nowhere();
 			for (let i = 0; i < width * height; i++) {

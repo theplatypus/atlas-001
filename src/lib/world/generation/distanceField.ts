@@ -1,3 +1,4 @@
+import type { Panel } from '../fields/grid.js';
 import { hypot } from '../geometry/hypot.js';
 
 /**
@@ -10,35 +11,15 @@ import { hypot } from '../geometry/hypot.js';
 
 const INF = 1e20;
 
-export interface DistanceOptions {
-	width: number;
-	height: number;
-	/**
-	 * Width of one cell per row, so distances come out in world units.
-	 *
-	 * Per row rather than a single number because a degree of longitude covers
-	 * less ground the further it is from the equator: at 60 degrees a cell is
-	 * half as wide as one on the equator. Passing a scalar keeps the old
-	 * behaviour for anything that is genuinely a flat grid.
-	 */
-	cellWidth: number | Float64Array;
-	cellHeight: number;
-	/** Treat column 0 and the last column as neighbours. */
-	wrapX?: boolean;
-}
-
 /**
- * Distance from every cell to the nearest seed cell.
+ * Distance from every cell to the nearest seed cell, in the panel's units.
  *
  * `isSeed` marks the cells the distance is measured from; seeds get 0.
  */
-export function chamferDistance(
-	isSeed: (index: number) => boolean,
-	options: DistanceOptions
-): Float32Array {
-	const { width, height, cellHeight, wrapX = false } = options;
+export function chamferDistance(isSeed: (index: number) => boolean, panel: Panel): Float32Array {
+	const { width, height, cellHeight, wrapX = false } = panel;
 	const widthAt = (row: number): number =>
-		typeof options.cellWidth === 'number' ? options.cellWidth : options.cellWidth[row]!;
+		typeof panel.cellWidth === 'number' ? panel.cellWidth : panel.cellWidth[row]!;
 	const dy = cellHeight;
 	const dist = new Float32Array(width * height);
 
@@ -118,12 +99,9 @@ export function chamferDistance(
  * Positive inland, negative at sea, zero right on the shore. A single array is
  * more convenient downstream than two one-sided distances.
  */
-export function signedCoastDistance(
-	landMask: Float32Array,
-	options: DistanceOptions
-): Float32Array {
-	const toOcean = chamferDistance((i) => landMask[i]! < 0.5, options);
-	const toLand = chamferDistance((i) => landMask[i]! >= 0.5, options);
+export function signedCoastDistance(landMask: Float32Array, panel: Panel): Float32Array {
+	const toOcean = chamferDistance((i) => landMask[i]! < 0.5, panel);
+	const toLand = chamferDistance((i) => landMask[i]! >= 0.5, panel);
 	const signed = new Float32Array(landMask.length);
 	for (let i = 0; i < signed.length; i++) {
 		signed[i] = landMask[i]! >= 0.5 ? toOcean[i]! : -toLand[i]!;
@@ -142,11 +120,11 @@ export function signedCoastDistance(
  */
 export function chamferNearest(
 	isSeed: (index: number) => boolean,
-	options: DistanceOptions
+	panel: Panel
 ): { distance: Float32Array; source: Int32Array } {
-	const { width, height, cellHeight, wrapX = false } = options;
+	const { width, height, cellHeight, wrapX = false } = panel;
 	const widthAt = (row: number): number =>
-		typeof options.cellWidth === 'number' ? options.cellWidth : options.cellWidth[row]!;
+		typeof panel.cellWidth === 'number' ? panel.cellWidth : panel.cellWidth[row]!;
 	const dy = cellHeight;
 	const dist = new Float32Array(width * height);
 	const source = new Int32Array(width * height).fill(-1);

@@ -20,7 +20,7 @@ import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
 import { landFromElevation } from '../../src/lib/world/generation/land.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
 import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
-import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
+import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/fields/directions.js';
 import { biomeByIndex } from '../../src/lib/world/biome/biomes.js';
 import { pointInRing } from '../../src/lib/world/geometry/geometry.js';
 import type { Position } from '../../src/lib/world/geometry/geometry.js';

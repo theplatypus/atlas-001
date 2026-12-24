@@ -26,7 +26,7 @@ import type { RegionAttributes } from './regions.js';
 import type { HotspotAttributes } from './hotspots.js';
 import { regionOrder } from '../regionRaster.js';
 import { chamferNearest } from '../distanceField.js';
-import { asLonLat } from '../../fields/grid.js';
+import { asLonLat, onePanel } from '../../fields/grid.js';
 import { resampleBilinear, resampleNearest } from '../resample.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { smoothstep, toUnit } from '../noise.js';
@@ -240,10 +240,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 				id,
 				(hotspotSource!.getNodeAttributes(id) as unknown as HotspotAttributes).position
 			]);
-		const coneRadius = Math.max(
-			CONE_RADIUS * spacing,
-			CONE_MIN_CELLS * Math.max(grid.cellHeight, extentWidth(extent) / width)
-		);
+		const coneRadius = Math.max(CONE_RADIUS * spacing, CONE_MIN_CELLS * grid.cellSize);
 		const hotspotRelief = new Float32Array(cells);
 		const hotspotGraph = new Graph();
 		let volcanoCount = 0;
@@ -338,13 +335,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 				}
 				return false;
 			};
-			const { distance, source } = chamferNearest(onSuture, {
-				width,
-				height,
-				cellWidth: grid.cellWidth,
-				cellHeight: grid.cellHeight,
-				wrapX
-			});
+			const { distance, source } = chamferNearest(onSuture, onePanel(grid));
 			// Ranges along a suture, not one even wall: whole stretches of it
 			// rise and others fall to nothing. Read where the suture is, so a
 			// range keeps its height across its width.

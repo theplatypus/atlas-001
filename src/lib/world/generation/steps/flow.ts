@@ -15,9 +15,9 @@ import {
 	FIELD_FLOW_DIRECTION,
 	FIELD_HEIGHT
 } from '../../model/types.js';
+import { asLonLat } from '../../fields/grid.js';
 import { getFlowGenerator } from '../flow/generator.js';
 import type { FlowParams } from '../flow/types.js';
-import { gridGeometry } from '../gridGeometry.js';
 import { hashString } from '../rng.js';
 import { landFromElevation } from '../land.js';
 
@@ -125,22 +125,15 @@ export const flowStep: GenerationStep<FlowParams> = {
 		const ridges = world.graphs.get(GRAPH_SKELETON_RIDGES);
 		const burned =
 			valleys && ridges && valleys.order > 0
-				? burnValleys(
-						skeletonCurves(valleys, ridges),
-						world.metadata.extent,
-						height.width,
-						height.height
-					)
+				? burnValleys(skeletonCurves(valleys, ridges), asLonLat(height.grid))
 				: undefined;
 		const generator = getFlowGenerator();
 		const output = await generator.generate({
 			extent: world.metadata.extent,
+			grid: height.grid.spec,
 			height: height.data,
-			width: height.width,
-			height_: height.height,
 			landMask: mask,
 			params,
-			geometry: gridGeometry(world.metadata.extent, height.width, height.height),
 			seed: hashString(`${context.seedNamespace}::wander`)[0],
 			...(burned ? { burn: burned.bed, route: burned.route } : {})
 		});

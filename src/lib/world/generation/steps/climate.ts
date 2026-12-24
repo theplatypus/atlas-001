@@ -23,7 +23,6 @@ import { regionsOnSphere } from './regions.js';
 import type { RegionAttributes } from './regions.js';
 import { getClimateGenerator } from '../climate/generator.js';
 import type { ClimateParams } from '../climate/types.js';
-import { gridGeometry } from '../gridGeometry.js';
 import { landFromElevation } from '../land.js';
 
 const STEP_ID = 'climate';
@@ -349,12 +348,9 @@ export const climateStep: GenerationStep<ClimateParams> = {
 		const generator = getClimateGenerator();
 		const output = await generator.generate({
 			seed: context.seedNamespace,
-			extent,
+			grid: height.grid.spec,
 			height: height.data,
 			landMask: mask,
-			width: height.width,
-			gridHeight: height.height,
-			geometry: gridGeometry(extent, height.width, height.height),
 			params,
 			sites,
 			regionsOnSphere: regionsOnSphere(world),

@@ -14,7 +14,7 @@ import {
 import { BIOMES, BIOME_INDEX } from '../../biome/biomes.js';
 import type { BiomeId } from '../../biome/biomes.js';
 import { quantize } from '../../geometry/simplify.js';
-import { gridGeometry } from '../gridGeometry.js';
+import { asLonLat, onePanel } from '../../fields/grid.js';
 import { resampleNearest } from '../resample.js';
 import { traceAreas } from '../vector/contour.js';
 import { gaussianBlur } from '../vector/smooth.js';
@@ -119,19 +119,15 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 			};
 		}
 
-		const extent = world.metadata.extent;
 		const { width, height } = biomes;
 		const cells = width * height;
-		const wrapX = gridGeometry(extent, width, height).wrapX;
+		const grid = asLonLat(biomes.grid);
+		const { wrapX } = grid;
 		const coastOnMask = signedLand(world);
 		const coast = resampleNearest(coastOnMask, landMask.grid, biomes.grid);
 		const sigma = Math.max(0, params.smoothing);
-		const blur = (values: Float32Array) => gaussianBlur(values, width, height, sigma, wrapX);
-		const cellSize = Math.max(
-			(extent.maxX - extent.minX) / width,
-			(extent.maxY - extent.minY) / height
-		);
-		const tolerance = Math.max(0, params.simplify) * cellSize;
+		const blur = (values: Float32Array) => gaussianBlur(values, onePanel(grid), sigma);
+		const tolerance = Math.max(0, params.simplify) * grid.cellSize;
 		/**
 		 * Traces where a field is positive, over just the rows and columns that
 		 * hold any of it plus a cell either side. Most biomes cover a fraction
@@ -166,33 +162,16 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 			const r1 = Math.min(height - 1, bottom + 1);
 			const c0 = Math.max(0, left - 1);
 			const c1 = Math.min(width - 1, right + 1);
-			const cropped = c0 > 0 || c1 < width - 1;
-			const w = c1 - c0 + 1;
-			const h = r1 - r0 + 1;
-			if (!cropped && h === height) {
-				return traceAreas({ values: field, width, height, extent, wrapX }, 0, tolerance);
+			const window = grid.window(r0, r1, c0, c1);
+			if (window.width === width && window.height === height) {
+				return traceAreas({ ...grid.panels()[0], values: field }, 0, tolerance);
 			}
-			const values = new Float32Array(w * h);
-			for (let r = 0; r < h; r++)
-				values.set(field.subarray((r0 + r) * width + c0, (r0 + r) * width + c1 + 1), r * w);
-			const cellX = (extent.maxX - extent.minX) / width;
-			const cellY = (extent.maxY - extent.minY) / height;
-			return traceAreas(
-				{
-					values,
-					width: w,
-					height: h,
-					extent: {
-						minX: extent.minX + c0 * cellX,
-						maxX: extent.minX + (c1 + 1) * cellX,
-						minY: extent.minY + r0 * cellY,
-						maxY: extent.minY + (r1 + 1) * cellY
-					},
-					wrapX: wrapX && !cropped
-				},
-				0,
-				tolerance
-			);
+			const values = new Float32Array(window.width * window.height);
+			for (let r = 0; r < window.height; r++) {
+				const from = (r0 + r) * width + c0;
+				values.set(field.subarray(from, from + window.width), r * window.width);
+			}
+			return traceAreas({ ...window, values }, 0, tolerance);
 		};
 
 		const land = new Float32Array(cells);
@@ -234,7 +213,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 					member[r * width + c] = land[i] && biomes.data[i] === index ? 1 : 0;
 				}
 			}
-			const spread = gaussianBlur(member, width, rows, sigma, wrapX);
+			const spread = gaussianBlur(member, grid.window(r0, r1, 0, width - 1), sigma);
 			for (let r = 0; r < rows; r++) {
 				for (let c = 0; c < width; c++) {
 					const support = landSupport[(r0 + r) * width + c]!;
@@ -375,38 +354,29 @@ export function seaIceCover(
 	const landMask = world.fields.get(FIELD_LAND_MASK);
 	if (!biomes || !landMask) return undefined;
 	const { width, height, extent } = biomes;
-	const { wrapX } = gridGeometry(extent, width, height);
 	const coast = resampleNearest(signedLand(world), landMask.grid, biomes.grid);
 	const land = Float32Array.from(coast, (v) => (v > 0 ? 1 : 0));
 	const cover = coverOf(biomes.data, land, (values) =>
-		gaussianBlur(values, width, height, Math.max(0, smoothing), wrapX)
+		gaussianBlur(values, onePanel(biomes.grid), Math.max(0, smoothing))
 	);
 	if (!cover) return undefined;
 	const data = Float32Array.from(cover.values);
 	let known = cover.known;
 	for (let pass = 0; pass < COVER_INLAND; pass++) {
 		const next = known.slice();
-		for (let r = 0; r < height; r++) {
-			for (let c = 0; c < width; c++) {
-				const i = r * width + c;
-				if (known[i]) continue;
-				let sum = 0;
-				let count = 0;
-				for (let dr = -1; dr <= 1; dr++) {
-					for (let dc = -1; dc <= 1; dc++) {
-						const rr = r + dr;
-						const cc = wrapX ? (c + dc + width) % width : c + dc;
-						if (rr < 0 || rr >= height || cc < 0 || cc >= width) continue;
-						const k = rr * width + cc;
-						if (!known[k]) continue;
-						sum += data[k]!;
-						count++;
-					}
-				}
-				if (count > 0) {
-					data[i] = sum / count;
-					next[i] = 1;
-				}
+		for (let i = 0; i < data.length; i++) {
+			if (known[i]) continue;
+			let sum = 0;
+			let count = 0;
+			for (let d = 1; d <= 8; d++) {
+				const k = biomes.grid.neighbour(i, d);
+				if (k < 0 || !known[k]) continue;
+				sum += data[k]!;
+				count++;
+			}
+			if (count > 0) {
+				data[i] = sum / count;
+				next[i] = 1;
 			}
 		}
 		known = next;

@@ -6,7 +6,7 @@ import type { ClimateResponse } from './climate.worker.js';
 
 export const inlineClimateGenerator: ClimateGenerator = {
 	label: 'main thread',
-	generate: (input) => runRows(climateSteps(input), input.width * input.gridHeight)
+	generate: (input) => runRows(climateSteps(input), input.height.length)
 };
 
 export function createWorkerClimateGenerator(): ClimateGenerator {

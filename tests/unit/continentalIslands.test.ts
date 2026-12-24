@@ -32,8 +32,13 @@ import type {
 import { chamferDistance } from '../../src/lib/world/generation/distanceField.js';
 import { regionOrder } from '../../src/lib/world/generation/regionRaster.js';
 import { RngSource } from '../../src/lib/world/generation/rng.js';
+import { lonLatGrid } from '../../src/lib/world/fields/grid.js';
 
 const SEA = 0;
+
+/** A bounded grid of square cells. */
+const flat = (width: number, height: number) =>
+	lonLatGrid({ minX: 0, minY: 0, maxX: width, maxY: height }, width, height);
 
 /** A raster of `width` x `height` sea, with rectangles of regions painted on it. */
 function paint(
@@ -45,7 +50,7 @@ function paint(
 	for (const [region, x0, y0, x1, y1] of rects) {
 		for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) cells[y * width + x] = region;
 	}
-	return { cells, width, height, wrapX: false };
+	return { cells, grid: flat(width, height) };
 }
 
 /**
@@ -76,9 +81,7 @@ function cutsOf(world: World, amount: number) {
 	const field = world.fields.get(FIELD_REGION_CELLS)!;
 	const raster: RegionRaster = {
 		cells: Int32Array.from(field.data),
-		width: field.width,
-		height: field.height,
-		wrapX: spansGlobe(world.metadata.extent)
+		grid: field.grid
 	};
 	const land = order.map((id) => regions.getNodeAttribute(id, 'land') === true);
 	const { candidates, landmassOf } = islandCandidates(raster, land);
@@ -131,7 +134,9 @@ function maskOf(world: World): Float32Array {
 /** Whether `rest` holds a land cell an 8-connected land path reaches from a land cell of `group`. */
 function joined(world: World, cuts: IslandCuts, raster: RegionRaster, group: number): boolean {
 	const mask = maskOf(world);
-	const { width, height, wrapX, cells } = raster;
+	const { cells, grid } = raster;
+	const { columns: width, rows: height } = grid;
+	const wrapX = spansGlobe(world.metadata.extent);
 	const rest = (i: number) => {
 		const r = cells[i]!;
 		return r >= 0 && cuts.landmassOf[r] === cuts.groupLandmass[group] && cuts.groupOf[r] !== group;
@@ -179,9 +184,7 @@ describe('continental island candidates', () => {
 		// C C C
 		const raster: RegionRaster = {
 			cells: Int32Array.from([0, 0, 1, 0, 0, 1, 2, 2, 2]),
-			width: 3,
-			height: 3,
-			wrapX: false
+			grid: flat(3, 3)
 		};
 		const counts = countEdges(raster, [true, true, false]);
 		expect(counts.shared[0]!.get(1)).toBe(2);
@@ -196,9 +199,7 @@ describe('continental island candidates', () => {
 	it('wraps the edge count across the seam of a planet', () => {
 		const raster: RegionRaster = {
 			cells: Int32Array.from([0, 1]),
-			width: 2,
-			height: 1,
-			wrapX: true
+			grid: lonLatGrid({ minX: -180, minY: -85, maxX: 180, maxY: 85 }, 2, 1)
 		};
 		const counts = countEdges(raster, [true, true]);
 		expect(counts.shared[0]!.get(1)).toBe(2);
@@ -358,7 +359,8 @@ describe('continental islands', () => {
 	it('holds sea between an island and its mainland along their whole border', () => {
 		const { cuts, raster, cut } = cutsOf(all, 1);
 		const mask = maskOf(all);
-		const { width, height, cells } = raster;
+		const { cells, grid } = raster;
+		const { columns: width, rows: height } = grid;
 		let pairs = 0;
 		for (let i = 0; i < cells.length; i++) {
 			const a = cells[i]!;
@@ -442,7 +444,8 @@ describe('strait width', () => {
 	function widths(world: World): Map<string, number> {
 		const { cut, cuts, raster } = cutsOf(world, 1);
 		const mask = maskOf(world);
-		const { width, height, cells } = raster;
+		const { cells, grid } = raster;
+		const { columns: width, rows: height } = grid;
 		const { extent } = world.metadata;
 		const cellWidth = (extent.maxX - extent.minX) / width;
 		const cellHeight = (extent.maxY - extent.minY) / height;

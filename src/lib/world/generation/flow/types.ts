@@ -1,3 +1,4 @@
+import type { GridSpec } from '../../fields/grid.js';
 import type { WorldExtent } from '../../model/types.js';
 
 /**
@@ -31,25 +32,14 @@ export interface FlowParams extends Record<string, unknown> {
 	channelArea?: number;
 }
 
-/** Geometry of the grid the flow is routed over. */
-export interface FlowGeometry {
-	/** Longitude wraps: the first and last columns are neighbours. */
-	wrapX: boolean;
-	/** Cell width per row, already corrected for latitude. */
-	cellWidth: Float64Array;
-	cellHeight: number;
-}
-
 export interface FlowInput {
 	extent: WorldExtent;
-	/** Elevation grid in metres. */
+	grid: GridSpec;
+	/** Elevation in metres. */
 	height: Float32Array;
-	width: number;
-	height_: number;
-	/** Land mask on the same grid, 1 for land and 0 for ocean. */
+	/** Land mask, 1 for land and 0 for ocean. */
 	landMask: Float32Array;
 	params: FlowParams;
-	geometry: FlowGeometry;
 	/** Seeds the jitter, so the same world always routes the same way. */
 	seed?: number;
 	/**
@@ -67,7 +57,7 @@ export interface FlowInput {
 }
 
 export interface FlowOutput {
-	/** D8 code per cell: 0 for no outflow, otherwise 1-8. See DIRECTION_ROW/COL. */
+	/** D8 code per cell: 0 for no outflow, otherwise 1-8. See `fields/directions.ts`. */
 	direction: Float32Array;
 	/** Upstream cell count, including the cell itself. */
 	accumulation: Float32Array;
@@ -91,12 +81,3 @@ export interface FlowGenerator {
 	readonly label: string;
 	dispose?(): void;
 }
-
-/**
- * D8 neighbour offsets, indexed by direction code.
- *
- * Index 0 means "no outflow" and is deliberately a zero offset so callers can
- * index without branching.
- */
-export const DIRECTION_ROW = [0, -1, -1, -1, 0, 0, 1, 1, 1] as const;
-export const DIRECTION_COL = [0, -1, 0, 1, -1, 1, -1, 0, 1] as const;

@@ -1,3 +1,5 @@
+import type { PanelShape } from '../../fields/grid.js';
+
 /**
  * Separable Gaussian blur of a grid, wrapping east-west on a planet.
  *
@@ -14,12 +16,11 @@
  */
 export function gaussianBlur(
 	values: Float32Array,
-	width: number,
-	height: number,
+	panel: PanelShape,
 	sigma: number,
-	wrapX: boolean,
 	at?: ArrayLike<number>
 ): Float32Array {
+	const { width, height, wrapX = false } = panel;
 	if (!(sigma > 0)) return values.slice();
 	const radius = Math.max(1, Math.ceil(sigma * 2.5));
 	const taps = radius * 2 + 1;

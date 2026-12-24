@@ -29,6 +29,7 @@ import {
 	compareWithRecorded,
 	worldSerializer
 } from '../../src/lib/world/serialization/serializer.js';
+import { lonLatGrid } from '../../src/lib/world/fields/grid.js';
 
 const FIXTURES = 'tests/unit/fixtures';
 
@@ -190,7 +191,7 @@ describe('regions built on the sphere', () => {
 		// The stages' own raster finds a region everywhere too.
 		if (margin === 0) {
 			const graph = world.graphs.require(GRAPH_REGIONS);
-			const owner = rasterizeRegions(world, graph, GLOBE_EXTENT, 1536, 725, true);
+			const owner = rasterizeRegions(world, graph, lonLatGrid(GLOBE_EXTENT, 1536, 725));
 			expect(owner.every((o) => o >= 0)).toBe(true);
 		}
 	});

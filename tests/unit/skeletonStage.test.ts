@@ -16,7 +16,8 @@ import {
 	GRAPH_SKELETON_RIDGES,
 	GRAPH_SKELETON_VALLEYS
 } from '../../src/lib/world/model/types.js';
-import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
+import { asLonLat } from '../../src/lib/world/fields/grid.js';
+import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/fields/directions.js';
 import { burnValleys } from '../../src/lib/world/skeleton/burn.js';
 import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import {
@@ -75,7 +76,7 @@ describe('flow through the skeleton’s valleys', () => {
 			world.graphs.require(GRAPH_SKELETON_RIDGES)
 		);
 		const { width, height: rows, extent } = height;
-		const burned = burnValleys(curves, extent, width, rows);
+		const burned = burnValleys(curves, asLonLat(height.grid));
 		const v = curves.valleys;
 		const count = v.offsets.length - 1;
 		// Each valley's parent: the valley whose anchors, mouth aside, hold its mouth.

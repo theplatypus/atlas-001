@@ -28,19 +28,12 @@ import type { ControlPointId } from '../../src/lib/world/model/ids.js';
 import type { RegionAttributes } from '../../src/lib/world/generation/steps/regions.js';
 import { BIOMES, BIOME_INDEX } from '../../src/lib/world/biome/biomes.js';
 import { rasterizeRegions, regionOrder } from '../../src/lib/world/generation/regionRaster.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
 import { countEdges, landmasses } from '../../src/lib/world/generation/continentalIslands.js';
+import { lonLatGrid } from '../../src/lib/world/fields/grid.js';
 
 function regionOwners(world: World, width: number, height: number): Int32Array {
-	const extent = world.metadata.extent;
-	return rasterizeRegions(
-		world,
-		world.graphs.get(GRAPH_REGIONS)!,
-		extent,
-		width,
-		height,
-		gridGeometry(extent, width, height).wrapX
-	);
+	const grid = lonLatGrid(world.metadata.extent, width, height);
+	return rasterizeRegions(world, world.graphs.get(GRAPH_REGIONS)!, grid);
 }
 
 async function generate(seed: string, tune: (world: World) => void = () => {}): Promise<World> {
@@ -396,7 +389,7 @@ describe('continental islands and overrides', () => {
 		const cells = Int32Array.from(field.data);
 		const { width, height } = field;
 		const land = order.map((id) => regions.getNodeAttribute(id, 'land') === true);
-		const landmassOf = landmasses(countEdges({ cells, width, height, wrapX: false }, land), land);
+		const landmassOf = landmasses(countEdges({ cells, grid: field.grid }, land), land);
 		const groupOf = order.map((id) => regions.getNodeAttribute(id, 'continentalIsland'));
 		const groups = new Set(groupOf.filter((g) => typeof g === 'number'));
 		expect(groups.size).toBeGreaterThan(0);

@@ -1,5 +1,4 @@
-import type { WorldExtent } from '../../model/types.js';
-import type { GridGeometry } from '../gridGeometry.js';
+import type { GridSpec } from '../../fields/grid.js';
 import type { WaterParams } from '../water/computeWater.js';
 
 export type EvaporationModel = 'seasonal' | 'mean';
@@ -145,12 +144,9 @@ export interface ClimateBudget {
 
 export interface ClimateInput {
 	seed: string;
-	extent: WorldExtent;
+	grid: GridSpec;
 	height: Float32Array;
 	landMask: Float32Array;
-	width: number;
-	gridHeight: number;
-	geometry: GridGeometry;
 	params: ClimateParams;
 	/** Region generating sites, as x,y pairs, for the per-region aggregates. */
 	sites: Float64Array;

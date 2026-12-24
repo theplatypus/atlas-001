@@ -6,7 +6,7 @@ import { rngFromString } from '../rng.js';
 import type { HeightParams } from './types.js';
 import type { WorldExtent } from '../../model/types.js';
 import { signedCoastDistance } from '../distanceField.js';
-import { lonLatGrid } from '../../fields/grid.js';
+import { lonLatGrid, onePanel } from '../../fields/grid.js';
 import type { LonLatGrid } from '../../fields/lonLatGrid.js';
 import { resampleBilinear, resampleNearest } from '../resample.js';
 
@@ -452,13 +452,7 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 		lonLatGrid(extent, input.landMaskWidth, input.landMaskHeight),
 		grid
 	);
-	const coast = signedCoastDistance(mask, {
-		width,
-		height,
-		cellWidth: grid.cellWidth,
-		cellHeight: grid.cellHeight,
-		wrapX: grid.wrapX
-	});
+	const coast = signedCoastDistance(mask, onePanel(grid));
 
 	const { cellSize } = grid;
 	// Tectonic uplift, read bilinearly: it is on the land mask's grid, which

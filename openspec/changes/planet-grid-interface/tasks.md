@@ -14,7 +14,7 @@ After every task, `npm run hashes` matches the baseline of task 1.1 for the thre
 
 ## 3. Shared kernels
 
-- [ ] 3.1 Move the readers onto `locate`: `sampleGrid`, `preclimateSampler`, `sampleBilinear`, `resample.ts` and the half-resolution land reader. Verify with the unit tests of each and the hashes.
+- [x] 3.1 Move the readers onto `locate`: `sampleGrid`, `preclimateSampler`, `sampleBilinear`, `resample.ts` and the half-resolution land reader. Verify with the unit tests of each and the hashes.
 - [ ] 3.2 Move the row kernels onto panels (design §3): `distanceField.ts`, `vector/smooth.ts`, `skeleton/blur.ts`, `vector/contour.ts` and `regionRaster.ts`. Verify that `distanceField.test.ts`, `exactKernels.test.ts` and `contour.test.ts` pass, and that hashes match with `--threads` too.
 - [ ] 3.3 Move the routing kernels onto neighbours and steps (design §2): `computeFlow.ts` and `mfd.ts`. Verify that `flowRouting.test.ts` passes and that the flow stage is at most 3% slower than the baseline on a planet.
 - [ ] 3.4 Move `deposition.ts`, `computeWater.ts` and `climate/lakes.ts`. Verify that `deposition.test.ts` and `water.test.ts` pass, and that the height and water stages are at most 3% slower on a planet.

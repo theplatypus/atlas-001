@@ -8,6 +8,9 @@
  * the candidates, draws which are cut, opens their straits in its region land
  * field before the blur, and runs the separation pass on the thresholded mask.
  */
+import { SIDES } from '../fields/directions.js';
+import { onePanel } from '../fields/grid.js';
+import type { FieldGrid } from '../fields/grid.js';
 import { chamferDistance } from './distanceField.js';
 
 /** The most regions a continental island is made of. */
@@ -22,9 +25,7 @@ const MAX_PATH_CUTS = 2000;
 /** The region each mask cell reads, by index into the region order; -1 outside every region. */
 export interface RegionRaster {
 	cells: ArrayLike<number>;
-	width: number;
-	height: number;
-	wrapX: boolean;
+	grid: FieldGrid;
 }
 
 /** Cell edges shared between regions on the raster. */
@@ -54,7 +55,7 @@ export function countEdges(raster: RegionRaster, land: ArrayLike<boolean>): Edge
 	const shared = Array.from({ length: regionCount }, () => new Map<number, number>());
 	const boundary = new Int32Array(regionCount);
 	const sea = new Int32Array(regionCount);
-	const { cells, width, height, wrapX } = raster;
+	const { cells, grid } = raster;
 	const pair = (a: number, b: number) => {
 		if (a === b) return;
 		if (a >= 0) {
@@ -68,14 +69,13 @@ export function countEdges(raster: RegionRaster, land: ArrayLike<boolean>): Edge
 			else shared[b]!.set(a, (shared[b]!.get(a) ?? 0) + 1);
 		}
 	};
-	for (let row = 0; row < height; row++) {
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			const here = cells[i]!;
-			if (col + 1 < width) pair(here, cells[i + 1]!);
-			else if (wrapX && width > 1) pair(here, cells[row * width]!);
-			if (row + 1 < height) pair(here, cells[i + width]!);
-		}
+	// Each edge once: with the next cell along the row, then the next row's.
+	for (let i = 0; i < grid.cellCount; i++) {
+		const here = cells[i]!;
+		const next = grid.neighbour(i, 5);
+		const below = grid.neighbour(i, 7);
+		if (next >= 0) pair(here, cells[next]!);
+		if (below >= 0) pair(here, cells[below]!);
 	}
 	// Edges with sea regions are counted in `shared` only between land
 	// regions; a sea region's own counts are never read.
@@ -315,27 +315,10 @@ function restOf(cuts: IslandCuts, region: number, group: number): boolean {
 	);
 }
 
-/** 4-neighbours of a cell, wrapped across the seam when the grid wraps. */
-function forNeighbours4(
-	i: number,
-	width: number,
-	height: number,
-	wrapX: boolean,
-	visit: (j: number) => void
-): void {
-	const row = Math.floor(i / width);
-	const col = i - row * width;
-	if (col > 0) visit(i - 1);
-	else if (wrapX) visit(i + width - 1);
-	if (col < width - 1) visit(i + 1);
-	else if (wrapX) visit(i - width + 1);
-	if (row > 0) visit(i - width);
-	if (row < height - 1) visit(i + width);
-}
-
 /**
  * Distance, in world units, from the border between each cut group and the
- * rest of its landmass: the cells on either side of it, as 4-neighbours.
+ * rest of its landmass: the cells on either side of it, as 4-neighbours. Cells
+ * count as `cellWidth` wide at every latitude.
  */
 export function straitDistance(
 	raster: RegionRaster,
@@ -343,30 +326,25 @@ export function straitDistance(
 	cellWidth: number,
 	cellHeight: number
 ): Float32Array {
-	const { cells, width, height, wrapX } = raster;
-	const seed = new Uint8Array(width * height);
+	const { cells, grid } = raster;
+	const seed = new Uint8Array(grid.cellCount);
 	for (let i = 0; i < seed.length; i++) {
 		const region = cells[i]!;
 		if (region < 0) continue;
 		const group = cuts.groupOf[region]!;
 		const mass = cuts.landmassOf[region]!;
 		if (mass < 0) continue;
-		forNeighbours4(i, width, height, wrapX, (j) => {
-			const other = cells[j]!;
-			if (other < 0 || seed[i]) return;
+		for (const d of SIDES) {
+			const j = grid.neighbour(i, d);
+			const other = j < 0 ? -1 : cells[j]!;
+			if (other < 0) continue;
 			const otherGroup = cuts.groupOf[other]!;
-			if (cuts.landmassOf[other] !== mass || otherGroup === group) return;
+			if (cuts.landmassOf[other] !== mass || otherGroup === group) continue;
 			// One side or the other is a cut group.
 			if (group >= 0 || otherGroup >= 0) seed[i] = 1;
-		});
+		}
 	}
-	return chamferDistance((i) => seed[i] === 1, {
-		width,
-		height,
-		cellWidth,
-		cellHeight,
-		wrapX
-	});
+	return chamferDistance((i) => seed[i] === 1, { ...onePanel(grid), cellWidth, cellHeight });
 }
 
 /**
@@ -408,8 +386,8 @@ export function separateIslands(
 	halfWidth: number,
 	cellSize: number
 ): number {
-	const { cells, width, height, wrapX } = raster;
-	const total = width * height;
+	const { cells, grid } = raster;
+	const total = grid.cellCount;
 	const seen = new Uint8Array(total);
 	const parent = new Int32Array(total);
 	const stack = new Int32Array(total);
@@ -444,24 +422,12 @@ export function separateIslands(
 		while (top > 0) {
 			const i = stack[--top]!;
 			if (restOf(cuts, cells[i]!, group)) return i;
-			const row = Math.floor(i / width);
-			const col = i - row * width;
-			for (let dr = -1; dr <= 1; dr++) {
-				const r = row + dr;
-				if (r < 0 || r >= height) continue;
-				for (let dc = -1; dc <= 1; dc++) {
-					if (dr === 0 && dc === 0) continue;
-					let c = col + dc;
-					if (c < 0 || c >= width) {
-						if (!wrapX) continue;
-						c = (c + width) % width;
-					}
-					const j = r * width + c;
-					if (seen[j] || mask[j]! <= 0) continue;
-					seen[j] = 1;
-					parent[j] = i;
-					stack[top++] = j;
-				}
+			for (let d = 1; d <= 8; d++) {
+				const j = grid.neighbour(i, d);
+				if (j < 0 || seen[j] || mask[j]! <= 0) continue;
+				seen[j] = 1;
+				parent[j] = i;
+				stack[top++] = j;
 			}
 		}
 		return -1;

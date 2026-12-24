@@ -1,11 +1,8 @@
+import type { PanelShape } from '../fields/grid.js';
+
 /** A separable box blur of the given radius in cells, wrapping columns on a planet. */
-export function boxBlur(
-	data: Float32Array,
-	width: number,
-	height: number,
-	wrapX: boolean,
-	radius: number
-): Float32Array {
+export function boxBlur(data: Float32Array, panel: PanelShape, radius: number): Float32Array {
+	const { width, height, wrapX = false } = panel;
 	const across = new Float32Array(data.length);
 	const r = Math.min(radius, wrapX ? Math.floor((width - 1) / 2) : width - 1);
 	for (let row = 0; row < height; row++) {

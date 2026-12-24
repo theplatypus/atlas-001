@@ -1,5 +1,4 @@
-import { spansGlobe } from '../model/types.js';
-import type { WorldExtent } from '../model/types.js';
+import type { LonLatGrid } from '../fields/lonLatGrid.js';
 import type { SkeletonCurves } from './curves.js';
 
 /** The valleys burned into a grid, and the cells each crosses. */
@@ -33,20 +32,12 @@ const ROUTE_DROP = 0.1;
  * divide too fine for the grid to hold, and the burned surface falls a
  * little at every step of that route.
  */
-export function burnValleys(
-	curves: SkeletonCurves,
-	extent: WorldExtent,
-	width: number,
-	height: number
-): BurnedValleys {
-	const bed = new Float32Array(width * height).fill(Infinity);
-	const route = new Int32Array(width * height).fill(-1);
-	const routeArea = new Float32Array(width * height);
+export function burnValleys(curves: SkeletonCurves, grid: LonLatGrid): BurnedValleys {
+	const bed = new Float32Array(grid.cellCount).fill(Infinity);
+	const route = new Int32Array(grid.cellCount).fill(-1);
+	const routeArea = new Float32Array(grid.cellCount);
 	const v = curves.valleys;
 	const count = v.offsets.length - 1;
-	const globe = spansGlobe(extent);
-	const cellWidth = (extent.maxX - extent.minX) / width;
-	const cellHeight = (extent.maxY - extent.minY) / height;
 	const cells: Int32Array[] = [];
 	const path: number[] = [];
 	const pathArea: number[] = [];
@@ -60,25 +51,23 @@ export function burnValleys(
 		for (let a = head; a > mouth; a--) {
 			const ax = previousX;
 			let bx = v.x[a - 1]!;
-			if (globe) bx -= 360 * Math.round((bx - ax) / 360);
+			if (grid.wrapX) bx -= 360 * Math.round((bx - ax) / 360);
 			previousX = bx;
 			const ay = v.y[a]!;
 			const by = v.y[a - 1]!;
 			const steps = Math.max(
 				1,
 				Math.ceil(
-					STEPS_PER_CELL * Math.max(Math.abs(bx - ax) / cellWidth, Math.abs(by - ay) / cellHeight)
+					STEPS_PER_CELL *
+						Math.max(Math.abs(bx - ax) / grid.columnDegrees, Math.abs(by - ay) / grid.cellHeight)
 				)
 			);
 			for (let s = a === head ? 0 : 1; s <= steps; s++) {
 				const t = s / steps;
 				const x = ax + (bx - ax) * t;
 				const y = ay + (by - ay) * t;
-				let col = Math.floor((x - extent.minX) / cellWidth);
-				const row = Math.floor((y - extent.minY) / cellHeight);
-				if (globe) col = ((col % width) + width) % width;
-				if (col < 0 || col >= width || row < 0 || row >= height) continue;
-				const i = row * width + col;
+				const i = grid.cellAtByCells(x, y);
+				if (i < 0) continue;
 				const z = v.z[a]! + (v.z[a - 1]! - v.z[a]!) * t;
 				if (z < bed[i]!) bed[i] = z;
 				const area = v.area[a]! + (v.area[a - 1]! - v.area[a]!) * t;

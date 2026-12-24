@@ -3,7 +3,7 @@ import { climateSteps } from '../generation/climate/computeClimate.js';
 import { localLapseRate } from '../generation/climate/circulation.js';
 import type { ClimateParams } from '../generation/climate/types.js';
 import { lonLatGrid, newLocated } from '../fields/grid.js';
-import { gridGeometry } from '../generation/gridGeometry.js';
+import type { LonLatGrid } from '../fields/lonLatGrid.js';
 import type { LandSample, TerrainGrid } from '../generation/height/landTerrain.js';
 import { runoff } from '../generation/water/computeWater.js';
 import type { WorldExtent } from '../model/types.js';
@@ -50,18 +50,17 @@ export interface PreclimateSample {
 function preliminaryGround(
 	prepared: TerrainGrid,
 	domain: SkeletonDomain,
-	width: number,
-	height: number
+	grid: LonLatGrid
 ): { ground: Float32Array; land: Float32Array } {
-	const { extent } = domain;
+	const { columns: width, rows: height } = grid;
 	const { terrain } = prepared;
-	const ground = new Float32Array(width * height);
-	const land = new Float32Array(width * height);
+	const ground = new Float32Array(grid.cellCount);
+	const land = new Float32Array(grid.cellCount);
 	const sample: LandSample = { value: 0, mountain: 0 };
 	for (let row = 0; row < height; row++) {
 		const r0 = Math.floor((row * prepared.height) / height);
 		const r1 = Math.max(r0 + 1, Math.floor(((row + 1) * prepared.height) / height));
-		const y = extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY);
+		const y = grid.latitude(row);
 		for (let col = 0; col < width; col++) {
 			const c0 = Math.floor((col * prepared.width) / width);
 			const c1 = Math.max(c0 + 1, Math.floor(((col + 1) * prepared.width) / width));
@@ -85,9 +84,8 @@ function preliminaryGround(
 			}
 			if (2 * count < (r1 - r0) * (c1 - c0)) continue;
 			const i = row * width + col;
-			const x = extent.minX + ((col + 0.5) / width) * (extent.maxX - extent.minX);
 			terrain.land(
-				x,
+				grid.longitude(col),
 				y,
 				Math.max(0, coast / count),
 				tectonic / count,
@@ -112,19 +110,16 @@ export function* preclimateSteps(
 	seed: string,
 	params: ClimateParams
 ): RowSteps<Preclimate> {
-	const { extent } = domain;
 	const width = Math.max(1, Math.round(prepared.width / COARSENING));
 	const height = Math.max(1, Math.round(prepared.height / COARSENING));
-	const cells = width * height;
-	const { ground, land } = preliminaryGround(prepared, domain, width, height);
+	const grid = lonLatGrid(domain.extent, width, height);
+	const cells = grid.cellCount;
+	const { ground, land } = preliminaryGround(prepared, domain, grid);
 	const climate = yield* climateSteps({
 		seed,
-		extent,
+		grid: grid.spec,
 		height: ground,
 		landMask: land,
-		width,
-		gridHeight: height,
-		geometry: gridGeometry(extent, width, height),
 		params,
 		sites: new Float64Array(0),
 		keepAir: true

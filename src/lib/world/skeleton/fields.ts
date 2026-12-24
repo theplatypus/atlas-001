@@ -203,7 +203,8 @@ function strikeField(domain: SkeletonDomain): {
 	jyy: Float32Array;
 } {
 	const { width, height, wrapX, extent } = domain;
-	const smooth = boxBlur(domain.bound, width, height, wrapX, STRIKE_SMOOTH);
+	const [panel] = domain.grid.panels();
+	const smooth = boxBlur(domain.bound, panel, STRIKE_SMOOTH);
 	const cells = width * height;
 	const jxx = new Float32Array(cells);
 	const jxy = new Float32Array(cells);
@@ -241,8 +242,8 @@ function strikeField(domain: SkeletonDomain): {
 	}
 	return {
 		smooth,
-		jxx: boxBlur(jxx, width, height, wrapX, TENSOR_SMOOTH),
-		jxy: boxBlur(jxy, width, height, wrapX, TENSOR_SMOOTH),
-		jyy: boxBlur(jyy, width, height, wrapX, TENSOR_SMOOTH)
+		jxx: boxBlur(jxx, panel, TENSOR_SMOOTH),
+		jxy: boxBlur(jxy, panel, TENSOR_SMOOTH),
+		jyy: boxBlur(jyy, panel, TENSOR_SMOOTH)
 	};
 }

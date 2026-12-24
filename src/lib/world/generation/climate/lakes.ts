@@ -21,9 +21,7 @@ export function estimateLakes(
 	evaporation: Float32Array
 ): Uint8Array {
 	const { lake, lakes } = computeWater({
-		width: input.width,
-		height: input.gridHeight,
-		wrapX: input.geometry.wrapX,
+		grid: input.grid,
 		direction: drainage.direction,
 		elevation: input.height,
 		filled: drainage.filled,

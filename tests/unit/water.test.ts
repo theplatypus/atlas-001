@@ -22,7 +22,7 @@ import type {
 	RiverNodeAttributes
 } from '../../src/lib/world/generation/steps/rivers.js';
 import { channelCells } from '../../src/lib/world/generation/flow/mfd.js';
-import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
+import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/fields/directions.js';
 import { landFromElevation } from '../../src/lib/world/generation/land.js';
 import {
 	computeWater,
@@ -245,9 +245,12 @@ describe('water balance', () => {
 			}
 		}
 		const out = computeWater({
-			width,
-			height,
-			wrapX: false,
+			grid: {
+				kind: 'lonlat',
+				width,
+				height,
+				extent: { minX: 0, minY: 0, maxX: width, maxY: height }
+			},
 			direction,
 			elevation,
 			filled,

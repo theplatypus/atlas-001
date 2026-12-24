@@ -1,3 +1,4 @@
+import type { LonLatGrid } from '../fields/lonLatGrid.js';
 import type { WorldExtent } from '../model/types.js';
 
 /**
@@ -20,15 +21,12 @@ export function edgeWidth(extent: WorldExtent, regions: number): number {
  * not multiplied: a cone less a slope still has a round shore, where a cone
  * scaled down has one along the frame.
  */
-export function edgeSink(
-	col: number,
-	row: number,
-	grid: { width: number; height: number; extent: WorldExtent },
-	reach: number
-): number {
-	const { width, height, extent } = grid;
-	const dx = (Math.min(col, width - 1 - col) / width) * (extent.maxX - extent.minX);
-	const dy = (Math.min(row, height - 1 - row) / height) * (extent.maxY - extent.minY);
+export function edgeSink(grid: LonLatGrid, i: number, reach: number): number {
+	const { columns, rows, extent } = grid;
+	const row = (i / columns) | 0;
+	const col = i - row * columns;
+	const dx = (Math.min(col, columns - 1 - col) / columns) * (extent.maxX - extent.minX);
+	const dy = (Math.min(row, rows - 1 - row) / rows) * (extent.maxY - extent.minY);
 	const near = Math.max(0, 1 - Math.min(dx, dy) / reach);
 	return near * near;
 }

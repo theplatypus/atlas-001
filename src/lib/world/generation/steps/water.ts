@@ -1,4 +1,7 @@
 import Graph from 'graphology';
+import { asLonLat, cellName } from '../../fields/grid.js';
+import type { Position } from '../../geometry/geometry.js';
+import type { LonLatGrid } from '../../fields/lonLatGrid.js';
 import type { ScalarField } from '../../fields/scalarField.js';
 import type { GenerationStep } from '../../pipeline/step.js';
 import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
@@ -20,9 +23,7 @@ import {
 	FIELD_TEMPERATURE,
 	GRAPH_LAKES
 } from '../../model/types.js';
-import type { WorldExtent } from '../../model/types.js';
 import { quantize } from '../../geometry/simplify.js';
-import { gridGeometry } from '../gridGeometry.js';
 import { resampleBilinear } from '../resample.js';
 import { traceAreas } from '../vector/contour.js';
 import { gaussianBlur } from '../vector/smooth.js';
@@ -143,17 +144,14 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 
 		const { width, height } = direction;
 		const extent = world.metadata.extent;
-		const geometry = gridGeometry(extent, width, height);
-		const { wrapX } = geometry;
+		const grid = asLonLat(direction.grid);
 		const spread = world.fields.get(FIELD_FLOW_DIFFUSE);
 		const onGrid = (field: ScalarField) =>
-			resampleBilinear(field.data as Float32Array, field.grid, direction.grid);
+			resampleBilinear(field.data as Float32Array, field.grid, grid);
 		const output = computeWater({
-			width,
-			height,
-			wrapX,
+			grid: grid.spec,
 			direction: direction.data as Float32Array,
-			...(spread ? { diffuse: { spread: spread.data as Float32Array, geometry } } : {}),
+			...(spread ? { diffuse: spread.data as Float32Array } : {}),
 			elevation: elevation.data as Float32Array,
 			filled: filled.data as Float32Array,
 			landMask: landFromElevation(world, width, height),
@@ -165,8 +163,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			params
 		});
 
-		const cellX = (extent.maxX - extent.minX) / width;
-		const cellY = (extent.maxY - extent.minY) / height;
+		const place: Position = [0, 0];
 		const graph = new Graph({ type: 'undirected' });
 		const geometryChanges: GeometryPatch[] = [removeAll];
 		const lakeField = new Float32Array(width * height);
@@ -180,10 +177,9 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		const tally: Record<LakeKind, number> = { fresh: 0, saline: 0, playa: 0 };
 		output.lakes.forEach((lake, index) => {
 			const cells = members[index]!;
-			const exitRow = (lake.exit / width) | 0;
-			const lakeId = `lk_r${exitRow}c${lake.exit % width}`;
+			const lakeId = `lk_${cellName(grid, lake.exit)}`;
 			const geometryId = `${LAKE_GEOMETRY_PREFIX}${lakeId}`;
-			const polygons = outline(cells, width, height, extent, wrapX);
+			const polygons = outline(cells, grid);
 			if (polygons.length === 0) return;
 			geometryChanges.push({
 				kind: 'setGeometry',
@@ -192,12 +188,13 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			});
 			let area = 0;
 			for (const i of cells) {
-				const latitude = extent.minY + (((i / width) | 0) + 0.5) * cellY;
-				area += cellX * cellY * Math.cos((latitude * Math.PI) / 180);
+				const latitude = grid.lonLatByCells(i, place)[1];
+				area += grid.columnDegrees * grid.cellHeight * Math.cos((latitude * Math.PI) / 180);
 			}
 			// A lake that drains is placed at its outlet; a closed one at its
 			// deepest cell, which is where its rivers end up.
 			const anchor = lake.outflow > 0 ? lake.exit : cells[0]!;
+			const [x, y] = grid.lonLatByCells(anchor, place);
 			const attributes: LakeAttributes = {
 				kind: lake.kind,
 				index,
@@ -207,8 +204,8 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 				area,
 				inflow: lake.inflow,
 				outflow: lake.outflow,
-				x: extent.minX + ((anchor % width) + 0.5) * cellX,
-				y: extent.minY + (((anchor / width) | 0) + 0.5) * cellY,
+				x,
+				y,
 				geometryId
 			};
 			graph.addNode(lakeId, attributes);
@@ -259,13 +256,8 @@ function evaporationOf(temperature: Float32Array, field?: Float32Array): Float64
  * A lake running across the antimeridian on a planet keeps the whole width,
  * so its outline is not cut at the seam.
  */
-function outline(
-	cells: number[],
-	width: number,
-	height: number,
-	extent: WorldExtent,
-	wrapX: boolean
-): [number, number][][][] {
+function outline(cells: number[], grid: LonLatGrid): [number, number][][][] {
+	const { columns: width, rows: height } = grid;
 	const margin = 3;
 	let top = height;
 	let bottom = -1;
@@ -279,33 +271,17 @@ function outline(
 		if (c < left) left = c;
 		if (c > right) right = c;
 	}
-	const wraps = wrapX && right - left > width / 2;
+	const wraps = grid.wrapX && right - left > width / 2;
 	const r0 = Math.max(0, top - margin);
 	const r1 = Math.min(height - 1, bottom + margin);
 	const c0 = wraps ? 0 : Math.max(0, left - margin);
 	const c1 = wraps ? width - 1 : Math.min(width - 1, right + margin);
-	const w = c1 - c0 + 1;
-	const h = r1 - r0 + 1;
-	const mask = new Float32Array(w * h);
-	for (const i of cells) mask[(((i / width) | 0) - r0) * w + ((i % width) - c0)] = 1;
-	const smooth = gaussianBlur(mask, w, h, LAKE_SMOOTHING, wraps);
-	const cellX = (extent.maxX - extent.minX) / width;
-	const cellY = (extent.maxY - extent.minY) / height;
-	const polygons = traceAreas(
-		{
-			values: smooth,
-			width: w,
-			height: h,
-			extent: {
-				minX: extent.minX + c0 * cellX,
-				maxX: extent.minX + (c1 + 1) * cellX,
-				minY: extent.minY + r0 * cellY,
-				maxY: extent.minY + (r1 + 1) * cellY
-			},
-			wrapX: wraps
-		},
-		LAKE_OUTLINE,
-		0.1 * Math.max(cellX, cellY)
-	);
+	const window = { ...grid.window(r0, r1, c0, c1), wrapX: wraps };
+	const mask = new Float32Array(window.width * window.height);
+	for (const i of cells) {
+		mask[(((i / width) | 0) - r0) * window.width + ((i % width) - c0)] = 1;
+	}
+	const values = gaussianBlur(mask, window, LAKE_SMOOTHING);
+	const polygons = traceAreas({ ...window, values }, LAKE_OUTLINE, 0.1 * grid.cellSize);
 	return polygons.map((polygon) => polygon.rings.map(quantize)) as [number, number][][][];
 }

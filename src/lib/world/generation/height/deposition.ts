@@ -1,20 +1,12 @@
 import { burnValleys } from '../../skeleton/burn.js';
 import type { SkeletonCurves } from '../../skeleton/curves.js';
-import { KM_PER_DEGREE, sampleGrid } from '../../skeleton/domain.js';
+import { sampleGrid } from '../../skeleton/domain.js';
 import { lonLatGrid } from '../../fields/grid.js';
-import type { WorldExtent } from '../../model/types.js';
-import {
-	followRoute,
-	priorityFlood,
-	receiverOf,
-	steepestDescent,
-	stepLength,
-	wrapColumn
-} from '../flow/computeFlow.js';
+import { KM_PER_DEGREE } from '../../fields/lonLatGrid.js';
+import type { LonLatGrid } from '../../fields/lonLatGrid.js';
+import type { Position } from '../../geometry/geometry.js';
+import { followRoute, priorityFlood, steepestDescent } from '../flow/computeFlow.js';
 import type { RoutingGrid } from '../flow/computeFlow.js';
-import { DIRECTION_COL, DIRECTION_ROW } from '../flow/types.js';
-import type { GridGeometry } from '../gridGeometry.js';
-import { hypot } from '../../geometry/hypot.js';
 
 /**
  * Share of the rock eroded from the mountains that settles on the way down or
@@ -63,10 +55,7 @@ const SPREAD_RATE = 0.5;
 const LOBE_CELLS = 2;
 
 export interface DepositionInput {
-	extent: WorldExtent;
-	width: number;
-	height: number;
-	geometry: GridGeometry;
+	grid: LonLatGrid;
 	/** The stored elevation, m. */
 	elevation: Float32Array;
 	/** The land mask, 1 for land: lobes grow off its coast alone. */
@@ -100,8 +89,7 @@ export interface SedimentBudget {
 }
 
 /** The way down from each cell, as sediment takes it. */
-export interface SedimentRouting {
-	grid: RoutingGrid;
+export interface SedimentRouting extends RoutingGrid {
 	/** The next cell down, or -1. */
 	receiver: Int32Array;
 	/** Cells the flood reached, lowest first; read backwards, every cell comes before the one below it. */
@@ -120,14 +108,14 @@ export interface SedimentRouting {
  * mountains, but without its wander: what settles must not hang on chance.
  */
 export function routeSediment(
-	input: Pick<DepositionInput, 'extent' | 'width' | 'height' | 'geometry' | 'elevation' | 'curves'>
+	input: Pick<DepositionInput, 'grid' | 'elevation' | 'curves'>
 ): SedimentRouting {
-	const { extent, width, height, geometry, elevation } = input;
-	const cells = width * height;
+	const { grid, elevation } = input;
+	const cells = grid.cellCount;
 	const landMask = new Float32Array(cells);
 	for (let i = 0; i < cells; i++) landMask[i] = elevation[i]! > 0 ? 1 : 0;
-	const grid: RoutingGrid = { ...geometry, width, height, landMask };
-	const { bed, route } = burnValleys(input.curves, extent, width, height);
+	const land: RoutingGrid = { grid, landMask };
+	const { bed, route } = burnValleys(input.curves, grid);
 	const surface = new Float32Array(elevation);
 	const burned = new Uint8Array(cells);
 	for (let i = 0; i < cells; i++) {
@@ -135,15 +123,15 @@ export function routeSediment(
 		burned[i] = 1;
 		if (bed[i]! < surface[i]!) surface[i] = bed[i]!;
 	}
-	const { filled, order, reached } = priorityFlood(grid, surface, FILL_EPSILON, true, true);
-	const direction = steepestDescent(grid, filled, 0, 0);
-	followRoute(grid, direction, route, order, reached);
+	const { filled, order, reached } = priorityFlood(land, surface, FILL_EPSILON, true, true);
+	const direction = steepestDescent(land, filled, 0, 0);
+	followRoute(land, direction, route, order, reached);
 	const receiver = new Int32Array(cells).fill(-1);
 	for (let k = 0; k < reached; k++) {
 		const i = order[k]!;
-		if (landMask[i]! >= 0.5) receiver[i] = receiverOf(grid, i, direction[i]!);
+		if (landMask[i]! >= 0.5) receiver[i] = grid.neighbour(i, direction[i]!);
 	}
-	return { grid, receiver, order, reached, direction, filled, surface, burned };
+	return { grid, landMask, receiver, order, reached, direction, filled, surface, burned };
 }
 
 /** A closed hollow: its cells, lowest first, and the height it spills at. */
@@ -160,12 +148,12 @@ interface Basin {
  * flood is in none, though a valley burned into it may lie below the rim.
  */
 export function findBasins(routing: SedimentRouting, elevation: Float32Array) {
-	const { grid, receiver, order, reached, filled } = routing;
+	const { landMask, receiver, order, reached, filled } = routing;
 	const of = new Int32Array(filled.length).fill(-1);
 	const basins: Basin[] = [];
 	for (let k = 0; k < reached; k++) {
 		const i = order[k]!;
-		if (grid.landMask[i]! < 0.5 || filled[i]! - elevation[i]! <= 1e-3) continue;
+		if (landMask[i]! < 0.5 || filled[i]! - elevation[i]! <= 1e-3) continue;
 		const j = receiver[i]!;
 		if (j >= 0 && of[j]! >= 0) {
 			of[i] = of[j]!;
@@ -226,33 +214,26 @@ function upstreamGround(
  * stand for the surface such a landscape would settle to.
  */
 export function deposit(input: DepositionInput): DepositionOutput {
-	const { extent, width, height, geometry, elevation, target, share } = input;
-	const cells = width * height;
+	const { grid, elevation, target, share } = input;
+	const cells = grid.cellCount;
 	const routing = routeSediment(input);
-	const { grid, receiver, order, reached, direction, burned } = routing;
-	const { landMask } = grid;
-
-	const rowArea = new Float64Array(height);
-	for (let row = 0; row < height; row++) {
-		rowArea[row] = geometry.cellWidth[row]! * geometry.cellHeight * KM_PER_DEGREE ** 2;
-	}
-	const areaOf = (i: number): number => rowArea[(i / width) | 0]!;
+	const { landMask, receiver, order, reached, direction, burned } = routing;
+	const areaOf = (i: number): number => grid.sedimentAreaKm2(i);
 
 	const supply = new Float64Array(cells);
 	const water = new Float64Array(cells);
 	const delivery = Math.max(0, input.deposition) * DELIVERY;
 	const { runoff } = input;
-	const runoffGrid = runoff && lonLatGrid(extent, runoff.width, runoff.height);
-	for (let row = 0; row < height; row++) {
-		const y = extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY);
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			if (landMask[i]! < 0.5) continue;
-			const x = extent.minX + ((col + 0.5) / width) * (extent.maxX - extent.minX);
-			const wet = runoff ? sampleGrid(runoff.data, runoffGrid!, x, y) / REFERENCE_RUNOFF : 1;
-			water[i] = rowArea[row]! * Math.max(LEAST_WATER, wet);
-			supply[i] = delivery * Math.max(0, target[i]! - elevation[i]!) * rowArea[row]!;
-		}
+	const runoffGrid = runoff && lonLatGrid(grid.extent, runoff.width, runoff.height);
+	const place: Position = [0, 0];
+	for (let i = 0; i < cells; i++) {
+		if (landMask[i]! < 0.5) continue;
+		grid.lonLatOf(i, place);
+		const wet = runoff
+			? sampleGrid(runoff.data, runoffGrid!, place[0], place[1]) / REFERENCE_RUNOFF
+			: 1;
+		water[i] = areaOf(i) * Math.max(LEAST_WATER, wet);
+		supply[i] = delivery * Math.max(0, target[i]! - elevation[i]!) * areaOf(i);
 	}
 	// Upstream first, so each cell's water is whole before it is passed on.
 	const drained = water;
@@ -328,7 +309,7 @@ export function deposit(input: DepositionInput): DepositionOutput {
 			const below = landMask[j]! < 0.5 ? 0 : elevation[j]! + settled[j]! / areaOf(j);
 			const confined = 1 + (CONFINEMENT - 1) * Math.min(1, 2 * share[i]!);
 			const slope = load[i]! / (TRANSPORT * confined * drained[i]! ** WATER_EXPONENT);
-			const metres = stepLength(grid, (i / width) | 0, direction[i]!) * KM_PER_DEGREE * 1000;
+			const metres = grid.step(i, direction[i]!) * KM_PER_DEGREE * 1000;
 			// Up to its graded slope, but never above the ground its river comes from.
 			const top = Math.min(below + slope * metres, ceiling[i]!);
 			const rise = top - elevation[i]!;
@@ -362,13 +343,12 @@ export function deposit(input: DepositionInput): DepositionOutput {
  * filled level, and their rims take no part.
  */
 function spread(
-	{ width, height, elevation, share }: DepositionInput,
-	{ grid }: SedimentRouting,
+	{ elevation, share }: DepositionInput,
+	{ grid, landMask }: SedimentRouting,
 	free: (i: number) => boolean,
 	settled: Float64Array,
 	areaOf: (i: number) => number
 ): void {
-	const { landMask, wrapX } = grid;
 	const open = (i: number): boolean => landMask[i]! >= 0.5 && share[i]! === 0 && free(i);
 	let active: number[] = [];
 	for (let i = 0; i < settled.length; i++) if (settled[i]! > 0 && open(i)) active.push(i);
@@ -378,13 +358,9 @@ function spread(
 		for (const i of active) {
 			const area = areaOf(i);
 			const thickness = settled[i]! / area;
-			const row = (i / width) | 0;
 			for (let d = 1; d <= 8; d++) {
-				const nr = row + DIRECTION_ROW[d]!;
-				const nc = wrapColumn((i % width) + DIRECTION_COL[d]!, width, wrapX);
-				if (nr < 0 || nr >= height || nc < 0) continue;
-				const j = nr * width + nc;
-				if (!open(j)) continue;
+				const j = grid.neighbour(i, d);
+				if (j < 0 || !open(j)) continue;
 				const other = settled[j]! / areaOf(j);
 				const above = elevation[i]! + thickness - elevation[j]! - other;
 				const step = (SPREAD_RATE / 8) * Math.min(thickness - other, above);
@@ -415,14 +391,13 @@ const sum = (values: Float64Array): number => values.reduce((a, b) => a + b, 0);
  * mainland.
  */
 function buildLobes(
-	{ width, height, elevation, mask }: DepositionInput,
-	{ grid, receiver, order, reached }: SedimentRouting,
+	{ elevation, mask }: DepositionInput,
+	{ grid, landMask, receiver, order, reached }: SedimentRouting,
 	load: Float64Array,
 	sediment: Float32Array,
 	areaOf: (i: number) => number
 ): { deltaLand: Uint8Array; lobes: number; exported: number } {
-	const deltaLand = new Uint8Array(width * height);
-	const { landMask, wrapX } = grid;
+	const deltaLand = new Uint8Array(grid.cellCount);
 	const outlets: number[] = [];
 	/** Outlets a river of the mask's own land runs to, not an island's. */
 	const mainland = new Set<number>();
@@ -437,13 +412,9 @@ function buildLobes(
 	outlets.sort((a, b) => load[b]! - load[a]! || a - b);
 	/** Whether an island stands beside a cell: lobes leave it its channel. */
 	const besideIsland = (i: number): boolean => {
-		const row = (i / width) | 0;
 		for (let d = 1; d <= 8; d++) {
-			const nr = row + DIRECTION_ROW[d]!;
-			const nc = wrapColumn((i % width) + DIRECTION_COL[d]!, width, wrapX);
-			if (nr < 0 || nr >= height || nc < 0) continue;
-			const j = nr * width + nc;
-			if (landMask[j]! >= 0.5 && mask[j]! < 0.5) return true;
+			const j = grid.neighbour(i, d);
+			if (j >= 0 && landMask[j]! >= 0.5 && mask[j]! < 0.5) return true;
 		}
 		return false;
 	};
@@ -453,8 +424,6 @@ function buildLobes(
 		let left = load[outlet]!;
 		const chosen: number[] = [];
 		if (mainland.has(outlet)) {
-			const outletRow = (outlet / width) | 0;
-			const outletCol = outlet % width;
 			/** Cells beside the lobe, and what each costs to take next. */
 			const open = new Map<number, number>();
 			const seen = new Set<number>();
@@ -463,11 +432,8 @@ function buildLobes(
 				seen.add(i);
 				if (landMask[i]! >= 0.5 || deltaLand[i] || elevation[i]! < -LOBE_DEPTH) return;
 				if (besideIsland(i)) return;
-				const dRow = ((i / width) | 0) - outletRow;
-				let dCol = Math.abs((i % width) - outletCol);
-				if (wrapX) dCol = Math.min(dCol, width - dCol);
 				// A cell short of the reach: the outlet is itself a cell off the coast.
-				const away = hypot(dRow, dCol);
+				const away = grid.cellsApart(i, outlet);
 				if (away <= LOBE_REACH - 1) open.set(i, LOBE_DISTANCE * away - elevation[i]!);
 			};
 			offer(outlet);
@@ -482,11 +448,9 @@ function buildLobes(
 				open.delete(best);
 				left -= volume;
 				chosen.push(best);
-				const row = (best / width) | 0;
 				for (let d = 1; d <= 8; d++) {
-					const nr = row + DIRECTION_ROW[d]!;
-					const nc = wrapColumn((best % width) + DIRECTION_COL[d]!, width, wrapX);
-					if (nr >= 0 && nr < height && nc >= 0) offer(nr * width + nc);
+					const j = grid.neighbour(best, d);
+					if (j >= 0) offer(j);
 				}
 			}
 		}

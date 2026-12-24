@@ -1,4 +1,5 @@
-import type { ReadonlyWorld, WorldExtent } from '../model/types.js';
+import type { LonLatGrid } from '../fields/lonLatGrid.js';
+import type { ReadonlyWorld } from '../model/types.js';
 import { extentHeight, extentWidth } from '../model/types.js';
 import type { RegionAttributes } from './steps/regions.js';
 import type { SurfaceNoise } from './surfaceNoise.js';
@@ -16,7 +17,8 @@ export function regionOrder(regions: RegionGraph): string[] {
 }
 
 /**
- * The region each cell centre falls in, by scanline over the region polygons.
+ * The region each cell centre falls in, by scanline over the region polygons:
+ * they are drawn in longitude and latitude, and so is the raster.
  *
  * From the polygons rather than the nearest site, so whatever is drawn from
  * this follows the regions as they appear on the map, curved borders
@@ -26,14 +28,10 @@ export function regionOrder(regions: RegionGraph): string[] {
 export function rasterizeRegions(
 	world: ReadonlyWorld,
 	regions: RegionGraph,
-	extent: WorldExtent,
-	width: number,
-	height: number,
-	wrapX: boolean
+	grid: LonLatGrid
 ): Int32Array {
-	const owner = new Int32Array(width * height).fill(-1);
-	const cellX = extentWidth(extent) / width;
-	const cellY = extentHeight(extent) / height;
+	const { extent, columns, rows, columnDegrees: cellX, cellHeight: cellY } = grid;
+	const owner = new Int32Array(grid.cellCount).fill(-1);
 	regionOrder(regions).forEach((regionId, index) => {
 		const raw = regions.getNodeAttributes(regionId) as unknown as RegionAttributes;
 		const geometry = world.geometries.get(raw.geometryId);
@@ -46,7 +44,7 @@ export function rasterizeRegions(
 			if (y > maxY) maxY = y;
 		}
 		const r0 = Math.max(0, Math.ceil((minY - extent.minY) / cellY - 0.5));
-		const r1 = Math.min(height - 1, Math.floor((maxY - extent.minY) / cellY - 0.5));
+		const r1 = Math.min(rows - 1, Math.floor((maxY - extent.minY) / cellY - 0.5));
 		const xs: number[] = [];
 		for (let row = r0; row <= r1; row++) {
 			const y = extent.minY + (row + 0.5) * cellY;
@@ -61,9 +59,8 @@ export function rasterizeRegions(
 				const c0 = Math.ceil((xs[k]! - extent.minX) / cellX - 0.5);
 				const c1 = Math.floor((xs[k + 1]! - extent.minX) / cellX - 0.5);
 				for (let col = c0; col <= c1; col++) {
-					const c = wrapX ? ((col % width) + width) % width : col;
-					if (c < 0 || c >= width) continue;
-					owner[row * width + c] = index;
+					const c = grid.column(col);
+					if (c >= 0) owner[row * columns + c] = index;
 				}
 			}
 		}
@@ -81,24 +78,18 @@ export function rasterizeRegions(
  * while keeping what each region is.
  */
 export function warpedSources(
-	extent: WorldExtent,
-	width: number,
-	height: number,
-	wrapX: boolean,
+	grid: LonLatGrid,
 	reach: number,
 	scale: number,
 	noiseX: SurfaceNoise,
 	noiseY: SurfaceNoise
 ): Int32Array {
-	return warpedSourceRows(extent, width, height, wrapX, reach, scale, noiseX, noiseY, 0, height);
+	return warpedSourceRows(grid, reach, scale, noiseX, noiseY, 0, grid.rows);
 }
 
-/** The same for rows `from` to `to - 1` alone: entry `k` is cell `from * width + k`'s source. */
+/** The same for rows `from` to `to - 1` alone: entry `k` is cell `from * columns + k`'s source. */
 export function warpedSourceRows(
-	extent: WorldExtent,
-	width: number,
-	height: number,
-	wrapX: boolean,
+	grid: LonLatGrid,
 	reach: number,
 	scale: number,
 	noiseX: SurfaceNoise,
@@ -106,26 +97,27 @@ export function warpedSourceRows(
 	from: number,
 	to: number
 ): Int32Array {
-	const sources = new Int32Array((to - from) * width);
-	const spanX = extentWidth(extent);
-	const spanY = extentHeight(extent);
+	const { columns, rows } = grid;
+	const sources = new Int32Array((to - from) * columns);
+	const spanX = extentWidth(grid.extent);
+	const spanY = extentHeight(grid.extent);
 	const params = { octaves: 3, frequency: 1 / scale, persistence: 0.5, lacunarity: 2 };
 	for (let row = from; row < to; row++) {
-		const y = extent.minY + ((row + 0.5) / height) * spanY;
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			const o = i - from * width;
+		const y = grid.latitude(row);
+		for (let col = 0; col < columns; col++) {
+			const i = row * columns + col;
+			const o = i - from * columns;
 			if (reach <= 0) {
 				sources[o] = i;
 				continue;
 			}
-			const x = extent.minX + ((col + 0.5) / width) * spanX;
+			const x = grid.longitude(col);
 			const dx = reach * noiseX.fbm(x, y, params);
 			const dy = reach * noiseY.fbm(x, y, params);
-			let c = Math.round(col + (dx / spanX) * width);
-			const r = Math.min(height - 1, Math.max(0, Math.round(row + (dy / spanY) * height)));
-			c = wrapX ? ((c % width) + width) % width : Math.min(width - 1, Math.max(0, c));
-			sources[o] = r * width + c;
+			let c = Math.round(col + (dx / spanX) * columns);
+			const r = Math.min(rows - 1, Math.max(0, Math.round(row + (dy / spanY) * rows)));
+			c = grid.wrapX ? grid.column(c) : Math.min(columns - 1, Math.max(0, c));
+			sources[o] = r * columns + c;
 		}
 	}
 	return sources;

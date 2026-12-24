@@ -14,8 +14,7 @@ import {
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	extentHeight,
-	extentWidth,
-	spansGlobe
+	extentWidth
 } from '../../model/types.js';
 import type { ReadonlyWorld } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
@@ -23,7 +22,8 @@ import { regionsOnSphere } from './regions.js';
 import type { RegionAttributes } from './regions.js';
 import { regionOrder } from '../regionRaster.js';
 import { chamferNearest } from '../distanceField.js';
-import { gridGeometry } from '../gridGeometry.js';
+import { SIDES } from '../../fields/directions.js';
+import { asLonLat, onePanel } from '../../fields/grid.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { smoothstep } from '../noise.js';
@@ -183,52 +183,31 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		};
 
 		// --- uplift field ---
-		const width = cellsField.width;
-		const height = cellsField.height;
-		const cells = width * height;
+		const grid = asLonLat(cellsField.grid);
+		const { columns: width, rows: height, cellCount: cells, wrapX } = grid;
 		const regionCells = cellsField.data;
 		const plateAt = new Int32Array(cells);
 		for (let i = 0; i < cells; i++) {
 			const r = regionCells[i]!;
 			plateAt[i] = r >= 0 ? plateOf[r]! : -1;
 		}
-		const wrapX = spansGlobe(extent);
 		// A boundary cell is one with a 4-neighbour on another plate; it
 		// remembers which region is across, so the belt spreading from it knows
 		// what it is a belt of.
 		const across = new Int32Array(cells).fill(-1);
-		const onOther = (j: number, p: number): boolean =>
-			j >= 0 && plateAt[j]! >= 0 && plateAt[j] !== p;
-		for (let row = 0; row < height; row++) {
-			for (let col = 0; col < width; col++) {
-				const i = row * width + col;
-				const p = plateAt[i]!;
-				if (p < 0) continue;
-				// West, east, north, south: the first on another plate.
-				const west = col > 0 ? i - 1 : wrapX ? i + width - 1 : -1;
-				const east = col < width - 1 ? i + 1 : wrapX ? i - width + 1 : -1;
-				const north = row > 0 ? i - width : -1;
-				const south = row < height - 1 ? i + width : -1;
-				const j = onOther(west, p)
-					? west
-					: onOther(east, p)
-						? east
-						: onOther(north, p)
-							? north
-							: onOther(south, p)
-								? south
-								: -1;
-				if (j >= 0) across[i] = regionCells[j]!;
+		for (let i = 0; i < cells; i++) {
+			const p = plateAt[i]!;
+			if (p < 0) continue;
+			// The first neighbour on another plate.
+			for (const d of SIDES) {
+				const j = grid.neighbour(i, d);
+				if (j < 0 || plateAt[j]! < 0 || plateAt[j] === p) continue;
+				across[i] = regionCells[j]!;
+				break;
 			}
 		}
-		const grid = gridGeometry(extent, width, height);
-		const { distance, source } = chamferNearest((i) => across[i]! >= 0, {
-			width,
-			height,
-			cellWidth: grid.cellWidth,
-			cellHeight: grid.cellHeight,
-			wrapX
-		});
+		const panel = onePanel(grid);
+		const { distance, source } = chamferNearest((i) => across[i]! >= 0, panel);
 
 		const spacing = Math.sqrt((extentWidth(extent) * extentHeight(extent)) / order.length);
 		const belt = Math.max(params.beltWidth, 0.05) * spacing;
@@ -261,9 +240,9 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 			seeds.push(i);
 		}
 		const sigma = Math.max(1, (0.5 * spacing) / grid.cellHeight);
-		const weight = gaussianBlur(seedMask, width, height, sigma, wrapX, seeds);
-		const closingAt = gaussianBlur(closingRaw, width, height, sigma, wrapX, seeds);
-		const shearAt = gaussianBlur(shearRaw, width, height, sigma, wrapX, seeds);
+		const weight = gaussianBlur(seedMask, panel, sigma, seeds);
+		const closingAt = gaussianBlur(closingRaw, panel, sigma, seeds);
+		const shearAt = gaussianBlur(shearRaw, panel, sigma, seeds);
 		for (const i of seeds) {
 			const w = weight[i]!;
 			closingAt[i] = w > 1e-6 ? closingAt[i]! / w : 0;
@@ -275,7 +254,7 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		// plate that does not sink, where the uplift raises the arc.
 		const arcAxis: ArcAxisCell[] = [];
 		for (let row = 0; row < height; row++) {
-			const y = extent.minY + ((row + 0.5) / height) * extentHeight(extent);
+			const y = grid.latitude(row);
 			const axisTolerance = 0.6 * Math.max(grid.cellWidth[row]!, grid.cellHeight);
 			for (let col = 0; col < width; col++) {
 				const i = row * width + col;
@@ -313,16 +292,13 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 					belt
 				);
 				if (shape === 0) continue;
-				const x = extent.minX + ((col + 0.5) / width) * extentWidth(extent);
+				const x = grid.longitude(col);
 				uplift[i] = shape * (0.6 + 0.4 * along.fbm(x, y, alongParams));
 			}
 		}
-		const smoothed = gaussianBlur(uplift, width, height, UPLIFT_SMOOTHING, wrapX);
+		const smoothed = gaussianBlur(uplift, panel, UPLIFT_SMOOTHING);
 		const lattice = new Lattice(extent, width, height);
-		const coneRadius = Math.max(
-			ARC_CONE_RADIUS * spacing,
-			ARC_CONE_MIN_CELLS * Math.max(grid.cellHeight, extentWidth(extent) / width)
-		);
+		const coneRadius = Math.max(ARC_CONE_RADIUS * spacing, ARC_CONE_MIN_CELLS * grid.cellSize);
 		const arcVolcanoes = placeArcVolcanoes(
 			arcAxis,
 			lattice,

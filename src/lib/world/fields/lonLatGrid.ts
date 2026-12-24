@@ -185,6 +185,20 @@ export class LonLatGrid implements FieldGrid {
 		return wrapColumn(col, this.columns, this.wrapX);
 	}
 
+	/** The cell under a place and those round it, also for a place just past the edge. */
+	cellsRound(lon: number, lat: number): number[] {
+		const row = Math.floor(((lat - this.extent.minY) / this.#spanY) * this.rows);
+		const col = Math.floor(((lon - this.extent.minX) / this.#spanX) * this.columns);
+		const cells: number[] = [];
+		for (let r = Math.max(0, row - 1); r <= Math.min(this.rows - 1, row + 1); r++) {
+			for (let c = col - 1; c <= col + 1; c++) {
+				const column = this.column(c);
+				if (column >= 0) cells.push(r * this.columns + column);
+			}
+		}
+		return cells;
+	}
+
 	// --- from a place to cells ---
 
 	cellAt(lon: number, lat: number): number {
@@ -204,6 +218,14 @@ export class LonLatGrid implements FieldGrid {
 		const row = Math.floor(((lat - minY) / this.#spanY) * this.rows);
 		if (col < 0 || col >= this.columns || row < 0 || row >= this.rows) return -1;
 		return row * this.columns + col;
+	}
+
+	/** `cellAt` counted in cells from the corner, as valleys are burned. */
+	cellAtByCells(lon: number, lat: number): number {
+		const row = Math.floor((lat - this.extent.minY) / this.cellHeight);
+		if (row < 0 || row >= this.rows) return -1;
+		const col = this.column(Math.floor((lon - this.extent.minX) / this.columnDegrees));
+		return col < 0 ? -1 : row * this.columns + col;
 	}
 
 	cellAtShare(u: number, v: number): number {

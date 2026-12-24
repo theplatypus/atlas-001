@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { gaussianBlur } from '../../src/lib/world/generation/vector/smooth.js';
 import { chamferNearest } from '../../src/lib/world/generation/distanceField.js';
-import type { DistanceOptions } from '../../src/lib/world/generation/distanceField.js';
+import type { Panel } from '../../src/lib/world/fields/grid.js';
 import { hypot } from '../../src/lib/world/geometry/hypot.js';
 import { rngFromString } from '../../src/lib/world/generation/rng.js';
 
@@ -44,10 +44,10 @@ describe('the Gaussian blur', () => {
 			it(`matches the old blur on ${width} x ${height}, sigma ${sigma}, ${density * 100}% set, ${wrapX ? 'wrapped' : 'clamped'}`, () => {
 				const values = field(`blur-${width}-${sigma}-${density}`, width, height, density);
 				const expected = referenceBlur(values, width, height, sigma, wrapX);
-				sameBits(gaussianBlur(values, width, height, sigma, wrapX), expected);
+				sameBits(gaussianBlur(values, { width, height, wrapX }, sigma), expected);
 				// Read at a few cells only, those cells are the same too.
 				const at = [0, width - 1, (height >> 1) * width + 3, values.length - 1];
-				const sparse = gaussianBlur(values, width, height, sigma, wrapX, at);
+				const sparse = gaussianBlur(values, { width, height, wrapX }, sigma, at);
 				for (const i of at) expect(sparse[i]).toBe(expected[i]);
 			});
 });
@@ -67,7 +67,7 @@ describe('the nearest seed', () => {
 							(_, r) => 0.2 + Math.cos(((r - height / 2) / height) * 2.8)
 						)
 					: 0.7;
-				const options: DistanceOptions = { width, height, cellWidth, cellHeight: 0.9, wrapX };
+				const options: Panel = { width, height, cellWidth, cellHeight: 0.9, wrapX };
 				const expected = referenceNearest((i) => seeds[i] === 1, options);
 				const actual = chamferNearest((i) => seeds[i] === 1, options);
 				sameBits(actual.distance, expected.distance);
@@ -129,7 +129,7 @@ function referenceBlur(
 
 function referenceNearest(
 	isSeed: (index: number) => boolean,
-	options: DistanceOptions
+	options: Panel
 ): { distance: Float32Array; source: Int32Array } {
 	const { width, height, cellHeight, wrapX = false } = options;
 	const widthAt = (row: number): number =>

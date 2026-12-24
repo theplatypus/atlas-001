@@ -1,3 +1,4 @@
+import type { LonLatPanel } from '../../fields/lonLatGrid.js';
 import type { WorldExtent } from '../../model/types.js';
 import { pointInRing, ringSignedArea } from '../../geometry/geometry.js';
 import type { Position } from '../../geometry/geometry.js';
@@ -33,14 +34,10 @@ import { simplifyPolyline } from '../../geometry/simplify.js';
  * coastline traced from the height field and one drawn round blocks of a mask.
  */
 
-export interface ContourGrid {
+/** A panel of the longitude-latitude raster, and what is traced on it. */
+export interface ContourGrid extends Pick<LonLatPanel, 'width' | 'height' | 'extent' | 'wrapX'> {
 	/** Row-major, row 0 at `extent.minY`, sampled at cell centres. */
 	values: Float32Array;
-	width: number;
-	height: number;
-	extent: WorldExtent;
-	/** Whether the left and right edges are the same meridian. */
-	wrapX: boolean;
 }
 
 /** A traced line, and whether it closes on itself. */

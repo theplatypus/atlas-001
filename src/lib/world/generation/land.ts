@@ -5,9 +5,10 @@ import {
 	FIELD_LAND_POTENTIAL
 } from '../model/types.js';
 import type { IslandOrigin, ReadonlyWorld } from '../model/types.js';
-import { lonLatGrid } from '../fields/grid.js';
+import { lonLatGrid, onePanel } from '../fields/grid.js';
+import type { FieldGrid } from '../fields/grid.js';
+import type { ScalarField } from '../fields/scalarField.js';
 import { signedCoastDistance } from './distanceField.js';
-import { gridGeometry } from './gridGeometry.js';
 import { resampleNearest } from './resample.js';
 import { AGREEMENT_MARGIN, signedLandField } from './steps/coastline.js';
 
@@ -111,12 +112,7 @@ function raiseToRaisedGround(
 		}
 	}
 	if (!any) return false;
-	const distance = raisedDistance(
-		raised,
-		mask.width,
-		mask.height,
-		gridGeometry(world.metadata.extent, mask.width, mask.height).wrapX
-	);
+	const distance = raisedDistance(raised, mask.grid);
 	for (let i = 0; i < values.length; i++) {
 		const island = distance[i]! * ISLAND_SLOPE;
 		if (island > values[i]!) values[i] = island;
@@ -125,39 +121,22 @@ function raiseToRaisedGround(
 }
 
 /** The last raised ground measured, and its distances. */
-let lastRaised:
-	{ raised: Float32Array; width: number; wrapX: boolean; distance: Float32Array } | undefined;
+let lastRaised: { raised: Float32Array; grid: FieldGrid; distance: Float32Array } | undefined;
 
 /**
  * Signed distance to the shores of the raised ground, in cells. Four stages
  * and the close-zoom detail ask for the same one in turn: it is kept, and
  * given again only for ground that is the same cell for cell.
  */
-function raisedDistance(
-	raised: Float32Array,
-	width: number,
-	height: number,
-	wrapX: boolean
-): Float32Array {
+function raisedDistance(raised: Float32Array, grid: FieldGrid): Float32Array {
 	const last = lastRaised;
-	if (
-		last &&
-		last.width === width &&
-		last.wrapX === wrapX &&
-		last.raised.length === raised.length
-	) {
+	if (last && last.grid === grid) {
 		let i = 0;
 		while (i < raised.length && raised[i] === last.raised[i]) i++;
 		if (i === raised.length) return last.distance;
 	}
-	const distance = signedCoastDistance(raised, {
-		width,
-		height,
-		cellWidth: 1,
-		cellHeight: 1,
-		wrapX
-	});
-	lastRaised = { raised, width, wrapX, distance };
+	const distance = signedCoastDistance(raised, { ...onePanel(grid), cellWidth: 1, cellHeight: 1 });
+	lastRaised = { raised, grid, distance };
 	return distance;
 }
 
@@ -174,22 +153,16 @@ export function islandAt(
 ): boolean {
 	const field = world.fields.get(FIELD_ISLANDS);
 	if (!field) return false;
-	const { width, height } = field;
-	const at = cellOf(world, x, y);
-	if (!at) return false;
-	const wrapX = gridGeometry(field.extent, width, height).wrapX;
-	for (let dr = -1; dr <= 1; dr++) {
-		for (let dc = -1; dc <= 1; dc++) {
-			const r = at.row + dr;
-			let c = at.col + dc;
-			if (r < 0 || r >= height) continue;
-			if (c < 0 || c >= width) {
-				if (!wrapX) continue;
-				c = (c + width) % width;
-			}
-			const value = field.data[r * width + c]!;
-			if (origin === undefined ? value >= 0.5 : Math.round(value) === origin) return true;
-		}
+	const at = cellOf(field, x, y);
+	if (at < 0) return false;
+	const stands = (i: number): boolean => {
+		const value = field.data[i]!;
+		return origin === undefined ? value >= 0.5 : Math.round(value) === origin;
+	};
+	if (stands(at)) return true;
+	for (let d = 1; d <= 8; d++) {
+		const j = field.grid.neighbour(at, d);
+		if (j >= 0 && stands(j)) return true;
 	}
 	return false;
 }
@@ -201,23 +174,16 @@ export function islandOriginAt(
 	y: number
 ): IslandOrigin | undefined {
 	const field = world.fields.get(FIELD_ISLANDS);
-	const at = cellOf(world, x, y);
-	if (!field || !at) return undefined;
-	const value = field.data[at.row * field.width + at.col]!;
+	const at = field ? cellOf(field, x, y) : -1;
+	if (!field || at < 0) return undefined;
+	const value = field.data[at]!;
 	return value >= 0.5 ? (Math.round(value) as IslandOrigin) : undefined;
 }
 
-/** The islands cell a place falls in, or undefined without islands or outside them. */
-function cellOf(
-	world: ReadonlyWorld,
-	x: number,
-	y: number
-): { row: number; col: number } | undefined {
-	const field = world.fields.get(FIELD_ISLANDS);
-	if (!field) return undefined;
-	const { extent, width, height } = field;
-	const col = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * width);
-	const row = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * height);
-	if (row < 0 || row >= height || col < 0 || col >= width) return undefined;
-	return { row, col };
+/**
+ * The islands cell a place falls in, or -1 outside them. A longitude past the
+ * antimeridian is outside, on a planet too.
+ */
+function cellOf({ extent, grid }: ScalarField, x: number, y: number): number {
+	return x < extent.minX || x >= extent.maxX ? -1 : grid.cellAt(x, y);
 }

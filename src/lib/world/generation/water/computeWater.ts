@@ -1,7 +1,7 @@
-import { DIRECTION_COL, DIRECTION_ROW } from '../flow/types.js';
-import { wrapColumn } from '../flow/computeFlow.js';
+import { isDiagonal } from '../../fields/directions.js';
+import { gridOf } from '../../fields/grid.js';
+import type { GridSpec } from '../../fields/grid.js';
 import { flowSplitter } from '../flow/mfd.js';
-import type { FlowGeometry } from '../flow/types.js';
 
 /**
  * The water-balance boundary: plain numbers and TypedArrays only, like the
@@ -26,13 +26,11 @@ export interface WaterParams {
 }
 
 export interface WaterInput {
-	width: number;
-	height: number;
-	wrapX: boolean;
+	grid: GridSpec;
 	/** D8 codes from flow routing; 0 for no outflow. */
 	direction: Float32Array;
-	/** How the flow stage shared water among lower neighbours, as `mfd.ts` codes it, and the grid's geometry. */
-	diffuse?: { spread: Float32Array; geometry: FlowGeometry };
+	/** How the flow stage shared water among lower neighbours, as `mfd.ts` codes it. */
+	diffuse?: Float32Array;
 	/** Elevation, and the same after depression filling, in metres. */
 	elevation: Float32Array;
 	filled: Float32Array;
@@ -122,26 +120,23 @@ export function runoff(precipitation: number, evaporation: number): number {
  */
 export function computeWater(input: WaterInput): WaterOutput {
 	const started = Date.now();
-	const { width, height, wrapX, direction, elevation, filled, landMask, params } = input;
-	const cells = width * height;
+	const { direction, elevation, filled, landMask, params } = input;
+	const grid = gridOf(input.grid);
+	const cells = grid.cellCount;
 	const influence = Math.min(1, Math.max(0, params.climateInfluence));
 
 	// --- downstream neighbour and a topological order over them ---
 	const downstream = new Int32Array(cells).fill(-1);
 	const inDegree = new Int32Array(cells);
 	for (let i = 0; i < cells; i++) {
-		const d = direction[i]!;
-		if (d === 0) continue;
-		const row = ((i / width) | 0) + DIRECTION_ROW[d]!;
-		const col = wrapColumn((i % width) + DIRECTION_COL[d]!, width, wrapX);
-		if (row < 0 || col < 0 || row >= height) continue;
-		const j = row * width + col;
+		const j = grid.neighbour(i, direction[i]!);
+		if (j < 0) continue;
 		downstream[i] = j;
 		inDegree[j] = inDegree[j]! + 1;
 	}
 	// Where the flow stage spread a cell's water, it runs to several cells.
-	const spread = input.diffuse?.spread;
-	const splitter = input.diffuse && flowSplitter(input.diffuse.geometry, width, height, filled);
+	const spread = input.diffuse;
+	const splitter = spread && flowSplitter(grid, filled);
 	const splits = (i: number): boolean => spread !== undefined && spread[i]! > 0;
 	if (splitter) {
 		for (let i = 0; i < cells; i++) {
@@ -207,14 +202,9 @@ export function computeWater(input: WaterInput): WaterOutput {
 			members.push(i);
 			if (rank[i]! > rank[exit]!) exit = i;
 			if (filled[i]! < spill) spill = filled[i]!;
-			const row = (i / width) | 0;
-			const col = i % width;
 			for (let d = 1; d <= 8; d++) {
-				const nr = row + DIRECTION_ROW[d]!;
-				const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
-				if (nr < 0 || nc < 0 || nr >= height) continue;
-				const j = nr * width + nc;
-				if (basin[j] === -1 && filledHere(j)) {
+				const j = grid.neighbour(i, d);
+				if (j >= 0 && basin[j] === -1 && filledHere(j)) {
 					basin[j] = id;
 					stack.push(j);
 				}
@@ -244,8 +234,7 @@ export function computeWater(input: WaterInput): WaterOutput {
 			// Seepage scales with the wetted width, which grows as the square
 			// root of the flow: so it is the root of the flow that falls,
 			// steadily, mile after dry mile.
-			const d = direction[i]!;
-			const step = DIRECTION_ROW[d] !== 0 && DIRECTION_COL[d] !== 0 ? Math.SQRT2 : 1;
+			const step = isDiagonal(direction[i]!) ? Math.SQRT2 : 1;
 			const root = Math.sqrt(q) - loss * dryness[i]! * step;
 			q = root > 0 ? root * root : 0;
 		}

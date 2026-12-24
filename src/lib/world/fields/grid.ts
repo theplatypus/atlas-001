@@ -36,10 +36,17 @@ export interface Panel {
 	height: number;
 	/** Whether the first and last columns are neighbours. */
 	wrapX?: boolean;
-	/** Ground width of a cell in each row, in degrees of arc; one number where every row is alike. */
+	/**
+	 * Ground width of a cell in each row, in degrees of arc: a degree of
+	 * longitude covers less ground the further it is from the equator. One
+	 * number where every row is alike.
+	 */
 	cellWidth: number | Float64Array;
 	cellHeight: number;
 }
+
+/** What of a panel a kernel needs that counts in cells. */
+export type PanelShape = Pick<Panel, 'width' | 'height' | 'wrapX'>;
 
 /**
  * How the cells of a field lie on the world: where they are, how much ground

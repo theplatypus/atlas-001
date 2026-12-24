@@ -22,10 +22,7 @@ import {
 	GRAPH_RIVERS,
 	GRAPH_SKELETON_VALLEYS
 } from '../../model/types.js';
-import { DIRECTION_COL, DIRECTION_ROW } from '../flow/types.js';
 import { FLOW_CHANNEL } from '../flow/mfd.js';
-import { wrapColumn } from '../flow/computeFlow.js';
-import { gridGeometry } from '../gridGeometry.js';
 import { arcDistance, lonScale } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
 import { quantize, simplifyPolyline } from '../../geometry/simplify.js';
@@ -55,6 +52,7 @@ import type { Stem } from '../rivers/joinStems.js';
 import { boundsOf, nearestOn, SegmentGrid } from '../rivers/segmentGrid.js';
 import { splitStems } from '../rivers/splitStems.js';
 import type { Apex, StemCourse } from '../rivers/splitStems.js';
+import { asLonLat, cellName } from '../../fields/grid.js';
 import { ScalarField } from '../../fields/scalarField.js';
 import { burnValleys } from '../../skeleton/burn.js';
 import { skeletonCurves, valleySubset } from '../../skeleton/curves.js';
@@ -285,16 +283,12 @@ export const riversStep: GenerationStep<RiverParams> = {
 			};
 		}
 
-		const width = direction.width;
-		const gridHeight = direction.height;
-		const cells = width * gridHeight;
+		const grid = asLonLat(direction.grid);
+		const cells = grid.cellCount;
 		const extent = world.metadata.extent;
 		const spanX = extent.maxX - extent.minX;
 		const spanY = extent.maxY - extent.minY;
-		const positionOf = (index: number): Position => [
-			extent.minX + (((index % width) + 0.5) / width) * spanX,
-			extent.minY + ((((index / width) | 0) + 0.5) / gridHeight) * spanY
-		];
+		const positionOf = (index: number): Position => grid.lonLatOf(index, [0, 0]);
 
 		// Convert the catchment area into a cell count for this particular grid.
 		// Cell area varies by latitude, so use the mean: a threshold that shifted
@@ -337,21 +331,15 @@ export const riversStep: GenerationStep<RiverParams> = {
 			if (spread && spread[i] !== FLOW_CHANNEL) continue;
 			if (water[i]! >= threshold && lakeAt(i) < 0) isRiver[i] = 1;
 		}
-		const grid = gridGeometry(extent, width, gridHeight);
-		const cellSize = Math.max(spanX / width, spanY / gridHeight);
-		const finestCell = Math.min(spanX / width, spanY / gridHeight);
+		const { cellSize } = grid;
+		const finestCell = Math.min(grid.columnDegrees, grid.cellHeight);
 		const meanderNoise = createSurfaceNoise(
 			rngFromString(`${context.seedNamespace}::meander`),
 			extent
 		);
 		const next = new Int32Array(cells).fill(-1);
 		for (let i = 0; i < cells; i++) {
-			const d = direction.data[i]!;
-			if (d === 0) continue;
-			const row = ((i / width) | 0) + DIRECTION_ROW[d]!;
-			const col = wrapColumn((i % width) + DIRECTION_COL[d]!, width, grid.wrapX);
-			if (row < 0 || col < 0 || row >= gridHeight) continue;
-			next[i] = row * width + col;
+			next[i] = grid.neighbour(i, direction.data[i]!);
 			if (isRiver[i]) downstream[i] = next[i]!;
 		}
 		// A lake's outflow starts on the cell its water leaves the lake into.
@@ -401,7 +389,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const geometryChanges: GeometryPatch[] = [
 			{ kind: 'removeGeometryPrefix', prefix: RIVER_GEOMETRY_PREFIX }
 		];
-		const nodeId = (index: number): string => `rv_r${(index / width) | 0}c${index % width}`;
+		const nodeId = (index: number): string => `rv_${cellName(grid, index)}`;
 
 		const addNode = (index: number, kind: RiverNodeKind): string => {
 			const id = nodeId(index);
@@ -870,11 +858,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const skeletonValleys = world.graphs.get(GRAPH_SKELETON_VALLEYS);
 		if (skeletonValleys && skeletonValleys.order > 0) {
 			const curves = skeletonCurves(skeletonValleys);
-			const valleyOf = valleyReaches(
-				reaches,
-				burnValleys(curves, extent, width, gridHeight).cells,
-				cells
-			);
+			const valleyOf = valleyReaches(reaches, burnValleys(curves, grid).cells, cells);
 			if (valleyOf.size > 0) {
 				const skeletonParams = {
 					...DEFAULT_SKELETON_PARAMS,
@@ -1350,20 +1334,8 @@ export const riversStep: GenerationStep<RiverParams> = {
 		);
 
 		/** Whether a point lies on a delta lobe or beside one. */
-		const besideLobe = ([x, y]: Position): boolean => {
-			const row = Math.floor(((y - extent.minY) / spanY) * gridHeight);
-			const col = Math.floor(((x - extent.minX) / spanX) * width);
-			for (let dr = -1; dr <= 1; dr++) {
-				for (let dc = -1; dc <= 1; dc++) {
-					const r = row + dr;
-					const c = grid.wrapX ? (((col + dc) % width) + width) % width : col + dc;
-					if (r >= 0 && r < gridHeight && c >= 0 && c < width && lobes![r * width + c]! > 0) {
-						return true;
-					}
-				}
-			}
-			return false;
-		};
+		const besideLobe = ([x, y]: Position): boolean =>
+			grid.cellsRound(x, y).some((i) => lobes![i]! > 0);
 
 		// --- deltas: branches off the channel as it is now drawn ---
 		const deltas = new Map<

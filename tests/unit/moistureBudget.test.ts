@@ -4,7 +4,7 @@ import {
 	prevailingWind
 } from '../../src/lib/world/generation/climate/computeClimate.js';
 import type { ClimateInput, ClimateParams } from '../../src/lib/world/generation/climate/types.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+import { asLonLat } from '../../src/lib/world/fields/grid.js';
 import { landFromElevation } from '../../src/lib/world/generation/land.js';
 import { climateStep } from '../../src/lib/world/generation/steps/climate.js';
 import { waterStep } from '../../src/lib/world/generation/steps/water.js';
@@ -38,12 +38,9 @@ function rows(
 	}
 	return {
 		seed: 'moisture-budget',
-		extent,
+		grid: { kind: 'lonlat', width, height: gridHeight, extent },
 		height,
 		landMask,
-		width,
-		gridHeight,
-		geometry: gridGeometry(extent, width, gridHeight),
 		params: { ...PARAMS, ...overrides },
 		sites: new Float64Array(0)
 	};
@@ -70,12 +67,9 @@ describe('air that keeps its water', () => {
 			const { width, height: gridHeight } = height;
 			const { budget, moisture, lakes } = computeClimate({
 				seed: 'budget',
-				extent,
+				grid: height.grid.spec,
 				height: height.data as Float32Array,
 				landMask: landFromElevation(world, width, gridHeight),
-				width,
-				gridHeight,
-				geometry: gridGeometry(extent, width, gridHeight),
 				params: { ...PARAMS, moistureMixing: 0 },
 				sites: new Float64Array(0),
 				drainage: {
@@ -88,7 +82,7 @@ describe('air that keeps its water', () => {
 				lakes!.some((wet) => wet === 1),
 				'has lakes'
 			).toBe(true);
-			const { cellWidth } = gridGeometry(extent, width, gridHeight);
+			const { cellWidth } = asLonLat(height.grid);
 			for (let row = 0; row < gridHeight; row++) {
 				// The rain as it is on the map, not as the walk counted it.
 				let fallen = 0;
@@ -158,12 +152,9 @@ describe('air that keeps its water', () => {
 		}
 		const input: ClimateInput = {
 			seed: 'lake',
-			extent,
+			grid: { kind: 'lonlat', width, height: gridHeight, extent },
 			height,
 			landMask,
-			width,
-			gridHeight,
-			geometry: gridGeometry(extent, width, gridHeight),
 			params: PARAMS,
 			sites: new Float64Array(0)
 		};

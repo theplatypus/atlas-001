@@ -1,9 +1,9 @@
-import { KM_PER_DEGREE } from '../../skeleton/domain.js';
+import { isDiagonal } from '../../fields/directions.js';
+import type { FieldGrid } from '../../fields/grid.js';
+import { KM_PER_DEGREE } from '../../fields/lonLatGrid.js';
 import { hypot } from '../../geometry/hypot.js';
-import { receiverOf, stepLength, strandedCells, wrapColumn } from './computeFlow.js';
+import { strandedCells } from './computeFlow.js';
 import type { RoutingGrid } from './computeFlow.js';
-import { DIRECTION_COL, DIRECTION_ROW } from './types.js';
-import type { FlowGeometry } from './types.js';
 
 /**
  * Multiple flow directions: on open ground where no channel has formed yet,
@@ -54,49 +54,37 @@ export interface FlowSplitter {
  * stages both take it from here, so discharge splits exactly as the
  * accumulation did.
  */
-export function flowSplitter(
-	geometry: FlowGeometry,
-	width: number,
-	height: number,
-	filled: Float32Array
-): FlowSplitter {
-	const { wrapX } = geometry;
+export function flowSplitter(grid: FieldGrid, filled: Float32Array): FlowSplitter {
+	const { offsets } = grid;
 	const share = new Float64Array(9);
 	const to = new Int32Array(9);
 	const slopes = new Float64Array(9);
-	// Per row and direction code: metres to that neighbour, and the width of
-	// the contour water crosses on its way there. Water is not handed on row by
-	// row, so every row's are worked out once, up front.
-	const steps = new Float64Array(9 * height);
-	const contours = new Float64Array(9 * height);
-	for (let row = 0; row < height; row++) {
-		const high = geometry.cellHeight;
-		const wide = geometry.cellWidth[row]!;
+	// As the grid's own steps: metres to each neighbour, and the width of the
+	// contour water crosses on its way there.
+	const steps = grid.steps.map((degrees) => degrees * KM_PER_DEGREE * 1000);
+	const contours = new Float64Array(steps.length);
+	for (let from = 0; from < steps.length; from += 9) {
+		const wide = grid.steps[from + 5]!;
+		const high = grid.steps[from + 7]!;
 		for (let d = 1; d <= 8; d++) {
-			steps[9 * row + d] = stepLength(geometry, row, d) * KM_PER_DEGREE * 1000;
-			contours[9 * row + d] =
-				DIRECTION_ROW[d] === 0
+			contours[from + d] = isDiagonal(d)
+				? hypot(wide, high) / 4
+				: d === 4 || d === 5
 					? high / 2
-					: DIRECTION_COL[d] === 0
-						? wide / 2
-						: hypot(wide, high) / 4;
+					: wide / 2;
 		}
 	}
 	const lower = (i: number): void => {
-		const row = (i / width) | 0;
-		const col = i - row * width;
+		const inside = !grid.onEdge(i);
 		const here = filled[i]!;
 		for (let d = 1; d <= 8; d++) {
-			const nr = row + DIRECTION_ROW[d]!;
-			let nc = col + DIRECTION_COL[d]!;
-			if (nc < 0 || nc >= width) nc = wrapColumn(nc, width, wrapX);
-			const j = nr < 0 || nc < 0 || nr >= height ? -1 : nr * width + nc;
+			const j = inside ? i + offsets[d]! : grid.edgeNeighbour(i, d);
 			to[d] = j >= 0 && filled[j]! < here ? j : -1;
 		}
 	};
 	const shares = (i: number, direction: number, spread: number): void => {
 		lower(i);
-		const at = 9 * ((i / width) | 0);
+		const at = 9 * grid.stepClass(i);
 		const here = filled[i]!;
 		let steepest = 0;
 		for (let d = 1; d <= 8; d++) {
@@ -136,7 +124,7 @@ export function flowSplitter(
  * order read backwards still hands each total on whole.
  */
 export function accumulateDiffuse(
-	grid: RoutingGrid,
+	{ grid, landMask }: RoutingGrid,
 	direction: Float32Array,
 	order: Int32Array,
 	reached: number,
@@ -149,14 +137,13 @@ export function accumulateDiffuse(
 	/** Cells whose water makes a channel. */
 	channel: number
 ): { accumulation: Float32Array; diffuse: Float32Array } {
-	const cells = grid.width * grid.height;
-	const { landMask } = grid;
+	const cells = grid.cellCount;
 	// As stored, so that whoever reads it back splits by the same number.
 	const spread = Math.fround(diffuseFlow);
 	const accumulation = new Float32Array(cells);
 	const diffuse = new Float32Array(cells);
 	for (let i = 0; i < cells; i++) accumulation[i] = landMask[i]! >= 0.5 ? 1 : 0;
-	const splitter = flowSplitter(grid, grid.width, grid.height, filled);
+	const splitter = flowSplitter(grid, filled);
 	const { share, to } = splitter;
 	const handOn = (i: number, maySpread: boolean): void => {
 		if (landMask[i]! < 0.5) return;
@@ -177,7 +164,7 @@ export function accumulateDiffuse(
 				return;
 			}
 		}
-		const j = receiverOf(grid, i, direction[i]!);
+		const j = grid.neighbour(i, direction[i]!);
 		if (j >= 0) accumulation[j] = accumulation[j]! + total;
 	};
 	for (let k = reached - 1; k >= 0; k--) handOn(order[k]!, true);

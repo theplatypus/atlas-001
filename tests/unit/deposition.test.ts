@@ -18,7 +18,7 @@ import {
 import type { World } from '../../src/lib/world/model/types.js';
 import { createWorldDetail, snapshotForDetail } from '../../src/lib/world/detail/index.js';
 import { biomeByIndex } from '../../src/lib/world/biome/biomes.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+import { asLonLat } from '../../src/lib/world/fields/grid.js';
 import {
 	DELIVERY,
 	deposit,
@@ -53,12 +53,8 @@ function inputOf(world: World, deposition = 1): DepositionInput {
 	const height = world.fields.require(FIELD_HEIGHT);
 	const runoff = world.fields.require(FIELD_PRECLIMATE_RUNOFF);
 	const data = (id: string) => world.fields.require(id).data as Float32Array;
-	const { extent } = world.metadata;
 	return {
-		extent,
-		width: height.width,
-		height: height.height,
-		geometry: gridGeometry(extent, height.width, height.height),
+		grid: asLonLat(height.grid),
 		elevation: height.data as Float32Array,
 		mask: data(FIELD_LAND_MASK),
 		target: data(FIELD_SKELETON_TARGET),
@@ -72,9 +68,9 @@ function inputOf(world: World, deposition = 1): DepositionInput {
 	};
 }
 
-const areaIn = ({ geometry, width }: DepositionInput) => {
+const areaIn = ({ grid }: DepositionInput) => {
 	return (i: number): number =>
-		geometry.cellWidth[(i / width) | 0]! * geometry.cellHeight * KM_PER_DEGREE ** 2;
+		grid.cellWidth[(i / grid.columns) | 0]! * grid.cellHeight * KM_PER_DEGREE ** 2;
 };
 
 /** 8-connected groups of the cells set in `cells`, on a grid that does not wrap. */
@@ -167,9 +163,9 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 
 	it('follows the rivers’ valleys', () => {
 		const { receiver } = routeSediment(input);
-		const { curves, extent, width, height } = input;
+		const { curves, grid } = input;
 		const { valleys } = curves;
-		const { cells } = burnValleys(curves, extent, width, height);
+		const { cells } = burnValleys(curves, grid);
 		const area = areaIn(input);
 		const byValley = new Map<number, Set<number>>();
 		cells.forEach((path, c) => byValley.set(c, new Set(path)));
@@ -235,7 +231,8 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 
 	it('builds lobes off the coast, of two cells or more, above the sea', () => {
 		const after = filled.fields.require(FIELD_HEIGHT).data;
-		const { width, height, mask } = input;
+		const { mask } = input;
+		const { columns: width, rows: height } = input.grid;
 		const found = groups(lobes, width, height);
 		expect(found.length).toBeGreaterThan(0);
 		for (const cells of found) {
@@ -255,7 +252,8 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 
 	it('builds each lobe with no more than its drainage brought to the sea', () => {
 		const { receiver, order, reached } = routeSediment(input);
-		const { width, height, elevation, target } = input;
+		const { elevation, target } = input;
+		const { columns: width, rows: height } = input.grid;
 		const area = areaIn(input);
 		const load = new Float64Array(elevation.length);
 		for (let k = reached - 1; k >= 0; k--) {
@@ -293,10 +291,11 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 
 /** Of the big valleys leaving the mountains onto open land, how many lay a fan there. */
 function fans(world: World, input: DepositionInput): { fans: number; valleys: number } {
-	const { width, height, elevation, target, share, curves, extent } = input;
+	const { grid, elevation, target, share, curves } = input;
+	const { columns: width, rows: height } = grid;
 	const sediment = world.fields.require(FIELD_SEDIMENT).data;
 	const { receiver, order, reached } = routeSediment(input);
-	const { cells } = burnValleys(curves, extent, width, height);
+	const { cells } = burnValleys(curves, grid);
 	const { valleys } = curves;
 	const area = areaIn(input);
 	const outlets = new Set<string>();

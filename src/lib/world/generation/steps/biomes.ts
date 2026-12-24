@@ -16,7 +16,7 @@ import {
 } from '../../model/types.js';
 import { BIOMES, classifyBiome, classifyBiomeIndex } from '../../biome/biomes.js';
 import type { BiomeId } from '../../biome/biomes.js';
-import { gridGeometry } from '../gridGeometry.js';
+import { asLonLat } from '../../fields/grid.js';
 import { rasterizeRegions, regionOrder } from '../regionRaster.js';
 import { landFromElevation } from '../land.js';
 
@@ -126,20 +126,12 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		// The land biome covering most of each region, counted over the land
 		// cells inside its polygon, weighted by the ground each covers. From
 		// the polygons, so it is the biome of the region as drawn.
-		const extent = temperature.extent;
-		const owner = rasterizeRegions(
-			world,
-			regions,
-			extent,
-			width,
-			height,
-			gridGeometry(extent, width, height).wrapX
-		);
+		const grid = asLonLat(temperature.grid);
+		const owner = rasterizeRegions(world, regions, grid);
 		const indexOf = new Map(regionOrder(regions).map((id, index) => [id, index]));
 		const landShares = new Map<number, Float64Array>();
 		for (let row = 0; row < height; row++) {
-			const latitude = extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY);
-			const area = Math.cos((latitude * Math.PI) / 180);
+			const area = Math.cos((grid.latitude(row) * Math.PI) / 180);
 			for (let col = 0; col < width; col++) {
 				const i = row * width + col;
 				const region = owner[i]!;

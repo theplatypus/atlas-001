@@ -12,7 +12,7 @@ import {
 	GRAPH_SKELETON_VALLEYS
 } from '../../src/lib/world/model/types.js';
 import type { World } from '../../src/lib/world/model/types.js';
-import { computeFlow, receiverOf } from '../../src/lib/world/generation/flow/computeFlow.js';
+import { computeFlow } from '../../src/lib/world/generation/flow/computeFlow.js';
 import {
 	channelCells,
 	FLOW_CHANNEL,
@@ -22,7 +22,7 @@ import {
 import { burnValleys } from '../../src/lib/world/skeleton/burn.js';
 import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import type { FlowInput } from '../../src/lib/world/generation/flow/types.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+import { asLonLat, lonLatGrid } from '../../src/lib/world/fields/grid.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
 import { computeFlow as referenceFlow } from './fixtures/computeFlowReference.js';
 
@@ -46,12 +46,10 @@ describe('shared routing', () => {
 		for (const wander of [0, 1, 2]) {
 			expectSameAsReference({
 				extent: world.metadata.extent,
+				grid: height.grid.spec,
 				height: height.data as Float32Array,
-				width: height.width,
-				height_: height.height,
 				landMask: resampleNearest(land.data as Float32Array, land.grid, height.grid),
 				params: { fillEpsilon: 0.01, drainAtBorder: true, wander, diffuseFlow: 0 },
-				geometry: gridGeometry(world.metadata.extent, height.width, height.height),
 				seed: 12345
 			});
 		}
@@ -65,12 +63,10 @@ describe('shared routing', () => {
 		for (let i = 0; i < height.length; i++) height[i] = Math.sin(i * 0.37) * 300 + (i % 7) * 11;
 		expectSameAsReference({
 			extent,
+			grid: { kind: 'lonlat', width, height: rows, extent },
 			height,
-			width,
-			height_: rows,
 			landMask: new Float32Array(width * rows).fill(1),
 			params: { fillEpsilon: 0.01, drainAtBorder: false, wander: 1 },
-			geometry: gridGeometry(extent, width, rows),
 			seed: 7
 		});
 	});
@@ -85,9 +81,8 @@ describe('water split among lower neighbours', () => {
 			return 5000 - metres * (east * (i % size) + south * Math.floor(i / size));
 		});
 		const splitter = flowSplitter(
-			{ wrapX: false, cellWidth: new Float64Array(size).fill(1), cellHeight: 1 },
-			size,
-			size,
+			// Across the equator, where cells of one degree are square to within a thousandth.
+			lonLatGrid({ minX: 0, minY: -2.5, maxX: size, maxY: 2.5 }, size, size),
 			filled
 		);
 		splitter.shares(12, 5, spread);
@@ -151,7 +146,7 @@ describe.each([
 	});
 
 	it('spreads only from open ground with no channel, and keeps channels to one way', () => {
-		const { width, height, extent } = spread.fields.require(FIELD_HEIGHT);
+		const { extent, grid } = spread.fields.require(FIELD_HEIGHT);
 		const elevation = data(spread, FIELD_HEIGHT) as Float32Array;
 		const filled = data(spread, FIELD_FILLED_HEIGHT);
 		const accumulation = data(spread, FIELD_FLOW_ACCUMULATION);
@@ -162,13 +157,7 @@ describe.each([
 			spread.graphs.require(GRAPH_SKELETON_VALLEYS),
 			spread.graphs.require(GRAPH_SKELETON_RIDGES)
 		);
-		const { bed } = burnValleys(curves, extent, width, height);
-		const grid = {
-			...gridGeometry(extent, width, height),
-			width,
-			height,
-			landMask: elevation
-		};
+		const { bed } = burnValleys(curves, asLonLat(grid));
 		let spreading = 0;
 		for (let i = 0; i < elevation.length; i++) {
 			if (elevation[i]! <= 0) {
@@ -177,7 +166,7 @@ describe.each([
 			}
 			if (accumulation[i]! >= channel) {
 				expect(diffuse[i]).toBe(FLOW_CHANNEL);
-				const j = receiverOf(grid, i, direction[i]!);
+				const j = grid.neighbour(i, direction[i]!);
 				if (j >= 0) expect(accumulation[j]!).toBeGreaterThanOrEqual(accumulation[i]!);
 			} else if (diffuse[i]! > 0) {
 				spreading += 1;

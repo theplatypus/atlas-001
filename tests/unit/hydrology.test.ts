@@ -19,8 +19,8 @@ import { burnValleys } from '../../src/lib/world/skeleton/burn.js';
 import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { computeFlow } from '../../src/lib/world/generation/flow/computeFlow.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
-import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/generation/flow/types.js';
+import { asLonLat } from '../../src/lib/world/fields/grid.js';
+import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/fields/directions.js';
 import { validateRiverDag } from '../../src/lib/world/graph/riverDag.js';
 
 const RESOLUTION = 96;
@@ -60,12 +60,10 @@ describe('flow routing', () => {
 		const extent = { minX: 0, minY: 0, maxX: 16, maxY: 16 };
 		const output = computeFlow({
 			extent,
+			grid: { kind: 'lonlat', width: size, height: size, extent },
 			height,
-			width: size,
-			height_: size,
 			landMask,
-			params: { fillEpsilon: 0.01, drainAtBorder: false },
-			geometry: gridGeometry(extent, size, size)
+			params: { fillEpsilon: 0.01, drainAtBorder: false }
 		});
 
 		for (let row = 0; row < size; row++) {
@@ -91,12 +89,10 @@ describe('flow routing', () => {
 		const extent = { minX: 0, minY: 0, maxX: 9, maxY: 9 };
 		const output = computeFlow({
 			extent,
+			grid: { kind: 'lonlat', width: size, height: size, extent },
 			height,
-			width: size,
-			height_: size,
 			landMask,
-			params: { fillEpsilon: 0.01, drainAtBorder: false },
-			geometry: gridGeometry(extent, size, size)
+			params: { fillEpsilon: 0.01, drainAtBorder: false }
 		});
 
 		const pit = 4 * size + 4;
@@ -121,12 +117,10 @@ describe('flow routing', () => {
 		const extent = { minX: 0, minY: 0, maxX: size, maxY: size };
 		const output = computeFlow({
 			extent,
+			grid: { kind: 'lonlat', width: size, height: size, extent },
 			height,
-			width: size,
-			height_: size,
 			landMask,
-			params: { fillEpsilon, drainAtBorder: false },
-			geometry: gridGeometry(extent, size, size)
+			params: { fillEpsilon, drainAtBorder: false }
 		});
 
 		for (let start = 1; start < size * size; start++) {
@@ -151,9 +145,7 @@ describe('flow routing', () => {
 				world.graphs.require(GRAPH_SKELETON_VALLEYS),
 				world.graphs.require(GRAPH_SKELETON_RIDGES)
 			),
-			original.extent,
-			original.width,
-			original.height
+			asLonLat(original.grid)
 		).bed;
 		for (let i = 0; i < original.data.length; i++) {
 			expect(filled.data[i]!).toBeGreaterThanOrEqual(
@@ -408,12 +400,10 @@ describe('flow accumulation order', () => {
 		const extent = { minX: 0, minY: 0, maxX: size, maxY: size };
 		const output = computeFlow({
 			extent,
+			grid: { kind: 'lonlat', width: size, height: size, extent },
 			height,
-			width: size,
-			height_: size,
 			landMask,
-			params: { fillEpsilon: 0.01, drainAtBorder: false },
-			geometry: gridGeometry(extent, size, size)
+			params: { fillEpsilon: 0.01, drainAtBorder: false }
 		});
 		const expected = referenceAccumulation(output.direction, output.filled, landMask, size, size);
 		expect(Array.from(output.accumulation)).toEqual(Array.from(expected));
@@ -429,12 +419,10 @@ describe('flow accumulation order', () => {
 		const extent = { minX: 0, minY: 0, maxX: size, maxY: size };
 		const output = computeFlow({
 			extent,
+			grid: { kind: 'lonlat', width: size, height: size, extent },
 			height,
-			width: size,
-			height_: size,
 			landMask,
-			params: { fillEpsilon: 0.01, drainAtBorder: false },
-			geometry: gridGeometry(extent, size, size)
+			params: { fillEpsilon: 0.01, drainAtBorder: false }
 		});
 		const expected = referenceAccumulation(output.direction, output.filled, landMask, size, size);
 		expect(Array.from(output.accumulation)).toEqual(Array.from(expected));

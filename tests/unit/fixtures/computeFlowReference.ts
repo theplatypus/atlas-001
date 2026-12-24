@@ -1,5 +1,8 @@
-import { DIRECTION_COL, DIRECTION_ROW } from '../../../src/lib/world/generation/flow/types.js';
+import { gridGeometry } from './gridReference.js';
 import type { FlowInput, FlowOutput } from '../../../src/lib/world/generation/flow/types.js';
+
+const DIRECTION_ROW = [0, -1, -1, -1, 0, 0, 1, 1, 1];
+const DIRECTION_COL = [0, -1, 0, 1, -1, 1, -1, 0, 1];
 
 /**
  * Depression filling, D8 flow direction and flow accumulation.
@@ -23,11 +26,10 @@ import type { FlowInput, FlowOutput } from '../../../src/lib/world/generation/fl
  */
 export function computeFlow(input: FlowInput): FlowOutput {
 	const started = Date.now();
-	const width = input.width;
-	const height = input.height_;
+	const { width, height } = input.grid;
 	const cells = width * height;
-	const { params, geometry } = input;
-	const { wrapX, cellWidth, cellHeight } = geometry;
+	const { params } = input;
+	const { wrapX, cellWidth, cellHeight } = gridGeometry(input.grid.extent, width, height);
 
 	/**
 	 * Length of a D8 step taken from a given row, in world units.
@@ -46,7 +48,7 @@ export function computeFlow(input: FlowInput): FlowOutput {
 		return Math.hypot(dx, cellHeight);
 	};
 
-	const { filled, order: floodOrder, reached } = priorityFlood(input, width, height);
+	const { filled, order: floodOrder, reached } = priorityFlood(input, width, height, wrapX);
 	let filledCells = 0;
 	for (let i = 0; i < cells; i++) {
 		if (filled[i]! > input.height[i]! + 1e-6) filledCells += 1;
@@ -150,7 +152,8 @@ export function computeFlow(input: FlowInput): FlowOutput {
 function priorityFlood(
 	input: FlowInput,
 	width: number,
-	height: number
+	height: number,
+	wrapX: boolean
 ): { filled: Float32Array; order: Int32Array; reached: number } {
 	const cells = width * height;
 	const filled = new Float32Array(cells);
@@ -168,7 +171,7 @@ function priorityFlood(
 			const isOcean = input.landMask[i]! < 0.5;
 			// With a wrapped grid the left and right columns are interior, so only
 			// the poles can act as an edge outlet.
-			const atEdge = input.geometry.wrapX
+			const atEdge = wrapX
 				? row === 0 || row === height - 1
 				: row === 0 || col === 0 || row === height - 1 || col === width - 1;
 			const isBorder = input.params.drainAtBorder && atEdge;
@@ -190,7 +193,7 @@ function priorityFlood(
 		const level = filled[i]!;
 		for (let d = 1; d <= 8; d++) {
 			const nr = row + DIRECTION_ROW[d]!;
-			const nc = wrapColumn(col + DIRECTION_COL[d]!, width, input.geometry.wrapX);
+			const nc = wrapColumn(col + DIRECTION_COL[d]!, width, wrapX);
 			if (nr < 0 || nc < 0 || nr >= height) continue;
 			const j = nr * width + nc;
 			if (visited[j]) continue;
