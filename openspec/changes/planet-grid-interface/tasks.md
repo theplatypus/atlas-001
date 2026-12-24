@@ -4,13 +4,13 @@ After every task, `npm run hashes` matches the baseline of task 1.1 for the thre
 
 ## 1. Baseline
 
-- [ ] 1.1 Record `npm run hashes -- --contents` for the three presets, and `npm run bench` inline and with `--threads`, three runs each, under `docs/planet-grid-interface/`. Verify that repeating the hashes gives the same file, inline and with `--threads`.
+- [x] 1.1 Record `npm run hashes -- --contents` for the three presets, and `npm run bench` inline and with `--threads`, three runs each, under `docs/planet-grid-interface/`. Verify that repeating the hashes gives the same file, inline and with `--threads`.
 
 ## 2. The grid
 
-- [ ] 2.1 Add `FieldGrid`, `GridSpec` and `gridOf` in `fields/grid.ts`, and `LonLatGrid` in `fields/lonLatGrid.ts` (design §1 to §5). Verify with unit tests, on a region, a high-latitude custom world and a planet, that it gives the same cell widths, areas, neighbours, step lengths, cells and bilinear reads as `gridGeometry`, `stepLength`, `receiverOf`, `cellAt`, `sampleGrid` and `ScalarField.sample`, bit for bit, at 10,000 places including both edges.
-- [ ] 2.2 Give `ScalarField` a `grid`, and route `sample` and `sampleNormalized` through it, clamping as today. Verify that `serialization.test.ts`, `worldFile.test.ts` and `planet.test.ts` pass unchanged.
-- [ ] 2.3 Read and write the optional `grid` of a field in both file formats (design §5). Verify the three `world-model` scenarios, and that a region, a continent and a planet saved before and after this task give the same bytes, the export time aside.
+- [x] 2.1 Add `FieldGrid`, `GridSpec` and `gridOf` in `fields/grid.ts`, and `LonLatGrid` in `fields/lonLatGrid.ts` (design §1 to §5). Verify with unit tests, on a region, a high-latitude custom world and a planet, that it gives the same cell widths, areas, neighbours, step lengths, cells and bilinear reads as `gridGeometry`, `stepLength`, `receiverOf`, `cellAt`, `sampleGrid` and `ScalarField.sample`, bit for bit, at 10,000 places including both edges.
+- [x] 2.2 Give `ScalarField` a `grid`, and route `sample` and `sampleNormalized` through it, clamping as today. Verify that `serialization.test.ts`, `worldFile.test.ts` and `planet.test.ts` pass unchanged.
+- [x] 2.3 Read and write the optional `grid` of a field in both file formats (design §5). Verify the three `world-model` scenarios, and that a region, a continent and a planet saved before and after this task give the same bytes, the export time aside.
 
 ## 3. Shared kernels
 

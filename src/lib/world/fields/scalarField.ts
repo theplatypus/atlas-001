@@ -1,4 +1,6 @@
 import type { WorldExtent } from '../model/types.js';
+import { gridOf, newLocated, readWeighted } from './grid.js';
+import type { FieldGrid, GridSpec } from './grid.js';
 
 /**
  * Continuous data lives in typed grids, never in graphs.
@@ -12,13 +14,19 @@ export interface ScalarFieldInit {
 	height: number;
 	extent: WorldExtent;
 	data?: Float32Array;
+	/** The grid it lies on: a longitude-latitude raster over its extent unless told otherwise. */
+	grid?: GridSpec;
 }
+
+const at = newLocated();
 
 export class ScalarField {
 	readonly width: number;
 	readonly height: number;
 	readonly extent: WorldExtent;
 	readonly data: Float32Array;
+	/** How its cells lie on the world. */
+	readonly grid: FieldGrid;
 
 	constructor(init: ScalarFieldInit) {
 		this.width = init.width;
@@ -28,6 +36,13 @@ export class ScalarField {
 		if (this.data.length !== this.width * this.height) {
 			throw new Error(
 				`ScalarField data length ${this.data.length} does not match ${this.width}x${this.height}`
+			);
+		}
+		const { width, height, extent } = this;
+		this.grid = gridOf(init.grid ?? { kind: 'lonlat', width, height, extent });
+		if (this.grid.columns !== width || this.grid.rows !== height) {
+			throw new Error(
+				`ScalarField of ${width}x${height} does not match its ${this.grid.columns}x${this.grid.rows} grid`
 			);
 		}
 	}
@@ -52,27 +67,15 @@ export class ScalarField {
 	 * by half a cell against the geometry drawn over it.
 	 */
 	sampleNormalized(u: number, v: number): number {
-		const col = Math.min(Math.max(Math.floor(u * this.width), 0), this.width - 1);
-		const row = Math.min(Math.max(Math.floor(v * this.height), 0), this.height - 1);
-		return this.get(row, col);
+		return this.data[this.grid.cellAtShare(u, v)]!;
 	}
 
-	/** Bilinear sample in world coordinates, on the same cell-centre grid. */
+	/**
+	 * Bilinear sample in world coordinates, on the same cell-centre grid. Held
+	 * at a planet's antimeridian rather than read across it.
+	 */
 	sample(x: number, y: number): number {
-		const { minX, minY, maxX, maxY } = this.extent;
-		const u = (x - minX) / (maxX - minX || 1);
-		const v = (y - minY) / (maxY - minY || 1);
-		const fx = Math.min(Math.max(u * this.width - 0.5, 0), this.width - 1);
-		const fy = Math.min(Math.max(v * this.height - 0.5, 0), this.height - 1);
-		const x0 = Math.floor(fx);
-		const y0 = Math.floor(fy);
-		const tx = fx - x0;
-		const ty = fy - y0;
-		const a = this.get(y0, x0);
-		const b = this.get(y0, x0 + 1);
-		const c = this.get(y0 + 1, x0);
-		const d = this.get(y0 + 1, x0 + 1);
-		return a * (1 - tx) * (1 - ty) + b * tx * (1 - ty) + c * (1 - tx) * ty + d * tx * ty;
+		return readWeighted(this.data, this.grid.locate(x, y, 'clamp', at));
 	}
 
 	minMax(): [number, number] {

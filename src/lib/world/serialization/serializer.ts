@@ -6,6 +6,8 @@ import type { Geometry } from '../geometry/geometry.js';
 import { GraphStore } from '../graph/graphStore.js';
 import { GeometryStore } from '../geometry/geometryStore.js';
 import { FieldStore, ScalarField } from '../fields/fieldStore.js';
+import { gridOf } from '../fields/grid.js';
+import type { GridSpec } from '../fields/grid.js';
 import type { WorldExtent } from '../model/types.js';
 import { hashArtifact, orderedSteps } from '../pipeline/pipeline.js';
 import {
@@ -27,10 +29,16 @@ import { migrateLoaded } from './migrate.js';
 /** The version of the JSON document. The binary file's is `CONTAINER_VERSION`. */
 export const FORMAT_VERSION = 1;
 
-export interface SerializedScalarField {
+/** What a file says of a field, besides its values. */
+interface FieldShape {
 	width: number;
 	height: number;
 	extent: WorldExtent;
+	/** The grid it lies on. Left out for a longitude-latitude raster of that size and extent. */
+	grid?: GridSpec;
+}
+
+export interface SerializedScalarField extends FieldShape {
 	/** base64 of the little-endian Float32 buffer. */
 	data: string;
 }
@@ -81,11 +89,30 @@ function encodeFloat32(data: Float32Array): string {
 	return btoa(binary);
 }
 
-function decodeFloat32(encoded: string): Float32Array {
+function decodeBase64(encoded: string): ArrayBuffer {
 	const binary = atob(encoded);
 	const bytes = new Uint8Array(binary.length);
 	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-	return new Float32Array(bytes.buffer);
+	return bytes.buffer;
+}
+
+function shapeOf({ width, height, extent, grid }: ScalarField): FieldShape {
+	const { spec } = grid;
+	const named: string = spec.kind;
+	return { width, height, extent: { ...extent }, ...(named === 'lonlat' ? {} : { grid: spec }) };
+}
+
+/** A field as a file holds it, or an error naming it when its grid is unknown or does not fit. */
+function fieldFrom(id: string, shape: FieldShape, values: ArrayBuffer): ScalarField {
+	const { width, height, extent, grid } = shape;
+	try {
+		if (grid) gridOf(grid);
+		return new ScalarField({ width, height, extent, grid, data: new Float32Array(values) });
+	} catch (cause) {
+		const on = grid ? `"${String(grid.kind)}"` : 'longitude-latitude';
+		const why = cause instanceof Error ? cause.message : String(cause);
+		throw new Error(`Cannot read the field "${id}" on its ${on} grid: ${why}`, { cause });
+	}
 }
 
 /**
@@ -97,12 +124,7 @@ export class JsonWorldSerializer {
 		const fields: Record<string, SerializedScalarField> = {};
 		for (const id of world.fields.ids()) {
 			const field = world.fields.require(id);
-			fields[id] = {
-				width: field.width,
-				height: field.height,
-				extent: field.extent,
-				data: encodeFloat32(field.data)
-			};
+			fields[id] = { ...shapeOf(field), data: encodeFloat32(field.data) };
 		}
 		return {
 			formatVersion: FORMAT_VERSION,
@@ -126,15 +148,7 @@ export class JsonWorldSerializer {
 		}
 		const fields = new FieldStore();
 		for (const [id, serialized] of Object.entries(doc.fields ?? {})) {
-			fields.set(
-				id,
-				new ScalarField({
-					width: serialized.width,
-					height: serialized.height,
-					extent: serialized.extent,
-					data: decodeFloat32(serialized.data)
-				})
-			);
+			fields.set(id, fieldFrom(id, serialized, decodeBase64(serialized.data)));
 		}
 		const world: World = {
 			metadata: structuredClone(doc.metadata),
@@ -213,7 +227,14 @@ export class BinaryWorldSerializer implements WorldSerializer {
 		await Promise.all(
 			container.chunks.map(async (chunk) => {
 				const data = await container.read(chunk);
-				await intact(`chunk "${chunk.name}"`, () => readChunk(world, chunk, data));
+				if (chunk.name.startsWith(FIELD_PREFIX)) {
+					// A field that does not fit its grid is not damaged: it says so itself.
+					const id = chunk.name.slice(FIELD_PREFIX.length);
+					const shape = (chunk.info ?? {}) as unknown as FieldShape;
+					world.fields.set(id, fieldFrom(id, shape, data.buffer));
+				} else {
+					await intact(`chunk "${chunk.name}"`, () => readChunk(world, chunk, data));
+				}
 			})
 		);
 		migrateLoaded(world);
@@ -235,12 +256,13 @@ export class BinaryWorldSerializer implements WorldSerializer {
 
 function chunksOf(world: World): ChunkInput[] {
 	const chunks: ChunkInput[] = world.fields.ids().map((id) => {
-		const { width, height, extent, data } = world.fields.require(id);
+		const field = world.fields.require(id);
+		const { data } = field;
 		return {
 			name: FIELD_PREFIX + id,
 			filter: 'shuffle4',
 			bytes: shuffle4(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)),
-			info: { width, height, extent: { ...extent } }
+			info: { ...shapeOf(field) }
 		};
 	});
 	chunks.push(
@@ -258,15 +280,9 @@ function chunksOf(world: World): ChunkInput[] {
 	return chunks;
 }
 
-/** Puts a chunk's content in the world. Chunks it does not know are skipped. */
+/** Puts the graphs or the geometries in the world. Chunks it does not know are skipped. */
 function readChunk(world: World, chunk: ChunkEntry, data: Uint8Array<ArrayBuffer>): void {
-	if (chunk.name.startsWith(FIELD_PREFIX)) {
-		const { width, height, extent } = chunk.info as unknown as Omit<SerializedScalarField, 'data'>;
-		world.fields.set(
-			chunk.name.slice(FIELD_PREFIX.length),
-			new ScalarField({ width, height, extent, data: new Float32Array(data.buffer) })
-		);
-	} else if (chunk.name === GRAPHS_CHUNK) {
+	if (chunk.name === GRAPHS_CHUNK) {
 		const graphs = parseExact(decodeText(data)) as Record<GraphId, SerializedGraph>;
 		world.graphs = GraphStore.import(graphs);
 	} else if (chunk.name === GEOMETRIES_CHUNK) {
