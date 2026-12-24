@@ -34,7 +34,7 @@ import type { Rng } from '../rng.js';
 import { arc, growPlates, pickSeeds, rotateAboutPole, round } from './plates.js';
 import type { PlateAttributes } from './plates.js';
 import { sharedBorder } from './tectonics.js';
-import { CUTOFF, Lattice } from '../lattice.js';
+import { acrossBoundary, CUTOFF, Lattice } from '../lattice.js';
 
 export { CUTOFF, Lattice };
 
@@ -327,15 +327,8 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 				const r = regionCells[i]!;
 				olderAt[i] = r >= 0 ? olderOf[r]! : -1;
 			}
-			const onSuture = (i: number): boolean => {
-				const o = olderAt[i]!;
-				if (o < 0) return false;
-				for (const j of lattice.neighbours(i)) {
-					if (j >= 0 && olderAt[j]! >= 0 && olderAt[j] !== o) return true;
-				}
-				return false;
-			};
-			const { distance, source } = chamferNearest(onSuture, onePanel(grid));
+			const beyond = acrossBoundary(grid, olderAt);
+			const { distance, source } = chamferNearest((i) => beyond[i]! >= 0, onePanel(grid));
 			// Ranges along a suture, not one even wall: whole stretches of it
 			// rise and others fall to nothing. Read where the suture is, so a
 			// range keeps its height across its width.

@@ -22,12 +22,11 @@ import { regionsOnSphere } from './regions.js';
 import type { RegionAttributes } from './regions.js';
 import { regionOrder } from '../regionRaster.js';
 import { chamferNearest } from '../distanceField.js';
-import { SIDES } from '../../fields/directions.js';
 import { asLonLat, onePanel } from '../../fields/grid.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { smoothstep } from '../noise.js';
-import { Lattice } from '../lattice.js';
+import { acrossBoundary, Lattice } from '../lattice.js';
 import type { Rng } from '../rng.js';
 import { arc, plateVelocity, round } from './plates.js';
 import type { PlateAttributes } from './plates.js';
@@ -194,18 +193,7 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		// A boundary cell is one with a 4-neighbour on another plate; it
 		// remembers which region is across, so the belt spreading from it knows
 		// what it is a belt of.
-		const across = new Int32Array(cells).fill(-1);
-		for (let i = 0; i < cells; i++) {
-			const p = plateAt[i]!;
-			if (p < 0) continue;
-			// The first neighbour on another plate.
-			for (const d of SIDES) {
-				const j = grid.neighbour(i, d);
-				if (j < 0 || plateAt[j]! < 0 || plateAt[j] === p) continue;
-				across[i] = regionCells[j]!;
-				break;
-			}
-		}
+		const across = acrossBoundary(grid, plateAt).map((j) => (j < 0 ? -1 : regionCells[j]!));
 		const panel = onePanel(grid);
 		const { distance, source } = chamferNearest((i) => across[i]! >= 0, panel);
 

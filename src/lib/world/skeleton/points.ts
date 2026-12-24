@@ -73,11 +73,15 @@ export function chooseSpacing(domain: SkeletonDomain, budget: number): LatticeSp
 		const known = sums.get(maxLevel);
 		if (known !== undefined) return known;
 		let sum = 0;
-		for (let i = 0; i < cls.length; i++) {
-			const c = cls[i]!;
-			if (c === OUTSIDE) continue;
-			const level = c === RING ? maxLevel : levelFor(weight[i]!, maxLevel);
-			sum += grid.areaKm2(i) / (1 << (2 * level));
+		for (let row = 0; row < grid.rows; row++) {
+			const from = row * grid.columns;
+			const area = grid.areaKm2(from);
+			for (let i = from; i < from + grid.columns; i++) {
+				const c = cls[i]!;
+				if (c === OUTSIDE) continue;
+				const level = c === RING ? maxLevel : levelFor(weight[i]!, maxLevel);
+				sum += area / (1 << (2 * level));
+			}
 		}
 		sums.set(maxLevel, sum);
 		return sum;
@@ -97,6 +101,7 @@ export function chooseSpacing(domain: SkeletonDomain, budget: number): LatticeSp
  */
 function levelBounds(domain: SkeletonDomain, maxLevel: number): [Uint8Array, Uint8Array] {
 	const { grid, cls, weight } = domain;
+	const { offsets } = grid;
 	const finest = new Uint8Array(cls.length);
 	const coarsest = new Uint8Array(cls.length).fill(maxLevel);
 	for (let i = 0; i < cls.length; i++) {
@@ -108,8 +113,9 @@ function levelBounds(domain: SkeletonDomain, maxLevel: number): [Uint8Array, Uin
 		}
 		let least = weight[i]!;
 		let most = least;
+		const edge = grid.onEdge(i);
 		for (let d = 1; d <= 8; d++) {
-			const j = grid.neighbour(i, d);
+			const j = edge ? grid.edgeNeighbour(i, d) : i + offsets[d]!;
 			if (j < 0) continue;
 			const value = weight[j]!;
 			if (value < least) least = value;
