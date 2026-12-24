@@ -486,11 +486,7 @@ describe.each(['latitude', 'climate'] as const)(
 		it('turns valleys ice runs through into lower troughs, all those above the snowline', () => {
 			const iced = generateSkeleton(north(1));
 			const bare = generateSkeleton(north(0));
-			const climate = preclimateSampler(
-				buildSkeleton(north(0)).preclimate!,
-				north(0).extent,
-				false
-			);
+			const climate = preclimateSampler(buildSkeleton(north(0)).preclimate!, north(0).extent);
 			const here = { mean: 0, warmest: 0, coldest: 0, lapse: 0, rainfall: 0 };
 			const aboveSnowline = (x: number, y: number, z: number): boolean =>
 				snowline === 'latitude'

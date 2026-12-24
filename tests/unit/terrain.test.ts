@@ -54,6 +54,7 @@ import {
 	prepareTerrainGrid
 } from '../../src/lib/world/generation/height/landTerrain.js';
 import { heightStep } from '../../src/lib/world/generation/steps/height.js';
+import { lonLatGrid } from '../../src/lib/world/fields/grid.js';
 
 async function buildWorld(
 	seed = 'terrain',
@@ -240,13 +241,7 @@ describe('mountains from tectonics only', () => {
 		const ceiling = (params.baseRelief ?? 1600) + (params.microRelief ?? 0);
 		const height = world.fields.require(FIELD_HEIGHT).data;
 		const mask = world.fields.require(FIELD_LAND_MASK);
-		const land = resampleNearest(
-			mask.data,
-			mask.width,
-			mask.height,
-			world.fields.require(FIELD_HEIGHT).width,
-			world.fields.require(FIELD_HEIGHT).height
-		);
+		const land = resampleNearest(mask.data, mask.grid, world.fields.require(FIELD_HEIGHT).grid);
 		let landCells = 0;
 		let top = -Infinity;
 		for (let i = 0; i < height.length; i++) {
@@ -513,9 +508,7 @@ function fineElevation(world: World): (x: number, y: number) => { value: number;
 	});
 	const sample = { value: 0, mountain: 0 };
 	const at = (data: Float32Array | undefined, x: number, y: number) =>
-		data
-			? sampleGrid(data, prepared.width, prepared.height, world.metadata.extent, false, x, y)
-			: 0;
+		data ? sampleGrid(data, prepared.grid, x, y) : 0;
 	return (x, y) => {
 		prepared.terrain.land(
 			x,
@@ -767,11 +760,15 @@ function intraplateInput(
 	return result;
 }
 
+/** The grid of a height output. */
+const gridOn = (world: World, output: { width: number; height: number }) =>
+	lonLatGrid(world.metadata.extent, output.width, output.height);
+
 /** The intra-plate shapes and uplift on a height output's grid. */
 function shapesOn(world: World, output: HeightOutput) {
 	const on = (id: string) => {
 		const f = world.fields.require(id);
-		return resampleBilinear(f.data as Float32Array, f.width, f.height, output.width, output.height);
+		return resampleBilinear(f.data as Float32Array, f.grid, gridOn(world, output));
 	};
 	return {
 		hot: on(FIELD_HOTSPOT_RELIEF),
@@ -834,13 +831,7 @@ describe('intra-plate relief', () => {
 		const on = computeHeight(intraplateInput(world));
 		const { hot, suture, uplift } = shapesOn(world, on);
 		const mask = world.fields.require(FIELD_LAND_MASK);
-		const land = resampleNearest(
-			mask.data as Float32Array,
-			mask.width,
-			mask.height,
-			on.width,
-			on.height
-		);
+		const land = resampleNearest(mask.data as Float32Array, mask.grid, gridOn(world, on));
 		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
 		const coast = signedCoastDistance(land, {
 			width: on.width,
@@ -931,13 +922,7 @@ function components(cells: Uint8Array, width: number, height: number, wrapX: boo
 /** The land mask on a height output's grid. */
 function maskOn(world: World, output: HeightOutput): Float32Array {
 	const mask = world.fields.require(FIELD_LAND_MASK);
-	return resampleNearest(
-		mask.data as Float32Array,
-		mask.width,
-		mask.height,
-		output.width,
-		output.height
-	);
+	return resampleNearest(mask.data as Float32Array, mask.grid, gridOn(world, output));
 }
 
 describe('volcanic islands', () => {
@@ -1080,7 +1065,7 @@ describe('arc volcanoes', () => {
 
 	function arcsOn(output: HeightOutput): Float32Array {
 		const f = world.fields.require(FIELD_ARC_RELIEF);
-		return resampleBilinear(f.data as Float32Array, f.width, f.height, output.width, output.height);
+		return resampleBilinear(f.data as Float32Array, f.grid, gridOn(world, output));
 	}
 
 	it('is the terrain without arcs at 0', () => {
@@ -1410,7 +1395,7 @@ describe('island origins', () => {
 		const { hot, arcs } = (() => {
 			const on = (id: string) => {
 				const f = world.fields.require(id);
-				return resampleBilinear(f.data as Float32Array, f.width, f.height, all.width, all.height);
+				return resampleBilinear(f.data as Float32Array, f.grid, gridOn(world, all));
 			};
 			return { hot: on(FIELD_HOTSPOT_RELIEF), arcs: on(FIELD_ARC_RELIEF) };
 		})();

@@ -1,6 +1,9 @@
 import { boxBlur } from './blur.js';
 import { smoothstep } from '../generation/noise.js';
 import type { TerrainGrid } from '../generation/height/landTerrain.js';
+import { newLocated, readBetween } from '../fields/grid.js';
+import type { FieldGrid } from '../fields/grid.js';
+import type { LonLatGrid } from '../fields/lonLatGrid.js';
 import type { WorldExtent } from '../model/types.js';
 
 /** Ground mountains could raise by more than this many metres is mountainous: the domain's core. */
@@ -28,6 +31,7 @@ export interface SkeletonDomain {
 	width: number;
 	height: number;
 	extent: WorldExtent;
+	grid: LonLatGrid;
 	wrapX: boolean;
 	/** What mountains could add at most, metres. */
 	bound: Float32Array;
@@ -74,7 +78,8 @@ export function computeDomain(prepared: TerrainGrid, extent: WorldExtent): Skele
 	for (let row = 0; row < height; row++) {
 		rowAreaKm2[row] = grid.cellWidth[row]! * grid.cellHeight * KM_PER_DEGREE * KM_PER_DEGREE;
 	}
-	return { width, height, extent, wrapX: grid.wrapX, bound, weight, cls, rowAreaKm2, coreCells };
+	const { wrapX } = grid;
+	return { width, height, extent, grid, wrapX, bound, weight, cls, rowAreaKm2, coreCells };
 }
 
 /** The height cell holding a point, or -1 outside the grid. */
@@ -90,42 +95,9 @@ export function cellAt(domain: SkeletonDomain, x: number, y: number): number {
 	return row * width + col;
 }
 
+const at = newLocated();
+
 /** Bilinear sample of a field on the height grid, on its cell-centre lattice. */
-export function sampleGrid(
-	data: Float32Array,
-	width: number,
-	height: number,
-	extent: WorldExtent,
-	wrapX: boolean,
-	x: number,
-	y: number
-): number {
-	const fx = ((x - extent.minX) / (extent.maxX - extent.minX)) * width - 0.5;
-	const fy = Math.min(
-		Math.max(((y - extent.minY) / (extent.maxY - extent.minY)) * height - 0.5, 0),
-		height - 1
-	);
-	const r0 = Math.floor(fy);
-	const r1 = Math.min(r0 + 1, height - 1);
-	const ty = fy - r0;
-	let c0 = Math.floor(fx);
-	let tx = fx - c0;
-	let c1 = c0 + 1;
-	if (wrapX) {
-		c0 = ((c0 % width) + width) % width;
-		c1 = ((c1 % width) + width) % width;
-	} else {
-		if (c0 < 0) {
-			c0 = 0;
-			c1 = 0;
-			tx = 0;
-		} else if (c1 >= width) {
-			c0 = width - 1;
-			c1 = width - 1;
-			tx = 0;
-		}
-	}
-	const top = data[r0 * width + c0]! * (1 - tx) + data[r0 * width + c1]! * tx;
-	const bottom = data[r1 * width + c0]! * (1 - tx) + data[r1 * width + c1]! * tx;
-	return top * (1 - ty) + bottom * ty;
+export function sampleGrid(data: Float32Array, grid: FieldGrid, x: number, y: number): number {
+	return readBetween(data, grid.locate(x, y, 'wrap', at));
 }

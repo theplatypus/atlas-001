@@ -265,6 +265,35 @@ export class LonLatGrid implements FieldGrid {
 		);
 	}
 
+	/**
+	 * Where a cell of this grid is read on the grid of half its resolution,
+	 * rounded up, whose points lie at the middle of each 2 x 2 block of cells:
+	 * the centre of cell 2k lies a quarter of a block before that of block k.
+	 */
+	locateInHalf(i: number, out: Located): Located {
+		const row = (i / this.columns) | 0;
+		const x = (i - row * this.columns - 0.5) / 2;
+		const columns = Math.ceil(this.columns / 2);
+		const rows = Math.ceil(this.rows / 2);
+		const y = Math.max(0, Math.min(rows - 1, (row - 0.5) / 2));
+		const below = Math.floor(y);
+		const above = Math.min(rows - 1, below + 1);
+		const held = this.wrapX ? x : Math.max(0, Math.min(columns - 1, x));
+		let west = Math.floor(held);
+		let east = west + 1;
+		out.tx = held - west;
+		out.ty = y - below;
+		if (this.wrapX) {
+			west = (west + columns) % columns;
+			east = east % columns;
+		} else east = Math.min(columns - 1, east);
+		out.a = below * columns + west;
+		out.b = below * columns + east;
+		out.c = above * columns + west;
+		out.d = above * columns + east;
+		return out;
+	}
+
 	#between(west: number, east: number, y: number, out: Located): Located {
 		const below = Math.floor(y);
 		const above = Math.min(below + 1, this.rows - 1);
@@ -317,3 +346,69 @@ export function wrapColumn(col: number, width: number, wrapX: boolean): number {
 	if (!wrapX) return -1;
 	return ((col % width) + width) % width;
 }
+
+/** What places are read on: `LonLatSpec` without its name. */
+type Raster = Omit<LonLatSpec, 'kind'>;
+
+/** The four columns and rows round a place, and how far it lies past the second of each. */
+export interface Stencil {
+	columns: Int32Array;
+	/** The first cell of each row. */
+	rows: Int32Array;
+	tx: number;
+	ty: number;
+}
+
+export const newStencil = (): Stencil => ({
+	columns: new Int32Array(4),
+	rows: new Int32Array(4),
+	tx: 0,
+	ty: 0
+});
+
+// Close-zoom detail reads several fields for every pixel. These take the plain
+// raster, so nothing is looked up on the way.
+
+/**
+ * `locate` with 'wrap', but past the edge of a world the place keeps its
+ * fraction between two cells that are the same one: how close-zoom detail reads.
+ */
+export function locateHeld(raster: Raster, lon: number, lat: number, out: Located): Located {
+	const { width, height, extent } = raster;
+	const x = ((lon - extent.minX) / (extent.maxX - extent.minX)) * width - 0.5;
+	const y = ((lat - extent.minY) / (extent.maxY - extent.minY)) * height - 0.5;
+	const west = Math.floor(x);
+	const below = Math.floor(y);
+	const wrap = spansGlobe(extent);
+	const c0 = wrap ? ((west % width) + width) % width : held(west, width);
+	const c1 = wrap ? (((west + 1) % width) + width) % width : held(west + 1, width);
+	const r0 = held(below, height) * width;
+	const r1 = held(below + 1, height) * width;
+	out.a = r0 + c0;
+	out.b = r0 + c1;
+	out.c = r1 + c0;
+	out.d = r1 + c1;
+	out.tx = x - west;
+	out.ty = y - below;
+	return out;
+}
+
+/** The 4 x 4 cells round a place. Columns run on across a planet's antimeridian. */
+export function stencilAt(raster: Raster, lon: number, lat: number, out: Stencil): Stencil {
+	const { width, height, extent } = raster;
+	const x = ((lon - extent.minX) / (extent.maxX - extent.minX)) * width - 0.5;
+	const y = ((lat - extent.minY) / (extent.maxY - extent.minY)) * height - 0.5;
+	const west = Math.floor(x);
+	const below = Math.floor(y);
+	const wrap = spansGlobe(extent);
+	for (let a = 0; a < 4; a++) {
+		const col = west - 1 + a;
+		out.columns[a] = wrap ? ((col % width) + width) % width : held(col, width);
+		out.rows[a] = held(below - 1 + a, height) * width;
+	}
+	out.tx = x - west;
+	out.ty = y - below;
+	return out;
+}
+
+const held = (index: number, count: number): number => Math.min(count - 1, Math.max(0, index));

@@ -86,7 +86,7 @@ const input = skeletonInput(
 if (!input) throw new Error('this world has no mountains');
 const terrain = skeletonTerrain(input);
 const grid = (data: Float32Array | undefined, x: number, y: number) =>
-	data ? sampleGrid(data, terrain.width, terrain.height, extent, false, x, y) : 0;
+	data ? sampleGrid(data, terrain.grid, x, y) : 0;
 const sample = { value: 0, mountain: 0 };
 const elevation = (x: number, y: number): number => {
 	terrain.terrain.land(

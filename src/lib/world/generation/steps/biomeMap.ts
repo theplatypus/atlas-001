@@ -124,10 +124,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		const cells = width * height;
 		const wrapX = gridGeometry(extent, width, height).wrapX;
 		const coastOnMask = signedLand(world);
-		const coast =
-			landMask.width === width && landMask.height === height
-				? coastOnMask
-				: resampleNearest(coastOnMask, landMask.width, landMask.height, width, height);
+		const coast = resampleNearest(coastOnMask, landMask.grid, biomes.grid);
 		const sigma = Math.max(0, params.smoothing);
 		const blur = (values: Float32Array) => gaussianBlur(values, width, height, sigma, wrapX);
 		const cellSize = Math.max(
@@ -379,7 +376,7 @@ export function seaIceCover(
 	if (!biomes || !landMask) return undefined;
 	const { width, height, extent } = biomes;
 	const { wrapX } = gridGeometry(extent, width, height);
-	const coast = resampleNearest(signedLand(world), landMask.width, landMask.height, width, height);
+	const coast = resampleNearest(signedLand(world), landMask.grid, biomes.grid);
 	const land = Float32Array.from(coast, (v) => (v > 0 ? 1 : 0));
 	const cover = coverOf(biomes.data, land, (values) =>
 		gaussianBlur(values, width, height, Math.max(0, smoothing), wrapX)

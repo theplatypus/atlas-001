@@ -2,6 +2,7 @@ import { KM_PER_DEGREE, OUTSIDE, cellAt, sampleGrid } from './domain.js';
 import type { SkeletonDomain } from './domain.js';
 import type { LatticePoints } from './points.js';
 import type { TerrainGrid, LandSample } from '../generation/height/landTerrain.js';
+import { newLocated, readBetween } from '../fields/grid.js';
 import { spansGlobe } from '../model/types.js';
 import { boxBlur } from './blur.js';
 
@@ -43,9 +44,8 @@ export function pointFields(
 	domain: SkeletonDomain
 ): PointFields {
 	const n = points.count;
-	const { width, height, terrain, mask, coast } = prepared;
+	const { grid, terrain, mask, coast } = prepared;
 	const extent = domain.extent;
-	const wrapX = domain.wrapX;
 	const maxElevation = terrain.params.maxElevation;
 	const target = new Float64Array(n);
 	const base = new Float64Array(n);
@@ -53,12 +53,12 @@ export function pointFields(
 	const sample: LandSample = { value: 0, mountain: 0 };
 	const globe = spansGlobe(extent);
 	const at = (data: Float32Array | undefined, x: number, y: number): number =>
-		data ? sampleGrid(data, width, height, extent, wrapX, x, y) : 0;
+		data ? sampleGrid(data, grid, x, y) : 0;
 
 	// The terrain's noise has no detail finer than two height cells, so where
 	// there are fewer cells round the domain than points, it is worked out
 	// per cell and read between them; otherwise per point.
-	const grid = targetGrid(prepared, domain, n);
+	const known = targetGrid(prepared, domain, n);
 	for (let i = 0; i < n; i++) {
 		const x = points.x[i]!;
 		const y = points.y[i]!;
@@ -70,9 +70,9 @@ export function pointFields(
 		}
 		let value: number;
 		let uplands: number;
-		if (grid) {
-			value = sampleGrid(grid.target, width, height, extent, wrapX, x, y);
-			uplands = sampleGrid(grid.base, width, height, extent, wrapX, x, y);
+		if (known) {
+			value = sampleGrid(known.target, grid, x, y);
+			uplands = sampleGrid(known.base, grid, x, y);
 		} else {
 			const distance = Math.max(0, at(coast, x, y));
 			terrain.land(
@@ -109,14 +109,14 @@ export function pointFields(
 	const strikeY = new Float32Array(n);
 	const coherence = new Float32Array(n);
 	const fold = new Float32Array(n);
+	const place = newLocated();
 	for (let i = 0; i < n; i++) {
-		const x = points.x[i]!;
-		const y = points.y[i]!;
-		const bound = sampleGrid(strike.smooth, width, height, extent, wrapX, x, y);
+		grid.locate(points.x[i]!, points.y[i]!, 'wrap', place);
+		const bound = readBetween(strike.smooth, place);
 		fold[i] = Math.cos((2 * Math.PI * bound) / FOLD_STEP);
-		const jxx = sampleGrid(strike.jxx, width, height, extent, wrapX, x, y);
-		const jxy = sampleGrid(strike.jxy, width, height, extent, wrapX, x, y);
-		const jyy = sampleGrid(strike.jyy, width, height, extent, wrapX, x, y);
+		const jxx = readBetween(strike.jxx, place);
+		const jxy = readBetween(strike.jxy, place);
+		const jyy = readBetween(strike.jyy, place);
 		const trace = jxx + jyy;
 		if (!(trace > 1e-12)) continue;
 		// The dominant gradient direction; the strike is square to it.

@@ -2,6 +2,7 @@ import type { RowSteps } from '../parallel/rows.js';
 import { climateSteps } from '../generation/climate/computeClimate.js';
 import { localLapseRate } from '../generation/climate/circulation.js';
 import type { ClimateParams } from '../generation/climate/types.js';
+import { lonLatGrid, newLocated } from '../fields/grid.js';
 import { gridGeometry } from '../generation/gridGeometry.js';
 import type { LandSample, TerrainGrid } from '../generation/height/landTerrain.js';
 import { runoff } from '../generation/water/computeWater.js';
@@ -155,41 +156,24 @@ export function* preclimateSteps(
 /** Reads the preliminary climate at any point, between its cells. */
 export function preclimateSampler(
 	climate: Preclimate,
-	extent: WorldExtent,
-	wrapX: boolean
+	extent: WorldExtent
 ): {
 	at(x: number, y: number, out: PreclimateSample): PreclimateSample;
 	runoff(x: number, y: number): number;
 } {
 	const { width, height, seaLevel, warmest, coldest, lapse, rainfall } = climate;
-	const perX = width / (extent.maxX - extent.minX);
-	const perY = height / (extent.maxY - extent.minY);
+	const grid = lonLatGrid(extent, width, height);
+	const place = newLocated();
 	return {
 		at(x, y, out) {
 			// As `sampleGrid`, with the four cells worked out once for every field.
-			const fy = Math.min(Math.max((y - extent.minY) * perY - 0.5, 0), height - 1);
-			const r0 = Math.floor(fy);
-			const r1 = Math.min(r0 + 1, height - 1);
-			const ty = fy - r0;
-			let fx = (x - extent.minX) * perX - 0.5;
-			if (!wrapX) fx = Math.min(Math.max(fx, 0), width - 1);
-			let c0 = Math.floor(fx);
-			const tx = fx - c0;
-			let c1 = c0 + 1;
-			if (wrapX) {
-				c0 = ((c0 % width) + width) % width;
-				c1 = ((c1 % width) + width) % width;
-			} else c1 = Math.min(c1, width - 1);
-			const i00 = r0 * width + c0;
-			const i01 = r0 * width + c1;
-			const i10 = r1 * width + c0;
-			const i11 = r1 * width + c1;
-			const w00 = (1 - tx) * (1 - ty);
-			const w01 = tx * (1 - ty);
-			const w10 = (1 - tx) * ty;
-			const w11 = tx * ty;
+			const { a, b, c, d, tx, ty } = grid.locateScaled(x, y, place);
+			const wa = (1 - tx) * (1 - ty);
+			const wb = tx * (1 - ty);
+			const wc = (1 - tx) * ty;
+			const wd = tx * ty;
 			const read = (data: Float32Array): number =>
-				data[i00]! * w00 + data[i01]! * w01 + data[i10]! * w10 + data[i11]! * w11;
+				data[a]! * wa + data[b]! * wb + data[c]! * wc + data[d]! * wd;
 			out.mean = read(seaLevel);
 			out.warmest = out.mean + read(warmest);
 			out.coldest = out.mean + read(coldest);
@@ -197,6 +181,6 @@ export function preclimateSampler(
 			out.rainfall = read(rainfall);
 			return out;
 		},
-		runoff: (x, y) => sampleGrid(climate.runoff, width, height, extent, wrapX, x, y)
+		runoff: (x, y) => sampleGrid(climate.runoff, grid, x, y)
 	};
 }

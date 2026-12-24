@@ -1,13 +1,13 @@
 import { clamp, mix, smoothstep, terrace, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import type { SurfaceNoise } from '../surfaceNoise.js';
-import { usableOctaves } from '../gridGeometry.js';
+import { fieldDimensions, usableOctaves } from '../gridGeometry.js';
 import { rngFromString } from '../rng.js';
 import type { HeightParams } from './types.js';
 import type { WorldExtent } from '../../model/types.js';
 import { signedCoastDistance } from '../distanceField.js';
-import { fieldDimensions, gridGeometry } from '../gridGeometry.js';
-import type { GridGeometry } from '../gridGeometry.js';
+import { lonLatGrid } from '../../fields/grid.js';
+import type { LonLatGrid } from '../../fields/lonLatGrid.js';
 import { resampleBilinear, resampleNearest } from '../resample.js';
 
 /** Uplift at which a belt reaches the highest peaks: about what the hardest collisions make. */
@@ -416,7 +416,7 @@ export interface TerrainGridInput {
 export interface TerrainGrid {
 	width: number;
 	height: number;
-	grid: GridGeometry;
+	grid: LonLatGrid;
 	/** The larger side of a cell, in world units. */
 	cellSize: number;
 	/** The land mask on this grid, nearest-sampled: 1 for land. */
@@ -443,19 +443,15 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 	const dims = fieldDimensions(extent, params.resolution);
 	const width = dims.width;
 	const height = dims.height;
-	const worldWidth = extent.maxX - extent.minX;
-	const worldHeight = extent.maxY - extent.minY;
 
 	// The land mask is resampled to the terrain resolution before the distance
 	// transform so the coastline is measured at the resolution we render at.
+	const grid = lonLatGrid(extent, width, height);
 	const mask = resampleNearest(
 		input.landMask,
-		input.landMaskWidth,
-		input.landMaskHeight,
-		width,
-		height
+		lonLatGrid(extent, input.landMaskWidth, input.landMaskHeight),
+		grid
 	);
-	const grid = gridGeometry(extent, width, height);
 	const coast = signedCoastDistance(mask, {
 		width,
 		height,
@@ -464,22 +460,20 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 		wrapX: grid.wrapX
 	});
 
-	const cellSize = Math.max(worldWidth / width, worldHeight / height);
+	const { cellSize } = grid;
 	// Tectonic uplift, read bilinearly: it is on the land mask's grid, which
 	// need not be this one.
 	const tectonics =
 		input.tectonics && input.tectonicsWidth && input.tectonicsHeight
 			? resampleBilinear(
 					input.tectonics,
-					input.tectonicsWidth,
-					input.tectonicsHeight,
-					width,
-					height
+					lonLatGrid(extent, input.tectonicsWidth, input.tectonicsHeight),
+					grid
 				)
 			: undefined;
 	const intraplateGrid =
 		input.hotspotRelief && input.sutureRelief && input.intraplateWidth && input.intraplateHeight
-			? { width: input.intraplateWidth, height: input.intraplateHeight }
+			? lonLatGrid(extent, input.intraplateWidth, input.intraplateHeight)
 			: undefined;
 	const terrain = createTerrain(
 		input.seed,
@@ -492,23 +486,11 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 	// Hotspots and old ranges, from the intra-plate stage's shapes.
 	const hotspot =
 		intraplateGrid && terrain.hotspotHeight > 0 && terrain.rangeShare > 0
-			? resampleBilinear(
-					input.hotspotRelief!,
-					intraplateGrid.width,
-					intraplateGrid.height,
-					width,
-					height
-				)
+			? resampleBilinear(input.hotspotRelief!, intraplateGrid, grid)
 			: undefined;
 	const suture =
 		intraplateGrid && terrain.ancientHeight > 0 && terrain.rangeShare > 0
-			? resampleBilinear(
-					input.sutureRelief!,
-					intraplateGrid.width,
-					intraplateGrid.height,
-					width,
-					height
-				)
+			? resampleBilinear(input.sutureRelief!, intraplateGrid, grid)
 			: undefined;
 	// Arc volcanoes, from the tectonics stage, on the same grid as the uplift.
 	const arc =
@@ -519,10 +501,8 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 		terrain.rangeShare > 0
 			? resampleBilinear(
 					input.arcRelief,
-					input.tectonicsWidth,
-					input.tectonicsHeight,
-					width,
-					height
+					lonLatGrid(extent, input.tectonicsWidth, input.tectonicsHeight),
+					grid
 				)
 			: undefined;
 	return {

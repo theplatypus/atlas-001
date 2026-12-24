@@ -26,7 +26,7 @@ import type { RegionAttributes } from './regions.js';
 import type { HotspotAttributes } from './hotspots.js';
 import { regionOrder } from '../regionRaster.js';
 import { chamferNearest } from '../distanceField.js';
-import { gridGeometry } from '../gridGeometry.js';
+import { asLonLat } from '../../fields/grid.js';
 import { resampleBilinear, resampleNearest } from '../resample.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { smoothstep, toUnit } from '../noise.js';
@@ -217,14 +217,14 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 		const height = cellsField.height;
 		const cells = width * height;
 		const regionCells = cellsField.data;
-		const land = resampleNearest(maskField.data, maskField.width, maskField.height, width, height);
+		const grid = asLonLat(cellsField.grid);
+		const land = resampleNearest(maskField.data, maskField.grid, grid);
 		const plateAt = new Int32Array(cells);
 		for (let i = 0; i < cells; i++) {
 			const r = regionCells[i]!;
 			plateAt[i] = r >= 0 ? plateOf[r]! : -1;
 		}
 		const wrapX = spansGlobe(extent);
-		const grid = gridGeometry(extent, width, height);
 		const lattice = new Lattice(extent, width, height);
 		const spacing = Math.sqrt((extentWidth(extent) * extentHeight(extent)) / order.length);
 		const geometryChanges: GeometryPatch[] = [removeAll];
@@ -306,13 +306,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 		const olderCount = Math.max(1, Math.min(Math.round(params.olderPlateCount), order.length));
 		const tectonicsField = world.fields.get(FIELD_TECTONICS);
 		const uplift = tectonicsField
-			? resampleBilinear(
-					tectonicsField.data,
-					tectonicsField.width,
-					tectonicsField.height,
-					width,
-					height
-				)
+			? resampleBilinear(tectonicsField.data, tectonicsField.grid, grid)
 			: undefined;
 		const fadeAt = (cell: number): number =>
 			uplift ? 1 - smoothstep(BELT_FADE[0], BELT_FADE[1], Math.abs(uplift[cell]!)) : 1;

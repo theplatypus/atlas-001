@@ -77,7 +77,7 @@ describe('the preliminary climate', () => {
 			const { extent } = world.metadata;
 			const { width, height, mask } = build.prepared;
 			const { cls, wrapX } = build.domain;
-			const at = preclimateSampler(build.preclimate!, extent, wrapX);
+			const at = preclimateSampler(build.preclimate!, extent);
 			const ground = world.fields.require(FIELD_HEIGHT).data;
 			const rain = world.fields.require(FIELD_MOISTURE).data;
 			const mountains = Float32Array.from(cls, (c) => (c === OUTSIDE ? 0 : 1));
@@ -97,7 +97,7 @@ describe('the preliminary climate', () => {
 		});
 
 		it("has a snowline like the Earth's between 40 and 50 degrees", () => {
-			const at = preclimateSampler(build.preclimate!, world.metadata.extent, build.domain.wrapX);
+			const at = preclimateSampler(build.preclimate!, world.metadata.extent);
 			const { valleys } = build.extracted;
 			const here = nowhere();
 			const heights: number[] = [];
@@ -192,7 +192,7 @@ describe('rain-driven erosion', () => {
 		};
 		const wet = buildSkeleton(wall(1));
 		const even = buildSkeleton(wall(0));
-		const water = preclimateSampler(wet.preclimate!, wall(1).extent, false);
+		const water = preclimateSampler(wet.preclimate!, wall(1).extent);
 		expect(water.runoff(11, 46)).toBeGreaterThan(2 * water.runoff(13.5, 46));
 		const a = depths(wet);
 		const b = depths(even);

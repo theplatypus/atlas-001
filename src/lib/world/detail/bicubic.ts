@@ -1,5 +1,6 @@
 import type { DetailField } from './snapshot.js';
-import { spansGlobe } from '../model/types.js';
+import { newLocated, readBetween } from '../fields/grid.js';
+import { locateHeld, newStencil, stencilAt } from '../fields/lonLatGrid.js';
 
 /**
  * Catmull-Rom bicubic sampling of a cell-centre field.
@@ -15,22 +16,7 @@ export function sampleBicubic(field: DetailField, x: number, y: number): number 
 
 /** Bilinear sampling of a cell-centre field, for slowly varying helper fields. */
 export function sampleBilinear(field: DetailField, x: number, y: number): number {
-	const { width, height, extent, data } = field;
-	const u = ((x - extent.minX) / (extent.maxX - extent.minX)) * width - 0.5;
-	const v = ((y - extent.minY) / (extent.maxY - extent.minY)) * height - 0.5;
-	const i0 = Math.floor(u);
-	const j0 = Math.floor(v);
-	const tx = u - i0;
-	const ty = v - j0;
-	const wrap = spansGlobe(extent);
-	const col = (i: number) =>
-		wrap ? ((i % width) + width) % width : Math.min(width - 1, Math.max(0, i));
-	const row = (j: number) => Math.min(height - 1, Math.max(0, j));
-	const a = data[row(j0) * width + col(i0)]!;
-	const b = data[row(j0) * width + col(i0 + 1)]!;
-	const c = data[row(j0 + 1) * width + col(i0)]!;
-	const d = data[row(j0 + 1) * width + col(i0 + 1)]!;
-	return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+	return readBetween(field.data, locateHeld(field, x, y, at));
 }
 
 /**
@@ -54,19 +40,9 @@ export function sampleBSplines(
 	y: number,
 	out: Float64Array
 ): void {
-	const { width, height, extent } = fields[0]!;
-	const u = ((x - extent.minX) / (extent.maxX - extent.minX)) * width - 0.5;
-	const v = ((y - extent.minY) / (extent.maxY - extent.minY)) * height - 0.5;
-	const i0 = Math.floor(u);
-	const j0 = Math.floor(v);
-	bSpline(u - i0, wx);
-	bSpline(v - j0, wy);
-	const wrap = spansGlobe(extent);
-	for (let a = 0; a < 4; a++) {
-		const i = i0 - 1 + a;
-		columns[a] = wrap ? ((i % width) + width) % width : Math.min(width - 1, Math.max(0, i));
-		rows[a] = Math.min(height - 1, Math.max(0, j0 - 1 + a)) * width;
-	}
+	const { columns, rows, tx, ty } = stencilAt(fields[0]!, x, y, around);
+	bSpline(tx, wx);
+	bSpline(ty, wy);
 	for (let f = 0; f < fields.length; f++) {
 		const data = fields[f]!.data;
 		let sum = 0;
@@ -107,24 +83,15 @@ const bSpline: Weights = (t, out) => {
 // Reused across calls: sampling runs for every pixel of a tile, so nothing is allocated.
 const wx = new Float64Array(4);
 const wy = new Float64Array(4);
-const columns = new Int32Array(4);
-const rows = new Int32Array(4);
+const around = newStencil();
+const at = newLocated();
 
 /** A weighted 4x4 neighbourhood of cell-centre samples; columns wrap on a planet. */
 function sample4x4(field: DetailField, x: number, y: number, weights: Weights): number {
-	const { width, height, extent, data } = field;
-	const u = ((x - extent.minX) / (extent.maxX - extent.minX)) * width - 0.5;
-	const v = ((y - extent.minY) / (extent.maxY - extent.minY)) * height - 0.5;
-	const i0 = Math.floor(u);
-	const j0 = Math.floor(v);
-	weights(u - i0, wx);
-	weights(v - j0, wy);
-	const wrap = spansGlobe(extent);
-	for (let a = 0; a < 4; a++) {
-		const i = i0 - 1 + a;
-		columns[a] = wrap ? ((i % width) + width) % width : Math.min(width - 1, Math.max(0, i));
-		rows[a] = Math.min(height - 1, Math.max(0, j0 - 1 + a)) * width;
-	}
+	const { data } = field;
+	const { columns, rows, tx, ty } = stencilAt(field, x, y, around);
+	weights(tx, wx);
+	weights(ty, wy);
 	let sum = 0;
 	for (let b = 0; b < 4; b++) {
 		const r = rows[b]!;

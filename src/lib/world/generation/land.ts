@@ -5,6 +5,7 @@ import {
 	FIELD_LAND_POTENTIAL
 } from '../model/types.js';
 import type { IslandOrigin, ReadonlyWorld } from '../model/types.js';
+import { lonLatGrid } from '../fields/grid.js';
 import { signedCoastDistance } from './distanceField.js';
 import { gridGeometry } from './gridGeometry.js';
 import { resampleNearest } from './resample.js';
@@ -37,7 +38,7 @@ export function landFromElevation(
 	const elevation = world.fields.require(FIELD_HEIGHT);
 	const land = new Float32Array(elevation.data.length);
 	for (let i = 0; i < land.length; i++) land[i] = elevation.data[i]! > SEA_LEVEL ? 1 : 0;
-	return resampleNearest(land, elevation.width, elevation.height, width, height);
+	return resampleNearest(land, elevation.grid, lonLatGrid(elevation.extent, width, height));
 }
 
 /**

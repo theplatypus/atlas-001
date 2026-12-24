@@ -150,7 +150,7 @@ function lattice(world: World) {
 	const spacing = Math.sqrt((extentWidth(extent) * extentHeight(extent)) / order.length);
 	const land = (() => {
 		const mask = world.fields.get(FIELD_LAND_MASK)!;
-		return resampleNearest(mask.data, mask.width, mask.height, cells.width, cells.height);
+		return resampleNearest(mask.data, mask.grid, cells.grid);
 	})();
 	return { cells, cellAt, centre, plateAt, spacing, land, order, plateOfRegion, regions };
 }

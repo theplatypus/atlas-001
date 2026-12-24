@@ -24,8 +24,7 @@ let prepared: PreparedSkeleton;
 
 /** The terrain's target and uplands at a point, as the height stage gives them. */
 function landAt(x: number, y: number): { target: number; base: number } {
-	const at = (data: Float32Array | undefined) =>
-		data ? sampleGrid(data, terrain.width, terrain.height, BELT_EXTENT, false, x, y) : 0;
+	const at = (data: Float32Array | undefined) => (data ? sampleGrid(data, terrain.grid, x, y) : 0);
 	const sample = { value: 0, mountain: 0 };
 	terrain.terrain.land(
 		x,

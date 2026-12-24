@@ -73,13 +73,7 @@ for (const seed of seeds) {
 			height: height.height,
 			elevation: height.data as Float32Array,
 			islands: islands.data as Float32Array,
-			mask: resampleNearest(
-				mask.data as Float32Array,
-				mask.width,
-				mask.height,
-				height.width,
-				height.height
-			)
+			mask: resampleNearest(mask.data as Float32Array, mask.grid, height.grid)
 		});
 		const counts = [0, 0, 0, 0];
 		for (const v of islands.data) counts[Math.round(v)]! += 1;

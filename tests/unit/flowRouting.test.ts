@@ -49,13 +49,7 @@ describe('shared routing', () => {
 				height: height.data as Float32Array,
 				width: height.width,
 				height_: height.height,
-				landMask: resampleNearest(
-					land.data as Float32Array,
-					land.width,
-					land.height,
-					height.width,
-					height.height
-				),
+				landMask: resampleNearest(land.data as Float32Array, land.grid, height.grid),
 				params: { fillEpsilon: 0.01, drainAtBorder: true, wander, diffuseFlow: 0 },
 				geometry: gridGeometry(world.metadata.extent, height.width, height.height),
 				seed: 12345

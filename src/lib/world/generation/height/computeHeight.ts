@@ -5,6 +5,8 @@ import { edgeSink, edgeWidth } from '../closedEdges.js';
 import type { HeightInput, HeightOutput } from './types.js';
 import { createTerrain, prepareTerrainGrid } from './landTerrain.js';
 import type { LandSample, Terrain, TerrainGrid } from './landTerrain.js';
+import { lonLatGrid, newLocated, readBetween } from '../../fields/grid.js';
+import type { LonLatGrid } from '../../fields/lonLatGrid.js';
 import { runInline } from '../../parallel/rows.js';
 import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
 import { deposit } from './deposition.js';
@@ -107,9 +109,6 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		memo: memo()
 	};
 	const half: HalfLandGrid = {
-		width: halfWidth,
-		height: halfHeight,
-		wrap: prepared.grid.wrapX,
 		value: halfRows.value as Float32Array,
 		mountain: halfRows.mountain as Float32Array,
 		province: halfRows.province as Float32Array
@@ -214,7 +213,7 @@ export function heightRows(
 	const terrain = terrainFor(shared.terrain, memo);
 	let half = memo.get('half') as HalfResolutionLand | undefined;
 	if (!half) {
-		half = halfReader(shared.half);
+		half = halfReader(shared.half, lonLatGrid(extent, gridWidth, gridHeight));
 		memo.set('half', half);
 	}
 	const siteCount = shared.sites.length / 2;
@@ -268,10 +267,10 @@ export function heightRows(
 			// What the drowned relief adds near a coast.
 			let coastAdded = 0;
 			if (distance >= 0) {
-				value = half.value(col, row) + terrain.micro(x, y, distance, half.province(col, row));
+				value = half.value(i) + terrain.micro(x, y, distance, half.province(i));
 				if (skeleton && weight && weight[i]! > 0) {
 					const target = Math.min(value, params.maxElevation);
-					const base = Math.max(0, Math.min(target, value - half.mountain(col, row)));
+					const base = Math.max(0, Math.min(target, value - half.mountain(i)));
 					// Where the mountains add little, the ground is the plains' own.
 					const share = weight[i]! * smoothstep(MOUNTAIN_FROM, MOUNTAIN_FULL, target - base);
 					let sum = 0;
@@ -334,7 +333,7 @@ export function heightRows(
 				// reach the surface.
 				const reach = terrain.drownedReach(-distance);
 				if (reach > 0 && value + reach > 0) {
-					coastAdded = terrain.drowned(x, y, half.province(col, row), -distance);
+					coastAdded = terrain.drowned(x, y, half.province(i), -distance);
 					if (sunk > 0) coastAdded = Math.max(0, coastAdded - sunk * reach);
 					value += coastAdded;
 				}
@@ -485,18 +484,15 @@ function* skeletonFor(input: HeightInput): RowSteps<PreparedSkeleton | undefined
 
 /** The land less its micro-relief, on a grid of half the resolution. */
 interface HalfLandGrid {
-	width: number;
-	height: number;
-	wrap: boolean;
 	value: Float32Array;
 	mountain: Float32Array;
 	province: Float32Array;
 }
 
 interface HalfResolutionLand {
-	value(col: number, row: number): number;
-	mountain(col: number, row: number): number;
-	province(col: number, row: number): number;
+	value(i: number): number;
+	mountain(i: number): number;
+	province(i: number): number;
 }
 
 /**
@@ -637,38 +633,18 @@ export function halfLandRows(
 	return { value, mountain, province };
 }
 
-/** Reads a half-resolution grid bilinearly at a cell of the full grid. */
-function halfReader(half: HalfLandGrid): HalfResolutionLand {
-	const { width: halfWidth, height: halfHeight, wrap } = half;
-	// A cell's centre in half-grid units: cell 2k lies a quarter before point k.
-	const read = (data: Float32Array, col: number, row: number): number => {
-		const u = (col - 0.5) / 2;
-		const v = Math.max(0, Math.min(halfHeight - 1, (row - 0.5) / 2));
-		const r0 = Math.floor(v);
-		const r1 = Math.min(halfHeight - 1, r0 + 1);
-		const fv = v - r0;
-		let c0: number;
-		let c1: number;
-		let fu: number;
-		if (wrap) {
-			c0 = Math.floor(u);
-			fu = u - c0;
-			c1 = (c0 + 1) % halfWidth;
-			c0 = (c0 + halfWidth) % halfWidth;
-		} else {
-			const clamped = Math.max(0, Math.min(halfWidth - 1, u));
-			c0 = Math.floor(clamped);
-			c1 = Math.min(halfWidth - 1, c0 + 1);
-			fu = clamped - c0;
-		}
-		const top = data[r0 * halfWidth + c0]! * (1 - fu) + data[r0 * halfWidth + c1]! * fu;
-		const bottom = data[r1 * halfWidth + c0]! * (1 - fu) + data[r1 * halfWidth + c1]! * fu;
-		return top * (1 - fv) + bottom * fv;
+/** Reads a half-resolution grid bilinearly at the cells of the full grid. */
+function halfReader(half: HalfLandGrid, grid: LonLatGrid): HalfResolutionLand {
+	const at = newLocated();
+	let located = -1;
+	const read = (data: Float32Array, i: number): number => {
+		if (i !== located) grid.locateInHalf((located = i), at);
+		return readBetween(data, at);
 	};
 	return {
-		value: (col, row) => read(half.value, col, row),
-		mountain: (col, row) => read(half.mountain, col, row),
-		province: (col, row) => read(half.province, col, row)
+		value: (i) => read(half.value, i),
+		mountain: (i) => read(half.mountain, i),
+		province: (i) => read(half.province, i)
 	};
 }
 

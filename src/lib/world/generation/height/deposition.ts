@@ -1,6 +1,7 @@
 import { burnValleys } from '../../skeleton/burn.js';
 import type { SkeletonCurves } from '../../skeleton/curves.js';
 import { KM_PER_DEGREE, sampleGrid } from '../../skeleton/domain.js';
+import { lonLatGrid } from '../../fields/grid.js';
 import type { WorldExtent } from '../../model/types.js';
 import {
 	followRoute,
@@ -241,16 +242,14 @@ export function deposit(input: DepositionInput): DepositionOutput {
 	const water = new Float64Array(cells);
 	const delivery = Math.max(0, input.deposition) * DELIVERY;
 	const { runoff } = input;
+	const runoffGrid = runoff && lonLatGrid(extent, runoff.width, runoff.height);
 	for (let row = 0; row < height; row++) {
 		const y = extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY);
 		for (let col = 0; col < width; col++) {
 			const i = row * width + col;
 			if (landMask[i]! < 0.5) continue;
 			const x = extent.minX + ((col + 0.5) / width) * (extent.maxX - extent.minX);
-			const wet = runoff
-				? sampleGrid(runoff.data, runoff.width, runoff.height, extent, grid.wrapX, x, y) /
-					REFERENCE_RUNOFF
-				: 1;
+			const wet = runoff ? sampleGrid(runoff.data, runoffGrid!, x, y) / REFERENCE_RUNOFF : 1;
 			water[i] = rowArea[row]! * Math.max(LEAST_WATER, wet);
 			supply[i] = delivery * Math.max(0, target[i]! - elevation[i]!) * rowArea[row]!;
 		}

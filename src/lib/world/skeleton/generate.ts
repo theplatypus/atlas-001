@@ -96,7 +96,7 @@ function* buildSkeletonSteps(input: SkeletonInput): RowSteps<SkeletonBuild> {
 					input.climateParams
 				)
 			: undefined;
-	const sampler = preclimate && preclimateSampler(preclimate, input.extent, domain.wrapX);
+	const sampler = preclimate && preclimateSampler(preclimate, input.extent);
 	if (domain.coreCells === 0) {
 		return {
 			prepared,

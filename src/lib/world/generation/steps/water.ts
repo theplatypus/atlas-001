@@ -1,4 +1,5 @@
 import Graph from 'graphology';
+import type { ScalarField } from '../../fields/scalarField.js';
 import type { GenerationStep } from '../../pipeline/step.js';
 import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
@@ -145,8 +146,8 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		const geometry = gridGeometry(extent, width, height);
 		const { wrapX } = geometry;
 		const spread = world.fields.get(FIELD_FLOW_DIFFUSE);
-		const onGrid = (field: { data: Float32Array | Float64Array; width: number; height: number }) =>
-			resampleBilinear(field.data as Float32Array, field.width, field.height, width, height);
+		const onGrid = (field: ScalarField) =>
+			resampleBilinear(field.data as Float32Array, field.grid, direction.grid);
 		const output = computeWater({
 			width,
 			height,

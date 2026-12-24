@@ -234,18 +234,7 @@ export function latticePoints(
 					if (index < 0 || level < finest[index]! || level > coarsest[index]!) continue;
 					const c = domain.cls[index]!;
 					if (c === OUTSIDE) continue;
-					const weight =
-						c === RING
-							? 0
-							: sampleGrid(
-									domain.weight,
-									domain.width,
-									domain.height,
-									extent,
-									domain.wrapX,
-									cx,
-									latitude
-								);
+					const weight = c === RING ? 0 : sampleGrid(domain.weight, domain.grid, cx, latitude);
 					const asked = c === RING ? spacing.maxLevel : levelFor(weight, spacing.maxLevel);
 					if (asked !== level) continue;
 					const prefix = hashPrefix(seedWord, level, i, j);

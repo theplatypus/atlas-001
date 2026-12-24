@@ -104,7 +104,7 @@ beforeAll(async () => {
 	gridWidth = field.width;
 	gridHeight = field.height;
 	const landMask = world.fields.require(FIELD_LAND_MASK);
-	mask = resampleNearest(landMask.data, landMask.width, landMask.height, gridWidth, gridHeight);
+	mask = resampleNearest(landMask.data, landMask.grid, field.grid);
 	const wrapX = gridGeometry(world.metadata.extent, gridWidth, gridHeight).wrapX;
 	islands = groups(field.data, gridWidth, gridHeight, wrapX).filter((cells) =>
 		cells.every((i) => !touches(mask, i, gridWidth, gridHeight))
