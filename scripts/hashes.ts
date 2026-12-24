@@ -15,6 +15,7 @@ import { BENCH_SEEDS } from '../src/lib/world/bench/benchmark.js';
 import { contentHashes } from '../src/lib/world/bench/contentHashes.js';
 import { createWorld, WORLD_PRESETS } from '../src/lib/world/model/world.js';
 import {
+	BEFORE_GROUND_MEANDERS,
 	BEFORE_PHYSICAL_PROCESSES,
 	BEFORE_SPHERICAL_REGIONS
 } from '../src/lib/world/serialization/migrate.js';
@@ -48,7 +49,8 @@ for (const presetId of presets) {
 		if (saved)
 			for (const [step, values] of Object.entries({
 				...BEFORE_PHYSICAL_PROCESSES,
-				...BEFORE_SPHERICAL_REGIONS
+				...BEFORE_SPHERICAL_REGIONS,
+				...BEFORE_GROUND_MEANDERS
 			}))
 				Object.assign(world.pipeline.stepParams[step]!, values);
 		await runStale(world);

@@ -636,7 +636,9 @@ confluence along the biggest inflow, the cell staircase is straightened to
 within half a cell, rounded, and cut back into reaches where the nodes land on
 the curve, so a river does not kink at every confluence. Meanders scale with
 the channel - wide loops on big lowland rivers, barely a bend on a brook - and
-advance unevenly, so no stream is a regular zigzag. In the mountains a reach
+advance unevenly, so no stream is a regular zigzag. They are measured along the
+ground, so they keep their shape near the poles ("Even bends to the poles"; off
+in worlds saved before it existed, which regenerate as they were). In the mountains a reach
 that runs down a skeleton valley (at least 80% of its cells on the valley's
 burned line) takes the valley's inner channel as its line instead, its nodes
 snapped onto it, and is not meandered: the river lies on the floor the terrain

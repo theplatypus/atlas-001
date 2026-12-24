@@ -216,6 +216,7 @@ export const TOPICS: readonly Topic[] = [
 				params: [
 					main('rivers', 'minCatchment', ['drainage', 'density', 'streams']),
 					main('rivers', 'meander', ['bends']),
+					p('rivers', 'meandersOnGround', { aliases: ['zigzag', 'poles', 'bends'] }),
 					p('rivers', 'deltaCatchment', { aliases: ['mouth'] }),
 					p('water', 'climateInfluence', { aliases: ['evaporation', 'discharge'] }),
 					p('water', 'channelLoss', { aliases: ['dry', 'discharge'] })

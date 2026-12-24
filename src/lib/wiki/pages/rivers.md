@@ -64,6 +64,10 @@ The discharge a cell needs before it counts as a river, given as the catchment t
 
 How far rivers swing to either side as they meander, in grid cells. The swing grows with a river's size: a stream just big enough to show swings a quarter as far as a river carrying eight times as much water or more. It also falls with the slope, so lowland rivers swing the most and steep mountain streams about half as much. The wave repeats roughly every three to four cells, at uneven intervals. Rivers running down the relief skeleton's valleys follow the valley's channel and never meander. It changes only how rivers are drawn, and the valleys close zoom cuts along them: where the water goes, and how much, stays the same. At 0 rivers keep the path flow routing found, smoothed by [River smoothing passes](#rivers.smoothing).
 
+### rivers.meandersOnGround
+
+Measures bends along the ground, where a degree of longitude covers less and less distance towards the poles. Rivers then bend alike at every latitude, whichever way they run. Turned off, bends are measured in degrees, as they were in worlds saved earlier: far from the equator, rivers running east or west fold into tight zigzags and those running north or south straighten out. It is kept so that those worlds regenerate unchanged. It changes only how rivers are drawn, and the valleys close zoom cuts along them.
+
 ### rivers.deltaCatchment
 
 How big a river must be at the sea to split into a delta, given like [Min catchment](#rivers.minCatchment) as the area of reference runoff supplying it. A delta also needs a low coast: its apex must stand no higher than 120 m. Bigger rivers start their delta further inland, a cell further for every doubling of their discharge, and branch more: one side branch at the threshold, two at four times it and three at sixteen times. A branch that finds no sea nearby is dropped. Lower values give more deltas, and more branches on each; 0 gives none.

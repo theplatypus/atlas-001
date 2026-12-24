@@ -22,6 +22,9 @@ export const BEFORE_PHYSICAL_PROCESSES: Readonly<
 /** How a planet saved before regions could be built on the sphere regenerates. */
 export const BEFORE_SPHERICAL_REGIONS = { regions: { diagram: 'mercator' } } as const;
 
+/** How rivers bent in a world saved before their bends were measured along the ground. */
+export const BEFORE_GROUND_MEANDERS = { rivers: { meandersOnGround: false } } as const;
+
 /**
  * Fills in what a loaded world was saved without, in place, so that it
  * regenerates as it was made rather than with the defaults of parameters,
@@ -40,6 +43,11 @@ export function migrateLoaded(world: World): void {
 		pipeline.stepParams.regions = {
 			...BEFORE_SPHERICAL_REGIONS.regions,
 			...(pipeline.stepParams.regions ?? {})
+		};
+		// Rivers bent in degrees, more sharply towards the poles: they still do.
+		pipeline.stepParams.rivers = {
+			...BEFORE_GROUND_MEANDERS.rivers,
+			...(pipeline.stepParams.rivers ?? {})
 		};
 	}
 	// Erosion, glaciation and intra-plate relief came later: a world saved

@@ -26,7 +26,7 @@ import { DIRECTION_COL, DIRECTION_ROW } from '../flow/types.js';
 import { FLOW_CHANNEL } from '../flow/mfd.js';
 import { wrapColumn } from '../flow/computeFlow.js';
 import { gridGeometry } from '../gridGeometry.js';
-import { arcDistance } from '../../model/types.js';
+import { arcDistance, lonScale } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
 import { quantize, simplifyPolyline } from '../../geometry/simplify.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
@@ -115,6 +115,11 @@ export interface RiverParams extends Record<string, unknown> {
 	 * cells. 0 leaves it on the path flow routing found.
 	 */
 	meander: number;
+	/**
+	 * Whether bends are measured along the ground, so that they keep their shape
+	 * towards the poles, rather than in degrees as in worlds saved before.
+	 */
+	meandersOnGround: boolean;
 	/** How far a river may stray from its smoothed line to drop a vertex, in grid cells. */
 	simplify: number;
 	/**
@@ -200,6 +205,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		minCatchment: 1.2,
 		smoothing: 3,
 		meander: 0.5,
+		meandersOnGround: true,
 		simplify: 0.08,
 		deltaCatchment: 12
 	},
@@ -234,6 +240,12 @@ export const riversStep: GenerationStep<RiverParams> = {
 			min: 0,
 			max: 1,
 			step: 0.05
+		},
+		{
+			key: 'meandersOnGround',
+			label: 'Even bends to the poles',
+			summary: 'Measures bends along the ground, so rivers do not zigzag near the poles.',
+			kind: 'boolean'
 		},
 		{
 			key: 'simplify',
@@ -434,6 +446,8 @@ export const riversStep: GenerationStep<RiverParams> = {
 		 * All at once, as each meander is held back by the rivers beside it.
 		 */
 		const drawLines = (drafts: Draft[]): Position[][] => {
+			/** How wide a degree of longitude counts, against one of latitude. */
+			const widthAt = params.meandersOnGround ? lonScale : () => 1;
 			const beside = new SegmentGrid(
 				cellSize,
 				boundsOf(drafts.map((draft) => draft.smooth)),
@@ -459,13 +473,19 @@ export const riversStep: GenerationStep<RiverParams> = {
 					Math.max(0, params.meander) *
 					cellSize *
 					(0.5 + 0.5 / (1 + gradient / GENTLE_GRADIENT));
-				/** How far (x, y) may swing, up to `most`: a share of the way to the nearest other river. */
+				/**
+				 * How far (x, y) may swing, up to `most`: a share of the way to the
+				 * nearest other river. Both as `widthAt` measures them.
+				 */
 				const room = (x: number, y: number, most: number): number => {
 					let nearest = most / MEANDER_ROOM;
-					beside.near([x, y], [x, y], nearest, (s) => {
+					const scale = widthAt(y);
+					// As far to either side, in longitude, as up and down.
+					const aside = nearest / scale - nearest;
+					beside.near([x - aside, y], [x + aside, y], nearest, (s) => {
 						if (s.owner === k) return;
-						const t = nearestOn(x, y, s.ax, s.ay, s.bx, s.by);
-						const gap = hypot(s.ax + (s.bx - s.ax) * t - x, s.ay + (s.by - s.ay) * t - y);
+						const t = nearestOn(x * scale, y, s.ax * scale, s.ay, s.bx * scale, s.by);
+						const gap = hypot((s.ax + (s.bx - s.ax) * t - x) * scale, s.ay + (s.by - s.ay) * t - y);
 						if (gap < nearest) nearest = gap;
 					});
 					return nearest * MEANDER_ROOM;
@@ -481,7 +501,8 @@ export const riversStep: GenerationStep<RiverParams> = {
 								cellSize * (0.6 + 0.4 * size),
 								meanderNoise,
 								draft.key,
-								room
+								room,
+								widthAt
 							)
 						: draft.smooth;
 				// Smoothed, then simplified: Chaikin on a path that runs
@@ -1838,6 +1859,11 @@ function chaikin(points: Position[], iterations: number): Position[] {
  * wave - its height, its phase and, along the reach, how fast it advances -
  * so no two bends are alike and no stretch is a regular zigzag.
  *
+ * Lengths are measured along the ground, `widthAt` telling how a degree of
+ * longitude shrinks towards the poles: in plain degrees, bends of a river running east there
+ * would be squeezed along it into spikes, and those of one running north
+ * flattened.
+ *
  * The line is first resampled every quarter of a cell, so each bend has the
  * points to be a curve. The swing fades to nothing within three quarters of a
  * cell of either end, so every reach still starts and ends exactly on its
@@ -1851,14 +1877,15 @@ function meander(
 	cellSize: number,
 	noise: SurfaceNoise,
 	key: string,
-	room: (x: number, y: number, most: number) => number
+	room: (x: number, y: number, most: number) => number,
+	widthAt: (latitude: number) => number
 ): Position[] {
 	if (amplitude <= 0 || points.length < 2) return points;
 	const along = [0];
 	for (let i = 1; i < points.length; i++) {
-		along.push(
-			along[i - 1]! + hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1])
-		);
+		const [ax, ay] = points[i - 1]!;
+		const [bx, by] = points[i]!;
+		along.push(along[i - 1]! + hypot((bx - ax) * widthAt((ay + by) / 2), by - ay));
 	}
 	const total = along[along.length - 1]!;
 	const spacing = cellSize / 4;
@@ -1888,22 +1915,26 @@ function meander(
 	// The phase advances at a rate the slow noise speeds up and slows down,
 	// so bends come at uneven intervals instead of one regular wave.
 	let angle = phase;
+	const startX = samples[0]![0];
 	return samples.map((p, i) => {
+		const scale = widthAt(p[1]);
+		// Its place for the noise, as far from the start as on the ground.
+		const x = scale === 1 ? p[0] : startX + (p[0] - startX) * scale;
 		if (i > 0) {
 			angle +=
-				(2 * Math.PI * spacing) / (wavelength * (1 + 0.45 * noise.raw(p[0] - ox, p[1] - oy, slow)));
+				(2 * Math.PI * spacing) / (wavelength * (1 + 0.45 * noise.raw(x - ox, p[1] - oy, slow)));
 		}
 		if (i === 0 || i === last) return p;
 		const s = Math.min(i * spacing, total);
 		const fade = smoothstep(0, taper, Math.min(s, total - s));
 		const before = samples[i - 1]!;
 		const after = samples[i + 1]!;
-		const tx = after[0] - before[0];
+		const tx = (after[0] - before[0]) * scale;
 		const ty = after[1] - before[1];
 		const length = hypot(tx, ty) || 1;
-		const height = amplitude * (0.55 + 0.45 * noise.raw(p[0] + ox, p[1] + oy, slow));
-		const swing = height * fade * Math.sin(angle + 0.9 * noise.raw(p[0] + oy, p[1] + ox, slow));
+		const height = amplitude * (0.55 + 0.45 * noise.raw(x + ox, p[1] + oy, slow));
+		const swing = height * fade * Math.sin(angle + 0.9 * noise.raw(x + oy, p[1] + ox, slow));
 		const push = Math.sign(swing) * room(p[0], p[1], Math.abs(swing));
-		return [p[0] - (ty / length) * push, p[1] + (tx / length) * push];
+		return [p[0] - ((ty / length) * push) / scale, p[1] + (tx / length) * push];
 	});
 }

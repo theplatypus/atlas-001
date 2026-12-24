@@ -99,12 +99,22 @@ Where a river runs out over a delta lobe the height stage built, it SHALL build 
 
 ### Requirement: Smooth, meandering lines
 
-River lines SHALL be smoothed along whole stems - reaches joined through each confluence along the biggest inflow, the cell staircase straightened to within half a cell, corner-cut, and cut back into reaches where the nodes land on the curve - so rivers do not kink at confluences. Where a reach runs down a relief skeleton valley, its line SHALL instead be that valley's inner channel, from where it enters the valley to where it leaves or joins a bigger river, with no meander added. Elsewhere, meanders SHALL scale with the river's size and advance unevenly, and SHALL swing no more than 0.4 of the distance to the nearest other river. Lines SHALL be simplified and rounded for storage.
+River lines SHALL be smoothed along whole stems - reaches joined through each confluence along the biggest inflow, the cell staircase straightened to within half a cell, corner-cut, and cut back into reaches where the nodes land on the curve - so rivers do not kink at confluences. Where a reach runs down a relief skeleton valley, its line SHALL instead be that valley's inner channel, from where it enters the valley to where it leaves or joins a bigger river, with no meander added. Elsewhere, meanders SHALL scale with the river's size and advance unevenly, and SHALL swing no more than 0.4 of the distance to the nearest other river. With "Even bends to the poles" (on by default for a new world), meanders SHALL be measured along the ground, so that they keep their shape at every latitude and in every direction. Lines SHALL be simplified and rounded for storage.
 
 #### Scenario: Bigger rivers meander more
 
 - **WHEN** sinuosity with and without meanders is compared on rivers outside the skeleton domain
 - **THEN** larger rivers gain more than small streams, and no stream runs dead straight
+
+#### Scenario: Meanders keep their shape near the poles
+
+- **WHEN** the turns of long reaches past 70° of latitude are compared, on the ground, with those of reaches near the equator running the same way
+- **THEN** they are less than twice as sharp, for reaches running east or west and for reaches running north or south
+
+#### Scenario: A world saved before bends were measured along the ground
+
+- **WHEN** a world saved, whole or as a recipe, without "Even bends to the poles" is loaded and regenerated
+- **THEN** the switch is off, and its rivers are identical to those it was saved with
 
 #### Scenario: Mountain rivers keep to their valley floor
 
