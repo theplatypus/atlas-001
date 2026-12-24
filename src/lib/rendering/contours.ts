@@ -1,7 +1,6 @@
 import type { Feature, FeatureCollection } from './geojson.js';
-import type { WorldExtent } from '$world/model/types.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
-import { gridGeometry } from '$world/generation/gridGeometry.js';
+import { asLonLat } from '$world/fields/grid.js';
 import { traceLines } from '$world/generation/vector/contour.js';
 import { quantize } from '$world/geometry/simplify.js';
 import type { Position } from '$world/geometry/geometry.js';
@@ -46,7 +45,6 @@ export const DEFAULT_CONTOURS: ContourOptions = {
  */
 export function traceContours(
 	height: ScalarField,
-	extent: WorldExtent,
 	options: ContourOptions,
 	lakes?: DetailLakes
 ): FeatureCollection {
@@ -61,18 +59,10 @@ export function traceContours(
 			kind: 'depth' as const
 		}))
 	];
-	const cellSize = Math.max(
-		(extent.maxX - extent.minX) / height.width,
-		(extent.maxY - extent.minY) / height.height
-	);
+	const grid = asLonLat(height.grid);
+	const { cellSize } = grid;
 	const traced = traceLines(
-		{
-			values,
-			width: height.width,
-			height: height.height,
-			extent,
-			wrapX: gridGeometry(extent, height.width, height.height).wrapX
-		},
+		{ ...grid.panels()[0], values },
 		levels.map((l) => l.level),
 		Math.max(0, options.simplify) * cellSize
 	);
@@ -81,12 +71,7 @@ export function traceContours(
 	// The slope under a point, rising per metre east and north: a degree of
 	// longitude shrinks with latitude.
 	const half = cellSize / 2;
-	const field = {
-		width: height.width,
-		height: height.height,
-		extent,
-		data: values
-	};
+	const field = { grid: grid.spec, data: values };
 	const slope = (x: number, y: number): [number, number] => [
 		(sampleBilinear(field, x + half, y) - sampleBilinear(field, x - half, y)) /
 			Math.max(0.05, Math.cos((y * Math.PI) / 180)),

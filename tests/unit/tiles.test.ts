@@ -163,7 +163,8 @@ const plain = { contourInterval: 0, indexEvery: 4 };
 /** Points of the lakes' detailed shores at level 8, one on the east of each row of cells. */
 const lakeShores = (of: World, d: WorldDetail): Position[] => {
 	const { field } = storedLakes(of)!;
-	const { extent, width, height, data } = field;
+	const { data, grid } = field;
+	const { extent, width, height } = grid;
 	const cellX = (extent.maxX - extent.minX) / width;
 	const out: Position[] = [];
 	data.forEach((v, i) => {
@@ -308,7 +309,7 @@ describe('water in tiles', () => {
 
 	it('draws no contour across a lake, at level 6 and at far zoom', () => {
 		const lakes = storedLakes(icy)!;
-		const { extent, width, height } = lakes.field;
+		const { extent, width, height } = lakes.field.grid;
 		const centre = (i: number): Position => [
 			extent.minX + (((i % width) + 0.5) / width) * (extent.maxX - extent.minX),
 			extent.minY + ((Math.floor(i / width) + 0.5) / height) * (extent.maxY - extent.minY)
@@ -336,7 +337,6 @@ describe('water in tiles', () => {
 		// Far away: no line further than a cell into the stored lake cells.
 		const far = traceContours(
 			icy.fields.get(FIELD_HEIGHT)!,
-			extent,
 			{ ...DEFAULT_CONTOURS, interval: 10, depthInterval: 10, simplify: 0 },
 			lakes
 		);
@@ -489,7 +489,7 @@ describe('contours in tiles', () => {
 			const aspect = f.properties.aspect as number | undefined;
 			if (aspect !== undefined) expect(aspect % 22.5).toBe(0);
 		}
-		const far = traceContours(world.fields.get(FIELD_HEIGHT)!, world.metadata.extent, {
+		const far = traceContours(world.fields.get(FIELD_HEIGHT)!, {
 			...DEFAULT_CONTOURS
 		});
 		const classes = new Set(
@@ -652,11 +652,11 @@ describe('relief tiles', () => {
 	it('cover the cold one of two equal summits in snow and leave the warm one rock', () => {
 		const snapshot = snapshotForDetail(world);
 		const field = snapshot.height!;
-		const { minX, maxX } = field.extent;
+		const { minX, maxX } = field.grid.extent;
 		const middle = (minX + maxX) / 2;
 		// A high flat plateau, all land; its summer temperature cold in the west, mild in the east.
-		const summer = new Float32Array(field.width * field.height).map((_, i) =>
-			i % field.width < field.width / 2 ? -8 : 5
+		const summer = new Float32Array(field.grid.width * field.grid.height).map((_, i) =>
+			i % field.grid.width < field.grid.width / 2 ? -8 : 5
 		);
 		const plateau = createWorldDetail({
 			...snapshot,
@@ -667,7 +667,7 @@ describe('relief tiles', () => {
 		});
 		const z = 4;
 		const colourAt = (lon: number) => {
-			const lat = (field.extent.minY + field.extent.maxY) / 2;
+			const lat = (field.grid.extent.minY + field.grid.extent.maxY) / 2;
 			const { x, y } = tileOf(lon, lat, z);
 			const pixels = buildReliefPixels(plateau, z, x, y, true);
 			const lattice = { z, x, y, size };

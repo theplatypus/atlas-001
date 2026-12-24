@@ -102,7 +102,8 @@ export function calibrationWindows(
  * the skeleton's whatever way the share is interpolated.
  */
 export function fullShare(share: DetailField, x: number, y: number): boolean {
-	const { width, height, extent, data } = share;
+	const { data } = share;
+	const { width, height, extent } = share.grid;
 	const col = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * width);
 	// Rows count up from the south, as the samplers read them.
 	const row = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * height);

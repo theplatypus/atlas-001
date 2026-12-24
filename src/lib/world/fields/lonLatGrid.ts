@@ -185,10 +185,24 @@ export class LonLatGrid implements FieldGrid {
 		return wrapColumn(col, this.columns, this.wrapX);
 	}
 
+	/** How many columns and rows a place lies from the grid's corner, in part cells. */
+	columnsAndRows(lon: number, lat: number, out: Position): Position {
+		out[0] = ((lon - this.extent.minX) / this.#spanX) * this.columns;
+		out[1] = ((lat - this.extent.minY) / this.#spanY) * this.rows;
+		return out;
+	}
+
+	/** The cell at a column and row: the nearest one past an edge, turned round on a planet. */
+	cellHeld(col: number, row: number): number {
+		const c = this.wrapX ? this.column(col) : held(col, this.columns);
+		return held(row, this.rows) * this.columns + c;
+	}
+
 	/** The cell under a place and those round it, also for a place just past the edge. */
 	cellsRound(lon: number, lat: number): number[] {
-		const row = Math.floor(((lat - this.extent.minY) / this.#spanY) * this.rows);
-		const col = Math.floor(((lon - this.extent.minX) / this.#spanX) * this.columns);
+		const [u, v] = this.columnsAndRows(lon, lat, [0, 0]);
+		const row = Math.floor(v);
+		const col = Math.floor(u);
 		const cells: number[] = [];
 		for (let r = Math.max(0, row - 1); r <= Math.min(this.rows - 1, row + 1); r++) {
 			for (let c = col - 1; c <= col + 1; c++) {

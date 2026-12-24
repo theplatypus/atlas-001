@@ -11,8 +11,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { contentHashes } from '../src/lib/world/bench/contentHashes.js';
+import { asLonLat } from '../src/lib/world/fields/grid.js';
 import { landFromElevation } from '../src/lib/world/generation/land.js';
-import { gridGeometry } from '../src/lib/world/generation/gridGeometry.js';
 import {
 	FIELD_HEIGHT,
 	FIELD_MOISTURE,
@@ -45,7 +45,7 @@ for (const presetId of ['region', 'continent']) {
 		const height = world.fields.require(FIELD_HEIGHT);
 		const rain = world.fields.require(FIELD_MOISTURE);
 		const land = landFromElevation(world, height.width, height.height);
-		const geometry = gridGeometry(world.metadata.extent, height.width, height.height);
+		const { cellWidth, cellHeight } = asLonLat(height.grid);
 		const bands = BANDS.map(() => 0);
 		let area = 0;
 		let low = 0;
@@ -53,7 +53,7 @@ for (const presetId of ['region', 'continent']) {
 		for (let i = 0; i < land.length; i++) {
 			if (land[i]! < 0.5) continue;
 			// By area: a cell is narrower towards the poles.
-			const a = geometry.cellWidth[(i / height.width) | 0]! * geometry.cellHeight;
+			const a = cellWidth[(i / height.width) | 0]! * cellHeight;
 			area += a;
 			total += a * rain.data[i]!;
 			if (height.data[i]! < 200) low += a;

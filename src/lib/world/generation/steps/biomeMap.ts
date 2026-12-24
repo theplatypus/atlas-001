@@ -1,7 +1,7 @@
 import Graph from 'graphology';
 import type { GenerationStep } from '../../pipeline/step.js';
 import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
-import type { ReadonlyWorld, WorldExtent } from '../../model/types.js';
+import type { ReadonlyWorld } from '../../model/types.js';
 import {
 	ARTIFACT_BIOMES,
 	ARTIFACT_BIOME_MAP,
@@ -15,6 +15,7 @@ import { BIOMES, BIOME_INDEX } from '../../biome/biomes.js';
 import type { BiomeId } from '../../biome/biomes.js';
 import { quantize } from '../../geometry/simplify.js';
 import { asLonLat, onePanel } from '../../fields/grid.js';
+import type { GridSpec } from '../../fields/grid.js';
 import { resampleNearest } from '../resample.js';
 import { traceAreas } from '../vector/contour.js';
 import { gaussianBlur } from '../vector/smooth.js';
@@ -349,11 +350,10 @@ const COVER_INLAND = 3;
 export function seaIceCover(
 	world: ReadonlyWorld,
 	smoothing: number
-): { width: number; height: number; extent: WorldExtent; data: Float32Array } | undefined {
+): { grid: GridSpec; data: Float32Array } | undefined {
 	const biomes = world.fields.get(FIELD_BIOME);
 	const landMask = world.fields.get(FIELD_LAND_MASK);
 	if (!biomes || !landMask) return undefined;
-	const { width, height, extent } = biomes;
 	const coast = resampleNearest(signedLand(world), landMask.grid, biomes.grid);
 	const land = Float32Array.from(coast, (v) => (v > 0 ? 1 : 0));
 	const cover = coverOf(biomes.data, land, (values) =>
@@ -381,5 +381,5 @@ export function seaIceCover(
 		}
 		known = next;
 	}
-	return { width, height, extent, data };
+	return { grid: biomes.grid.spec, data };
 }

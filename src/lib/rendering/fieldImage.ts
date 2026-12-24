@@ -1,3 +1,4 @@
+import { asLonLat } from '$world/fields/grid.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
 
 /**
@@ -252,11 +253,7 @@ export function renderFieldImage(
 	// A classification has no meaningful midpoint between two values, so it is
 	// sampled rather than interpolated.
 	const read = options.discrete
-		? (lon: number, lat: number) =>
-				field.sampleNormalized(
-					(lon - field.extent.minX) / (field.extent.maxX - field.extent.minX),
-					(lat - field.extent.minY) / (field.extent.maxY - field.extent.minY)
-				)
+		? (lon: number, lat: number) => field.sampleNearest(lon, lat)
 		: (lon: number, lat: number) => field.sample(lon, lat);
 
 	for (let row = 0; row < height; row++) {
@@ -364,8 +361,7 @@ export function renderShadeImage(relief: ScalarField, strength = 1.4): FieldImag
  * Returns a multiplier around 1: below 1 on slopes facing away from the light.
  */
 function lambertShade(field: ScalarField, lon: number, lat: number, strength: number): number {
-	const stepX = (field.extent.maxX - field.extent.minX) / field.width;
-	const stepY = (field.extent.maxY - field.extent.minY) / field.height;
+	const { columnDegrees: stepX, cellHeight: stepY } = asLonLat(field.grid);
 	const dzdx = (field.sample(lon + stepX, lat) - field.sample(lon - stepX, lat)) / (2 * stepX);
 	const dzdy = (field.sample(lon, lat + stepY) - field.sample(lon, lat - stepY)) / (2 * stepX);
 	return shadeFromGradient(dzdx, dzdy, strength);

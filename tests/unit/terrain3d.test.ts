@@ -95,7 +95,8 @@ function summit(): [number, number] {
 
 /** A place in the middle of one of a lake's cells. */
 function inLake(lake: DetailLake): [number, number] {
-	const { data, width, height, extent } = snapshot.lakes!.field;
+	const { data, grid } = snapshot.lakes!.field;
+	const { width, height, extent } = grid;
 	const i = data.indexOf(lake.index + 1);
 	return [
 		extent.minX + (((i % width) + 0.5) / width) * (extent.maxX - extent.minX),

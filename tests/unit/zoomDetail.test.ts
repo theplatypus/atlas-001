@@ -141,7 +141,8 @@ const heightCell = () => {
 
 /** The plain fine-relief amplitude: a quarter of the elevation range around each cell, plus 20 m. */
 function amplitudeOf(field: DetailField): DetailField {
-	const { width, height, data } = field;
+	const { data } = field;
+	const { width, height } = field.grid;
 	const out = new Float32Array(width * height);
 	for (let r = 0; r < height; r++) {
 		for (let c = 0; c < width; c++) {
@@ -304,7 +305,7 @@ function coastPoint(): Position {
 /** Whether a river's valley, or a lake's bank, can shape the ground at a place. */
 const waterNear = (snap: DetailSnapshot): ((x: number, y: number) => boolean) => {
 	const { extent } = snap;
-	const cell = (extent.maxX - extent.minX) / snap.height!.width;
+	const cell = (extent.maxX - extent.minX) / snap.height!.grid.width;
 	const valleys = createValleys(snap.rivers, extent, cell);
 	const model = createWorldDetail({ ...snap, rivers: [] });
 	// A river may be lengthened by a cell to the shore, its valley with it.
@@ -336,12 +337,12 @@ describe('detail model foundations', () => {
 
 	it('samples bicubically through every stored value, continuously', () => {
 		const field = snapshotForDetail(world).height!;
-		for (const { i, x, y } of centres(field)) {
+		for (const { i, x, y } of centres(field.grid)) {
 			expect(sampleBicubic(field, x, y)).toBeCloseTo(field.data[i]!, 3);
 		}
-		const cellX = (field.extent.maxX - field.extent.minX) / field.width;
-		const x = field.extent.minX + 10 * cellX;
-		const y = (field.extent.minY + field.extent.maxY) / 2;
+		const cellX = (field.grid.extent.maxX - field.grid.extent.minX) / field.grid.width;
+		const x = field.grid.extent.minX + 10 * cellX;
+		const y = (field.grid.extent.minY + field.grid.extent.maxY) / 2;
 		const left = sampleBicubic(field, x - 1e-7, y);
 		const right = sampleBicubic(field, x + 1e-7, y);
 		expect(Math.abs(left - right)).toBeLessThan(1e-2);
@@ -352,9 +353,12 @@ describe('detail model foundations', () => {
 		const height = 9;
 		const data = new Float32Array(width * height).map((_, i) => ((i * 7919) % 101) - 50);
 		const field: DetailField = {
-			width,
-			height,
-			extent: { minX: 0, minY: 0, maxX: 12, maxY: 9 },
+			grid: {
+				kind: 'lonlat',
+				width,
+				height,
+				extent: { minX: 0, minY: 0, maxX: 12, maxY: 9 }
+			},
 			data
 		};
 		for (let k = 0; k < 2000; k++) {
@@ -800,7 +804,8 @@ describe('mountain relief field', () => {
 		const field = snapshotForDetail(world).height!;
 		const { amplitude, mountain } = reliefFields(field);
 		const old = amplitudeOf(field);
-		const { width, height, data } = field;
+		const { data } = field;
+		const { width, height } = field.grid;
 		let plains = 0;
 		let ranges = 0;
 		for (let i = 0; i < data.length; i++) {
@@ -835,8 +840,8 @@ describe('mountain relief field', () => {
 	it('shows no crease along stored cell lines', () => {
 		const field = snapshotForDetail(world).height!;
 		const { amplitude } = reliefFields(field);
-		const cellX = (field.extent.maxX - field.extent.minX) / field.width;
-		const cellY = (field.extent.maxY - field.extent.minY) / field.height;
+		const cellX = (field.grid.extent.maxX - field.grid.extent.minX) / field.grid.width;
+		const cellY = (field.grid.extent.maxY - field.grid.extent.minY) / field.grid.height;
 		// The second difference over a step h: it shrinks as h squared where the
 		// field is smooth, but only as h across a crease.
 		const bend = (x: number, y: number, h: number) =>
@@ -847,11 +852,11 @@ describe('mountain relief field', () => {
 			);
 		let checked = 0;
 		for (let k = 0; k < 400; k++) {
-			const c = 10 + ((k * 37) % (field.width - 20));
-			const y = field.extent.minY + (10 + ((k * 53) % (field.height - 20)) + 0.3) * cellY;
+			const c = 10 + ((k * 37) % (field.grid.width - 20));
+			const y = field.grid.extent.minY + (10 + ((k * 53) % (field.grid.height - 20)) + 0.3) * cellY;
 			// Cell edges and centres both: the spline's knots sit at centres.
 			for (const at of [0, 0.5]) {
-				const x = field.extent.minX + (c + at) * cellX;
+				const x = field.grid.extent.minX + (c + at) * cellX;
 				const coarse = bend(x, y, cellX * 1e-2);
 				if (coarse < 1e-6) continue;
 				expect(bend(x, y, cellX * 1e-3) / coarse).toBeLessThan(0.02);
@@ -1496,9 +1501,12 @@ describe('calm stored valleys', () => {
 			for (let c = 0; c < width; c++) data[r * width + c] = profile[c] ?? 0;
 		}
 		const field: DetailField = {
-			width,
-			height,
-			extent: { minX: 0, minY: 0, maxX: width / 4, maxY: height / 4 },
+			grid: {
+				kind: 'lonlat',
+				width,
+				height,
+				extent: { minX: 0, minY: 0, maxX: width / 4, maxY: height / 4 }
+			},
 			data
 		};
 		const { around, reach, mountain } = reliefFields(field);

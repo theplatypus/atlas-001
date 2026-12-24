@@ -246,7 +246,7 @@ describe('contour lines', () => {
 		kind: Level['kind'],
 		options: Partial<ContourOptions> = {}
 	): Level[] {
-		const lines = traceContours(world.fields.get(FIELD_HEIGHT)!, world.metadata.extent, {
+		const lines = traceContours(world.fields.get(FIELD_HEIGHT)!, {
 			...DEFAULT_CONTOURS,
 			...options
 		});
@@ -294,7 +294,7 @@ describe('contour lines', () => {
 
 	it('adds each index level once more as whole lines, labelled with its height', async () => {
 		const world = await generate('contours');
-		const { features } = traceContours(world.fields.get(FIELD_HEIGHT)!, world.metadata.extent, {
+		const { features } = traceContours(world.fields.get(FIELD_HEIGHT)!, {
 			...DEFAULT_CONTOURS
 		});
 		const segments = (lines: [number, number][][]) =>

@@ -7,9 +7,9 @@
 // in square degrees, and the share of the kept lakes that was foreseen.
 
 import { BENCH_SEEDS } from '../src/lib/world/bench/benchmark.js';
+import { asLonLat } from '../src/lib/world/fields/grid.js';
 import { computeClimate } from '../src/lib/world/generation/climate/computeClimate.js';
 import type { ClimateParams } from '../src/lib/world/generation/climate/types.js';
-import { gridGeometry } from '../src/lib/world/generation/gridGeometry.js';
 import { landFromElevation } from '../src/lib/world/generation/land.js';
 import { waterStep } from '../src/lib/world/generation/steps/water.js';
 import {
@@ -30,15 +30,12 @@ for (const preset of WORLD_PRESETS) {
 		await runStale(world);
 		const height = world.fields.require(FIELD_HEIGHT);
 		const { width, height: gridHeight } = height;
-		const geometry = gridGeometry(preset.extent, width, gridHeight);
+		const { cellWidth, cellHeight } = asLonLat(height.grid);
 		const { lakes } = computeClimate({
 			seed: `${seed}::climate`,
-			extent: preset.extent,
+			grid: height.grid.spec,
 			height: height.data as Float32Array,
 			landMask: landFromElevation(world, width, gridHeight),
-			width,
-			gridHeight,
-			geometry,
 			params: world.pipeline.stepParams.climate as ClimateParams,
 			sites: new Float64Array(0),
 			drainage: {
@@ -56,7 +53,7 @@ for (const preset of WORLD_PRESETS) {
 		let settled = 0;
 		let both = 0;
 		for (let i = 0; i < kept.length; i++) {
-			const area = geometry.cellWidth[(i / width) | 0]! * geometry.cellHeight;
+			const area = cellWidth[(i / width) | 0]! * cellHeight;
 			const wet = kept[i]! > 0 && kinds[kept[i]! - 1] !== 'playa';
 			if (lakes![i]) foreseen += area;
 			if (wet) settled += area;

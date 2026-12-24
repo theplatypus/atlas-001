@@ -70,6 +70,12 @@ export class ScalarField {
 		return this.data[this.grid.cellAtShare(u, v)]!;
 	}
 
+	/** The value of the cell holding a place, or of the nearest one to a place outside: for categories. */
+	sampleNearest(x: number, y: number): number {
+		const { minX, minY, maxX, maxY } = this.extent;
+		return this.sampleNormalized((x - minX) / (maxX - minX), (y - minY) / (maxY - minY));
+	}
+
 	/**
 	 * Bilinear sample in world coordinates, on the same cell-centre grid. Held
 	 * at a planet's antimeridian rather than read across it.

@@ -16,7 +16,7 @@ export function sampleBicubic(field: DetailField, x: number, y: number): number 
 
 /** Bilinear sampling of a cell-centre field, for slowly varying helper fields. */
 export function sampleBilinear(field: DetailField, x: number, y: number): number {
-	return readBetween(field.data, locateHeld(field, x, y, at));
+	return readBetween(field.data, locateHeld(field.grid, x, y, at));
 }
 
 /**
@@ -40,7 +40,7 @@ export function sampleBSplines(
 	y: number,
 	out: Float64Array
 ): void {
-	const { columns, rows, tx, ty } = stencilAt(fields[0]!, x, y, around);
+	const { columns, rows, tx, ty } = stencilAt(fields[0]!.grid, x, y, around);
 	bSpline(tx, wx);
 	bSpline(ty, wy);
 	for (let f = 0; f < fields.length; f++) {
@@ -89,7 +89,7 @@ const at = newLocated();
 /** A weighted 4x4 neighbourhood of cell-centre samples; columns wrap on a planet. */
 function sample4x4(field: DetailField, x: number, y: number, weights: Weights): number {
 	const { data } = field;
-	const { columns, rows, tx, ty } = stencilAt(field, x, y, around);
+	const { columns, rows, tx, ty } = stencilAt(field.grid, x, y, around);
 	weights(tx, wx);
 	weights(ty, wy);
 	let sum = 0;

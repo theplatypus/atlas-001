@@ -1,5 +1,5 @@
 import type { WorldExtent } from '../model/types.js';
-import { spansGlobe } from '../model/types.js';
+import { asLonLat, gridOf } from '../fields/grid.js';
 import { createSurfaceNoise } from '../generation/surfaceNoise.js';
 import { rngFromString } from '../generation/rng.js';
 import { sampleBicubic } from './bicubic.js';
@@ -60,29 +60,27 @@ export function createLakes(
 ): Lakes | undefined {
 	if (!lakes || lakes.list.length === 0) return undefined;
 	const { field, list } = lakes;
-	const { width, height, data } = field;
-	const planet = spansGlobe(extent);
-	const cellX = (extent.maxX - extent.minX) / width;
-	const cellY = (extent.maxY - extent.minY) / height;
+	const { data } = field;
+	const grid = asLonLat(gridOf(field.grid));
+	const { columns: width, rows: height, columnDegrees: cellX, cellHeight: cellY } = grid;
 	const byIndex = new Map(list.map((lake) => [lake.index, lake]));
 	// 1 in a lake, -1 outside; and the cells within reach of one.
-	const inside = { ...field, data: new Float32Array(width * height).fill(-1) };
-	const reached = new Uint8Array(width * height);
-	const column = (c: number) => (planet ? ((c % width) + width) % width : c);
+	const inside = { ...field, data: new Float32Array(grid.cellCount).fill(-1) };
+	const reached = new Uint8Array(grid.cellCount);
 	for (let r = 0; r < height; r++) {
 		for (let c = 0; c < width; c++) {
 			if (!(data[r * width + c]! > 0)) continue;
 			inside.data[r * width + c] = 1;
 			for (let j = Math.max(0, r - REACH); j <= Math.min(height - 1, r + REACH); j++) {
 				for (let i = c - REACH; i <= c + REACH; i++) {
-					const at = column(i);
-					if (at >= 0 && at < width) reached[j * width + at] = 1;
+					const at = grid.column(i);
+					if (at >= 0) reached[j * width + at] = 1;
 				}
 			}
 		}
 	}
 	const noise = createSurfaceNoise(rngFromString(`${seed}::lakes::shore`), extent);
-	const base = 1 / (SHORE_WAVELENGTH_CELLS * Math.max(cellX, cellY));
+	const base = 1 / (SHORE_WAVELENGTH_CELLS * grid.cellSize);
 	const octaves: [Float64Array, Float64Array][] = [];
 	const octavesAt = (level: number) => {
 		let made = octaves[level];
@@ -98,14 +96,10 @@ export function createLakes(
 		return made;
 	};
 
-	const cellAt = (x: number, y: number): number => {
-		const c = column(Math.floor((x - extent.minX) / cellX));
-		const r = Math.floor((y - extent.minY) / cellY);
-		return r * width + c;
-	};
 	const contains = (x: number, y: number) =>
-		(planet || (x >= extent.minX && x <= extent.maxX)) && y >= extent.minY && y <= extent.maxY;
-	const close = (x: number, y: number): boolean => contains(x, y) && reached[cellAt(x, y)] === 1;
+		(grid.wrapX || (x >= extent.minX && x <= extent.maxX)) && y >= extent.minY && y <= extent.maxY;
+	const close = (x: number, y: number): boolean =>
+		contains(x, y) && reached[grid.cellAtByCells(x, y)] === 1;
 
 	const potential = (x: number, y: number, level: number): number => {
 		if (!close(x, y)) return -1;
@@ -129,8 +123,8 @@ export function createLakes(
 		let nearest = Infinity;
 		for (let r = Math.max(0, r0 - reach); r <= Math.min(height - 1, r0 + reach); r++) {
 			for (let c = c0 - reach; c <= c0 + reach; c++) {
-				const i = column(c);
-				if (i < 0 || i >= width) continue;
+				const i = grid.column(c);
+				if (i < 0) continue;
 				const id = data[r * width + i]!;
 				if (!(id > 0)) continue;
 				const toCentre = Math.hypot(u - c - 0.5, v - r - 0.5);

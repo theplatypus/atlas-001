@@ -41,7 +41,7 @@ const place = async (options: Parameters<typeof createWorld>[0]): Promise<Place>
 		world,
 		snapshot,
 		detail: createWorldDetail(snapshot),
-		cell: (maxX - minX) / snapshot.height!.width
+		cell: (maxX - minX) / snapshot.height!.grid.width
 	};
 };
 
@@ -85,7 +85,8 @@ const toLine = (p: Position, line: Position[]): number => {
 const onSkeleton = ({ snapshot }: Place, [x, y]: Position): boolean => {
 	const share = snapshot.skeleton?.share;
 	if (!share) return false;
-	const { extent, width, height, data } = share;
+	const { data, grid } = share;
+	const { extent, width, height } = grid;
 	const c = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * width);
 	const r = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * height);
 	for (let j = r - 2; j <= r + 2; j++) {
@@ -403,7 +404,7 @@ describe('valleys along the detailed rivers', () => {
 });
 
 const centres = function* ({ snapshot }: Place) {
-	const { width, height, extent } = snapshot.height!;
+	const { width, height, extent } = snapshot.height!.grid;
 	for (let r = 0; r < height; r++) {
 		for (let c = 0; c < width; c++) {
 			yield {
@@ -435,7 +436,8 @@ const trace = (
 
 /** A lake's cells: their bounds in degrees, and how many. */
 const cellsOf = ({ snapshot, cell }: Place, lake: DetailLake) => {
-	const { data, width, extent } = snapshot.lakes!.field;
+	const { data, grid } = snapshot.lakes!.field;
+	const { width, extent } = grid;
 	const box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, count: 0 };
 	data.forEach((v, i) => {
 		if (v !== lake.index + 1) return;
@@ -481,7 +483,8 @@ describe('detailed lakes', () => {
 			.sort((a, b) => a.n - b.n)
 			.find(({ n }) => n >= 6)!.l;
 		const { minX, maxX, minY, maxY } = cellsOf(continent, lake);
-		const { data, width, extent } = snapshot.lakes!.field;
+		const { data, grid } = snapshot.lakes!.field;
+		const { width, extent } = grid;
 		const box = {
 			minX: minX - 1.5 * cell,
 			maxX: maxX + 1.5 * cell,
@@ -527,7 +530,8 @@ describe('detailed lakes', () => {
 		for (const lake of snapshot.lakes!.list.slice(0, 8)) {
 			// A window of 50 m steps over the shore north of its northernmost cell.
 			const { maxY } = cellsOf(continent, lake);
-			const { data, width, extent } = snapshot.lakes!.field;
+			const { data, grid } = snapshot.lakes!.field;
+			const { width, extent } = grid;
 			const row = Math.round((maxY - extent.minY) / cell) - 1;
 			const column = data.indexOf(lake.index + 1, row * width) - row * width;
 			const x = extent.minX + (column + 0.5) * cell;

@@ -146,7 +146,7 @@ describe('generations by level', () => {
 			expect(levels.length).toBe(spacings.length - 1);
 			const extent = WORLD_PRESETS.find((p) => p.id === preset)!.extent;
 			// A stored cell spans 8 pixels at level 1, twice as many each level on.
-			const height = snapshotForDetail(cw.world).height!;
+			const height = snapshotForDetail(cw.world).height!.grid;
 			const cellKm =
 				Math.max(
 					(height.extent.maxX - height.extent.minX) / height.width,

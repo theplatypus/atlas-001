@@ -189,6 +189,8 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
   geometry/             GeometryStore - polygons/lines/points by id, and the
                         Voronoi diagram on the sphere
   fields/               FieldStore + ScalarField - continuous data (TypedArrays)
+                        and the grids they lie on: where cells are, their size,
+                        area and neighbours, and how a place is read
   pipeline/             steps, patches, runner, invalidation, provenance
   generation/           deterministic RNG, noise, sampling, generation steps
     height/             the height kernel and its worker boundary

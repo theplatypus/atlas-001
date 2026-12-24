@@ -17,6 +17,7 @@ import {
 import { skeletonCurves } from '../skeleton/curves.js';
 import type { SkeletonCurves } from '../skeleton/curves.js';
 import { DEFAULT_SKELETON_PARAMS } from '../skeleton/types.js';
+import type { GridSpec } from '../fields/grid.js';
 import type { Position } from '../geometry/geometry.js';
 import type { RegionAttributes } from '../generation/steps/regions.js';
 import type { RiverEdgeAttributes, RiverNodeAttributes } from '../generation/steps/rivers.js';
@@ -27,11 +28,9 @@ import { landMaskStep } from '../generation/steps/landMask.js';
 import { climateStep } from '../generation/steps/climate.js';
 import { potentialWithLand } from '../generation/land.js';
 
-/** A stored field as plain data: cell-centre samples over an extent. */
+/** A stored field as plain data: cell-centre samples on a grid. */
 export interface DetailField {
-	width: number;
-	height: number;
-	extent: WorldExtent;
+	grid: GridSpec;
 	data: Float32Array;
 }
 
@@ -135,12 +134,7 @@ export interface DetailLakes {
 const fieldOf = (world: ReadonlyWorld, id: string): DetailField | undefined => {
 	const field = world.fields.get(id);
 	if (!field) return undefined;
-	return {
-		width: field.width,
-		height: field.height,
-		extent: field.extent,
-		data: field.data as Float32Array
-	};
+	return { grid: field.grid.spec, data: field.data as Float32Array };
 };
 
 /**

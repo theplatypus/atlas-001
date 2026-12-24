@@ -29,7 +29,7 @@ const place = async (deposition?: number): Promise<Place> => {
 	if (deposition !== undefined) setStepParameter(world, 'height', 'deposition', deposition);
 	await runStale(world);
 	const snapshot = snapshotForDetail(world);
-	const cell = (extent.maxX - extent.minX) / snapshot.height!.width;
+	const cell = (extent.maxX - extent.minX) / snapshot.height!.grid.width;
 	const { curves, seed, variation, target, base } = snapshot.skeleton!;
 	const prepared = prepareSkeleton(curves, { extent, seed, variation });
 	const floor = { blend: 1, bed: 0, channel: 0 };
@@ -66,7 +66,8 @@ const clear = ({ valleys, detail, channel }: Place, x: number, y: number): boole
 /** Centres of the land cells holding at least so much sediment, spread over the world. */
 function* cellsWith(thickness: number) {
 	const { sediment, height } = filled.snapshot;
-	const { data, width, height: rows, extent } = sediment!;
+	const { data, grid } = sediment!;
+	const { width, height: rows, extent } = grid;
 	for (let k = 0; k < data.length; k++) {
 		const i = (k * 7919) % data.length;
 		if (!(data[i]! >= thickness) || !(height!.data[i]! > 5)) continue;
@@ -167,7 +168,8 @@ describe('sediment at close zoom', () => {
 			...rest,
 			skeleton: { ...rest.skeleton!, finishingErosion: false }
 		});
-		const { data, width, height, extent } = sediment!;
+		const { data, grid } = sediment!;
+		const { width, height, extent } = grid;
 		let checked = 0;
 		for (let k = 0; k < data.length && checked < 1000; k++) {
 			const i = (k * 7919) % data.length;

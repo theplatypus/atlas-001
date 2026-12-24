@@ -1,5 +1,7 @@
 import type { WorldExtent } from '../model/types.js';
 import { spansGlobe } from '../model/types.js';
+import { asLonLat, gridOf } from '../fields/grid.js';
+import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
 import type { Position } from '../geometry/geometry.js';
 import { pointInRing } from '../geometry/geometry.js';
 import { sharedRuns } from '../geometry/sharedRuns.js';
@@ -144,7 +146,6 @@ const EROSION_FADE_LEVELS = 2;
  * up its walls: it is read on a lattice coarser than the walls are steep.
  */
 const EROSION_FLOOR_EASE = 0.2;
-const KM_PER_DEGREE = 111.32;
 
 /** Skeleton share from which a cell's ground counts as the skeleton's, for the rivers in its valleys. */
 const SKELETON_CELL_SHARE = 0.01;
@@ -257,11 +258,7 @@ export interface WorldDetail {
 	readonly extent: WorldExtent;
 }
 
-const cellOf = (field: DetailField) =>
-	Math.max(
-		(field.extent.maxX - field.extent.minX) / field.width,
-		(field.extent.maxY - field.extent.minY) / field.height
-	);
+const cellOf = (field: DetailField) => gridOf(field.grid).cellSize;
 
 /**
  * Detail for a world: pure functions of its stored data, a position and a
@@ -419,8 +416,8 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 
 	// --- rivers and their valleys ---
 	const rivers = snapshot.rivers ?? [];
-	const seaPossible = potentialField ? cellwiseLowest(potentialField, planet) : undefined;
-	const channelField = snapshot.skeleton ? aroundShare(snapshot.skeleton.share, planet) : undefined;
+	const seaPossible = potentialField ? cellwiseLowest(potentialField) : undefined;
+	const channelField = snapshot.skeleton ? aroundShare(snapshot.skeleton.share) : undefined;
 	const lines = createRiverLines(rivers, {
 		seed,
 		extent,
@@ -437,8 +434,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		mayBeWater: (water, box, level) => {
 			if (!potentialField) return false;
 			const reach = (reachByLevel[level] ??= coastReach(level));
-			const cellX = (extent.maxX - extent.minX) / potentialField.width;
-			const cellY = (extent.maxY - extent.minY) / potentialField.height;
+			const { columnDegrees: cellX, cellHeight: cellY } = asLonLat(gridOf(potentialField.grid));
 			for (let y = box.minY; ; y = Math.min(box.maxY, y + cellY)) {
 				for (let x = box.minX; ; x = Math.min(box.maxX, x + cellX)) {
 					if (water === 'sea' ? seaPossible!(x, y) <= reach : lakes?.close(x, y)) return true;
@@ -549,7 +545,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	// Sediment laid flat stays flat: the stored elevation, smoothly
 	// interpolated, is the ground's floor there, which only water cuts into.
 	const sediment = snapshot.sediment;
-	const filled = sediment ? filledShare(sediment, planet) : undefined;
+	const filled = sediment ? filledShare(sediment) : undefined;
 	/**
 	 * The plains' detail at a place: the fine relief, calmed in stored
 	 * valleys and on sediment, and the valleys cut along the rivers.
@@ -927,21 +923,23 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
  * For a place, a value its field's interpolation cannot fall below anywhere
  * within a cell of it.
  */
-function cellwiseLowest(field: DetailField, planet: boolean): (x: number, y: number) => number {
-	const { width, height, data, extent } = field;
+function cellwiseLowest(field: DetailField): (x: number, y: number) => number {
+	const { data } = field;
+	const grid = asLonLat(gridOf(field.grid));
 	const kept = new Map<number, number>();
+	const place: Position = [0, 0];
 	return (x, y) => {
-		const c = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * width);
-		const r = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * height);
-		const key = r * (width + 8) + c;
+		grid.columnsAndRows(x, y, place);
+		const c = Math.floor(place[0]);
+		const r = Math.floor(place[1]);
+		const key = r * (grid.columns + 8) + c;
 		let lowest = kept.get(key);
 		if (lowest === undefined) {
 			let lo = Infinity;
 			let hi = -Infinity;
 			for (let j = r - 3; j <= r + 3; j++) {
 				for (let i = c - 3; i <= c + 3; i++) {
-					const col = planet ? ((i % width) + width) % width : Math.min(width - 1, Math.max(0, i));
-					const v = data[Math.min(height - 1, Math.max(0, j)) * width + col]!;
+					const v = data[grid.cellHeld(i, j)]!;
 					if (v < lo) lo = v;
 					if (v > hi) hi = v;
 				}
@@ -957,19 +955,20 @@ function cellwiseLowest(field: DetailField, planet: boolean): (x: number, y: num
  * How much of a place is filled with sediment: 1 all over the cells holding
  * any, falling smoothly to 0 one stored cell away from them.
  */
-function filledShare(sediment: DetailField, planet: boolean): (x: number, y: number) => number {
-	const { width, height, data, extent } = sediment;
+function filledShare(sediment: DetailField): (x: number, y: number) => number {
+	const { data } = sediment;
+	const grid = asLonLat(gridOf(sediment.grid));
+	const place: Position = [0, 0];
 	return (x, y) => {
-		const u = ((x - extent.minX) / (extent.maxX - extent.minX)) * width;
-		const v = ((y - extent.minY) / (extent.maxY - extent.minY)) * height;
+		const [u, v] = grid.columnsAndRows(x, y, place);
 		const c = Math.floor(u);
 		const r = Math.floor(v);
 		let nearest = 1;
-		for (let j = Math.max(0, r - 1); j <= Math.min(height - 1, r + 1); j++) {
+		for (let j = Math.max(0, r - 1); j <= Math.min(grid.rows - 1, r + 1); j++) {
 			const dy = Math.max(0, j - v, v - j - 1);
 			for (let i = c - 1; i <= c + 1; i++) {
-				const column = planet ? ((i % width) + width) % width : i;
-				if (column < 0 || column >= width || !(data[j * width + column]! > 0)) continue;
+				const column = grid.column(i);
+				if (column < 0 || !(data[j * grid.columns + column]! > 0)) continue;
 				const dx = Math.max(0, i - u, u - i - 1);
 				nearest = Math.min(nearest, dx * dx + dy * dy);
 			}
@@ -979,18 +978,16 @@ function filledShare(sediment: DetailField, planet: boolean): (x: number, y: num
 }
 
 /** 1 in and around every cell the skeleton has a share of, 0 elsewhere. */
-function aroundShare(share: DetailField, planet: boolean): DetailField {
-	const { width, height, data } = share;
-	const out = new Float32Array(width * height);
-	for (let r = 0; r < height; r++) {
-		for (let c = 0; c < width; c++) {
-			if (!(data[r * width + c]! > SKELETON_CELL_SHARE)) continue;
-			for (let j = Math.max(0, r - 1); j <= Math.min(height - 1, r + 1); j++) {
-				for (let i = c - 1; i <= c + 1; i++) {
-					const col = planet ? (i + width) % width : i;
-					if (col >= 0 && col < width) out[j * width + col] = 1;
-				}
-			}
+function aroundShare(share: DetailField): DetailField {
+	const { data } = share;
+	const grid = gridOf(share.grid);
+	const out = new Float32Array(data.length);
+	for (let i = 0; i < data.length; i++) {
+		if (!(data[i]! > SKELETON_CELL_SHARE)) continue;
+		out[i] = 1;
+		for (let d = 1; d <= 8; d++) {
+			const j = grid.neighbour(i, d);
+			if (j >= 0) out[j] = 1;
 		}
 	}
 	return { ...share, data: out };
@@ -1092,7 +1089,8 @@ export function reliefFields(field: DetailField): {
 	around: DetailField;
 	reach: DetailField;
 } {
-	const { width, height, data } = field;
+	const { data } = field;
+	const { width, height } = field.grid;
 	const amplitude = new Float32Array(width * height);
 	const mountain = new Float32Array(width * height);
 	const aroundData = new Float32Array(width * height);

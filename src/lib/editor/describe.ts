@@ -28,6 +28,7 @@ import { biomeById, biomeByIndex } from '$world/biome/biomes.js';
 import { plateVelocity } from '$world/generation/steps/plates.js';
 import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BiomeId } from '$world/biome/biomes.js';
+import { asLonLat } from '$world/fields/grid.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
 import type { WorldDetail } from '$world/detail/index.js';
 import type { LakeAttributes } from '$world/generation/steps/water.js';
@@ -120,7 +121,6 @@ export function describePlace(
 		const f = field(id);
 		return f ? f.sample(lon, lat) : undefined;
 	};
-	const { extent } = world.metadata;
 	const biomeField = field(FIELD_BIOME);
 	const growing = at(FIELD_GROWING_SEASON);
 
@@ -135,14 +135,7 @@ export function describePlace(
 			rainfall: at(FIELD_MOISTURE),
 			growingMonths: growing === undefined ? undefined : growing * 12,
 			// A category, so sampled rather than interpolated.
-			biome: biomeField
-				? biomeByIndex(
-						biomeField.sampleNormalized(
-							(lon - extent.minX) / (extent.maxX - extent.minX),
-							(lat - extent.minY) / (extent.maxY - extent.minY)
-						)
-					).label
-				: undefined
+			biome: biomeField ? biomeByIndex(biomeField.sampleNearest(lon, lat)).label : undefined
 		}
 	};
 
@@ -208,13 +201,11 @@ export function describePlace(
 	}
 
 	// A category and a running total, so both sampled at the cell, not blended.
-	const u = (lon - extent.minX) / (extent.maxX - extent.minX);
-	const v = (lat - extent.minY) / (extent.maxY - extent.minY);
 	const lakes = field(FIELD_LAKES);
 	const discharge = field(FIELD_DISCHARGE);
 	if (lakes || discharge) {
 		details.water = {};
-		const stored = lakes ? Math.round(lakes.sampleNormalized(u, v)) - 1 : -1;
+		const stored = lakes ? Math.round(lakes.sampleNearest(lon, lat)) - 1 : -1;
 		const index = shown ? (shownLake?.index ?? -1) : stored;
 		world.graphs.get(GRAPH_LAKES)?.forEachNode((id, raw) => {
 			const a = raw as unknown as LakeAttributes;
@@ -231,13 +222,14 @@ export function describePlace(
 		if (discharge && !details.water.lake) {
 			// Discharge counts cells of reference runoff; a cell here is this
 			// much ground, so the flow is that runoff over that ground.
+			const { columnDegrees, cellHeight } = asLonLat(discharge.grid);
 			const cellKm2 =
-				((extent.maxX - extent.minX) / discharge.width) *
-				((extent.maxY - extent.minY) / discharge.height) *
+				columnDegrees *
+				cellHeight *
 				Math.cos((lat * Math.PI) / 180) *
 				KM_PER_DEGREE *
 				KM_PER_DEGREE;
-			const cells = discharge.sampleNormalized(u, v);
+			const cells = discharge.sampleNearest(lon, lat);
 			const flow = (cells * (REFERENCE_RUNOFF / 1000) * cellKm2 * 1e6) / SECONDS_PER_YEAR;
 			if (flow > 0) details.water.flow = flow;
 		}

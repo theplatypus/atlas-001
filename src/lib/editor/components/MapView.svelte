@@ -366,7 +366,6 @@
 				key,
 				lines: traceContours(
 					field,
-					editor.extent,
 					{
 						...DEFAULT_CONTOURS,
 						// One interval on land and at sea, as the menu says.
