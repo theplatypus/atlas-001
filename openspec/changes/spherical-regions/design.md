@@ -48,7 +48,7 @@ See proposal.md for the motivation and the measured errors. What the code does t
 - The plane is a function of the border alone: its centre is worked out from the two ends in the order of the region ids, and its axes point east and north at that centre. Both regions therefore compute the same points.
 - The region across each edge comes from the triangulation, not from comparing distances.
 - A border with an end or a site more than 60° from its midpoint, possible only with a handful of points, stays a great circle.
-- With curvature and noise at 0, points are added along a long border so that the straight lon/lat segments stay within 0.02° of the great circle, a tenth of a cell.
+- Whatever the curvature, points are added along a border's long pieces so that the straight lon/lat segments stay within 0.005° of the great circle, a fiftieth of a cell.
 
 ### 3. Cells are cut at the latitude limits after curving
 

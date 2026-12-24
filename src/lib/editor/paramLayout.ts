@@ -89,6 +89,7 @@ export const TOPICS: readonly Topic[] = [
 					p('controlPoints', 'margin'),
 					p('controlPoints', 'attemptsPerPoint'),
 					p('controlPoints', 'sampler', { aliases: ['poisson', 'dart', 'random'] }),
+					p('regions', 'diagram', { aliases: ['voronoi', 'sphere', 'mercator', 'planet'] }),
 					p('regions', 'relaxation', { aliases: ['lloyd', 'voronoi'] }),
 					p('regions', 'clipMargin', { aliases: ['voronoi'] }),
 					p('regions', 'curvature', { aliases: ['voronoi'] }),

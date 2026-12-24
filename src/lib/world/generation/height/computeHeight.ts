@@ -1,4 +1,5 @@
-import { Delaunay } from 'd3-delaunay';
+import { siteFinder, siteNetOf } from '../../geometry/sphericalVoronoi.js';
+import type { RegionSites } from '../../geometry/sphericalVoronoi.js';
 import { smoothstep, toUnit } from '../noise.js';
 import { edgeSink, edgeWidth } from '../closedEdges.js';
 import type { HeightInput, HeightOutput } from './types.js';
@@ -115,6 +116,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 	};
 	const skeleton = yield* skeletonFor(input);
 	const weight = skeleton ? computeDomain(prepared, extent).weight : undefined;
+	const siteNet = input.regionsOnSphere ? siteNetOf(input.sites) : undefined;
 	const shared: HeightRowsShared = {
 		terrain,
 		width: prepared.width,
@@ -128,7 +130,8 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 			input.closedEdges && input.params.islandsOffEdges === true && !prepared.grid.wrapX
 				? edgeWidth(extent, input.sites.length / 2)
 				: 0,
-		sites: input.sites
+		sites: input.sites,
+		...(siteNet ? { siteNet } : {})
 	};
 	const rows = yield {
 		name: 'heightRows',
@@ -169,7 +172,7 @@ function terrainFor(spec: TerrainSpec, memo: Map<string, unknown>): Terrain {
 }
 
 /** What the rows are computed from: plain values, sent as they are to other threads. */
-export interface HeightRowsShared {
+export interface HeightRowsShared extends RegionSites {
 	terrain: TerrainSpec;
 	width: number;
 	height: number;
@@ -182,7 +185,6 @@ export interface HeightRowsShared {
 	weight?: Float32Array;
 	/** How far from the frame islands start to sink, in world units; 0 where they may reach it. */
 	edgeReach: number;
-	sites: Float64Array;
 }
 
 interface HeightJob {
@@ -216,10 +218,10 @@ export function heightRows(
 		memo.set('half', half);
 	}
 	const siteCount = shared.sites.length / 2;
-	let delaunay = memo.get('delaunay') as Delaunay<number> | undefined;
-	if (!delaunay && siteCount > 0) {
-		delaunay = new Delaunay(shared.sites);
-		memo.set('delaunay', delaunay);
+	let finder = memo.get('sites') as ReturnType<typeof siteFinder> | undefined;
+	if (!finder && siteCount > 0) {
+		finder = siteFinder(shared);
+		memo.set('sites', finder);
 	}
 	const worldWidth = extent.maxX - extent.minX;
 	const worldHeight = extent.maxY - extent.minY;
@@ -247,10 +249,9 @@ export function heightRows(
 	const islands = new Uint8Array(cells);
 
 	// Each cell belongs to the region whose site is nearest, which is the
-	// definition of a Voronoi cell, found in this pass: walking row-major makes
-	// the previous result a good search hint.
+	// definition of a Voronoi cell, found in this pass.
 	const siteOf = new Int32Array(cells).fill(-1);
-	let hint = 0;
+	const nearest = finder?.();
 
 	for (let row = from; row < to; row++) {
 		const y = extent.minY + ((row + 0.5) / gridHeight) * worldHeight;
@@ -354,10 +355,7 @@ export function heightRows(
 				else islands[o] = arcAdded > hotAdded ? ISLAND_ARC : ISLAND_HOTSPOT;
 			}
 
-			if (delaunay) {
-				hint = delaunay.find(x, y, hint);
-				siteOf[o] = hint;
-			}
+			if (nearest) siteOf[o] = nearest(x, y);
 		}
 	}
 	return { data, islands, siteOf, ...(shaped ?? {}) };

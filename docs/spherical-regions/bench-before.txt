@@ -1,0 +1,24 @@
+stage               region  continent     planet
+controlPoints            4          9         67
+regions                  7         19        106
+landMask                50        126       1085
+plates                   1          1         13
+tectonics               35         55        368
+hotspots                 0          0          0
+intraplate              18         26        169
+skeleton               550        577        778
+height                 473        652       2253
+coastline               10         21        129
+relief                  19         58        247
+flow                    33         88        520
+climate                 57        144        874
+water                   16         61        294
+rivers                 195        302        834
+biomes                  15         29        120
+biomeMap                23         70        397
+total                 1533       2362       8883
+
+region: total 1533 ms (budget 1000), relief stages 1251 ms
+continent: total 2362 ms (budget 2000), relief stages 1619 ms
+planet: total 8883 ms (budget 5000), relief stages 4385 ms (budget 2000)
+row kernels inline

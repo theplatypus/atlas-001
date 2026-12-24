@@ -19,6 +19,7 @@ import {
 } from '../../model/types.js';
 import type { ReadonlyWorld } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
+import { regionsOnSphere } from './regions.js';
 import type { RegionAttributes } from './regions.js';
 import { regionOrder } from '../regionRaster.js';
 import { chamferNearest } from '../distanceField.js';
@@ -604,7 +605,8 @@ export function sharedBorder(
 	};
 	const ringA = ringOf(a);
 	const ringB = ringOf(b);
-	return ringA && ringB ? sharedRuns(ringA, ringB, turn) : [];
+	if (!ringA || !ringB) return [];
+	return sharedRuns(ringA, ringB, turn, regionsOnSphere(world) ? 'stored' : 'exact');
 }
 
 function polylineLength(lines: Position[][]): number {

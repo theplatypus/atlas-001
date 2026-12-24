@@ -186,7 +186,8 @@ npm run calibrate  # the relief skeleton measured against real ranges
 src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
   model/                ids, extents, metadata, edits, world factory
   graph/                GraphStore (graphology), river DAG validation
-  geometry/             GeometryStore - polygons/lines/points by id
+  geometry/             GeometryStore - polygons/lines/points by id, and the
+                        Voronoi diagram on the sphere
   fields/               FieldStore + ScalarField - continuous data (TypedArrays)
   pipeline/             steps, patches, runner, invalidation, provenance
   generation/           deterministic RNG, noise, sampling, generation steps
@@ -269,10 +270,12 @@ Everything that measures or walks the surface accounts for this:
   thing in both worlds. A seam at the antimeridian and the smearing of features
   into spokes at the poles are both artifacts of treating lon/lat as a plane;
   neither can happen on a sphere, because a sphere has no edge.
-- **Voronoi cells** are built from three copies of the generators - one world
-  left, the originals, one right - so a cell at the antimeridian is bounded by
-  its true neighbour rather than by the edge of the map. Only the middle copy is
-  kept, and neighbours are folded back onto the generator they copy.
+- **Voronoi cells** are built on the sphere: borders lie halfway between two
+  points along the surface, so the antimeridian and the poles are places like
+  any other, and a cell's elevation and climate are read from the ground nearest
+  to its point. Cells are cut at the limits of latitude. Planets saved before
+  this keep the diagram they were made with, built on the flat map (the "Planet
+  borders" parameter).
 - **Control points** are placed by a Poisson-disc sampler that measures along
   the surface, which spreads them evenly over it. Worlds saved before it keep
   the dart throwing they were made with (the "Point sampler" parameter), so
@@ -289,20 +292,14 @@ Everything that measures or walks the surface accounts for this:
 
 - Nothing is modelled above 85 degrees, so a planet has a small unmapped cap at
   each pole. That limit comes from Mercator, which the flat view still uses.
-- The Voronoi diagram is computed in the Mercator plane and its vertices mapped
-  back to latitude. Mercator is conformal, so cells have the right shape on the
-  ground at every latitude; built in plain lon/lat, high-latitude cells came out
-  several times taller than wide, and the coast drawn from them grew a comb of
-  north-south teeth. It is still not a true spherical Voronoi diagram: borders
-  between sites at quite different latitudes sit slightly off the great-circle
-  bisector.
+- Fields are stored on a grid of longitudes and latitudes, whose cells narrow
+  towards the poles.
 - Flow treats the top and bottom rows as boundaries rather than routing across
   the poles.
 
-Fixing those properly means generating on a sphere - a spherical Delaunay
-triangulation and a cube-sphere or HEALPix field grid - which would change the
-geometry the Voronoi stage emits and the container fields live in. The graph
-layer would not change: regions, rivers, adjacency, the pipeline, edits and
+Fixing those properly means a field grid laid over the sphere, such as a
+cube-sphere, which would change the container fields live in. The graph layer
+would not change: regions, rivers, adjacency, the pipeline, edits and
 serialization are topology and attributes, and none of them are projection
 aware.
 

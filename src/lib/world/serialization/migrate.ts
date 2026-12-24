@@ -19,6 +19,9 @@ export const BEFORE_PHYSICAL_PROCESSES: Readonly<
 	flow: { diffuseFlow: 0, channelArea: 0.3 }
 };
 
+/** How a planet saved before regions could be built on the sphere regenerates. */
+export const BEFORE_SPHERICAL_REGIONS = { regions: { diagram: 'mercator' } } as const;
+
 /**
  * Fills in what a loaded world was saved without, in place, so that it
  * regenerates as it was made rather than with the defaults of parameters,
@@ -31,6 +34,14 @@ export function migrateLoaded(world: World): void {
 	// stay where they are when they regenerate, and edits still find them.
 	const pointParams = pipeline?.stepParams?.controlPoints;
 	if (pointParams) pointParams.sampler ??= 'dart';
+	// A planet's regions were built on the flat map before the sphere, and
+	// their ground counted there: both stay as they were.
+	if (pipeline?.stepParams) {
+		pipeline.stepParams.regions = {
+			...BEFORE_SPHERICAL_REGIONS.regions,
+			...(pipeline.stepParams.regions ?? {})
+		};
+	}
 	// Erosion, glaciation and intra-plate relief came later: a world saved
 	// before them regenerates as it was made, rather than taking the new
 	// defaults.

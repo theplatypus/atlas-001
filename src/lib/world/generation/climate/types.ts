@@ -154,6 +154,8 @@ export interface ClimateInput {
 	params: ClimateParams;
 	/** Region generating sites, as x,y pairs, for the per-region aggregates. */
 	sites: Float64Array;
+	/** Whether the regions are cells of the sphere: a cell's is then the nearest along the surface. */
+	regionsOnSphere?: boolean;
 	/** Absent before flow is routed: then no lake gives the air water. */
 	drainage?: ClimateDrainage;
 	/** Whether to give back the air the ground's temperature was cooled through. */

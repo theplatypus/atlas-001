@@ -84,6 +84,16 @@ export function simplifyPolyline(
 export const COORDINATE_DECIMALS = 5;
 const SCALE = 10 ** COORDINATE_DECIMALS;
 
+/** Whether two positions are one stored position, whatever whole turns added since left in the last bit. */
+export function samePosition(a: Position, b: Position): boolean {
+	return Math.abs(a[0] - b[0]) * SCALE < 0.5 && Math.abs(a[1] - b[1]) * SCALE < 0.5;
+}
+
+/** A position's key at the stored precision: one key for every sum that should give it. */
+export function positionKey(x: number, y: number): string {
+	return `${Math.round(x * SCALE)},${Math.round(y * SCALE)}`;
+}
+
 /** Rounds positions to the stored precision, dropping points that collapse onto their neighbour. */
 export function quantize(points: Position[]): Position[] {
 	const out: Position[] = [];

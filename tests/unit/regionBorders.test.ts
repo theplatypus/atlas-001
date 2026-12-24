@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createWorld, GLOBE_EXTENT, setStepParameter } from '../../src/lib/world/model/world.js';
 import { runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
-import { GRAPH_REGIONS } from '../../src/lib/world/model/types.js';
+import { arcDistance, GRAPH_REGIONS } from '../../src/lib/world/model/types.js';
 import type { World, WorldExtent } from '../../src/lib/world/model/types.js';
 import type { PolygonGeometry, Position } from '../../src/lib/world/geometry/geometry.js';
 import type { RegionAttributes } from '../../src/lib/world/generation/steps/regions.js';
@@ -56,12 +56,16 @@ describe('curved region borders', () => {
 				const common = [...keys(ring(world, a), span)].filter((k) => other.has(k));
 				const shared = common.length;
 				// Edges a couple of hundred metres long are left straight on
-				// purpose, so those may share just their two ends.
+				// purpose, so those may share just their two ends. So may one that
+				// a planet's limit of latitude cuts off just past its end.
 				const tiny =
 					shared === 2 &&
 					(() => {
 						const [p, q] = common.map((k) => k.split(',').map(Number));
-						return Math.hypot(p![0]! - q![0]!, p![1]! - q![1]!) < 2.5e-3;
+						return (
+							arcDistance(p![0]!, p![1]!, q![0]!, q![1]!) < 2.5e-3 ||
+							[p, q].some((c) => Math.abs(c![1]!) === GLOBE_EXTENT.maxY)
+						);
 					})();
 				expect(
 					[0, 1, 2].includes(shared) && shared !== 0 && !tiny,
@@ -116,22 +120,27 @@ describe('curved region borders', () => {
 		expect(noisy).toBeGreaterThan(smooth * 1.03);
 	});
 
-	it('never makes a cell cross itself at full noise and curvature', async () => {
-		const world = await regions(undefined, 0.9, 1);
-		world.graphs.get(GRAPH_REGIONS)!.forEachNode((id) => {
-			const points = ring(world, id);
-			const n = points.length - 1;
-			for (let i = 0; i < n; i++) {
-				for (let j = i + 2; j < n; j++) {
-					if (i === 0 && j === n - 1) continue;
-					expect(
-						segmentsCross(points[i]!, points[i + 1]!, points[j]!, points[j + 1]!),
-						`${id} segments ${i} and ${j}`
-					).toBe(false);
+	it.each([
+		['a region', undefined],
+		['a planet', GLOBE_EXTENT]
+	])(
+		'never makes a cell cross itself at full noise and curvature on %s',
+		async (_on, extent) => {
+			const world = await regions(extent, 0.9, 1);
+			world.graphs.get(GRAPH_REGIONS)!.forEachNode((id) => {
+				const points = ring(world, id);
+				const n = points.length - 1;
+				for (let i = 0; i < n; i++) {
+					for (let j = i + 2; j < n; j++) {
+						if (i === 0 && j === n - 1) continue;
+						if (segmentsCross(points[i]!, points[i + 1]!, points[j]!, points[j + 1]!))
+							expect.fail(`${id} segments ${i} and ${j} cross`);
+					}
 				}
-			}
-		});
-	}, 20_000);
+			});
+		},
+		20_000
+	);
 
 	it('keeps the straight Voronoi cells at zero curvature and noise', async () => {
 		const world = await regions(undefined, 0, 0);

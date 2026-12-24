@@ -25,6 +25,7 @@ import {
 	FIELD_TECTONICS,
 	GRAPH_REGIONS
 } from '../../model/types.js';
+import { regionsOnSphere } from './regions.js';
 import type { RegionAttributes } from './regions.js';
 import { getHeightGenerator } from '../height/generator.js';
 import type { HeightParams } from '../height/types.js';
@@ -447,6 +448,7 @@ export const heightStep: GenerationStep<HeightParams> = {
 			params,
 			closedEdges: world.pipeline.stepParams.landMask?.closedEdges === true,
 			sites,
+			regionsOnSphere: regionsOnSphere(world),
 			...(skeleton ? { skeleton } : {}),
 			...(runoff
 				? { runoff: { data: runoff.data, width: runoff.width, height: runoff.height } }

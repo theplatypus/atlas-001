@@ -1447,6 +1447,8 @@ describe('calm stored valleys', () => {
 			setStepParameter(w, 'landMask', 'continentalIslands', 0);
 			// Nor with land sunk near closed edges, which moves the coasts there.
 			setStepParameter(w, 'height', 'islandsOffEdges', false);
+			// Nor with a planet's regions built on the sphere, which moves its plates.
+			setStepParameter(w, 'regions', 'diagram', 'mercator');
 			// Nor with the climate that keeps its water, the relief it shapes, or
 			// the sediment laid on it, which have other rivers and other ground.
 			setStepParameter(w, 'height', 'deposition', 0);

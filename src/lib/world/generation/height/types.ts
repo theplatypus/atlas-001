@@ -124,6 +124,8 @@ export interface HeightInput {
 	 * in a second pass over the grid on the calling thread.
 	 */
 	sites: Float64Array;
+	/** Whether the regions are cells of the sphere: "nearest" is then along the surface. */
+	regionsOnSphere?: boolean;
 	/**
 	 * Tectonic uplift, roughly -1 to 1, on its own grid: positive in mountain
 	 * belts and ridges, negative in trenches and rifts. Absent before plates

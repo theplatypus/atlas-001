@@ -3,6 +3,7 @@ import { spansGlobe } from '../model/types.js';
 import type { Position } from '../geometry/geometry.js';
 import { pointInRing } from '../geometry/geometry.js';
 import { sharedRuns } from '../geometry/sharedRuns.js';
+import { positionKey, samePosition } from '../geometry/simplify.js';
 import { createSurfaceNoise } from '../generation/surfaceNoise.js';
 import { createNoise2D } from '../generation/noise.js';
 import { hashString, rngFromString } from '../generation/rng.js';
@@ -1200,8 +1201,7 @@ function roomAround(vertex: Position, rings: Position[][]): number {
 		for (let i = 0; i < ring.length - 1; i++) {
 			const a = ring[i]!;
 			const b = ring[i + 1]!;
-			const touches =
-				(a[0] === vertex[0] && a[1] === vertex[1]) || (b[0] === vertex[0] && b[1] === vertex[1]);
+			const touches = samePosition(a, vertex) || samePosition(b, vertex);
 			if (touches) continue;
 			best = Math.min(best, distanceToSegment(vertex, a, b));
 		}
@@ -1218,14 +1218,14 @@ function distanceToSegment(p: Position, a: Position, b: Position): number {
 	return hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
 }
 
-const segmentKey = (a: Position, b: Position) => `${a[0]},${a[1]}|${b[0]},${b[1]}`;
+const segmentKey = (a: Position, b: Position) => `${positionKey(...a)}|${positionKey(...b)}`;
 
 /** How many ring segments, from `start`, a run spans: until the ring reaches the run's last point. */
 function countRun(ring: Position[], start: number, detailed: Position[], n: number): number {
 	const last = detailed[detailed.length - 1]!;
 	for (let k = 1; k <= n; k++) {
 		const p = ring[(start + k) % n]!;
-		if (p[0] === last[0] && p[1] === last[1]) return k;
+		if (samePosition(p, last)) return k;
 	}
 	return 1;
 }
@@ -1234,7 +1234,7 @@ function countRun(ring: Position[], start: number, detailed: Position[], n: numb
 function frameShift(point: Position, ring: Position[], turn: number): number {
 	if (turn <= 0) return 0;
 	for (const dx of [0, turn, -turn]) {
-		if (ring.some(([x, y]) => x === point[0] + dx && y === point[1])) return dx;
+		if (ring.some((p) => samePosition(p, [point[0] + dx, point[1]]))) return dx;
 	}
 	return 0;
 }

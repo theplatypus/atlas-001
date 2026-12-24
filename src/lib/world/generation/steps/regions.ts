@@ -8,6 +8,7 @@ import {
 	GRAPH_CONTROL_POINTS,
 	GRAPH_REGIONS
 } from '../../model/types.js';
+import type { ReadonlyWorld } from '../../model/types.js';
 import type { ControlPointId, RegionId } from '../../model/ids.js';
 import {
 	REGION_GEOMETRY_PREFIX,
@@ -26,6 +27,13 @@ import { arcDistance, extentWidth, spansGlobe, wrapLongitude } from '../../model
 import { rngFromString } from '../rng.js';
 import { quantize } from '../../geometry/simplify.js';
 import { hypot } from '../../geometry/hypot.js';
+import {
+	ringSphericalCentroid,
+	sphericalCells,
+	sphericalDelaunay,
+	unitVectors
+} from '../../geometry/sphericalVoronoi.js';
+import type { BorderShape, SphericalDiagram } from '../../geometry/sphericalVoronoi.js';
 
 const STEP_ID = 'regions';
 
@@ -46,6 +54,11 @@ export interface RegionParams extends Record<string, unknown> {
 	 * room the border has. 0 keeps the smooth curves.
 	 */
 	borderNoise: number;
+	/**
+	 * What a planet's cells are built on: the sphere, or the Mercator plane as
+	 * for planets saved before the sphere. No effect on a bounded world.
+	 */
+	diagram: 'sphere' | 'mercator';
 }
 
 export interface RegionAttributes {
@@ -99,13 +112,16 @@ export interface RegionEdgeAttributes {
 /**
  * Phase 2 — Voronoi regions.
  *
+ * Built on the sphere for a planet, in the Mercator plane for a bounded world
+ * (and for a planet saved before the sphere, see `diagram`).
+ *
  * Produces the `regions` graph (one node per Voronoi cell, one edge per pair of
  * cells sharing a boundary) plus one polygon geometry per region.
  *
  * Adjacency comes from the Delaunay triangulation rather than from comparing
  * clipped polygon vertices: it is symmetric by construction and free of
  * floating-point tie-breaking. The two definitions differ only for cells whose
- * shared Voronoi edge falls entirely outside the clip box.
+ * shared Voronoi edge falls entirely outside the world.
  */
 export const regionsStep: GenerationStep<RegionParams> = {
 	id: STEP_ID,
@@ -125,7 +141,8 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		clipMargin: 0,
 		curvature: 0.45,
 		borderPoints: 8,
-		borderNoise: 0.35
+		borderNoise: 0.35,
+		diagram: 'sphere'
 	},
 
 	paramSpecs: [
@@ -173,6 +190,16 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			min: 2,
 			max: 16,
 			step: 1
+		},
+		{
+			key: 'diagram',
+			label: 'Planet borders',
+			summary: "How a planet's regions are cut; on the flat map is how planets saved earlier were.",
+			kind: 'choice',
+			options: [
+				{ value: 'sphere', label: 'On the sphere' },
+				{ value: 'mercator', label: 'On the flat map' }
+			]
 		}
 	],
 
@@ -201,39 +228,105 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		const span = extentWidth(e);
 		const count = pointIds.length;
 
-		/**
-		 * On a planet the diagram has to join up across the antimeridian. Copies
-		 * of every generator are placed one world to the left and one to the
-		 * right, so a cell at the edge is bounded by its true neighbour rather
-		 * than by the edge of the map. Only the middle copy is kept; the clip box
-		 * is widened so the copies have room to form.
-		 */
-		const build = (sites: Float64Array) => {
-			const working = toWorkingPlane(sites);
-			const source = wraps ? replicate(working, span) : working;
-			const delaunay = new Delaunay(source);
-			const bottom = mercatorY(e.minY + m);
-			const top = mercatorY(e.maxY - m);
-			const bounds: [number, number, number, number] = wraps
-				? [e.minX - span, bottom, e.maxX + span, top]
-				: [e.minX + m, bottom, e.maxX - m, top];
-			return { delaunay, voronoi: delaunay.voronoi(bounds) };
-		};
-		// Index of the primary (middle) copy of point i.
-		const primary = (i: number): number => (wraps ? count + i : i);
+		const curvature = Math.max(0, params.curvature);
+		const noise = Math.min(1, Math.max(0, params.borderNoise ?? 0));
+		const samples = Math.max(2, Math.round(params.borderPoints));
+		const relaxation = Math.floor(params.relaxation);
+		const regionOf = (i: number): RegionId => regionIdForControlPoint(pointIds[i]!);
+		const flatCells = (): Cells => {
+			/**
+			 * On a planet the diagram has to join up across the antimeridian. Copies
+			 * of every generator are placed one world to the left and one to the
+			 * right, so a cell at the edge is bounded by its true neighbour rather
+			 * than by the edge of the map. Only the middle copy is kept; the clip box
+			 * is widened so the copies have room to form.
+			 */
+			const build = (sites: Float64Array) => {
+				const working = toWorkingPlane(sites);
+				const source = wraps ? replicate(working, span) : working;
+				const delaunay = new Delaunay(source);
+				const bottom = mercatorY(e.minY + m);
+				const top = mercatorY(e.maxY - m);
+				const bounds: [number, number, number, number] = wraps
+					? [e.minX - span, bottom, e.maxX + span, top]
+					: [e.minX + m, bottom, e.maxX - m, top];
+				return { delaunay, voronoi: delaunay.voronoi(bounds) };
+			};
+			// Index of the primary (middle) copy of point i.
+			const primary = (i: number): number => (wraps ? count + i : i);
 
-		let { delaunay, voronoi } = build(coords);
+			let { delaunay, voronoi } = build(coords);
 
-		for (let iteration = 0; iteration < Math.floor(params.relaxation); iteration++) {
-			for (let i = 0; i < count; i++) {
-				const cell = voronoi.cellPolygon(primary(i));
-				if (!cell) continue;
-				const [cx, cy] = ringCentroid(cell as Position[]);
-				coords[i * 2] = wraps ? wrapLongitude(cx, e) : cx;
-				coords[i * 2 + 1] = latitudeOf(cy);
+			for (let iteration = 0; iteration < relaxation; iteration++) {
+				for (let i = 0; i < count; i++) {
+					const cell = voronoi.cellPolygon(primary(i));
+					if (!cell) continue;
+					const [cx, cy] = ringCentroid(cell as Position[]);
+					coords[i * 2] = wraps ? wrapLongitude(cx, e) : cx;
+					coords[i * 2 + 1] = latitudeOf(cy);
+				}
+				({ delaunay, voronoi } = build(coords));
 			}
-			({ delaunay, voronoi } = build(coords));
-		}
+
+			return {
+				site: (i) => [coords[i * 2]!, coords[i * 2 + 1]!],
+				ring: (i) => {
+					const cell = voronoi.cellPolygon(primary(i));
+					if (!cell || cell.length < 4) return null;
+					// Rounded like all stored geometry. A border point is computed the
+					// same way in both cells it belongs to, so it rounds the same way in
+					// both, and neighbours still meet exactly.
+					return closeRing(
+						quantize(
+							fromWorkingPlane(
+								curveBorders(
+									cell as Position[],
+									primary(i),
+									delaunay,
+									(raw) => {
+										const j = wraps ? raw % count : raw;
+										return j === i ? null : regionOf(j);
+									},
+									regionOf(i),
+									curvature,
+									noise,
+									samples,
+									context.seedNamespace
+								)
+							)
+						)
+					);
+				},
+				centroid: ringCentroid,
+				// Neighbours are found over the replicated point set, so fold each one
+				// back onto the generator it is a copy of.
+				neighbours: (i) =>
+					[...delaunay.neighbors(primary(i))].map((raw) => (wraps ? raw % count : raw))
+			};
+		};
+
+		const curved: BorderShape | undefined =
+			curvature > 0 || noise > 0
+				? (p, q, i, siteI, j, siteJ) =>
+						hypot(q[0] - p[0], q[1] - p[1]) < MIN_CURVED_EDGE
+							? []
+							: borderCurve(
+									p,
+									q,
+									regionOf(i),
+									siteI,
+									regionOf(j),
+									siteJ,
+									curvature,
+									noise,
+									samples,
+									context.seedNamespace
+								)
+				: undefined;
+		const cells =
+			(wraps && params.diagram === 'sphere'
+				? sphereCells(coords, relaxation, e.minY + m, e.maxY - m, curved)
+				: undefined) ?? flatCells();
 
 		const graph = new Graph({ type: 'undirected' });
 		const geometryChanges: GeometryPatch[] = [
@@ -243,40 +336,16 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		const centroids: Position[] = [];
 
 		pointIds.forEach((cpId, i) => {
-			const cell = voronoi.cellPolygon(primary(i));
-			if (!cell || cell.length < 4) {
+			const ring = cells.ring(i);
+			if (!ring) {
 				regionIds.push(null);
 				centroids.push([0, 0]);
 				return;
 			}
-			const self = primary(i);
-			// Rounded like all stored geometry. A border point is computed the
-			// same way in both cells it belongs to, so it rounds the same way in
-			// both, and neighbours still meet exactly.
-			const ring = closeRing(
-				quantize(
-					fromWorkingPlane(
-						curveBorders(
-							cell as Position[],
-							self,
-							delaunay,
-							(raw) => {
-								const j = wraps ? raw % count : raw;
-								return j === i ? null : regionIdForControlPoint(pointIds[j]!);
-							},
-							regionIdForControlPoint(cpId),
-							Math.max(0, params.curvature),
-							Math.min(1, Math.max(0, params.borderNoise ?? 0)),
-							Math.max(2, Math.round(params.borderPoints)),
-							context.seedNamespace
-						)
-					)
-				)
-			);
 			const regionId = regionIdForControlPoint(cpId);
 			const geometryId = regionGeometryId(regionId);
 			const polygon = { type: 'Polygon' as const, coordinates: [ring] };
-			const centroid = ringCentroid(ring);
+			const centroid = cells.centroid(ring);
 
 			geometryChanges.push({ kind: 'setGeometry', geometryId, geometry: polygon });
 			const attributes: RegionAttributes = {
@@ -285,7 +354,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 				// Rings stay continuous across the antimeridian, so the centroid can
 				// land outside the extent; bring just that back into range.
 				centroid: wraps ? [wrapLongitude(centroid[0], e), centroid[1]] : centroid,
-				site: [coords[i * 2]!, coords[i * 2 + 1]!],
+				site: cells.site(i),
 				area: polygonArea(polygon),
 				surfaceArea: ringSphericalArea(ring)
 			};
@@ -298,10 +367,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		for (let i = 0; i < count; i++) {
 			const a = regionIds[i];
 			if (!a) continue;
-			// Neighbours are found over the replicated point set, so fold each one
-			// back onto the generator it is a copy of.
-			for (const raw of delaunay.neighbors(primary(i))) {
-				const j = wraps ? raw % count : raw;
+			for (const j of cells.neighbours(i)) {
 				if (j <= i) continue;
 				const b = regionIds[j];
 				if (!b) continue;
@@ -325,8 +391,63 @@ export const regionsStep: GenerationStep<RegionParams> = {
 	}
 };
 
+/** A Voronoi diagram cut to the world, whatever it was built on. Cells are numbered as the points. */
+interface Cells {
+	/** Where a cell was generated from, relaxation included. */
+	site(i: number): Position;
+	/** A cell's closed ring as it is stored, or null where nothing is left of it. */
+	ring(i: number): Position[] | null;
+	centroid(ring: Position[]): Position;
+	neighbours(i: number): Iterable<number>;
+}
+
 /**
- * The plane the diagram is built in: longitude across, Mercator latitude up,
+ * A planet's cells on the sphere: borders along the great circles halfway
+ * between two sites, then curved. Undefined where too few points stand apart
+ * for a triangulation of the sphere.
+ */
+function sphereCells(
+	points: Float64Array,
+	relaxation: number,
+	south: number,
+	north: number,
+	curved: BorderShape | undefined
+): Cells | undefined {
+	const sites = points.slice();
+	let diagram: SphericalDiagram | undefined = sphericalDelaunay(unitVectors(sites));
+	const centroid = (ring: Position[]): Position => {
+		const [x, y] = ringSphericalCentroid(ring);
+		// Of a cell round a pole, it is up at the pole, past the limit.
+		return [x, Math.min(north, Math.max(south, y))];
+	};
+	for (let iteration = 0; diagram && iteration < relaxation; iteration++) {
+		sphericalCells(diagram, south, north).forEach((ring, i) => {
+			if (ring) sites.set(centroid(ring), i * 2);
+		});
+		diagram = sphericalDelaunay(unitVectors(sites));
+	}
+	if (!diagram) return undefined;
+	const { starts, neighbours } = diagram;
+	const rings = sphericalCells(diagram, south, north, curved);
+	return {
+		site: (i) => [sites[i * 2]!, sites[i * 2 + 1]!],
+		ring: (i) => rings[i]!,
+		centroid,
+		neighbours: (i) => neighbours.subarray(starts[i], starts[i + 1])
+	};
+}
+
+/**
+ * Whether a world's regions are cells of the sphere, and its ground to be
+ * counted in the region nearest along the surface.
+ */
+export function regionsOnSphere(world: ReadonlyWorld): boolean {
+	const params = { ...regionsStep.defaultParams, ...world.pipeline.stepParams[STEP_ID] };
+	return spansGlobe(world.metadata.extent) && params.diagram === 'sphere';
+}
+
+/**
+ * The plane the flat diagram is built in: longitude across, Mercator latitude up,
  * both in degrees.
  *
  * A Voronoi diagram is only as good as the distances it is built from, and in

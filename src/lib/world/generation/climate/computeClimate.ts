@@ -1,4 +1,5 @@
-import { Delaunay } from 'd3-delaunay';
+import { siteFinder, siteNetOf } from '../../geometry/sphericalVoronoi.js';
+import type { SiteNet } from '../../geometry/sphericalVoronoi.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
 import { wrapColumn } from '../flow/computeFlow.js';
@@ -122,6 +123,7 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 	const mixing = params.moistureMixing / Math.max(geometry.cellHeight, 1e-6);
 	blurRows(moisture, width, height, mixing);
 
+	const siteNet = input.regionsOnSphere ? siteNetOf(input.sites) : undefined;
 	const surface = yield {
 		name: 'climateSurface',
 		kernel: climateSurface as RowKernel<never>,
@@ -129,7 +131,8 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 			input,
 			temperature: air.temperature as Float32Array,
 			moisture,
-			continentality
+			continentality,
+			...(siteNet ? { siteNet } : {})
 		} satisfies ClimateSurfaceShared,
 		rows: height,
 		width
@@ -384,6 +387,8 @@ interface ClimateSurfaceShared {
 	temperature: Float32Array;
 	moisture: Float32Array;
 	continentality: Float32Array;
+	/** The regions' net, where they are cells of the sphere. */
+	siteNet?: SiteNet;
 }
 
 /** What the second walk reads besides the input: the ground's climate, and the lakes. */
@@ -646,19 +651,18 @@ export function climateSurface(
 		}
 	}
 
-	// The region of each cell, by its nearest site: walking row-major makes
-	// the previous result a good search hint.
+	// The region of each cell, by its nearest site.
 	const siteCount = input.sites.length / 2;
 	const siteOf = new Int32Array(siteCount > 0 ? cells : 0);
 	if (siteCount > 0) {
-		const delaunay = remember(memo, 'delaunay', () => new Delaunay(input.sites));
-		let hint = 0;
+		const nearest = remember(memo, 'sites', () =>
+			siteFinder({ sites: input.sites, siteNet: shared.siteNet })
+		)();
 		for (let row = from; row < to; row++) {
 			const y = extent.minY + ((row + 0.5) / height) * spanY;
 			for (let col = 0; col < width; col++) {
 				const x = extent.minX + ((col + 0.5) / width) * spanX;
-				hint = delaunay.find(x, y, hint);
-				siteOf[(row - from) * width + col] = hint;
+				siteOf[(row - from) * width + col] = nearest(x, y);
 			}
 		}
 	}

@@ -25,7 +25,7 @@ Three stages decide where the land is: **Control points**, **Voronoi regions** a
 **Regions.**
 
 1. **Control points** scatters points over the world with a [Poisson-disc sampler](https://en.wikipedia.org/wiki/Supersampling#Poisson_disk), in the fast form given by Robert Bridson in 2007. From a first random point it grows outwards, trying places between one and two spacings from a point already there and keeping those with no other point closer than the spacing, until nothing more fits. It fills the world at a spacing that takes a few percent more points than asked for, then drops the surplus at random. On a planet, distances are measured along the sphere, so points spread evenly over the ground instead of crowding the poles.
-2. **Voronoi regions** gives each point its Voronoi cell. The diagram is built in a Mercator projection, which stretches latitude exactly as much as longitude at every point, so cells keep their shape on the ground even at high latitudes, then mapped back. Lloyd relaxation can even out the cells first.
+2. **Voronoi regions** gives each point its Voronoi cell. On a planet the diagram is built on the sphere itself. On a bounded world it is built in a Mercator projection, which stretches latitude exactly as much as longitude at every point, so cells keep their shape on the ground even at high latitudes, then mapped back. Lloyd relaxation can even out the cells first.
 3. Each shared border is bowed into a gentle curve and given an irregular wiggle, computed from the border alone so the two regions either side agree exactly. Neighbouring regions are joined in a graph that later stages use: [plates](#topic:plates) are grown from regions, for one.
 
 **Land.**
@@ -109,6 +109,10 @@ How hard the stage looks for room for each point. The Poisson-disc [sampler](#co
 ### controlPoints.sampler
 
 How the control points are scattered. **Poisson disc** grows the points outwards from the first until the world is full, so they are evenly spread, with no large gap and no two too close, and there are as many as asked for. **Dart throwing** drops points at random and keeps those far enough from the others. It is slower, leaves more uneven gaps, and on a planet comes out about an eighth short of the count. It is kept for worlds saved before the Poisson-disc sampler, which open with it so that their regions stay where they are when they regenerate, and edits to them still apply. Switching such a world to Poisson disc moves every control point, and with them the continents.
+
+### regions.diagram
+
+What a planet's regions are cut on. **On the sphere** draws each border where it is equally far, along the ground, from the points on either side, joins regions across the 180° line and over the poles, and counts a region's heights and climate over its own ground. **On the flat map** builds them on a Mercator map instead, as planets saved earlier were: borders sit slightly off, most of all near the poles, and many cells there count towards a neighbouring region's figures. It is kept so that those planets open unchanged. Switching remakes the regions and everything after them, but moves no control point. It has no effect on a bounded world.
 
 ### regions.relaxation
 

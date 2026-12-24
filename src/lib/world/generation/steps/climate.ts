@@ -19,6 +19,7 @@ import {
 	FIELD_TEMPERATURE_WINTER,
 	GRAPH_REGIONS
 } from '../../model/types.js';
+import { regionsOnSphere } from './regions.js';
 import type { RegionAttributes } from './regions.js';
 import { getClimateGenerator } from '../climate/generator.js';
 import type { ClimateParams } from '../climate/types.js';
@@ -356,6 +357,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			geometry: gridGeometry(extent, height.width, height.height),
 			params,
 			sites,
+			regionsOnSphere: regionsOnSphere(world),
 			...(drained
 				? {
 						drainage: {
