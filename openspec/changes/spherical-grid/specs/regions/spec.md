@@ -2,7 +2,7 @@
 
 ### Requirement: Well-spread control points
 
-The control points stage SHALL place a deterministic, well-spread set of points inside the world, keeping a border margin, with the count and spacing derived from the extent by default. A `sampler` parameter SHALL choose how: `poisson`, the default for new worlds, or `dart`, minimum-distance dart throwing as before. The Poisson-disc sampler SHALL keep adding points around those already placed until no more are found to fit at the spacing, then keep a seeded subset of `count` points if it placed more. It SHALL place `count` points whatever the size of the world, unless a minimum spacing larger than the default leaves no room for them; a smaller minimum spacing SHALL change nothing. On a planet, points SHALL be spread over the whole sphere, poles included, with no border margin, latitudes SHALL be drawn by their sine and distances measured along the surface, so points spread evenly over the sphere, and the default spacing SHALL follow from the sphere's area rather than the extent's area in square degrees. A world saved without the `sampler` parameter SHALL load with `dart`, so its control points, its regions and every edit naming a point stay as they were when it regenerates. A "Latitude limit" parameter (default 90) SHALL bound how far from the equator a planet's points are placed, with the border margin kept at any limit below 90; a planet saved before planets reached the poles SHALL load with the latitude it stopped at, for the same reason.
+The control points stage SHALL place a deterministic, well-spread set of points inside the world, keeping a border margin, with the count and spacing derived from the extent by default. A `sampler` parameter SHALL choose how: `poisson`, the default for new worlds, or `dart`, minimum-distance dart throwing as before. The Poisson-disc sampler SHALL keep adding points around those already placed until no more are found to fit at the spacing, then keep a seeded subset of `count` points if it placed more. It SHALL place `count` points whatever the size of the world, unless a minimum spacing larger than the default leaves no room for them; a smaller minimum spacing SHALL change nothing. On a planet, points SHALL be spread up to the poles, with no margin there, latitudes SHALL be drawn by their sine and distances measured along the surface, so points spread evenly over the sphere, and the default spacing SHALL follow from the sphere's area rather than the extent's area in square degrees. A world saved without the `sampler` parameter SHALL load with `dart`, so its control points, its regions and every edit naming a point stay as they were when it regenerates. A "Latitude limit" setting (default 90) SHALL bound how far from the equator a planet's points are placed, with the border margin kept at any limit below 90. A planet saved before planets reached the poles SHALL load with the latitude it stopped at, for the same reason.
 
 #### Scenario: Points keep their distance
 
@@ -46,7 +46,7 @@ The control points stage SHALL place a deterministic, well-spread set of points 
 
 ### Requirement: One region per control point
 
-The regions stage SHALL build one region per control point. On a bounded world, a region SHALL be a Voronoi cell computed in the Mercator plane, so cells keep their shape on the ground at every latitude, clipped to the world. On a planet, a region SHALL be a cell of the spherical Voronoi diagram of the control points: its straight borders lie on the great-circle bisector between its site and each neighbour, cells cover the sphere exactly once, cells at the antimeridian are bounded by their true neighbours across it, and the cell holding a pole contains it. Optional Lloyd relaxation SHALL move generating sites, towards the cell's centroid on the sphere on a planet, so later stages map positions to regions by polygon rather than by control point.
+The regions stage SHALL build one region per control point, clipped to the world. On a bounded world, a region SHALL be a Voronoi cell computed in the Mercator plane, so cells keep their shape on the ground at every latitude. On a planet, a region SHALL be a cell of the spherical Voronoi diagram of the control points: its straight borders lie on the great-circle bisector between its site and each neighbour, two regions are neighbours when their cells touch, across the antimeridian and over a pole too, and the cell holding a pole contains it. Optional Lloyd relaxation SHALL move generating sites, towards the cell's centroid on the sphere on a planet, so later stages map positions to regions by polygon rather than by control point.
 
 #### Scenario: Cells at high latitude are not stretched
 
@@ -56,9 +56,33 @@ The regions stage SHALL build one region per control point. On a bounded world, 
 #### Scenario: Borders on the great-circle bisector
 
 - **WHEN** a planet's regions are built with curvature and border noise at 0
-- **THEN** every border vertex is equidistant along great circles from the two sites either side of it, to within 0.001 degrees
+- **THEN** every point of a border between two regions is equidistant along the surface from their two sites, to within 0.001 degrees
 
-#### Scenario: The poles belong to a region
+#### Scenario: The planet is tiled once
+
+- **WHEN** a planet's regions are built at the default curvature and border noise
+- **THEN** the regions' surface areas add up to the sphere's area, to within 0.1%, and no stored cell lies in two regions or in none
+
+#### Scenario: A region round a pole
 
 - **WHEN** a planet's regions are built
-- **THEN** exactly one region contains each pole, and the regions' surface areas add up to the sphere's area within 0.1%
+- **THEN** exactly one region holds each pole, and its polygon runs once round the planet and is closed along the pole's latitude
+
+#### Scenario: Bounded worlds keep their regions
+
+- **WHEN** a region or a continent is generated
+- **THEN** its regions are the cells of the Voronoi diagram in the Mercator plane
+
+### Requirement: Ground counted in its own region
+
+On a planet, a region's elevation statistics and mean climate SHALL be taken over the stored cells whose nearest site, along the surface, is that region's, at every latitude, poles included, and across the antimeridian, each cell counting by its area.
+
+#### Scenario: Statistics match the ground
+
+- **WHEN** a planet's heights and climate are generated
+- **THEN** each region's minimum, mean and maximum elevation, and its mean temperature and rainfall, equal those worked out afresh from the stored cells nearest to its site along the surface, weighted by area
+
+#### Scenario: Across the antimeridian
+
+- **WHEN** a stored cell just west of the antimeridian is nearest to a site just east of it
+- **THEN** it is counted in that site's region

@@ -2,108 +2,82 @@
 
 ## Why
 
-A planet is still a flat lon/lat raster bent round a sphere. The README lists what that costs ("What a planet still approximates"):
+A planet is still a flat longitude-latitude raster bent round a sphere, and it stops at 85°. That costs three things:
 
-- nothing exists above 85°, so each pole is an unmapped cap of about 5° radius;
-- the regions are a Voronoi diagram in the Mercator plane, so a border between sites at different latitudes sits off the great-circle bisector;
-- flow treats the top and bottom rows as an outlet, so water drains off the edge of the map instead of across the pole.
+- **The poles are missing.** Each pole is an unmapped cap of about 5° radius. On the globe, MapLibre fills it by stretching the last row to the pole in streaks, and sea ice, rivers and contours stop at a hard circle.
+- **Water has a false border.** Flow treats the top and bottom rows as outlets, so rivers drain off the edge of the map instead of across the pole.
+- **Cells are uneven.** A cell is 26 km wide at the equator, 13 km at 60° and 2.3 km at 85°, for the same 26 km of height. Everything measured in cells is squeezed with them: the blurs that shape uplift, coasts, lakes and biomes are four times narrower east to west at 75° than at the equator. An eighth of the planet lies above 60°.
 
-The raster is also uneven: a planet cell is 26 km wide at the equator and 2.3 km at 85°, so a polar cell holds a twelfth of the ground of an equatorial one while costing the same. This change generates planets on the sphere: a cube-sphere field grid and a spherical Voronoi diagram. Bounded worlds keep today's raster.
+This change generates planets on a cube-sphere: six square faces whose cells are nearly equal, poles included. It is the last of three. `spherical-regions` gives a planet its spherical Voronoi diagram, and `planet-grid-interface` gives every stage one interface to the grid. Both come first.
 
 ## What Changes
 
 - **A cube-sphere field grid for planets.**
-  - Planet fields live on an equiangular cube-sphere: 6 faces of N × N cells, with N a quarter of the grid resolution (384 at the default planet resolution of 1536).
-  - That is 884,736 cells against 1,113,600 today. Cells are 18 to 26 km across everywhere, and the largest cell holds at most 1.42 times the ground of the smallest, against 11.5 times today.
-  - `ScalarField` and `FieldStore` hold both kinds, the lon/lat raster and the cube-sphere. A field carries its grid, and every stage measures, walks and samples it through one grid interface.
-  - Bounded worlds (region, continent, custom footprints) keep the lon/lat raster, the Mercator-plane Voronoi diagram and their exact output today.
-- **A planet covers the whole sphere.**
-  - Its extent becomes ±90° of latitude. Control points, hotspots and skeleton points are spread up to the poles.
-  - Noise, land, tectonics, relief, flow, climate and biomes all reach the poles.
-- **Regions from a spherical Voronoi diagram.**
-  - On a planet, regions come from a spherical Delaunay triangulation, built with the existing `d3-delaunay` through a stereographic projection.
-  - Borders lie on the great-circle bisector before they are curved, and a region can contain a pole.
-- **Flow across the poles.**
-  - A planet has no border: every land cell drains to the sea, a lake or a closed basin, and a river can cross a pole or a cube face edge without a break.
-- **Shapes traced on the sphere.**
-  - Coast, relief bands and biome shapes are traced on a triangle mesh over the cell centres, so they have no seam at face edges and close round the poles.
-  - Close-zoom detail and map tiles sample the cube-sphere fields with no seam at face edges.
-- **Views.**
-  - The flat map stays Web Mercator and stops at ±85.05°, as MapLibre does.
-  - The globe shows the polar caps, drawn by a layer of its own above 85°.
-- **Phased behind a planet-grid switch.** Stages move to the cube-sphere one at a time, with adapters resampling fields at the boundary between ported and unported stages. The switch keeps today's planet as the default until every stage is ported, then flips and is removed.
+  - 6 faces of N × N cells, with N a quarter of the grid resolution: 384 at the planet's default of 1536.
+  - That is 884,736 cells against 1,113,600 today. Cells are 18 to 26 km across everywhere, and the largest holds at most 1.42 times the ground of the smallest, against 11.5 times today.
+- **A planet covers the whole sphere.** Its extent becomes ±90°. Control points, regions, hotspots, the relief skeleton, land, climate, rivers and biomes all reach the poles.
+- **No border on a planet.** Every land cell drains to the sea, a lake or a closed basin. Rivers, valleys, sediment and mountain belts cross the poles and the faces' edges without a break.
+- **Shapes traced on the sphere.** Coast, relief bands, biomes and contours have no seam at a face's edge and close round the poles.
+- **Views.** The globe shows the poles, drawn by a layer of its own above 85.05°. The flat map stays Web Mercator and stops at ±85.05°, its own limit.
+- **Regions, continents and custom sizes are unchanged:** same grid, same output to the bit, same flat map.
+- **A switch during the work.** Stages move one at a time behind a planet-grid switch, with fields converted between moved and unmoved stages. Today's planet stays the default until every stage has moved. Then the switch flips, and is removed.
 - **BREAKING:**
-  - New planets differ everywhere, and so do the stored fields of a planet.
-  - Saved planets load and regenerate on the new grid:
-    - they keep their control points, parameters and edit log;
-    - region, plate and generated control point ids stay;
-    - coast, elevation and rivers change in detail;
-    - river node, lake and skeleton anchor ids change, so `moveRiverNode`, `moveSkeletonAnchor` and `removeValley` edits on an old planet no longer find their target and are reported as dropped.
-  - The world file stays at format version 2: a field's entry in the chunk table gains an optional `grid`, absent for lon/lat.
-  - The control points stage gains a "Latitude limit" parameter, 90 by default. Saved planets load with the 85 they stopped at, so their control points stay put, from a recipe too.
-- **Not in this change**, deliberately:
-  - performance work: the planet budget of 5 s stays unmet, as today, and this change must not make it worse;
+  - New planets differ everywhere from the ones the same seed gave before.
+  - Saved planets regenerate on the new grid when opened, against the usual rule that a saved world regenerates as it was made, because the old grid is gone:
+    - they keep their seed, parameters, edit log, control points, and region and plate identifiers;
+    - coast, elevation, climate and rivers change in detail;
+    - river, lake and skeleton identifiers change, so edits that name one no longer find it. They are counted and reported on opening, and kept in the log.
+  - The "Planet borders" setting of `spherical-regions` goes: a planet is always built on the sphere.
+  - Builds from `planet-grid-interface` onwards refuse a planet saved by this one with a clear error. Older builds do not know that they cannot read it.
+- **A "Latitude limit" setting** on the control points stage, 90 by default. A planet saved earlier opens with the 85 it stopped at, so its control points stay where they were, from a recipe too.
+- **Not in this change:**
+  - meeting the planet's 5 s budget, which is missed today. This change must not make it worse;
   - a spherical grid for bounded worlds;
-  - picking or editing above 85° on the flat map;
-  - advecting rainfall along true wind paths on the sphere (climate keeps its zonal kernel on an auxiliary lon/lat raster).
+  - cutting a region out of a planet to regenerate it finer;
+  - picking or editing above 85.05°;
+  - close-zoom detail above 85.05°, which no tile reaches;
+  - moisture carried along true wind paths. The climate keeps its walk along parallels, on a raster of its own.
 
 ## Capabilities
 
 ### New Capabilities
 
-None. The cube-sphere grid is part of `world-model`.
+None. The cube-sphere is part of `world-model`.
 
 ### Modified Capabilities
 
-- `world-model`:
-  - a planet spans the whole sphere;
-  - fields live on a lon/lat raster or, for a planet, on a cube-sphere;
-  - saved planets from earlier builds are upgraded.
-- `regions`:
-  - control points spread up to the poles on a planet, within a latitude limit that saved planets keep at 85;
-  - spherical Voronoi regions on a planet, which may contain a pole.
-- `land-and-sea`: land and sea reach the poles.
-- `plate-tectonics`: plates, boundaries and the uplift field are continuous across the poles and face edges.
-- `relief-skeleton`: the skeleton's points and domain cover the whole planet.
-- `hydrology`: on a planet, flow has no border and routes across poles and face edges.
-- `rivers`: rivers are continuous across the poles and face edges.
-- `climate`: temperature and rainfall reach the poles without a seam.
-- `biomes`: every cell of a planet has a biome, the poles included.
-- `vector-map`: coast, relief bands and biome shapes traced on the sphere, closing round the poles.
-- `zoom-detail`: detail sampled from the cube-sphere without seams.
-- `map-view`: the flat map stops at ±85.05°, and the globe shows the polar caps.
+- `world-model`: a planet spans the whole sphere, on a cube-sphere grid, and planets saved earlier are upgraded.
+- `regions`: control points and regions reach the poles, within a latitude limit that saved planets keep at 85. "Planet borders" goes.
+- `land-and-sea`: land and sea reach the poles, and straits and islands are the same width in every direction.
+- `plate-tectonics`: uplift is continuous over the poles and the faces' edges, and as wide on the ground at every latitude.
+- `relief-skeleton`: the skeleton and its preliminary climate cover the whole planet.
+- `terrain`: sediment and delta lobes cross the faces' edges.
+- `hydrology`: a planet has no border, and both single and diffuse flow cross the poles and the faces' edges.
+- `rivers`: rivers are continuous on the sphere, joins and deltas included.
+- `climate`: temperature and rainfall reach the poles with no seam.
+- `biomes`: every cell of a planet has a biome.
+- `vector-map`: shapes traced on the sphere and closed round the poles.
+- `zoom-detail`: detail read from the cube-sphere without seams.
+- `map-view`: the globe shows the poles, and the flat map stops at ±85.05°.
 
-`generation-pipeline` has no requirement change: the stages, their order and the time budgets stay as they are.
+`generation-pipeline` has no requirement change: the stages, their order and the time budgets stay.
 
 ## Impact
 
 - **New code:**
-  - `src/lib/world/fields/grid.ts`: the grid interface, the lon/lat raster and the cube-sphere, with neighbours, cell centres, areas, step lengths and point-to-cell lookup;
-  - `src/lib/world/fields/cubeSphere.ts`: face geometry, padded faces with halos, and the neighbour table;
-  - `src/lib/world/fields/adapters.ts`: resampling between the two grids during the migration;
-  - `src/lib/world/geometry/sphericalVoronoi.ts`: the spherical Delaunay and Voronoi;
-  - `src/lib/world/generation/vector/meshContour.ts`: marching triangles over cell centres;
-  - a polar cap layer in `src/lib/rendering/`.
-- **Changed code:** every module that assumes a lon/lat raster:
-  - `ScalarField`, `gridGeometry.ts`, `resample.ts`, `distanceField.ts`, `regionRaster.ts`, `land.ts`, `surfaceNoise.ts`, `sampling.ts`, `vector/smooth.ts`, `vector/contour.ts`;
-  - `parallel/rows.ts` (bands over stacked faces);
-  - the `regions`, `landMask`, `tectonics`, `intraplate`, `hotspots`, `controlPoints`, `skeleton`, `height`, `coastline`, `relief`, `flow`, `water`, `rivers`, `climate`, `biomes` and `biomeMap` steps;
-  - the kernels `height/computeHeight.ts`, `height/landTerrain.ts`, `flow/computeFlow.ts`, `water/computeWater.ts` and `climate/computeClimate.ts`;
-  - `skeleton/points.ts`, `domain.ts`, `fields.ts`, `blur.ts`, `burn.ts`, `graph.ts`, `extract.ts` and `evaluate.ts`;
-  - `detail/bicubic.ts`, `detail/detail.ts`, `detail/snapshot.ts` and `detail/valleys.ts`;
-  - `rendering/fieldImage.ts`, `rendering/contours.ts` and `rendering/tiles/*`;
-  - `model/world.ts` (`GLOBE_EXTENT`), `model/types.ts`, and `serialization/serializer.ts` and `migrate.ts`;
-  - `editor/describe.ts` and `MapView.svelte`.
-- **Files:** a planet's fields shrink by about a fifth: 3.5 MB per field in memory instead of 4.5 MB. Fields are 34 of the 44 MB of a planet's `.world` file today, so the file should lose about 7 MB.
-- **Time:** expected neutral to slightly faster on the planet (design §9). Bounded worlds are unchanged, checked by `npm run hashes`.
-- **Tests:**
-  - the grid's geometry and neighbours;
-  - the spherical Voronoi;
-  - drainage and rivers across the poles and face edges;
-  - seamless fields and shapes at face edges and the poles;
-  - the saved-planet upgrade;
-  - the stage hashes of bounded worlds;
-  - the benchmark and tile budgets;
-  - adapted `planet.test.ts` scenarios;
-  - e2e checks on the globe's polar caps.
-- **Coordination:** `binary-world-format` has landed: fields are saved in binary chunks, worlds can be saved as recipes, and control points come from a Poisson-disc sampler. `physical-processes` also modifies the "Whole-world serialization" and "Flow routing" requirements: whichever of the two is archived second starts from the other's text.
+  - `src/lib/world/fields/cubeSphere.ts`: the grid, its edge table and its padded faces;
+  - `src/lib/world/fields/adapters.ts`: conversion between the two grids;
+  - `src/lib/world/generation/vector/meshContour.ts`: contours over a mesh of cell centres;
+  - `src/lib/rendering/polarCaps.ts`: the caps on the globe.
+- **Changed code:** the grid-bound kernels, which `planet-grid-interface` will have put behind the interface:
+  - blurs, distance sweeps, the region raster and contour tracing;
+  - flow (single and diffuse), sediment and delta lobes, water and lakes;
+  - the climate, on an auxiliary raster, for the climate stage and the skeleton's preliminary climate;
+  - the skeleton's points, graph, evaluator and valley burning;
+  - continental islands, coastal island cleaning and volcano shapes;
+  - river joining, splitting and deltas, and the close-zoom rivers, lakes and valleys;
+  - tiles, far-zoom images and `MapView.svelte`;
+  - `model/world.ts` (`GLOBE_EXTENT`) and `serialization/migrate.ts`.
+- **Files:** a field takes 3.5 MB in memory instead of 4.5 MB. A planet's `.world` file, 47 to 49 MB today against a limit of 50 MB, should lose about 7 MB.
+- **Time:** expected to be neutral to slightly faster on a planet (design §12), checked against a baseline recorded when the work starts.
+- **Order:** starts once `spherical-regions` and `planet-grid-interface` are archived. The spec texts here are written over theirs. Its MODIFIED requirements must be compared with the main specs again just before it is archived, as it takes long enough for them to move.

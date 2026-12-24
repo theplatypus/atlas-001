@@ -13,3 +13,12 @@ On a planet, the relief skeleton's points, its domain and its elevation function
 
 - **WHEN** a skeleton valley crosses an edge between two faces of a planet's grid
 - **THEN** its bed elevation at the crossing differs by less than 1 m between the two faces, and its curve has no gap
+
+### Requirement: The preliminary climate covers the whole planet
+
+On a planet, the preliminary climate SHALL cover the whole sphere, from the same model as the climate stage's, with no seam at the antimeridian, at the poles or between faces of the planet's grid, so that snowlines and rain-driven erosion do not change across them.
+
+#### Scenario: Snowline across a face's edge
+
+- **WHEN** the height at which the ice balance crosses zero is compared on either side of an edge between two faces, over ground of the same height
+- **THEN** it differs by no more than between points as far apart within a face

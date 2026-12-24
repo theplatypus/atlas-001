@@ -2,7 +2,7 @@
 
 ### Requirement: Geographic coordinates and world kinds
 
-The world SHALL use geographic coordinates, x as longitude and y as latitude in degrees. A world whose extent spans the full 360 degrees of longitude SHALL be treated as a planet that wraps in longitude and covers the whole sphere, from -90 to 90 degrees of latitude, poles included; any narrower extent SHALL be a bounded region with real edges, lying within ±85 degrees of latitude. Whether a world wraps SHALL be derived from its extent, never stored separately.
+The world SHALL use geographic coordinates, x as longitude and y as latitude in degrees. A world whose extent spans the full 360 degrees of longitude SHALL be treated as a planet that wraps in longitude and covers the whole sphere, from -90 to 90 degrees of latitude; any narrower extent SHALL be a bounded region with real edges. Whether a world wraps SHALL be derived from its extent, never stored separately.
 
 #### Scenario: A full-longitude extent is a planet
 
@@ -17,11 +17,11 @@ The world SHALL use geographic coordinates, x as longitude and y as latitude in 
 #### Scenario: A planet reaches the poles
 
 - **WHEN** a planet is created with the planet preset
-- **THEN** its extent runs from -90 to 90 degrees of latitude, and its fields hold a value at both poles
+- **THEN** its extent runs from -90 to 90 degrees of latitude, and its fields can be read at both poles
 
 ### Requirement: Continuous data lives in typed fields
 
-Continuous quantities (land mask, elevation, temperature, moisture, discharge and the like) SHALL be held as scalar fields backed by typed arrays, sampled at cell centres. A bounded world's fields SHALL lie on a regular longitude-latitude grid. A planet's fields SHALL lie on an equiangular cube-sphere grid: six square faces of equal size, whose cells each hold between 0.70 and 1.00 times the ground of the largest cell, with a face size of a quarter of the planet's grid resolution. Every field SHALL record which grid it lies on. Continuous data SHALL NOT be represented as a graph.
+Continuous quantities (land mask, elevation, temperature, moisture, discharge and the like) SHALL be held as scalar fields backed by typed arrays, sampled at cell centres. A bounded world's fields SHALL lie on a regular longitude-latitude grid. A planet's fields SHALL lie on a cube-sphere grid: six square faces of equal size, a quarter of the planet's grid resolution to a side, or a whole fraction of that for a coarser field, whose cells are nearly equal in area. Continuous data SHALL NOT be represented as a graph.
 
 #### Scenario: A field is sampled at a point
 
@@ -31,16 +31,16 @@ Continuous quantities (land mask, elevation, temperature, moisture, discharge an
 #### Scenario: A planet's cells are nearly equal
 
 - **WHEN** a planet is created with the default resolution of 1536
-- **THEN** each of its fields has 6 × 384 × 384 cells, and the largest cell's area is at most 1.42 times the smallest's
+- **THEN** its elevation has 6 × 384 × 384 cells, and the largest cell covers at most 1.42 times the ground of the smallest
 
 #### Scenario: Bounded worlds keep their grid
 
-- **WHEN** the region and continent presets are generated from the bench seeds
-- **THEN** every stage's output hashes are identical to those before this change
+- **WHEN** a region, a continent or a custom footprint is generated
+- **THEN** its fields lie on a longitude-latitude grid of its extent
 
 ### Requirement: Whole-world serialization
 
-A world SHALL be saved as a versioned binary file, format version 2: a header holding its metadata, pipeline state, step parameters, provenance and edit log, followed by compressed chunks holding its fields, each with the grid it lies on, its graphs and its geometries. Fields SHALL be stored as little-endian 32-bit floats and geometry coordinates as 64-bit floats, so every value, `-0` included, comes back bit for bit. A world loaded from a version 2 file SHALL have the same hash for every artifact as the world that was saved, and nothing SHALL need regenerating, except for a planet saved on the longitude-latitude grid. The file SHALL be compressed with a method built into browsers and Node, and saving the same world twice in the same runtime SHALL give the same bytes apart from the export time. A saved file SHALL hold the world as it was when saving began, whatever is edited while it is written. Each chunk SHALL carry a checksum, and loading a file whose chunk is truncated or fails its checksum SHALL fail with an explicit error naming the chunk. A version 1 JSON document, with its fields as base64 of little-endian float buffers, SHALL still load. An attribute set to `undefined` SHALL count in an artifact's hash as no attribute, since a file does not keep it. Loading a document of an unsupported format version SHALL fail with an explicit error. Loading a world saved by an earlier build with a pipeline stage that no longer exists SHALL still succeed. Loading a world saved before a stage, parameter or identifier counter existed SHALL fill it in so the world regenerates as it was made, whichever format version it was saved in. Loading a planet saved on the longitude-latitude grid, whole or as a recipe, SHALL keep its seed, parameters, control points and edit log, widen its extent to the poles, and regenerate every artifact from the regions onwards on the cube-sphere grid, reporting how many logged edits no longer find their target. Its control points SHALL stay within the latitudes it was saved with, so that they are the same however often they regenerate. Loading a field on a grid this build does not know, or whose size does not match its grid, SHALL fail with an explicit error.
+A world SHALL be saved as a versioned binary file, format version 2: a header holding its metadata, pipeline state, step parameters, provenance and edit log, followed by compressed chunks holding its fields, graphs and geometries. Fields SHALL be stored as little-endian 32-bit floats and geometry coordinates as 64-bit floats, so every value, `-0` included, comes back bit for bit. A world loaded from a version 2 file SHALL have the same hash for every artifact as the world that was saved, and nothing SHALL need regenerating, except on a planet saved before planets reached the poles. The file SHALL be compressed with a method built into browsers and Node, and saving the same world twice in the same runtime SHALL give the same bytes apart from the export time. A saved file SHALL hold the world as it was when saving began, whatever is edited while it is written. Each chunk SHALL carry a checksum, and loading a file whose chunk is truncated or fails its checksum SHALL fail with an explicit error naming the chunk. A version 1 JSON document, with its fields as base64 of little-endian float buffers, SHALL still load. An attribute set to `undefined` SHALL count in an artifact's hash as no attribute, since a file does not keep it. Loading a document of an unsupported format version SHALL fail with an explicit error. Loading a world saved by an earlier build with a pipeline stage that no longer exists SHALL still succeed. Loading a world saved before a stage, parameter or identifier counter existed SHALL fill it in so the world regenerates as it was made, whichever format version it was saved in, except that a planet saved before planets reached the poles is upgraded (see "Upgrading earlier planets").
 
 #### Scenario: Export then import
 
@@ -55,7 +55,7 @@ A world SHALL be saved as a versioned binary file, format version 2: a header ho
 #### Scenario: A planet file is a quarter of its JSON
 
 - **WHEN** the planet preset is generated from seed `bench-1` and saved
-- **THEN** the file is at most 50 MB, against 202 MB for the version 1 JSON of the same preset on the longitude-latitude grid
+- **THEN** the file is at most 50 MB, against 202 MB for the version 1 JSON of the same preset before planets reached the poles
 
 #### Scenario: An edit during a save
 
@@ -79,20 +79,39 @@ A world SHALL be saved as a versioned binary file, format version 2: a header ho
 
 #### Scenario: A world saved before the hotspots stage
 
-- **WHEN** a document saved with intra-plate relief but without the hotspots stage, "Volcanic islands" or the hand-added hotspot counter is loaded and regenerated
+- **WHEN** a document of a bounded world saved with intra-plate relief but without the hotspots stage, "Volcanic islands" or the hand-added hotspot counter is loaded and regenerated
 - **THEN** it keeps its hotspot count, has the same hotspots, an identical elevation and no island, and a hotspot added afterwards is `hs_m0000`
+
+#### Scenario: A world saved before the physical processes
+
+- **WHEN** a bounded world saved, whole or as a recipe, without "Conserve moisture", the evaporation model, "Snowline", "Rain-driven erosion", "Deposition" or "Diffuse flow" is loaded and regenerated
+- **THEN** moisture is not conserved, evaporation follows the mean temperature, the snowline follows latitude, rain-driven erosion, deposition and diffuse flow are 0, every field, graph and geometry the world had when it was saved is regenerated identical, and of the new fields, sediment is 0 everywhere and no cell is a delta lobe
+
+## ADDED Requirements
+
+### Requirement: Upgrading earlier planets
+
+Loading a planet saved before planets reached the poles, of either format version, whole or as a recipe, SHALL keep its seed, parameters, control points and edit log, widen its extent to the poles, and regenerate every artifact from the regions onwards. Its settings that came later SHALL still be filled in as for any older world. Its control points SHALL stay within the latitudes it was saved with, so that they are the same however often they regenerate. The editor SHALL say that the planet was upgraded and how many logged edits no longer find what they name. Those edits SHALL stay in the log.
 
 #### Scenario: A planet saved on the longitude-latitude grid
 
-- **WHEN** a planet saved before this change, with a moved control point, a land override, a plate motion edit and a moved river node, is loaded and regenerated
-- **THEN** its extent runs from -90 to 90 degrees, its fields lie on the cube-sphere grid, its control points, region ids and plate ids are those it was saved with, the control point move, land override and plate motion still apply, and the load reports one dropped edit, the river node move
+- **WHEN** a planet saved before this requirement, with a moved control point, a land override, a plate motion edit and a moved river node, is loaded and regenerated
+- **THEN** its extent runs from -90 to 90 degrees, its control points, region identifiers and plate identifiers are those it was saved with, the first three edits still apply, and one edit is reported as no longer applying, the river node's
 
-#### Scenario: An older planet's recipe
+#### Scenario: An earlier planet's recipe
 
-- **WHEN** the same planet is loaded from a recipe saved before this change, and again from a recipe saved after it was upgraded
-- **THEN** both give the control points, region ids and plate ids the planet was first saved with
+- **WHEN** the same planet is loaded from a recipe saved before this requirement, and again from a recipe saved after it was upgraded
+- **THEN** both give the control points, region identifiers and plate identifiers the planet was first saved with
 
-#### Scenario: A field on an unknown grid
+#### Scenario: An earlier planet without the physical processes
 
-- **WHEN** a file holding a field whose grid is unknown, or whose size does not match its grid, is loaded
-- **THEN** loading fails with an error naming the field's grid as unsupported
+- **WHEN** a planet saved before the physical processes is loaded and regenerated
+- **THEN** each of those processes is off, as for a bounded world saved then
+
+## REMOVED Requirements
+
+### Requirement: Planets saved before spherical regions
+
+**Reason**: A planet on the cube-sphere has no flat map to build its regions on, so "Planet borders" goes.
+
+**Migration**: Planets saved with either value are upgraded as "Upgrading earlier planets" sets out.
