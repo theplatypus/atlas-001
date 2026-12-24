@@ -68,7 +68,11 @@ How many control points seed the regions, and so how many regions there are. Few
 
 ### landMask.closedEdges
 
-Makes every region that touches the frame of a bounded world sea, so each continent ends on a coast of its own instead of being cut off by the edge of the map. Because land is still decided region by region, a continent that would have run off the map stops one region short of it, on a coast bent and roughened like any other. Islands rise later, from the sea floor; [Keep islands off edges](#height.islandsOffEdges) does the same for them. Off, land and islands can run straight into the frame. It has no effect on a planet that wraps all the way round, which has no edge.
+Makes every region that touches the frame of a bounded world sea, so each continent ends on a coast of its own instead of being cut off by the edge of the map. Because land is still decided region by region, a continent that would have run off the map stops one region short of it, on a coast bent and roughened like any other. A headland or an island can still reach the edge from the next region in; [Keep land off edges](#height.islandsOffEdges) stops them short of it too. Off, land and islands can run straight into the frame. It has no effect on a planet that wraps all the way round, which has no edge.
+
+### height.islandsOffEdges
+
+Keeps the edge of a bounded world from cutting headlands and islands. [Closed edges](#landMask.closedEdges) makes the regions on the frame sea, but [Coast roughness](#landMask.coastRoughness) can bend a neighbouring region's coast right across them, and [volcanic](#height.hotspotIslands) and [coastal](#height.coastalIslands) islands rise from the sea floor wherever they stand. With this on, land sinks towards the edge within about half a region of it: a headland stops short, and an island is smaller, with a round shore of its own, or stays under the sea. Land farther in is unchanged. It only acts with [Closed edges](#landMask.closedEdges) on, leaves a region made land by hand as it is, and has no effect on a planet, which has no edge. At a [Region influence](#landMask.regionInfluence) of 0 the coast is the noise's alone and only islands are kept off. A world saved before this switch existed opens with it off, so its coasts and islands stay as they were; turn it on to clear its edges.
 
 ### landMask.continentBias
 

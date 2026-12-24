@@ -74,7 +74,3 @@ How far back the hotspot tracks reach, in millions of years. A plate moving at 5
 ### landMask.straitWidth
 
 How wide the strait between a [continental island](#landMask.continentalIslands) and its mainland is, in world units (degrees), so it does not change with the [Grid resolution](#height.resolution). It is never narrower than two cells. Narrow straits give islands that nearly touch their mainland, like Britain at the Strait of Dover; wide ones set them well out to sea. Whatever the width, no land bridge survives: the stage closes any that the noise or coast detail would make, and a region later made land by hand narrows the strait but never closes it.
-
-### height.islandsOffEdges
-
-Keeps the edge of a bounded world from cutting islands in two. Within about half a region of the frame, the relief that raises [volcanic](#height.hotspotIslands) and [coastal](#height.coastalIslands) islands sinks towards the edge, so an island there is smaller, with a round shore of its own, or stays under the sea. Islands farther in are unchanged. It only acts with [Closed edges](#landMask.closedEdges) on, which does the same for continents, and has no effect on a planet, which has no edge. Off, a volcano on the edge is cut by it. A world saved before this switch existed opens with it off, so its islands stay as they were; turn it on to clear its edges.

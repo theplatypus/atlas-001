@@ -68,6 +68,8 @@ export const TOPICS: readonly Topic[] = [
 					main('landMask', 'coastRoughness', ['coastline', 'fjord', 'bay']),
 					main('controlPoints', 'count', ['regions', 'cells']),
 					main('landMask', 'closedEdges', ['border', 'frame']),
+					// The height's, which raises the islands; the land mask reads it too.
+					p('height', 'islandsOffEdges', { aliases: ['border', 'frame', 'islands'] }),
 					main('landMask', 'continentBias', ['border', 'frame'])
 				]
 			},
@@ -136,8 +138,7 @@ export const TOPICS: readonly Topic[] = [
 					main('height', 'coastalIslands', ['archipelago', 'drowned']),
 					main('landMask', 'continentalIslands', ['strait', 'archipelago']),
 					p('intraplate', 'trackAge', { aliases: ['hotspot', 'chain', 'volcano'] }),
-					p('landMask', 'straitWidth', { aliases: ['continental islands'] }),
-					p('height', 'islandsOffEdges', { aliases: ['border', 'frame', 'closed edges'] })
+					p('landMask', 'straitWidth', { aliases: ['continental islands'] })
 				]
 			}
 		]

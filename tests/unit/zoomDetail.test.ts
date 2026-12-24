@@ -1445,6 +1445,8 @@ describe('calm stored valleys', () => {
 			setStepParameter(w, 'height', 'arcVolcanoes', 0);
 			setStepParameter(w, 'height', 'coastalIslands', 0);
 			setStepParameter(w, 'landMask', 'continentalIslands', 0);
+			// Nor with land sunk near closed edges, which moves the coasts there.
+			setStepParameter(w, 'height', 'islandsOffEdges', false);
 			// Nor with the climate that keeps its water, the relief it shapes, or
 			// the sediment laid on it, which have other rivers and other ground.
 			setStepParameter(w, 'height', 'deposition', 0);

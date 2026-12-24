@@ -343,8 +343,8 @@ export const heightStep: GenerationStep<HeightParams> = {
 		},
 		{
 			key: 'islandsOffEdges',
-			label: 'Keep islands off edges',
-			summary: 'With closed edges, sinks islands near the edge of the map so none is cut in two.',
+			label: 'Keep land off edges',
+			summary: 'With closed edges, sinks headlands and islands near the edge so that it cuts none.',
 			kind: 'boolean'
 		},
 		{

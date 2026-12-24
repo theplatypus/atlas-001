@@ -286,6 +286,50 @@ describe('closed edges', () => {
 		expect(open).toBeGreaterThan(0);
 	}, 60_000);
 
+	it('stops the headlands that bent borders carry to the frame', async () => {
+		/** The land mask alone, on the grid where each of these worlds reaches the frame. */
+		const maskOf = async (seed: string, roughness: number, off: boolean) => {
+			const world = createWorld({ seed });
+			setStepParameter(world, 'height', 'resolution', 256);
+			setStepParameter(world, 'landMask', 'coastRoughness', roughness);
+			setStepParameter(world, 'height', 'islandsOffEdges', off);
+			for (const step of orderedSteps()) {
+				await runStep(world, step.id);
+				if (step.id === 'landMask') break;
+			}
+			return world;
+		};
+		for (const [seed, roughness] of [
+			['frame-10', 0.5],
+			['frame-56', 0.5],
+			['frame-56', 1]
+		] as const) {
+			const cut = await maskOf(seed, roughness, false);
+			const whole = await maskOf(seed, roughness, true);
+			expect(landOnFrame(cut), seed).toBeGreaterThan(0);
+			expect(landOnFrame(whole), seed).toBe(0);
+			// It only takes land away, and only near the frame.
+			const before = mask(cut);
+			const after = mask(whole);
+			const { width, height } = cut.fields.get(FIELD_LAND_MASK)!;
+			const { extent } = cut.metadata;
+			const spanX = extent.maxX - extent.minX;
+			const spanY = extent.maxY - extent.minY;
+			const band = 0.6 * Math.sqrt((spanX * spanY) / cut.graphs.get(GRAPH_REGIONS)!.order);
+			for (let i = 0; i < before.length; i++) {
+				if (before[i] === after[i]) continue;
+				expect(after[i], `${seed} cell ${i}`).toBe(0);
+				const row = Math.floor(i / width);
+				const col = i % width;
+				const inward = Math.min(
+					(Math.min(col, width - 1 - col) / width) * spanX,
+					(Math.min(row, height - 1 - row) / height) * spanY
+				);
+				expect(inward, `${seed} cell ${i}`).toBeLessThan(band);
+			}
+		}
+	}, 60_000);
+
 	it('keeps every island off the frame, where open edges cut some', async () => {
 		/** Island cells on the frame and one cell in, where a shore shaved along it would run. */
 		const islandsByFrame = async (world: World) => {

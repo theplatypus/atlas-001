@@ -11,6 +11,7 @@ import {
 import type { World, WorldExtent } from '../../model/types.js';
 import { extentHeight, extentWidth, spansGlobe } from '../../model/types.js';
 import type { RegionAttributes } from './regions.js';
+import { edgeSink, edgeWidth } from '../closedEdges.js';
 import { smoothstep, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import type { SurfaceNoise } from '../surfaceNoise.js';
@@ -44,6 +45,11 @@ const REGION_SMOOTHING = 1.5;
 const COAST_DETAIL_CELLS = 5;
 /** How far that detail can push the coast, against the region term's +-0.5. */
 const COAST_DETAIL_AMPLITUDE = 0.3;
+/**
+ * How far the coast's potential is sunk on a closed edge: more than the most
+ * it can be there, the region term's 0.5 and the coast detail's 0.3.
+ */
+const EDGE_DEPTH = 1;
 /** How far borders are bent, as a share of the spacing between regions. */
 const BORDER_WARP = 0.6;
 
@@ -70,7 +76,7 @@ export interface LandMaskParams extends Record<string, unknown> {
 	/**
 	 * Make every region touching the edge of a bounded world sea, so each
 	 * continent ends on a coast of its own instead of being cut by the frame.
-	 * The height stage reads it too, to keep islands off the frame.
+	 * The height's `islandsOffEdges` clears the frame of what still reaches it.
 	 * No effect on a planet, which has no edge. Optional so worlds saved
 	 * before it existed load as they were.
 	 */
@@ -157,7 +163,8 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 	inputs: [ARTIFACT_REGIONS],
 	outputs: [ARTIFACT_LAND_MASK],
 	// Drawn on the elevation's grid, so the height's resolution is the mask's.
-	paramInputs: [{ step: 'height', keys: ['resolution'] }],
+	// Land is kept off closed edges as the height keeps its islands off them.
+	paramInputs: [{ step: 'height', keys: ['resolution', 'islandsOffEdges'] }],
 	contents: {
 		[ARTIFACT_LAND_MASK]: { fields: [FIELD_LAND_MASK, FIELD_LAND_POTENTIAL, FIELD_REGION_CELLS] }
 	},
@@ -458,11 +465,22 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		const detail = rows.detail as Float64Array;
 
 		const influence = Math.min(Math.max(params.regionInfluence, 0), 1);
+		// The bent borders and the coast detail can carry a land region's coast
+		// across the sea regions on a closed edge: sink it clear of the frame.
+		// At no region influence the coast is the noise's alone, edges included.
+		const edgeReach =
+			closed && influence > 0 && world.pipeline.stepParams.height?.islandsOffEdges === true
+				? edgeWidth(extent, regions.order)
+				: 0;
+		const frame = { width: dims.width, height: dims.height, extent };
 		for (let i = 0; i < cells; i++) {
+			const row = Math.floor(i / dims.width);
+			const sunk = edgeReach > 0 ? edgeSink(i - row * dims.width, row, frame, edgeReach) : 0;
 			const value =
 				influence * (shaped[i]! - 0.5) +
 				((1 - influence) * (0.5 * relief[i]!)) / Math.max(reach, 1e-9) +
-				roughness * COAST_DETAIL_AMPLITUDE * detail[i]!;
+				roughness * COAST_DETAIL_AMPLITUDE * detail[i]! -
+				EDGE_DEPTH * sunk;
 			potential[i] = value;
 			data[i] = value > 0 ? 1 : 0;
 		}

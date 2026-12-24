@@ -339,10 +339,11 @@ continents: fewer points give chunkier land, and dragging one moves the coast.
 roughness" bends region borders into headlands and inlets. On a bounded world
 the regions along the frame are sea ("closed edges"), so every continent ends
 on a coast of its own, one region short of the frame, instead of being cut off
-by it; a region there can still be made land by hand. Volcanic and coastal
-islands, raised later by the height, sink towards the frame so that it cuts none
-in two ("Keep islands off edges"; off in worlds saved before it existed).
-`plates` groups the
+by it; a region there can still be made land by hand. The bent
+borders can still carry a headland across those regions, and volcanic and
+coastal islands rise later, from the sea floor: both sink towards the frame, so
+that it cuts none ("Keep land off edges"; off in worlds saved before it
+existed). `plates` groups the
 regions into tectonic plates, grown outwards from seed regions across the
 adjacency graph, and gives each a rotation about a pole on the sphere.
 `tectonics` works out what happens where plates meet: their relative motion and the crust on each side (continental for

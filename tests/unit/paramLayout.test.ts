@@ -72,7 +72,6 @@ describe('parameter layout', () => {
 				'height.hotspotIslands',
 				'height.arcVolcanoes',
 				'height.coastalIslands',
-				'height.islandsOffEdges',
 				'landMask.continentalIslands',
 				'landMask.straitWidth'
 			].sort()
@@ -90,6 +89,7 @@ describe('parameter layout', () => {
 
 	it("finds the topics holding a stage's parameters", () => {
 		expect(topicsOfStep('height').map((t) => t.label)).toEqual([
+			'Land & sea',
 			'Plates & mountains',
 			'Volcanoes & islands',
 			'Terrain texture',

@@ -86,9 +86,10 @@ export interface HeightParams extends Record<string, unknown> {
 	 */
 	coastalIslands?: number;
 	/**
-	 * Whether islands sink near the closed edges of a bounded world, so that
-	 * the frame cuts none in two. Optional so worlds saved before it existed
-	 * still load; absent is off, where volcanic islands may be cut.
+	 * Whether land sinks near the closed edges of a bounded world, so that the
+	 * frame cuts none: the islands raised here, and the headlands of the land
+	 * mask, which reads this too. Optional so worlds saved before it existed
+	 * still load; absent is off, where both may be cut.
 	 */
 	islandsOffEdges?: boolean;
 	/**
