@@ -8,7 +8,7 @@ Defines the editor around the map: welcoming a visitor with a world, seeds and s
 
 ### Requirement: Welcome with a random world
 
-Until there is a world, generated or imported, the map SHALL show a welcome card offering the world size and "Generate a world", which generates a world from a random seed. The card SHALL disappear once there is a world.
+Until there is a world, generated or imported, the map SHALL show a welcome card offering the world size and "Generate a world", which generates a world from a random seed. The card SHALL disappear once there is a world. Until the world is there to be drawn, a bare globe SHALL stand in place of the map, turning slowly unless reduced motion is asked for, and no relief SHALL be drawn.
 
 #### Scenario: A first visit
 

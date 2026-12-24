@@ -308,7 +308,7 @@ test('side panels collapse so the map keeps usable width', async ({ page }) => {
 	expect(await mapWidth()).toBeGreaterThan(700);
 });
 
-test('a planet fits the pane when switched to the globe', async ({ page }) => {
+test('a planet opens on the globe and fits the pane', async ({ page }) => {
 	await openApp(page);
 	await page.getByTestId('world-size').selectOption('planet');
 	await page.getByTestId('apply-seed').click();
@@ -317,18 +317,40 @@ test('a planet fits the pane when switched to the globe', async ({ page }) => {
 	});
 
 	await openLayers(page);
-	await page.getByTestId('projection-globe').click();
+	await expect(page.getByTestId('projection-globe')).toHaveAttribute('aria-pressed', 'true');
 	// Fitting the bounds of a whole planet would put the camera on its surface;
 	// the globe has to be framed from far enough away to be seen whole.
 	const framed = await page.evaluate(() => {
 		const map = window.__atlas001Map;
 		const container = map.getContainer();
+		// Its edge is the furthest from the centre any point of the equator shows.
+		const centre = map.project([0, 0]).x;
+		let radius = 0;
+		for (let lon = 0; lon <= 90; lon += 1) {
+			radius = Math.max(radius, map.project([lon, 0]).x - centre);
+		}
 		return {
-			zoom: map.getZoom(),
-			diameter: 512 * 2 ** map.getZoom(),
+			diameter: 2 * radius,
 			shortest: Math.min(container.clientWidth, container.clientHeight)
 		};
 	});
-	expect(framed.diameter).toBeLessThanOrEqual(framed.shortest);
-	expect(framed.diameter).toBeGreaterThan(framed.shortest * 0.5);
+	expect(framed.diameter).toBeLessThan(framed.shortest * 0.85);
+	expect(framed.diameter).toBeGreaterThan(framed.shortest * 0.7);
+
+	// Flat, once chosen, is kept for the next planet; a region is always flat.
+	const generate = async () => {
+		await page.getByTestId('apply-seed').click();
+		await expect(page.getByTestId('world-placeholder')).toBeVisible();
+		await expect(page.getByTestId('world-placeholder')).toHaveCount(0, { timeout: 40_000 });
+		// Clicking outside the layers panel closed it.
+		await openLayers(page);
+	};
+	const flat = page.getByTestId('projection-flat');
+	await flat.click();
+	await generate();
+	await expect(flat).toHaveAttribute('aria-pressed', 'true');
+	await page.getByTestId('projection-globe').click();
+	await page.getByTestId('world-size').selectOption('region');
+	await generate();
+	await expect(flat).toHaveAttribute('aria-pressed', 'true');
 });

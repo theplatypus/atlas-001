@@ -99,6 +99,11 @@ class EditorStore {
 	version = $state(0);
 	selection = $state<Selection>(null);
 	busy = $state(false);
+	/**
+	 * Whether the map has a world to draw: not before the first one, nor while
+	 * a new one is first being made. An edit's regeneration leaves it true.
+	 */
+	hasWorld = $state(false);
 	message = $state('No world yet: generate one to begin.');
 	// What the map shows. Initialised from DEFAULT_VIEW, which is where a new
 	// world returns them; see views.ts for what each means.
@@ -143,7 +148,11 @@ class EditorStore {
 	/** Hotspots, their tracks and the sutures of the older plates. */
 	showIntraplate = $state(DEFAULT_VIEW.showIntraplate);
 	graphMode = $state<GraphMode>(DEFAULT_VIEW.graphMode);
-	/** Render on a sphere rather than a flat map. */
+	/**
+	 * Render on a sphere rather than a flat map. A display choice, except that
+	 * going between a planet and a bounded world picks the shape that suits it
+	 * (see `#replaceWorld`).
+	 */
 	globeView = $state(false);
 	/**
 	 * Raise the map into 3D terrain by its detailed elevation, tiltable and
@@ -257,10 +266,23 @@ class EditorStore {
 	 * world and getting a blank map is not a useful outcome.
 	 */
 	async newWorld(seed: string, extent?: WorldExtent): Promise<void> {
-		this.#world = createWorld({ seed, extent: extent ?? this.presetExtent });
+		this.#replaceWorld(createWorld({ seed, extent: extent ?? this.presetExtent }));
 		this.selection = null;
 		this.bump(`New world from seed "${seed}" — generating…`);
 		await this.runAll();
+	}
+
+	/**
+	 * Puts another world on the map. A planet opens on the globe and a bounded
+	 * world on the flat map; between two worlds of the same kind, the shape
+	 * chosen by hand is kept.
+	 */
+	#replaceWorld(world: World): void {
+		const planet = spansGlobe(world.metadata.extent);
+		if (planet !== spansGlobe(this.#world.metadata.extent)) this.globeView = planet;
+		this.#world = world;
+		// A new world, or a recipe, has nothing to draw until its stages have run.
+		this.hasWorld = artifactState(world, ARTIFACT_CONTROL_POINTS) !== 'missing';
 	}
 
 	/** A new world opens on the default view, whatever was being looked at. */
@@ -505,6 +527,10 @@ class EditorStore {
 		} finally {
 			this.busy = false;
 			this.version += 1;
+			// Still to come when the world was replaced during the run.
+			if (!this.#rerun) {
+				this.hasWorld = artifactState(this.#world, ARTIFACT_CONTROL_POINTS) !== 'missing';
+			}
 		}
 		if (this.#rerun) {
 			this.#rerun = false;
@@ -797,7 +823,7 @@ class EditorStore {
 	 */
 	async importWorld(bytes: Uint8Array): Promise<void> {
 		const { world, recordedHashes } = await worldSerializer.decode(bytes);
-		this.#world = world;
+		this.#replaceWorld(world);
 		this.selection = null;
 		// The size control follows the world that is now on the map.
 		const extent = this.#world.metadata.extent;

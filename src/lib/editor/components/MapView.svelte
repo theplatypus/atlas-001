@@ -39,6 +39,7 @@
 	} from '$rendering/skeletonHandles.js';
 	import type { IncidentCurves, SkeletonAnchor } from '$rendering/skeletonHandles.js';
 	import {
+		ARTIFACT_HEIGHT,
 		ARTIFACT_REGIONS,
 		FIELD_LAKES,
 		GRAPH_PLATES,
@@ -462,6 +463,9 @@
 		return 0.75;
 	}
 
+	/** How much of the pane's shorter side a planet fills: as the placeholder globe does. */
+	const GLOBE_SHARE = 200 / 260;
+
 	/**
 	 * Frames the world, whatever size and shape it is now.
 	 *
@@ -471,12 +475,19 @@
 	 */
 	function fitWorld(target: maplibregl.Map, extent: typeof editor.world.metadata.extent): void {
 		if (editor.globeView && spansGlobe(extent)) {
-			// A globe is as wide as the tile grid at the current zoom, so the zoom
-			// that fits it is derived from the pane rather than hard-coded - it has
-			// to work in a narrow side-by-side window as well as a wide one.
+			// The zoom is derived from the pane rather than hard-coded: it has to
+			// work in a narrow side-by-side window as well as a wide one.
 			const container = target.getContainer();
 			const shortest = Math.min(container.clientWidth, container.clientHeight);
-			const zoom = Math.max(0, Math.log2((shortest * 0.85) / 512));
+			// The tile grid wraps round the equator, so the globe's radius is that
+			// of a circle 512 * 2^zoom round. Seen from `eye` pixels above its
+			// surface, a globe of radius r shows a disc of radius
+			// eye * r / sqrt(eye^2 + 2 * eye * r); solved here for r.
+			const disc = (shortest * GLOBE_SHARE) / 2;
+			const halfView = (target.getVerticalFieldOfView() * Math.PI) / 360;
+			const eye = container.clientHeight / 2 / Math.tan(halfView);
+			const radius = disc ** 2 / eye + Math.hypot(disc ** 2 / eye, disc);
+			const zoom = Math.max(0, Math.log2((2 * Math.PI * radius) / 512));
 			target.jumpTo({ center: [0, 0], zoom });
 			return;
 		}
@@ -1968,11 +1979,11 @@
 		if (!ready || !map || !tiles) return;
 		// Re-applied when the relief source is rebuilt for a new extent.
 		void detailVersion;
-		map.setLayoutProperty(
-			'relief-raster',
-			'visibility',
-			editor.fieldLayer === 'elevation' ? 'visible' : 'none'
-		);
+		// Without elevation there is no relief: its tiles would be one flat
+		// patch of lowland.
+		const drawn =
+			editor.fieldLayer === 'elevation' && editor.stateOf(ARTIFACT_HEIGHT) !== 'missing';
+		map.setLayoutProperty('relief-raster', 'visibility', drawn ? 'visible' : 'none');
 		(map.getSource('relief-tiles') as maplibregl.RasterTileSource).setTiles([
 			tiles.reliefUrl(baked)
 		]);

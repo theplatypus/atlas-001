@@ -2,6 +2,7 @@
 	import MapLayers from '$editor/components/MapLayers.svelte';
 	import MapView from '$editor/components/MapView.svelte';
 	import Welcome from '$editor/components/Welcome.svelte';
+	import WorldPlaceholder from '$editor/components/WorldPlaceholder.svelte';
 	import ParameterPanel from '$editor/components/ParameterPanel.svelte';
 	import PipelineStrip from '$editor/components/PipelineStrip.svelte';
 	import GraphInspector from '$editor/components/GraphInspector.svelte';
@@ -38,6 +39,7 @@
 
 	<main>
 		<MapView />
+		<WorldPlaceholder />
 		<MapLayers />
 		<Welcome />
 		<button

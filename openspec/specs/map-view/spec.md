@@ -106,12 +106,22 @@ Moving between stages SHALL keep the view from before the first was opened, and 
 
 ### Requirement: Flat map or globe
 
-The map SHALL switch between a flat map and a globe, framing a planet whole rather than fitting its bounds, and refitting only when the world's size or shape changes.
+The map SHALL switch between a flat map and a globe, framing a planet whole rather than fitting its bounds, and refitting only when the world's size or shape changes. Going from a bounded world to a planet, generated or imported, SHALL switch to the globe, and from a planet to a bounded world, to the flat map; between two worlds of the same kind the shape chosen SHALL be kept.
 
 #### Scenario: A planet on a globe
 
 - **WHEN** a planet is shown on the globe
 - **THEN** the whole planet is in view
+
+#### Scenario: Generating a planet
+
+- **WHEN** a planet is generated while a bounded world, or none, is on the map
+- **THEN** the map switches to the globe
+
+#### Scenario: A planet kept flat
+
+- **WHEN** the flat map is chosen for a planet and another planet is generated
+- **THEN** the map stays flat
 
 ### Requirement: Relief drawn from elevation tiles
 
