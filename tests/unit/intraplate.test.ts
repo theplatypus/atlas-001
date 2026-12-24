@@ -41,7 +41,7 @@ import {
 	chamferNearest,
 	signedCoastDistance
 } from '../../src/lib/world/generation/distanceField.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+import { onePanel } from '../../src/lib/world/fields/grid.js';
 import { rngFromString } from '../../src/lib/world/generation/rng.js';
 import { arc, plateVelocity } from '../../src/lib/world/generation/steps/plates.js';
 import type { PlateAttributes } from '../../src/lib/world/generation/steps/plates.js';
@@ -396,8 +396,6 @@ describe('sutures', () => {
 	it('cross continents away from today’s plate boundaries', async () => {
 		const world = await generate('sutures');
 		const { cells, cellAt, spacing, plateOfRegion, land } = lattice(world);
-		const { extent } = world.metadata;
-		const grid = gridGeometry(extent, cells.width, cells.height);
 		const plateAtCell = (i: number) =>
 			cells.data[i]! >= 0 ? plateOfRegion[cells.data[i]!] : undefined;
 		const onBoundary = (i: number) => {
@@ -416,13 +414,7 @@ describe('sutures', () => {
 					plateAtCell(j) !== plateAtCell(i)
 			);
 		};
-		const options = {
-			width: cells.width,
-			height: cells.height,
-			cellWidth: grid.cellWidth,
-			cellHeight: grid.cellHeight,
-			wrapX: grid.wrapX
-		};
+		const options = onePanel(cells.grid);
 		const { distance } = chamferNearest(onBoundary, options);
 		const coast = signedCoastDistance(land, options);
 		const sutures = world.geometries.get(SUTURES_GEOMETRY_ID) as MultiLineStringGeometry;

@@ -23,7 +23,7 @@ import { arc } from '../../src/lib/world/generation/steps/plates.js';
 import { placeArcVolcanoes } from '../../src/lib/world/generation/steps/tectonics.js';
 import { regionOrder } from '../../src/lib/world/generation/regionRaster.js';
 import { chamferNearest } from '../../src/lib/world/generation/distanceField.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+import { asLonLat, lonLatGrid, onePanel } from '../../src/lib/world/fields/grid.js';
 import { Lattice, CUTOFF } from '../../src/lib/world/generation/lattice.js';
 import { rngFromString } from '../../src/lib/world/generation/rng.js';
 import type { Position } from '../../src/lib/world/geometry/geometry.js';
@@ -82,14 +82,7 @@ function boundaries(world: World) {
 			}
 		}
 	}
-	const grid = gridGeometry(world.metadata.extent, width, height);
-	const { distance, source } = chamferNearest((i) => across[i]! >= 0, {
-		width,
-		height,
-		cellWidth: grid.cellWidth,
-		cellHeight: grid.cellHeight,
-		wrapX
-	});
+	const { distance, source } = chamferNearest((i) => across[i]! >= 0, onePanel(cells.grid));
 	const spacing = Math.sqrt(
 		(extentWidth(world.metadata.extent) * extentHeight(world.metadata.extent)) / order.length
 	);
@@ -148,7 +141,7 @@ describe('arc volcanoes', () => {
 		const world = await upToTectonics(createWorld({ seed: 'bench-1' }));
 		const arcs = world.fields.get(FIELD_ARC_RELIEF)!;
 		const b = boundaries(world);
-		const lattice = new Lattice(world.metadata.extent, arcs.width, arcs.height);
+		const lattice = new Lattice(asLonLat(arcs.grid));
 		const centres = peaks(arcs.data, arcs.width, arcs.height, 1e-3).map((i) => ({
 			position: lattice.centre(i),
 			plate: b.plateAt(i)
@@ -173,7 +166,7 @@ describe('arc volcanoes', () => {
 	it('rises into separate volcanoes, with low ground between neighbours', async () => {
 		const world = await upToTectonics(createWorld({ seed: 'bench-1' }));
 		const arcs = world.fields.get(FIELD_ARC_RELIEF)!;
-		const lattice = new Lattice(world.metadata.extent, arcs.width, arcs.height);
+		const lattice = new Lattice(asLonLat(arcs.grid));
 		const found = peaks(arcs.data, arcs.width, arcs.height, 0.2);
 		const b = boundaries(world);
 		let pairs = 0;
@@ -202,7 +195,7 @@ describe('arc volcanoes', () => {
 	});
 
 	it('grows taller the harder the boundary closes', () => {
-		const lattice = new Lattice({ minX: 0, minY: 0, maxX: 40, maxY: 10 }, 400, 100);
+		const lattice = new Lattice(lonLatGrid({ minX: 0, minY: 0, maxX: 40, maxY: 10 }, 400, 100));
 		const axis = (strength: number) =>
 			Array.from({ length: 400 }, (_, col) => ({ cell: 50 * 400 + col, strength }));
 		const slow = placeArcVolcanoes(axis(0.3), lattice, 0.4, rngFromString('arcs'));
@@ -215,7 +208,7 @@ describe('arc volcanoes', () => {
 	});
 
 	it('places volcanoes along an axis at least two cone radii apart', () => {
-		const lattice = new Lattice({ minX: 0, minY: 0, maxX: 40, maxY: 10 }, 400, 100);
+		const lattice = new Lattice(lonLatGrid({ minX: 0, minY: 0, maxX: 40, maxY: 10 }, 400, 100));
 		const axis = Array.from({ length: 400 }, (_, col) => ({ cell: 50 * 400 + col, strength: 1 }));
 		const volcanoes = placeArcVolcanoes(axis, lattice, 0.4, rngFromString('gaps'));
 		const xs = volcanoes.map((v) => v.position[0]).sort((a, b) => a - b);

@@ -1,7 +1,7 @@
 import { hashFrom, hashPrefix } from './hash.js';
-import { INSIDE, KM_PER_DEGREE, OUTSIDE, RING, cellAt, sampleGrid } from './domain.js';
+import { INSIDE, OUTSIDE, RING, sampleGrid } from './domain.js';
 import type { SkeletonDomain } from './domain.js';
-import { spansGlobe } from '../model/types.js';
+import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
 
 /** No skeleton is finer than this many km between points. */
 export const MIN_SPACING_KM = 4.5;
@@ -49,7 +49,7 @@ export interface LatticeSpacing {
 
 /** The coarsest level at a finest spacing: about two height cells at the domain's edge. */
 function maxLevelFor(domain: SkeletonDomain, spacingKm: number): number {
-	const cellKm = ((domain.extent.maxY - domain.extent.minY) / domain.height) * KM_PER_DEGREE;
+	const cellKm = domain.grid.cellHeight * KM_PER_DEGREE;
 	return Math.max(0, Math.min(MAX_LEVELS, Math.round(Math.log2((2 * cellKm) / spacingKm))));
 }
 
@@ -64,7 +64,7 @@ function levelFor(weight: number, maxLevel: number): number {
  * within it.
  */
 export function chooseSpacing(domain: SkeletonDomain, budget: number): LatticeSpacing {
-	const { width, height, cls, weight, rowAreaKm2 } = domain;
+	const { grid, cls, weight } = domain;
 	// The expected count is a sum over cells of area / (spacing · 2^level)²,
 	// and the levels depend on the spacing only through the coarsest one:
 	// one sum per coarsest level serves every spacing that has it.
@@ -73,15 +73,11 @@ export function chooseSpacing(domain: SkeletonDomain, budget: number): LatticeSp
 		const known = sums.get(maxLevel);
 		if (known !== undefined) return known;
 		let sum = 0;
-		for (let row = 0; row < height; row++) {
-			const area = rowAreaKm2[row]!;
-			for (let col = 0; col < width; col++) {
-				const i = row * width + col;
-				const c = cls[i]!;
-				if (c === OUTSIDE) continue;
-				const level = c === RING ? maxLevel : levelFor(weight[i]!, maxLevel);
-				sum += area / (1 << (2 * level));
-			}
+		for (let i = 0; i < cls.length; i++) {
+			const c = cls[i]!;
+			if (c === OUTSIDE) continue;
+			const level = c === RING ? maxLevel : levelFor(weight[i]!, maxLevel);
+			sum += grid.areaKm2(i) / (1 << (2 * level));
 		}
 		sums.set(maxLevel, sum);
 		return sum;
@@ -100,39 +96,28 @@ export function chooseSpacing(domain: SkeletonDomain, budget: number): LatticeSp
  * neighbours, so it lies between theirs.
  */
 function levelBounds(domain: SkeletonDomain, maxLevel: number): [Uint8Array, Uint8Array] {
-	const { width, height, cls, weight, wrapX } = domain;
+	const { grid, cls, weight } = domain;
 	const finest = new Uint8Array(cls.length);
 	const coarsest = new Uint8Array(cls.length).fill(maxLevel);
-	for (let row = 0; row < height; row++) {
-		const south = Math.max(0, row - 1);
-		const north = Math.min(height - 1, row + 1);
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			const c = cls[i]!;
-			if (c === OUTSIDE) continue;
-			if (c === RING) {
-				finest[i] = maxLevel;
-				continue;
-			}
-			const west = col > 0 ? col - 1 : wrapX ? width - 1 : 0;
-			const east = col < width - 1 ? col + 1 : wrapX ? 0 : col;
-			let least = Infinity;
-			let most = -Infinity;
-			for (let r = south; r <= north; r++) {
-				const a = weight[r * width + west]!;
-				const b = weight[r * width + col]!;
-				const d = weight[r * width + east]!;
-				if (a < least) least = a;
-				if (b < least) least = b;
-				if (d < least) least = d;
-				if (a > most) most = a;
-				if (b > most) most = b;
-				if (d > most) most = d;
-			}
-			// With room for rounding in the reading.
-			finest[i] = levelFor(most + 1e-6, maxLevel);
-			coarsest[i] = levelFor(least - 1e-6, maxLevel);
+	for (let i = 0; i < cls.length; i++) {
+		const c = cls[i]!;
+		if (c === OUTSIDE) continue;
+		if (c === RING) {
+			finest[i] = maxLevel;
+			continue;
 		}
+		let least = weight[i]!;
+		let most = least;
+		for (let d = 1; d <= 8; d++) {
+			const j = grid.neighbour(i, d);
+			if (j < 0) continue;
+			const value = weight[j]!;
+			if (value < least) least = value;
+			if (value > most) most = value;
+		}
+		// With room for rounding in the reading.
+		finest[i] = levelFor(most + 1e-6, maxLevel);
+		coarsest[i] = levelFor(least - 1e-6, maxLevel);
 	}
 	return [finest, coarsest];
 }
@@ -143,8 +128,8 @@ export function latticePoints(
 	seedWord: number,
 	spacing: LatticeSpacing
 ): LatticePoints {
-	const { extent } = domain;
-	const globe = spansGlobe(extent);
+	const { grid } = domain;
+	const { extent, columns, rows } = grid;
 	const spacingDeg = spacing.spacingKm / KM_PER_DEGREE;
 	// Room for about the points expected, grown if there are more.
 	let capacity = Math.ceil(spacing.estimate * 1.2) + 1024;
@@ -180,17 +165,14 @@ export function latticePoints(
 	const spanX = extent.maxX - extent.minX;
 	const spanY = extent.maxY - extent.minY;
 	const rowRuns: number[][] = [];
-	for (let row = 0; row < domain.height; row++) {
+	for (let row = 0; row < rows; row++) {
 		const runs: number[] = [];
 		let start = -1;
-		for (let col = 0; col <= domain.width; col++) {
-			const inside = col < domain.width && domain.cls[row * domain.width + col] !== OUTSIDE;
+		for (let col = 0; col <= columns; col++) {
+			const inside = col < columns && domain.cls[row * columns + col] !== OUTSIDE;
 			if (inside && start < 0) start = col;
 			if (!inside && start >= 0) {
-				runs.push(
-					extent.minX + (start / domain.width) * spanX,
-					extent.minX + (col / domain.width) * spanX
-				);
+				runs.push(extent.minX + (start / columns) * spanX, extent.minX + (col / columns) * spanX);
 				start = -1;
 			}
 		}
@@ -207,8 +189,8 @@ export function latticePoints(
 		const lastBand = Math.min(bands - 1, Math.floor((extent.maxY + 90) / bandHeight));
 		for (let j = firstBand; j <= lastBand; j++) {
 			const latitude = -90 + (j + 0.5) * bandHeight;
-			const row = Math.floor(((latitude - extent.minY) / spanY) * domain.height);
-			if (row < 0 || row >= domain.height) continue;
+			const row = Math.floor(((latitude - extent.minY) / spanY) * rows);
+			if (row < 0 || row >= rows) continue;
 			const across = Math.max(
 				1,
 				Math.round((360 * Math.cos((latitude * Math.PI) / 180)) / bandHeight)
@@ -229,12 +211,12 @@ export function latticePoints(
 				for (let k = first; k <= last; k++) {
 					const i = ((k % across) + across) % across;
 					const cx = -180 + (i + 0.5) * cellWidth;
-					const index = cellAt(domain, cx, latitude);
+					const index = grid.cellAt(cx, latitude);
 					// Most cells ask for another level, whatever their exact weight.
 					if (index < 0 || level < finest[index]! || level > coarsest[index]!) continue;
 					const c = domain.cls[index]!;
 					if (c === OUTSIDE) continue;
-					const weight = c === RING ? 0 : sampleGrid(domain.weight, domain.grid, cx, latitude);
+					const weight = c === RING ? 0 : sampleGrid(domain.weight, grid, cx, latitude);
 					const asked = c === RING ? spacing.maxLevel : levelFor(weight, spacing.maxLevel);
 					if (asked !== level) continue;
 					const prefix = hashPrefix(seedWord, level, i, j);
@@ -242,7 +224,7 @@ export function latticePoints(
 					const v = hashFrom(prefix, 2);
 					let x = -180 + (i + 0.5 + JITTER * (u - 0.5)) * cellWidth;
 					const y = -90 + (j + 0.5 + JITTER * (v - 0.5)) * bandHeight;
-					if (globe) {
+					if (grid.wrapX) {
 						x = ((((x - extent.minX) % 360) + 360) % 360) + extent.minX;
 					} else if (x < extent.minX || x > extent.maxX || y < extent.minY || y > extent.maxY) {
 						continue;

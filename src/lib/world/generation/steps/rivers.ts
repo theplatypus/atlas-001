@@ -62,7 +62,7 @@ import {
 	valleyPlace,
 	valleyPlaces
 } from '../../skeleton/evaluate.js';
-import { KM_PER_DEGREE } from '../../skeleton/domain.js';
+import { KM_PER_DEGREE } from '../../fields/lonLatGrid.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../skeleton/types.js';
 import type { SkeletonParams } from '../../skeleton/types.js';
 import { runRows } from '../../parallel/rows.js';

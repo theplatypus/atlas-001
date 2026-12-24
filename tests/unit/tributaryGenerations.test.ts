@@ -11,7 +11,7 @@ import {
 import { calibrationWorld } from '../../src/lib/world/skeleton/calibrationWorld.js';
 import { WORLD_PRESETS } from '../../src/lib/world/model/world.js';
 import { snapshotForDetail } from '../../src/lib/world/detail/index.js';
-import { KM_PER_DEGREE } from '../../src/lib/world/skeleton/domain.js';
+import { KM_PER_DEGREE } from '../../src/lib/world/fields/lonLatGrid.js';
 import type { CalibrationWorld } from '../../src/lib/world/skeleton/calibrationWorld.js';
 
 /**

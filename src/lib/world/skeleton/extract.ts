@@ -4,7 +4,7 @@ import type { LatticePoints } from './points.js';
 import type { Drainage } from './solver.js';
 import type { SkeletonRidges, SkeletonValleys } from './types.js';
 import type { WorldExtent } from '../model/types.js';
-import { KM_PER_DEGREE } from './domain.js';
+import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
 import { lonDelta, spansGlobe } from '../model/types.js';
 import { hypot } from '../geometry/hypot.js';
 

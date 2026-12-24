@@ -84,7 +84,7 @@ export function buildSkeleton(input: SkeletonInput): SkeletonBuild {
 
 function* buildSkeletonSteps(input: SkeletonInput): RowSteps<SkeletonBuild> {
 	const prepared = skeletonTerrain(input);
-	const domain = computeDomain(prepared, input.extent);
+	const domain = computeDomain(prepared);
 	const rainErosion = Math.min(1, Math.max(0, input.params.rainErosion ?? 0));
 	const climateIce = input.params.snowline === 'climate';
 	const preclimate =

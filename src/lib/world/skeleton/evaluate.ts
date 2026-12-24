@@ -3,7 +3,7 @@ import type { RowKernel, RowOutput, RowSteps } from '../parallel/rows.js';
 import { hashString } from '../generation/rng.js';
 import { spansGlobe } from '../model/types.js';
 import type { WorldExtent } from '../model/types.js';
-import { KM_PER_DEGREE as KM_PER_DEGREE_SHARED } from './domain.js';
+import { KM_PER_DEGREE as KM_PER_DEGREE_SHARED } from '../fields/lonLatGrid.js';
 import { MIN_SPACING_KM } from './points.js';
 import { smoothstep as sharedSmoothstep } from '../generation/noise.js';
 import type { CurveSet, SkeletonCurves } from './curves.js';

@@ -3,7 +3,7 @@ import type { GenerationStep } from '../../pipeline/step.js';
 import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
 import { ARTIFACT_HEIGHT, ARTIFACT_RELIEF, FIELD_HEIGHT, GRAPH_RELIEF } from '../../model/types.js';
 import { quantize } from '../../geometry/simplify.js';
-import { gridGeometry } from '../gridGeometry.js';
+import { asLonLat } from '../../fields/grid.js';
 import { traceAreaLevels } from '../vector/contour.js';
 
 const STEP_ID = 'relief';
@@ -88,21 +88,12 @@ export const reliefStep: GenerationStep<ReliefParams> = {
 
 		const [min, max] = height.minMax();
 		const levels = RELIEF_LEVELS.filter((level) => level > min && level < max);
-		const extent = world.metadata.extent;
-		const cellSize = Math.max(
-			(extent.maxX - extent.minX) / height.width,
-			(extent.maxY - extent.minY) / height.height
-		);
+		const grid = asLonLat(height.grid);
+		const [panel] = grid.panels();
 		const traced = traceAreaLevels(
-			{
-				values: height.data,
-				width: height.width,
-				height: height.height,
-				extent,
-				wrapX: gridGeometry(extent, height.width, height.height).wrapX
-			},
+			{ ...panel, values: height.data },
 			levels,
-			Math.max(0, params.simplify) * cellSize
+			Math.max(0, params.simplify) * grid.cellSize
 		);
 
 		const graph = new Graph({ type: 'undirected' });

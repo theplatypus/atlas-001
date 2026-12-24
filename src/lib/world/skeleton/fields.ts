@@ -1,9 +1,10 @@
-import { KM_PER_DEGREE, OUTSIDE, cellAt, sampleGrid } from './domain.js';
+import { OUTSIDE, sampleGrid } from './domain.js';
 import type { SkeletonDomain } from './domain.js';
 import type { LatticePoints } from './points.js';
 import type { TerrainGrid, LandSample } from '../generation/height/landTerrain.js';
 import { newLocated, readBetween } from '../fields/grid.js';
-import { spansGlobe } from '../model/types.js';
+import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
+import type { Position } from '../geometry/geometry.js';
 import { boxBlur } from './blur.js';
 
 /** Height cells the mountain bound is smoothed over before its slope gives the belt's direction. */
@@ -45,13 +46,12 @@ export function pointFields(
 ): PointFields {
 	const n = points.count;
 	const { grid, terrain, mask, coast } = prepared;
-	const extent = domain.extent;
+	const { extent } = grid;
 	const maxElevation = terrain.params.maxElevation;
 	const target = new Float64Array(n);
 	const base = new Float64Array(n);
 	const outlet = new Uint8Array(n);
 	const sample: LandSample = { value: 0, mountain: 0 };
-	const globe = spansGlobe(extent);
 	const at = (data: Float32Array | undefined, x: number, y: number): number =>
 		data ? sampleGrid(data, grid, x, y) : 0;
 
@@ -62,7 +62,7 @@ export function pointFields(
 	for (let i = 0; i < n; i++) {
 		const x = points.x[i]!;
 		const y = points.y[i]!;
-		const cell = cellAt(domain, x, y);
+		const cell = grid.cellAt(x, y);
 		const land = cell >= 0 && mask[cell]! >= 0.5;
 		if (!land) {
 			outlet[i] = 1;
@@ -90,7 +90,7 @@ export function pointFields(
 		target[i] = value;
 		base[i] = Math.max(0, Math.min(value, uplands));
 		if (points.ring[i]) outlet[i] = 1;
-		if (!globe) {
+		if (!grid.wrapX) {
 			// Within a cell of a world edge that does not wrap, water leaves the world.
 			const edge = points.spacingKm[i]! / KM_PER_DEGREE;
 			if (
@@ -137,56 +137,42 @@ function targetGrid(
 	domain: SkeletonDomain,
 	points: number
 ): { target: Float32Array; base: Float32Array } | undefined {
-	const { width, height, mask, coast, terrain } = prepared;
-	const { extent, cls } = domain;
-	const cells = width * height;
+	const { grid, mask, coast, terrain } = prepared;
+	const { cls } = domain;
+	const cells = grid.cellCount;
 	// Every cell next to one with points, so reading between cells finds values.
 	const wanted = new Uint8Array(cells);
 	let count = 0;
-	for (let row = 0; row < height; row++) {
-		for (let col = 0; col < width; col++) {
-			if (cls[row * width + col] === OUTSIDE) continue;
-			for (let dr = -1; dr <= 1; dr++) {
-				const r = row + dr;
-				if (r < 0 || r >= height) continue;
-				for (let dc = -1; dc <= 1; dc++) {
-					let c = col + dc;
-					if (c < 0 || c >= width) {
-						if (!domain.wrapX) continue;
-						c = (c + width) % width;
-					}
-					const j = r * width + c;
-					if (!wanted[j] && mask[j]! >= 0.5) {
-						wanted[j] = 1;
-						count++;
-					}
-				}
-			}
-		}
+	const want = (i: number): void => {
+		if (i < 0 || wanted[i] || mask[i]! < 0.5) return;
+		wanted[i] = 1;
+		count++;
+	};
+	for (let i = 0; i < cells; i++) {
+		if (cls[i] === OUTSIDE) continue;
+		want(i);
+		for (let d = 1; d <= 8; d++) want(grid.neighbour(i, d));
 	}
 	if (count >= points) return undefined;
 	const target = new Float32Array(cells);
 	const base = new Float32Array(cells);
 	const sample: LandSample = { value: 0, mountain: 0 };
 	const maxElevation = terrain.params.maxElevation;
-	for (let row = 0; row < height; row++) {
-		const y = extent.minY + ((row + 0.5) / height) * (extent.maxY - extent.minY);
-		for (let col = 0; col < width; col++) {
-			const i = row * width + col;
-			if (!wanted[i]) continue;
-			const x = extent.minX + ((col + 0.5) / width) * (extent.maxX - extent.minX);
-			terrain.land(
-				x,
-				y,
-				Math.max(0, coast[i]!),
-				prepared.tectonics ? prepared.tectonics[i]! : 0,
-				prepared.hotspot ? prepared.hotspot[i]! : 0,
-				prepared.suture ? prepared.suture[i]! : 0,
-				sample
-			);
-			target[i] = Math.min(sample.value, maxElevation);
-			base[i] = sample.value - sample.mountain;
-		}
+	const place: Position = [0, 0];
+	for (let i = 0; i < cells; i++) {
+		if (!wanted[i]) continue;
+		grid.lonLatOf(i, place);
+		terrain.land(
+			place[0],
+			place[1],
+			Math.max(0, coast[i]!),
+			prepared.tectonics ? prepared.tectonics[i]! : 0,
+			prepared.hotspot ? prepared.hotspot[i]! : 0,
+			prepared.suture ? prepared.suture[i]! : 0,
+			sample
+		);
+		target[i] = Math.min(sample.value, maxElevation);
+		base[i] = sample.value - sample.mountain;
 	}
 	return { target, base };
 }
@@ -202,8 +188,8 @@ function strikeField(domain: SkeletonDomain): {
 	jxy: Float32Array;
 	jyy: Float32Array;
 } {
-	const { width, height, wrapX, extent } = domain;
 	const [panel] = domain.grid.panels();
+	const { width, height, wrapX, extent } = panel;
 	const smooth = boxBlur(domain.bound, panel, STRIKE_SMOOTH);
 	const cells = width * height;
 	const jxx = new Float32Array(cells);

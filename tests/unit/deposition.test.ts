@@ -33,7 +33,7 @@ import { pointInRing } from '../../src/lib/world/geometry/geometry.js';
 import type { Position } from '../../src/lib/world/geometry/geometry.js';
 import { burnValleys } from '../../src/lib/world/skeleton/burn.js';
 import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
-import { KM_PER_DEGREE } from '../../src/lib/world/skeleton/domain.js';
+import { KM_PER_DEGREE } from '../../src/lib/world/fields/lonLatGrid.js';
 import { riversOf } from './helpers/riverNetwork.js';
 
 /** A world up to its height stage, with "Deposition" at `deposition`. */

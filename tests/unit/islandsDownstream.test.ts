@@ -19,7 +19,7 @@ import type { World } from '../../src/lib/world/model/types.js';
 import { ScalarField } from '../../src/lib/world/fields/scalarField.js';
 import { landFromElevation } from '../../src/lib/world/generation/land.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
+import { asLonLat } from '../../src/lib/world/fields/grid.js';
 import { DIRECTION_COL, DIRECTION_ROW } from '../../src/lib/world/fields/directions.js';
 import { biomeByIndex } from '../../src/lib/world/biome/biomes.js';
 import { pointInRing } from '../../src/lib/world/geometry/geometry.js';
@@ -105,7 +105,7 @@ beforeAll(async () => {
 	gridHeight = field.height;
 	const landMask = world.fields.require(FIELD_LAND_MASK);
 	mask = resampleNearest(landMask.data, landMask.grid, field.grid);
-	const wrapX = gridGeometry(world.metadata.extent, gridWidth, gridHeight).wrapX;
+	const { wrapX } = asLonLat(field.grid);
 	islands = groups(field.data, gridWidth, gridHeight, wrapX).filter((cells) =>
 		cells.every((i) => !touches(mask, i, gridWidth, gridHeight))
 	);
@@ -199,7 +199,7 @@ describe('islands downstream', () => {
 			(extent.maxY - extent.minY) / gridHeight
 		);
 		const land = landFromElevation(world, gridWidth, gridHeight);
-		const wrapX = gridGeometry(world.metadata.extent, gridWidth, gridHeight).wrapX;
+		const { wrapX } = asLonLat(world.fields.require(FIELD_ISLANDS).grid);
 		for (const cells of islands) {
 			const own = new Set(cells);
 			for (const start of cells) {

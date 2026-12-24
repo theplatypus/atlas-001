@@ -4,7 +4,6 @@ import type { TerrainGrid } from '../generation/height/landTerrain.js';
 import { newLocated, onePanel, readBetween } from '../fields/grid.js';
 import type { FieldGrid } from '../fields/grid.js';
 import type { LonLatGrid } from '../fields/lonLatGrid.js';
-import type { WorldExtent } from '../model/types.js';
 
 /** Ground mountains could raise by more than this many metres is mountainous: the domain's core. */
 export const DOMAIN_THRESHOLD = 400;
@@ -14,8 +13,6 @@ export const DOMAIN_FULL = 1800;
 export const MARGIN_CELLS = 2;
 /** Height cells beyond the margin whose points are outlets, holding the domain's edge. */
 export const RING_CELLS = 2;
-
-export const KM_PER_DEGREE = 111.32;
 
 /** Classes of a height cell. */
 export const OUTSIDE = 0;
@@ -28,26 +25,20 @@ export const INSIDE = 2;
  * margin, plus a ring of outlets around it.
  */
 export interface SkeletonDomain {
-	width: number;
-	height: number;
-	extent: WorldExtent;
 	grid: LonLatGrid;
-	wrapX: boolean;
 	/** What mountains could add at most, metres. */
 	bound: Float32Array;
 	/** How mountainous, 0 to 1: the density of points follows it. */
 	weight: Float32Array;
 	/** `OUTSIDE`, `RING` or `INSIDE` per cell. */
 	cls: Uint8Array;
-	/** Area of a cell in each row, km². */
-	rowAreaKm2: Float64Array;
 	/** Cells in the core. */
 	coreCells: number;
 }
 
-export function computeDomain(prepared: TerrainGrid, extent: WorldExtent): SkeletonDomain {
-	const { width, height, grid, mask, terrain } = prepared;
-	const cells = width * height;
+export function computeDomain(prepared: TerrainGrid): SkeletonDomain {
+	const { grid, mask, terrain } = prepared;
+	const cells = grid.cellCount;
 	const bound = new Float32Array(cells);
 	const weight = new Float32Array(cells);
 	let coreCells = 0;
@@ -75,25 +66,7 @@ export function computeDomain(prepared: TerrainGrid, extent: WorldExtent): Skele
 			cls[i] = inside[i]! > 1e-6 ? INSIDE : ring[i]! > 1e-6 ? RING : OUTSIDE;
 		}
 	}
-	const rowAreaKm2 = new Float64Array(height);
-	for (let row = 0; row < height; row++) {
-		rowAreaKm2[row] = grid.cellWidth[row]! * grid.cellHeight * KM_PER_DEGREE * KM_PER_DEGREE;
-	}
-	const { wrapX } = grid;
-	return { width, height, extent, grid, wrapX, bound, weight, cls, rowAreaKm2, coreCells };
-}
-
-/** The height cell holding a point, or -1 outside the grid. */
-export function cellAt(domain: SkeletonDomain, x: number, y: number): number {
-	const { extent, width, height } = domain;
-	let col = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * width);
-	const row = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * height);
-	if (row < 0 || row >= height) return -1;
-	if (col < 0 || col >= width) {
-		if (!domain.wrapX) return -1;
-		col = ((col % width) + width) % width;
-	}
-	return row * width + col;
+	return { grid, bound, weight, cls, coreCells };
 }
 
 const at = newLocated();

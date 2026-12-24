@@ -113,7 +113,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		province: halfRows.province as Float32Array
 	};
 	const skeleton = yield* skeletonFor(input);
-	const weight = skeleton ? computeDomain(prepared, extent).weight : undefined;
+	const weight = skeleton ? computeDomain(prepared).weight : undefined;
 	const siteNet = input.regionsOnSphere ? siteNetOf(input.sites) : undefined;
 	const shared: HeightRowsShared = {
 		terrain,

@@ -297,7 +297,7 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 			}
 		}
 		const smoothed = gaussianBlur(uplift, panel, UPLIFT_SMOOTHING);
-		const lattice = new Lattice(extent, width, height);
+		const lattice = new Lattice(grid);
 		const coneRadius = Math.max(ARC_CONE_RADIUS * spacing, ARC_CONE_MIN_CELLS * grid.cellSize);
 		const arcVolcanoes = placeArcVolcanoes(
 			arcAxis,

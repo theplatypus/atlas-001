@@ -9,7 +9,7 @@ import type { World } from '../../src/lib/world/model/types.js';
 import type { Position } from '../../src/lib/world/geometry/geometry.js';
 import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import { prepareSkeleton, valleyPlace } from '../../src/lib/world/skeleton/evaluate.js';
-import { KM_PER_DEGREE } from '../../src/lib/world/skeleton/domain.js';
+import { KM_PER_DEGREE } from '../../src/lib/world/fields/lonLatGrid.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../src/lib/world/skeleton/types.js';
 import { expectSoundNetwork, generatePreset, riversOf } from './helpers/riverNetwork.js';
 

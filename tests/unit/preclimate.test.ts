@@ -76,12 +76,12 @@ describe('the preliminary climate', () => {
 		it('is close to the final climate away from the ranges', () => {
 			const { extent } = world.metadata;
 			const { width, height, mask } = build.prepared;
-			const { cls, wrapX } = build.domain;
+			const { cls, grid } = build.domain;
 			const at = preclimateSampler(build.preclimate!, extent);
 			const ground = world.fields.require(FIELD_HEIGHT).data;
 			const rain = world.fields.require(FIELD_MOISTURE).data;
 			const mountains = Float32Array.from(cls, (c) => (c === OUTSIDE ? 0 : 1));
-			const near = boxBlur(mountains, { width, height, wrapX }, 3);
+			const near = boxBlur(mountains, grid.panels()[0], 3);
 			const ratios: number[] = [];
 			const here = nowhere();
 			for (let i = 0; i < width * height; i++) {

@@ -225,7 +225,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 			plateAt[i] = r >= 0 ? plateOf[r]! : -1;
 		}
 		const wrapX = spansGlobe(extent);
-		const lattice = new Lattice(extent, width, height);
+		const lattice = new Lattice(grid);
 		const spacing = Math.sqrt((extentWidth(extent) * extentHeight(extent)) / order.length);
 		const geometryChanges: GeometryPatch[] = [removeAll];
 

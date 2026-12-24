@@ -13,7 +13,7 @@ import { ringSphericalArea } from '../../geometry/geometry.js';
 import type { Position } from '../../geometry/geometry.js';
 import { quantize } from '../../geometry/simplify.js';
 import type { ScalarField } from '../../fields/scalarField.js';
-import { gridGeometry } from '../gridGeometry.js';
+import { asLonLat } from '../../fields/grid.js';
 import { traceAreas } from '../vector/contour.js';
 import { signedLand } from '../land.js';
 
@@ -121,32 +121,26 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 		}
 
 		const extent = world.metadata.extent;
-		const { width, height: rows } = landMask;
+		const grid = asLonLat(landMask.grid);
+		const { columns: width, rows } = grid;
+		const [panel] = grid.panels();
 		const signed = signedLand(world);
-
-		const cellSize = Math.max(
-			(extent.maxX - extent.minX) / width,
-			(extent.maxY - extent.minY) / rows
-		);
-		const grid = {
-			values: signed,
-			width,
-			height: rows,
-			extent,
-			wrapX: gridGeometry(extent, width, rows).wrapX
-		};
-		const tolerance = Math.max(0, params.simplify) * cellSize;
+		const tolerance = Math.max(0, params.simplify) * grid.cellSize;
 		// Water is traced from the same values with the sign turned over, which
 		// puts every crossing in exactly the same place: the two sets of polygons
 		// meet along the coast with no gap and no overlap, so either can be drawn
 		// over the other and the shore stays where it is.
 		const negated = signed.map((value) => -value);
 		const bodies = [
-			{ kind: 'land' as const, prefix: 'lm', polygons: traceAreas(grid, 0, tolerance) },
+			{
+				kind: 'land' as const,
+				prefix: 'lm',
+				polygons: traceAreas({ ...panel, values: signed }, 0, tolerance)
+			},
 			{
 				kind: 'water' as const,
 				prefix: 'wb',
-				polygons: traceAreas({ ...grid, values: negated }, 0, tolerance)
+				polygons: traceAreas({ ...panel, values: negated }, 0, tolerance)
 			}
 		];
 
@@ -160,7 +154,8 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 		for (const { kind, prefix, polygons } of bodies) {
 			for (const polygon of polygons) {
 				// Named after the cell holding its southernmost point, which moves
-				// only if that stretch of coast does.
+				// only if that stretch of coast does. A point on the world's far
+				// edge lies past the last cell, and a second name there says so.
 				const col = Math.floor(
 					((polygon.anchor[0] - extent.minX) / (extent.maxX - extent.minX)) * width
 				);

@@ -31,7 +31,7 @@ import {
 	valleyPlace
 } from '../../src/lib/world/skeleton/evaluate.js';
 import type { PreparedSkeleton } from '../../src/lib/world/skeleton/evaluate.js';
-import { KM_PER_DEGREE } from '../../src/lib/world/skeleton/domain.js';
+import { KM_PER_DEGREE } from '../../src/lib/world/fields/lonLatGrid.js';
 import { offsetKm } from '../../src/lib/world/skeleton/graph.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../src/lib/world/skeleton/types.js';
 

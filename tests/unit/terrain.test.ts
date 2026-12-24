@@ -32,7 +32,6 @@ import type {
 	HeightOutput,
 	HeightParams
 } from '../../src/lib/world/generation/height/types.js';
-import { gridGeometry } from '../../src/lib/world/generation/gridGeometry.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
 import { inlineHeightGenerator } from '../../src/lib/world/generation/height/generator.js';
 import type { World } from '../../src/lib/world/model/types.js';
@@ -637,7 +636,7 @@ describe('stored mountains from the skeleton', () => {
 		const { width, height } = carved;
 		const data = bare;
 		const prepared = prepareTerrainGrid(heightInputFor(world));
-		const weight = computeDomain(prepared, world.metadata.extent).weight;
+		const weight = computeDomain(prepared).weight;
 		const inside = (i: number) => weight[i]! > 0;
 		const neighbours = (i: number): number[] => {
 			const row = Math.floor(i / width);
@@ -832,14 +831,7 @@ describe('intra-plate relief', () => {
 		const { hot, suture, uplift } = shapesOn(world, on);
 		const mask = world.fields.require(FIELD_LAND_MASK);
 		const land = resampleNearest(mask.data as Float32Array, mask.grid, gridOn(world, on));
-		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
-		const coast = signedCoastDistance(land, {
-			width: on.width,
-			height: on.height,
-			cellWidth: grid.cellWidth,
-			cellHeight: grid.cellHeight,
-			wrapX: grid.wrapX
-		});
+		const coast = signedCoastDistance(land, gridOn(world, on).panels()[0]);
 		const inland = params.coastFalloff;
 		// A volcano at each hotspot on a plain, inland and away from active belts.
 		let volcanoes = 0;
@@ -963,7 +955,7 @@ describe('volcanic islands', () => {
 	it('makes the island nearest a hotspot the highest along its chain', async () => {
 		const world = await intraplateWorld('islands-chain');
 		const on = computeHeight(intraplateInput(world, { maxDepth: 1500 }));
-		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
+		const grid = gridOn(world, on);
 		const { extent } = world.metadata;
 		const lonOf = (i: number) =>
 			extent.minX + (((i % on.width) + 0.5) / on.width) * (extent.maxX - extent.minX);
@@ -1018,7 +1010,7 @@ describe('volcanic islands', () => {
 			}
 		}
 		expect(gained).toBeGreaterThan(0);
-		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
+		const grid = gridOn(world, on);
 		const islands = components(on.islands, on.width, on.height, grid.wrapX);
 		expect(islands.length).toBeGreaterThan(0);
 		for (const island of islands) expect(island.length).toBeGreaterThanOrEqual(2);
@@ -1104,7 +1096,7 @@ describe('arc volcanoes', () => {
 			cells += 1;
 		}
 		expect(cells).toBeGreaterThan(0);
-		const grid = gridGeometry(world.metadata.extent, on.width, on.height);
+		const grid = gridOn(world, on);
 		expect(components(arcIslands, on.width, on.height, grid.wrapX).length).toBeGreaterThan(1);
 	});
 });

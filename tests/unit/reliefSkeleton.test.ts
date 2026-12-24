@@ -6,7 +6,6 @@ import {
 } from '../../src/lib/world/skeleton/generate.js';
 import type { SkeletonBuild } from '../../src/lib/world/skeleton/generate.js';
 import {
-	cellAt,
 	computeDomain,
 	DOMAIN_THRESHOLD,
 	INSIDE,
@@ -89,8 +88,7 @@ describe('skeleton points', () => {
 		expect(regionBuild.spacing!.spacingKm).toBeLessThanOrEqual(5);
 		const planet = await presetInput('planet');
 		const domain = computeDomain(
-			buildSkeleton({ ...planet, params: { ...planet.params, pointBudget: 1 } }).prepared,
-			planet.extent
+			buildSkeleton({ ...planet, params: { ...planet.params, pointBudget: 1 } }).prepared
 		);
 		const spacing = chooseSpacing(domain, planet.params.pointBudget);
 		const points = latticePoints(domain, 1, spacing);
@@ -354,27 +352,27 @@ describe('the skeleton domain', () => {
 		const outside: string[] = [];
 		const { valleys, ridges } = build.extracted;
 		const nearDomain = (cell: number): boolean => {
-			const row = Math.floor(cell / domain.width);
-			const col = cell - row * domain.width;
+			const row = Math.floor(cell / domain.grid.columns);
+			const col = cell - row * domain.grid.columns;
 			for (let dr = -1; dr <= 1; dr++) {
 				for (let dc = -1; dc <= 1; dc++) {
 					const r = row + dr;
 					const c = col + dc;
-					if (r < 0 || r >= domain.height || c < 0 || c >= domain.width) continue;
-					if (domain.cls[r * domain.width + c] !== OUTSIDE) return true;
+					if (r < 0 || r >= domain.grid.rows || c < 0 || c >= domain.grid.columns) continue;
+					if (domain.cls[r * domain.grid.columns + c] !== OUTSIDE) return true;
 				}
 			}
 			return false;
 		};
 		let onRing = 0;
 		for (let a = 0; a < valleys.count; a++) {
-			const cell = cellAt(domain, valleys.x[a]!, valleys.y[a]!);
+			const cell = domain.grid.cellAt(valleys.x[a]!, valleys.y[a]!);
 			if (domain.cls[cell] !== INSIDE) onRing++;
 			if (!nearDomain(cell)) outside.push(`valley ${a}`);
 		}
 		expect(onRing / valleys.count).toBeLessThan(0.05);
 		for (let a = 0; a < ridges.count; a++) {
-			if (domain.cls[cellAt(domain, ridges.x[a]!, ridges.y[a]!)] !== INSIDE) {
+			if (domain.cls[domain.grid.cellAt(ridges.x[a]!, ridges.y[a]!)] !== INSIDE) {
 				outside.push(`ridge ${a}`);
 			}
 		}

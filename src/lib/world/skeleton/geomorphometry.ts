@@ -1,7 +1,7 @@
 import type { DetailField } from '../detail/snapshot.js';
 import { sampleBilinear } from '../detail/bicubic.js';
 import type { SkeletonCurves } from './curves.js';
-import { KM_PER_DEGREE } from './domain.js';
+import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
 import type { PreparedSkeleton } from './evaluate.js';
 import { valleyWidths } from './evaluate.js';
 

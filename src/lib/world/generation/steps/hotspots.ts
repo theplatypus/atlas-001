@@ -12,6 +12,7 @@ import {
 import type { WorldExtent } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
 import type { Rng } from '../rng.js';
+import { asLonLat } from '../../fields/grid.js';
 import { arc } from './plates.js';
 import { Lattice } from '../lattice.js';
 
@@ -86,7 +87,7 @@ export const hotspotsStep: GenerationStep<HotspotsParams> = {
 			};
 		}
 		const { extent } = world.metadata;
-		const lattice = new Lattice(extent, cellsField.width, cellsField.height);
+		const lattice = new Lattice(asLonLat(cellsField.grid));
 		const positions = placeHotspots(
 			extent,
 			Math.max(0, Math.round(params.count)),

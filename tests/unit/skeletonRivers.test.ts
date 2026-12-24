@@ -13,7 +13,7 @@ import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import { prepareSkeleton, valleyPlace } from '../../src/lib/world/skeleton/evaluate.js';
 import type { PreparedSkeleton } from '../../src/lib/world/skeleton/evaluate.js';
 import { validateRiverDag } from '../../src/lib/world/graph/riverDag.js';
-import { KM_PER_DEGREE } from '../../src/lib/world/skeleton/domain.js';
+import { KM_PER_DEGREE } from '../../src/lib/world/fields/lonLatGrid.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../src/lib/world/skeleton/types.js';
 
 const SEEDS = ['bench-1', 'zoom-detail'];

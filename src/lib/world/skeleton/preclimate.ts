@@ -112,7 +112,7 @@ export function* preclimateSteps(
 ): RowSteps<Preclimate> {
 	const width = Math.max(1, Math.round(prepared.width / COARSENING));
 	const height = Math.max(1, Math.round(prepared.height / COARSENING));
-	const grid = lonLatGrid(domain.extent, width, height);
+	const grid = lonLatGrid(domain.grid.extent, width, height);
 	const cells = grid.cellCount;
 	const { ground, land } = preliminaryGround(prepared, domain, grid);
 	const climate = yield* climateSteps({

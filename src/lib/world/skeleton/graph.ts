@@ -1,5 +1,5 @@
 import { Delaunay } from 'd3-delaunay';
-import { KM_PER_DEGREE } from './domain.js';
+import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
 import type { LatticePoints } from './points.js';
 import type { WorldExtent } from '../model/types.js';
 import { lonDelta, spansGlobe } from '../model/types.js';
