@@ -58,5 +58,4 @@ Publish to a preview address, go through the checklist there, then tag `v1.0.0`.
 
 ## Open Questions
 
-- Which licence. It decides the text of one file and one line of the About panel, and nothing else here.
 - The site's address.

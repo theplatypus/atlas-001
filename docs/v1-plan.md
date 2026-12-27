@@ -33,8 +33,8 @@ The proposals assume an answer to each. Another answer changes the change named.
 | Same seed, new lakes | Accepted, as for earlier river fixes                                                                                 | `connect-lakes`                   |
 | Languages            | English for everyone until French is chosen, whatever the browser prefers; the owner reads the French                | `add-languages`, `translate-wiki` |
 | Units                | Metric in both languages; only how they are written changes                                                          | `add-languages`                   |
-| Hosting              | Code on GitHub, private; site on Cloudflare Pages                                                                    | `run-checks-in-ci`, `release-v1`  |
-| Licence              | **Open:** nothing assumed                                                                                            | `release-v1`                      |
+| Hosting              | Code on GitHub, `theplatypus/atlas-001`, public; site on Cloudflare Pages                                            | `run-checks-in-ci`, `release-v1`  |
+| Licence              | Settled: MIT                                                                                                         | `release-v1`                      |
 
 ## Left out of v1
 

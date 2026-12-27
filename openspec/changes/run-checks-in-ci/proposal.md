@@ -21,7 +21,7 @@ This comes first so that every other v1 change is judged by checks that mean som
 - **The budgets are measured as the app runs, on threads, and set from what it does today:** 1.5 s for a region, 2.2 s for a continent and 6.5 s for a planet, of which 3.2 s for its relief and river stages. A run over them fails. Today's 1 s, 2 s and 5 s stay written down as goals.
 - **`npm test` and `npm run test:e2e` pass on an otherwise idle reference machine**, with a limit on how many worlds are generated at once.
 - **CI on every push and pull request** runs types, lint, unit tests, the build and the end-to-end tests, the slow suites split into parallel parts.
-- **Before any of it, a private remote.** The repository has none, so the only copy of the project is on one machine. Creating it is the owner's step.
+- **Before any of it, a first push** to `theplatypus/atlas-001` on GitHub. Until then the only copy of the project is on one machine.
 
 ## Capabilities
 

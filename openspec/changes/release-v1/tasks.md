@@ -3,7 +3,7 @@
 ## 1. Early
 
 - [ ] 1.1 Run the short browser suite (design §5) in Firefox and WebKit, and by hand in Safari. Verify by listing what fails here, each with a fix or a "not supported".
-- [ ] 1.2 **Owner:** choose the licence, the host and the address. Verify that `LICENSE` is in the repository and `package.json` names it.
+- [ ] 1.2 **Owner:** choose the host and the address. Verify that both are written in the design.
 
 ## 2. In the app
 
@@ -14,7 +14,7 @@
 ## 3. Docs
 
 - [ ] 3.1 Move the README's text to `docs/architecture.md` and write the user's README. Verify that no link in either is broken, that the README is under 150 lines, and that someone who has never seen the project gets a world on screen and exported by following it.
-- [ ] 3.2 Extend the tag rule of `CLAUDE.md` to 1.x, and write the release checklist: checks, `npm run budget`, a world saved by the version before, browsers, headers.
+- [ ] 3.2 Extend the version rule of `CLAUDE.md` to 1.x, and write the release checklist: checks, `npm run budget`, a world saved by the version before, browsers, headers.
 
 ## 4. Publish
 

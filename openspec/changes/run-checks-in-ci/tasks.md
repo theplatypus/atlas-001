@@ -2,7 +2,7 @@
 
 ## 1. Somewhere to push
 
-- [ ] 1.1 **Owner:** create a private GitHub repository, add it as `origin`, and push `main`, the tags and the unmerged branches. Verify that `git ls-remote origin` lists `main` at the local commit and tag `v0.21.0`.
+- [ ] 1.1 Push `main` and the tags to `origin`, `theplatypus/atlas-001`, once the owner agrees. Verify that `git ls-remote origin` lists `main` at the local commit and tag `v0.21.0`.
 
 ## 2. Checks that pass
 
