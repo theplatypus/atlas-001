@@ -16,8 +16,7 @@ test('lakes are drawn by kind, and can be hidden', async ({ page }) => {
 			timeout: 40_000
 		});
 	}
-	const lakes = () =>
-		page.evaluate(() => window.__atlas001Map.querySourceFeatures('lakes').length);
+	const lakes = () => page.evaluate(() => window.__atlas001Map.querySourceFeatures('lakes').length);
 	await expect.poll(lakes, { timeout: 20_000 }).toBeGreaterThan(0);
 	await page.getByTestId('mode-rivers').click();
 	await expect(page.getByTestId('lake-count')).not.toHaveText('0');

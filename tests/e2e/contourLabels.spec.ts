@@ -172,8 +172,7 @@ test('turning heights off hides the labels and retraces nothing', async ({ page 
 		);
 	const lines = () =>
 		page.evaluate(
-			() =>
-				window.__atlas001Map.queryRenderedFeatures({ layers: ['contour-line-detail'] }).length
+			() => window.__atlas001Map.queryRenderedFeatures({ layers: ['contour-line-detail'] }).length
 		);
 	await page.evaluate(() => {
 		const w = window as unknown as { __retraced: number };
@@ -222,9 +221,7 @@ test('"Contour heights" is offered beside the contour style, only with contours'
 	await page.getByTestId('show-contours').uncheck();
 	await expect(page.getByTestId('contour-labels')).toHaveCount(0);
 	expect(
-		await page.evaluate(() =>
-			window.__atlas001Map.getLayoutProperty('contour-label', 'visibility')
-		)
+		await page.evaluate(() => window.__atlas001Map.getLayoutProperty('contour-label', 'visibility'))
 	).toBe('none');
 	await page.getByTestId('show-contours').check();
 	await expect(page.getByTestId('contour-labels')).toBeChecked();

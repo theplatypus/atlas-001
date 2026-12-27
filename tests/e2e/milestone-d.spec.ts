@@ -80,9 +80,7 @@ test('the same geography can be read under every climate layer', async ({ page }
 				page.evaluate(
 					() =>
 						new Set(
-							window.__atlas001Map
-								.querySourceFeatures('biome-map')
-								.map((f) => f.properties?.color)
+							window.__atlas001Map.querySourceFeatures('biome-map').map((f) => f.properties?.color)
 						).size
 				),
 			{ timeout: 15_000 }
@@ -121,9 +119,7 @@ test('a region carries its climate and its biome', async ({ page }) => {
 	// Rivers are drawn over the regions and would take the click.
 	await openLayers(page);
 	await page.getByTestId('show-rivers').uncheck();
-	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('rivers').length === 0
-	);
+	await page.waitForFunction(() => window.__atlas001Map.querySourceFeatures('rivers').length === 0);
 	const box = (await page.getByTestId('map').boundingBox())!;
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 

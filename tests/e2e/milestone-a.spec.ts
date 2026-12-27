@@ -30,9 +30,7 @@ async function hideRivers(page: Page): Promise<void> {
 	await openLayers(page);
 	await page.getByTestId('show-rivers').uncheck();
 	await closeLayers(page);
-	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('rivers').length === 0
-	);
+	await page.waitForFunction(() => window.__atlas001Map.querySourceFeatures('rivers').length === 0);
 }
 
 async function generate(page: Page): Promise<void> {

@@ -46,9 +46,8 @@ test('shows plate boundaries by kind, plates on the regions, and the uplift fiel
 	await chooseTint(page, 'plate');
 	const plates = await page.evaluate(
 		() =>
-			new Set(
-				window.__atlas001Map.querySourceFeatures('regions').map((f) => f.properties?.plate)
-			).size
+			new Set(window.__atlas001Map.querySourceFeatures('regions').map((f) => f.properties?.plate))
+				.size
 	);
 	expect(plates).toBeGreaterThan(2);
 
@@ -81,9 +80,7 @@ async function generateWithPlates(page: import('@playwright/test').Page): Promis
 	await closeLayers(page);
 	await page.waitForFunction(
 		() =>
-			window.__atlas001Map
-				.querySourceFeatures('plates')
-				.some((f) => f.properties?.part === 'tip'),
+			window.__atlas001Map.querySourceFeatures('plates').some((f) => f.properties?.part === 'tip'),
 		undefined,
 		{ timeout: 20_000 }
 	);

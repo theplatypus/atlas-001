@@ -1426,9 +1426,8 @@
 			(window as unknown as { __atlas001Detail?: () => unknown }).__atlas001Detail = () =>
 				tiles?.detail;
 			// And how long the worker took over the last tiles, for measuring.
-			(
-				window as unknown as { __atlas001TileTimings?: () => unknown }
-			).__atlas001TileTimings = () => tiles?.timings;
+			(window as unknown as { __atlas001TileTimings?: () => unknown }).__atlas001TileTimings = () =>
+				tiles?.timings;
 		});
 
 		window.addEventListener('keydown', onKeyDown);
@@ -1440,8 +1439,7 @@
 			window.removeEventListener('mouseup', onDragEnd);
 			delete (window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map;
 			delete (window as unknown as { __atlas001Detail?: unknown }).__atlas001Detail;
-			delete (window as unknown as { __atlas001TileTimings?: unknown })
-				.__atlas001TileTimings;
+			delete (window as unknown as { __atlas001TileTimings?: unknown }).__atlas001TileTimings;
 			tiles?.dispose();
 			tiles = undefined;
 			resizeObserver?.disconnect();

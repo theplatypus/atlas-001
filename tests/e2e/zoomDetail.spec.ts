@@ -57,8 +57,7 @@ async function shorePoint(page: Page): Promise<[number, number]> {
 
 async function zoomTo(page: Page, center: [number, number], zoom: number): Promise<void> {
 	await page.evaluate(
-		([c, z]) =>
-			window.__atlas001Map.jumpTo({ center: c as [number, number], zoom: z as number }),
+		([c, z]) => window.__atlas001Map.jumpTo({ center: c as [number, number], zoom: z as number }),
 		[center, zoom] as const
 	);
 	await page.waitForFunction(() => window.__atlas001Map.areTilesLoaded(), undefined, {
@@ -95,9 +94,9 @@ test('close zoom draws the coast from tiles, finer as one zooms in', async ({ pa
 	const threshold = await page.evaluate(() => window.__atlas001Detail()!.thresholdZoom);
 	const shore = await shorePoint(page);
 	// Far zoom is drawn as before, from the stored world.
-	expect(
-		await page.evaluate(() => window.__atlas001Map.getLayer('coastline-line')!.maxzoom)
-	).toBe(threshold);
+	expect(await page.evaluate(() => window.__atlas001Map.getLayer('coastline-line')!.maxzoom)).toBe(
+		threshold
+	);
 	await zoomTo(page, shore, threshold);
 	await expect.poll(() => shoreDensity(page), { timeout: 20_000 }).toBeGreaterThan(0);
 	const coarse = await shoreDensity(page);
@@ -112,8 +111,7 @@ test('tiles follow the world when it changes while zoomed in', async ({ page }) 
 	await zoomTo(page, shore, threshold + 2);
 	const url = () =>
 		page.evaluate(
-			() =>
-				(window.__atlas001Map.getSource('detail') as unknown as { tiles: string[] }).tiles[0]!
+			() => (window.__atlas001Map.getSource('detail') as unknown as { tiles: string[] }).tiles[0]!
 		);
 	const before = await url();
 	expect(before).toMatch(/^wb:\/\/vector\/\d+\//);
@@ -266,8 +264,7 @@ test('the relief map is drawn from relief tiles, shaded or not as asked', async 
 	const tileUrl = () =>
 		page.evaluate(
 			() =>
-				(window.__atlas001Map.getSource('relief-tiles') as unknown as { tiles: string[] })
-					.tiles[0]!
+				(window.__atlas001Map.getSource('relief-tiles') as unknown as { tiles: string[] }).tiles[0]!
 		);
 
 	const [lon, lat] = await shorePoint(page);
@@ -280,9 +277,7 @@ test('the relief map is drawn from relief tiles, shaded or not as asked', async 
 	await expect
 		.poll(async () => Math.max(...(await loaded())), { timeout: 20_000 })
 		.toBeGreaterThanOrEqual(Math.floor(threshold + 3));
-	expect(
-		await page.evaluate(() => window.__atlas001Map.getLayer('elevation-raster'))
-	).toBeFalsy();
+	expect(await page.evaluate(() => window.__atlas001Map.getLayer('elevation-raster'))).toBeFalsy();
 	expect(await tileUrl()).toContain('shade=1');
 
 	// Unshaded relief is asked for afresh, not shaded over on screen.
@@ -321,8 +316,7 @@ test('relief tiles cover a world of a new size, not the first one', async ({ pag
 		.poll(() =>
 			page.evaluate(
 				() =>
-					(window.__atlas001Map.getStyle().sources['relief-tiles'] as { bounds?: number[] })
-						.bounds
+					(window.__atlas001Map.getStyle().sources['relief-tiles'] as { bounds?: number[] }).bounds
 			)
 		)
 		.toEqual([-60, -10, 60, 70]);

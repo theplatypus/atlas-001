@@ -68,9 +68,7 @@ test('Escape closes the wiki only, and gives focus back', async ({ page }) => {
 	await openLayers(page);
 	await page.getByTestId('show-rivers').uncheck();
 	await closeLayers(page);
-	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('rivers').length === 0
-	);
+	await page.waitForFunction(() => window.__atlas001Map.querySourceFeatures('rivers').length === 0);
 	const box = (await page.getByTestId('map').boundingBox())!;
 	await expect(async () => {
 		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);

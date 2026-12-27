@@ -86,10 +86,11 @@ console.log(`region peak ${peak.z.toFixed(0)} m at ${peak.x.toFixed(3)}, ${peak.
 for (const terrain of [false, true]) {
 	await setTerrain(terrain);
 	for (const zoom of ZOOMS) {
-		await page.evaluate(
-			({ x, y, zoom }) => window.__atlas001Map.jumpTo({ center: [x, y], zoom }),
-			{ x: peak.x, y: peak.y, zoom }
-		);
+		await page.evaluate(({ x, y, zoom }) => window.__atlas001Map.jumpTo({ center: [x, y], zoom }), {
+			x: peak.x,
+			y: peak.y,
+			zoom
+		});
 		await settle();
 		await page.screenshot({ path: resolve(out, `zoom${zoom}-${terrain ? '3d' : '2d'}.png`) });
 	}

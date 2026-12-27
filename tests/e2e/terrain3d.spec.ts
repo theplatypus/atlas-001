@@ -42,9 +42,8 @@ async function generate(page: Page, size?: string, seed?: string): Promise<void>
 const demBuilds = (page: Page) =>
 	page.evaluate(
 		() =>
-			((window as unknown as Hooks).__atlas001TileTimings() ?? []).filter(
-				(t) => t.kind === 'dem'
-			).length
+			((window as unknown as Hooks).__atlas001TileTimings() ?? []).filter((t) => t.kind === 'dem')
+				.length
 	);
 
 /**
@@ -243,9 +242,10 @@ test('3D relief raises the map, stretched by the zoom alone', async ({ page }) =
 		window.__atlas001Map.jumpTo({ zoom: 8.25 });
 	});
 	await settle(page);
-	expect(
-		await page.evaluate(() => window.__atlas001Map.getTerrain()!.exaggeration)
-	).toBeCloseTo(exaggerationAt(8.25), 9);
+	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()!.exaggeration)).toBeCloseTo(
+		exaggerationAt(8.25),
+		9
+	);
 	const fresh = await builtTiles();
 	expect(fresh.filter((tile) => before.includes(tile))).toEqual([]);
 });
@@ -297,9 +297,10 @@ test('a tilted map zooms steadily, and its relief eases to the zoom once at rest
 	}
 	// At rest, the relief eased down to the zoom's, the camera left as it was.
 	expect(camera.zoom).toBeGreaterThan(6.5);
-	expect(
-		await page.evaluate(() => window.__atlas001Map.getTerrain()!.exaggeration)
-	).toBeCloseTo(exaggerationAt(camera.zoom), 9);
+	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()!.exaggeration)).toBeCloseTo(
+		exaggerationAt(camera.zoom),
+		9
+	);
 	const eased = frames.map(([, exaggeration]) => exaggeration!).filter((e) => e < 10);
 	expect(eased.length).toBeGreaterThan(1);
 	expect(camera.pitch).toBeCloseTo(65, 6);
@@ -431,9 +432,7 @@ test('3D relief stays on over a new world and under any map', async ({ page }) =
 		timeout: 40_000
 	});
 	await settle(page);
-	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe(
-		'terrain-dem'
-	);
+	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe('terrain-dem');
 	// The new world's elevation tiles follow the new world shortly after it is
 	// built: its summit stands up once they are in.
 	await expect
@@ -456,9 +455,7 @@ test('3D relief stays on over a new world and under any map', async ({ page }) =
 	await chooseMap(page, 'temperature');
 	await closeLayers(page);
 	await settle(page);
-	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe(
-		'terrain-dem'
-	);
+	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe('terrain-dem');
 	await openLayers(page);
 	await expect(page.getByTestId('terrain-3d')).toBeChecked();
 	await closeLayers(page);
@@ -471,14 +468,10 @@ test('3D relief stays on over a new world and under any map', async ({ page }) =
 			page.evaluate(() => window.__atlas001Map.getLayoutProperty('plate-arrow', 'visibility'))
 		)
 		.toBe('visible');
-	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe(
-		'terrain-dem'
-	);
+	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe('terrain-dem');
 	await stage.click();
 	await expect(stage).toHaveAttribute('aria-expanded', 'false');
-	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe(
-		'terrain-dem'
-	);
+	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe('terrain-dem');
 });
 
 test('a planet on the globe stands up in 3D relief', async ({ page }) => {
@@ -824,8 +817,7 @@ test('a turned map in 3D relief is lit from the top-left of the screen', async (
 		await settle(page);
 		const light = (visibility: string) =>
 			page.evaluate(
-				(v) =>
-					window.__atlas001Map.setLayoutProperty('view-light', 'visibility', v as 'visible'),
+				(v) => window.__atlas001Map.setLayoutProperty('view-light', 'visibility', v as 'visible'),
 				visibility
 			);
 		const on = await picture(page);

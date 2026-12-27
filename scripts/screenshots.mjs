@@ -78,10 +78,7 @@ function highest() {
 await generate();
 await page.screenshot({ path: resolve(out, 'region.png') });
 const peak = await highest();
-await page.evaluate(
-	({ x, y }) => window.__atlas001Map.jumpTo({ center: [x, y], zoom: 10 }),
-	peak
-);
+await page.evaluate(({ x, y }) => window.__atlas001Map.jumpTo({ center: [x, y], zoom: 10 }), peak);
 await settle();
 await page.screenshot({ path: resolve(out, 'region-zoom10.png') });
 console.log(`region peak ${peak.z.toFixed(0)} m at ${peak.x.toFixed(3)}, ${peak.y.toFixed(3)}`);

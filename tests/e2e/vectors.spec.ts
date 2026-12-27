@@ -42,9 +42,9 @@ test('draws the traced coastline by default', async ({ page }) => {
 		{ timeout: 20_000 }
 	);
 	expect(await featureCount(page, 'coastline', 'shore')).toBeGreaterThan(0);
-	expect(
-		await page.evaluate(() => Boolean(window.__atlas001Map.getLayer('coastline-line')))
-	).toBe(true);
+	expect(await page.evaluate(() => Boolean(window.__atlas001Map.getLayer('coastline-line')))).toBe(
+		true
+	);
 });
 
 test('the default view: contours on, no region borders, no handles', async ({ page }) => {
@@ -193,9 +193,7 @@ test('sea ice can be drawn over any map', async ({ page }) => {
 		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
 	await expect(page.getByTestId('show-sea-ice')).toBeChecked();
 	expect(await visibility('sea-ice')).not.toBe('none');
-	const order = await page.evaluate(() =>
-		window.__atlas001Map.getStyle().layers.map((l) => l.id)
-	);
+	const order = await page.evaluate(() => window.__atlas001Map.getStyle().layers.map((l) => l.id));
 	// Over the field raster and the region tint, under the borders.
 	expect(order.indexOf('sea-ice')).toBeGreaterThan(order.indexOf('elevation-raster'));
 	expect(order.indexOf('sea-ice')).toBeGreaterThan(order.indexOf('region-fill'));
