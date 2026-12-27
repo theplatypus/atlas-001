@@ -181,8 +181,9 @@ npm run budget     # generation time against its budgets, on a quiet machine
 npm run calibrate  # the relief skeleton measured against real ranges
 ```
 
-GitHub runs the checks on every push, and publishes `main` to
-https://theplatypus.github.io/atlas-001/ when they pass.
+On every push, GitHub runs the type check, lint, the unit tests and the build,
+and publishes `main` to https://theplatypus.github.io/atlas-001/ when they pass.
+The end-to-end tests and the budgets run only on your own machine.
 
 ## Layout
 

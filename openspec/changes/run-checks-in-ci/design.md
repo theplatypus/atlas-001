@@ -24,6 +24,7 @@ The unit suite adds up to about 2,500 s of tests, run in 284 s on 11 workers. Th
 **Non-Goals:**
 
 - A speed check in CI. Shared runners vary too much for limits this tight.
+- End-to-end tests in CI (decision 4).
 - Using timeouts to check speed.
 
 ## Decisions
@@ -52,18 +53,19 @@ The end-to-end timeout was not load. Sixteen calls ended in one of the map's set
 
 The zoom tests also waited for the wrong thing. After a move they waited until all tiles were loaded, which is still true of the tiles from before the move until the map asks for new ones. They now wait for the map to be idle.
 
-As in the unit tests, single limits are gone: 1 minute for something to appear, 3 for a test (5 on GitHub, where one machine can be half as fast as the next). The one test that measures speed, the tile budget, is marked `@speed` and left out of CI.
+As in the unit tests, single limits are gone: 1 minute for something to appear, 3 for a test.
 
-### 4. CI in four kinds of job
+### 4. CI in three kinds of job, without the end-to-end tests
 
 - `static`: types, lint, build;
 - `unit`: Vitest's `--shard`, in 4 parts, on ARM machines;
-- `e2e`: Playwright's `--shard`, split by test rather than by file, in 4 parts for the 3D tests, which take most of the time, and 4 for the others, on Chromium with software WebGL. The traces of failures are kept;
 - `checks`: passes only when the others do, so a branch rule needs one name.
 
-The Playwright web server builds the app itself, so each part builds once. That takes about 5 s, so sharing the build is not worth the wiring.
+The end-to-end tests are run locally, with `npm run test:e2e`, before every merge into `main`. The cost: a push whose only fault shows in the browser passes on GitHub, and is published if it is to `main`.
 
-The first run, on Intel machines, failed 10 unit tests that compare worlds bit for bit with recorded ones: the processors round some last digits differently (an elevation of 162.92771224332563 m against ...589 m). The README already says so of other browsers. The recordings come from a Mac with Apple silicon, so the unit tests run on Linux with ARM, which differs in one set of tracks of one world. That test allows for it, except on a Mac. The end-to-end tests compare nothing with a recording and stay on Intel, so both kinds are exercised.
+_Alternative: run them on GitHub too._ Built, and it passed. But without a graphics card the 3D tests alone need four machines, and even in eight parts the slowest took 8 to 9 minutes, against 5 for the slowest unit part. The owner chose short runs.
+
+The first run, on Intel machines, failed 10 unit tests that compare worlds bit for bit with recorded ones: the processors round some last digits differently (an elevation of 162.92771224332563 m against ...589 m). The README already says so of other browsers. The recordings come from a Mac with Apple silicon, so the unit tests run on Linux with ARM, which differs in one set of tracks of one world. That test allows for it, except on a Mac.
 
 _Alternative: run the unit tests on GitHub's Macs._ Tried: two of the four parts waited 15 minutes for a machine and never got one.
 
@@ -79,6 +81,6 @@ Builds are named by their commit. SvelteKit's default is the time, which each co
 
 ## Risks / Trade-offs
 
-- [3D and globe tests are slow on software WebGL] → `terrain3d.spec.ts` alone takes 6.6 minutes here, and 11 on GitHub. If a part exceeds 15 minutes, add parts, rather than raise the limit.
+- [Nobody runs `npm run test:e2e` before a merge] → `CLAUDE.md` asks for it before every merge. GitHub cannot tell.
 - [New limits accept today's speed] → The old ones stay in the performance notes as goals, and lowering a limit takes one line.
 - [Nobody runs `npm run budget`] → It is a task in every change that touches a generation stage, as `npm run bench` is now, and in the release checklist.

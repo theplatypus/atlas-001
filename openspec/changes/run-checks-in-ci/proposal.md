@@ -20,7 +20,7 @@ This comes first so that every other v1 change is judged by checks that mean som
 - **The time budgets get a command of their own**, `npm run budget`, and leave `npm test`. They are a property of one reference machine, so a CI runner or a busy laptop can only give false failures.
 - **The budgets are measured as the app runs, on threads, and set from what it does today:** 1.5 s for a region, 2.2 s for a continent and 6.5 s for a planet, of which 3.2 s for its relief and river stages. A run over them fails. Today's 1 s, 2 s and 5 s stay written down as goals.
 - **`npm test` and `npm run test:e2e` pass on an otherwise idle reference machine**, with a limit on how many worlds are generated at once.
-- **CI on every push and pull request** runs types, lint, unit tests, the build and the end-to-end tests, the slow suites split into parallel parts.
+- **CI on every push and pull request** runs types, lint, the unit tests, split into parallel parts, and the build. The end-to-end tests stay on the developer's machine: they take too long on GitHub's.
 - **The site is published by the same run**: a push to `main` whose checks pass goes to GitHub Pages, at `https://theplatypus.github.io/atlas-001/`.
 - **Before any of it, a first push** to `theplatypus/atlas-001` on GitHub. Until then the only copy of the project is on one machine.
 

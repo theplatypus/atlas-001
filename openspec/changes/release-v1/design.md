@@ -48,7 +48,7 @@ Moving it without editing keeps its history readable, and links into it are chec
 
 ### 5. Browsers
 
-A short run (generate, edit, reload, export) in Firefox and WebKit joins CI. Safari itself is tried by hand, since WebKit on Linux is not Safari. A browser that fails is fixed if it is small, or else listed as not supported.
+A short run (generate, edit, reload, export) in Firefox and WebKit joins `npm run test:e2e`, which runs locally. Safari itself is tried by hand, since Playwright's WebKit is not Safari. A browser that fails is fixed if it is small, or else listed as not supported.
 
 ## Risks / Trade-offs
 

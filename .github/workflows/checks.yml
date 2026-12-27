@@ -1,6 +1,7 @@
-# Types, lint, build, unit and end-to-end tests, on every push and pull request.
-# The time budgets are not here: they only hold on the reference machine
-# (`npm run budget`).
+# Types, lint, build and unit tests, on every push and pull request.
+# Not here, and to run before merging into main: the end-to-end tests, which
+# take too long without a graphics card (`npm run test:e2e`), and the time
+# budgets, which only hold on the reference machine (`npm run budget`).
 name: Checks
 
 on:
@@ -52,38 +53,10 @@ jobs:
       - run: npm ci
       - run: npm test -- --shard=${{ matrix.part }}/4
 
-  e2e:
-    # The 3D tests take most of the time, so they are split apart from the rest.
-    name: End-to-end tests, ${{ matrix.tests.name }} (${{ matrix.part }} of 4)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        tests:
-          - { name: 3D, files: terrain3d }
-          - { name: others, files: '^(?!.*terrain3d)' }
-        part: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- '${{ matrix.tests.files }}' --shard=${{ matrix.part }}/4
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: failures-${{ matrix.tests.name }}-${{ matrix.part }}
-          path: test-results
-          retention-days: 7
-
   # One name for a branch rule to require: passes only when all the others do.
   checks:
     name: checks
-    needs: [static, unit, e2e]
+    needs: [static, unit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

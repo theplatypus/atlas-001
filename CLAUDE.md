@@ -48,7 +48,8 @@ docs(openspec): archive erosion-noise
 
 ### Merging branches into `main`
 
-- Merge a branch only when its checks pass: `npm run check`, `npm run lint`, `npm test`, `npm run build` and `npm run test:e2e`. GitHub runs them on every push (`.github/workflows/checks.yml`), and its `checks` job passes only when all of them do.
+- Merge a branch only when its checks pass: `npm run check`, `npm run lint`, `npm test`, `npm run build` and `npm run test:e2e`. GitHub runs the first four on every push (`.github/workflows/checks.yml`), and its `checks` job passes only when all four do.
+- GitHub does not run the end-to-end tests, and publishes `main` without them: run `npm run test:e2e` locally before every merge.
 - A change that touches a generation stage also passes `npm run budget`, on the reference machine with little else running. GitHub does not check it.
 - Prefer a fast-forward (`git merge --ff-only <branch>`) when the branch is ahead of `main`; its commits must then already follow the format above.
 - When a real merge commit is needed, keep it as an explicit merge commit (`--no-ff`) titled:

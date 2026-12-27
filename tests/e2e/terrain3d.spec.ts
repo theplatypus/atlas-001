@@ -746,7 +746,7 @@ test('clicking the sky over a tilted map does nothing', async ({ page }) => {
 	await expect(page.getByTestId('place-details')).toHaveCount(0);
 });
 
-test('relief, vector and elevation tiles build within budget over the highest range @speed', async ({
+test('relief, vector and elevation tiles build within budget over the highest range', async ({
 	page
 }) => {
 	await generate(page);
