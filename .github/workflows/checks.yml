@@ -34,8 +34,9 @@ jobs:
 
   unit:
     name: Unit tests (${{ matrix.part }} of 4)
-    # Some tests compare worlds, bit for bit, with ones recorded on Apple
-    # silicon. Intel processors round some last digits differently.
+    # Some tests compare worlds, bit for bit, with ones recorded on a Mac with
+    # Apple silicon. Intel processors round some last digits differently; ARM
+    # does in one place, which `savedWorlds.test.ts` allows for.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     strategy:
@@ -52,13 +53,13 @@ jobs:
       - run: npm test -- --shard=${{ matrix.part }}/4
 
   e2e:
-    name: End-to-end tests (${{ matrix.part }} of 6)
+    name: End-to-end tests (${{ matrix.part }} of 10)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -67,7 +68,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e -- --shard=${{ matrix.part }}/6
+      - run: npm run test:e2e -- --shard=${{ matrix.part }}/10
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
