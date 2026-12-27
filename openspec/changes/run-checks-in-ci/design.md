@@ -40,7 +40,7 @@ The limits are 11 to 18% above the measured medians. Single runs vary by up to 4
 
 ### 2. Fewer workers for the unit suite
 
-Cap Vitest's workers on many-core machines so world-generating files stop starving each other, and pick the number by measurement: 6, which passed three times in a row in 190 to 194 s, with a load average of about 17. That is also faster than 8, which took 211 to 274 s and failed once in three, on limits since removed. 11 workers took 284 s.
+Cap Vitest's workers on many-core machines so world-generating files stop starving each other, and pick the number by measurement: 6, which passed three times in a row in 190 to 194 s, with a load average of about 17. That is also faster than 8, which took 211 to 274 s and failed in three runs of five, mostly on limits since removed. 11 workers took 284 s.
 
 Most failures under load were time limits of 20 to 60 s, on tests that take 5 to 30 s alone. Raising each one would only move the problem, and the spec asks for unit tests that do not depend on the machine's speed. So a test no longer has a limit of its own: one limit of 3 minutes, for all, ends a test that hangs. Speed is checked by `npm run budget`, which also gains the one speed check that was still among the unit tests (finishing erosion's nine passes).
 
@@ -68,6 +68,8 @@ The Playwright web server builds the app itself, so each part builds once. That 
 `pages.yml` builds the site for the folder GitHub Pages serves it from and deploys it. `checks.yml` calls it once `checks` passes on a push to `main`, so a commit that fails is never published. It can also be run by hand.
 
 The folder comes from GitHub through `BASE_PATH`, so a domain of its own later needs no change to the code. Without it, as in development and in the tests, the app is served from the root.
+
+Builds are named by their commit. SvelteKit's default is the time, which each command reads for itself: a build made while the type check and the tests ran in the same folder ended with a page and scripts of different names, reported success, and never started.
 
 ## Risks / Trade-offs
 
