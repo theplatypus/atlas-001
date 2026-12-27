@@ -382,7 +382,7 @@ test('the ruler measures the distance between two points', async ({ page }) => {
 		)
 		.toBe(2);
 	await page.screenshot({
-		path: '/private/tmp/claude-501/-Users-theplatypus-Github-world-builder-claude/e058903a-f4d0-4b03-a662-5c0d5652a945/scratchpad/ruler.png'
+		path: test.info().outputPath('ruler.png')
 	});
 
 	await page.keyboard.press('Escape');
@@ -396,7 +396,7 @@ test('a visitor is offered a world from a random seed', async ({ page }) => {
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await expect(page.getByTestId('welcome')).toBeVisible();
 	await page.screenshot({
-		path: '/private/tmp/claude-501/-Users-theplatypus-Github-world-builder-claude/c45700cd-7d58-4ee0-923b-27ad1c2bf058/scratchpad/welcome.png'
+		path: test.info().outputPath('welcome.png')
 	});
 	await page.getByTestId('welcome-generate').click();
 	await expect(page.getByTestId('welcome')).toHaveCount(0);
