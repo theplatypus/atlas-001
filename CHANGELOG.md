@@ -2,6 +2,26 @@
 
 Every release of atlas-001, latest first. Written by git-cliff from the commit messages: do not edit by hand.
 
+## [0.22.0] - 2026-12-27
+
+### Fixed
+
+- **release:** name builds by their commit, not by the time ([5af12f6](https://github.com/theplatypus/atlas-001/commit/5af12f6a7ce54f052d8d7a6837b8b96217b90912))
+
+### Project
+
+- **release:** leave the end-to-end tests to local runs ([8549ff5](https://github.com/theplatypus/atlas-001/commit/8549ff54d82decc2b32daf75e346d91b22f8c059))
+- **release:** give the 3D tests parts of their own ([ee45c03](https://github.com/theplatypus/atlas-001/commit/ee45c03d658aae85534f5f0d59d0955b93926322))
+- **release:** allow for how GitHub's machines round and draw ([b2131a3](https://github.com/theplatypus/atlas-001/commit/b2131a3b2391764245795b15fc422f29cb46712d))
+- **release:** make the checks pass on GitHub's machines ([954b06f](https://github.com/theplatypus/atlas-001/commit/954b06fe2459be3dbe94a401e325b8668df6dc5b))
+- **release:** test every push and publish main to GitHub Pages ([5bc23ac](https://github.com/theplatypus/atlas-001/commit/5bc23ac79300ad2b941c8a131da6929f01bc8b25))
+- **editor:** fix the end-to-end tests that failed under load ([09502e3](https://github.com/theplatypus/atlas-001/commit/09502e3083b337584612c68fa8c3b78f7141cced))
+- **pipeline:** keep the unit tests independent of speed ([6b4fc64](https://github.com/theplatypus/atlas-001/commit/6b4fc6467fd76a94b72e9e6b1c21a2c5f5618faa))
+- **openspec:** leave generated files to their own formatting ([3f593df](https://github.com/theplatypus/atlas-001/commit/3f593df1c7ebc152d05380d8b7349d88a1dff479))
+- **release:** write the changelog with git-cliff ([d8e5830](https://github.com/theplatypus/atlas-001/commit/d8e5830b4831946ea74d8a07681fa5af3b876e17))
+- **editor:** reformat the lines the project's new name shortened ([027667e](https://github.com/theplatypus/atlas-001/commit/027667ed88a7ab6c3ce30e7684dc9ef3d93c5e65))
+- **editor:** keep screenshots in the test output folder ([92117f5](https://github.com/theplatypus/atlas-001/commit/92117f524536f8f28e4ad8f30c083fc0074f7de0))
+
 ## [0.21.0] - 2026-12-25
 
 ### Added
@@ -296,6 +316,7 @@ Milestone A, interactive graph geography.
 
 - **world:** milestone A, interactive graph geography ([e97256f](https://github.com/theplatypus/atlas-001/commit/e97256f9ea49dd893313250e4b2aa7ec93c0e4fb))
 
+[0.22.0]: https://github.com/theplatypus/atlas-001/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/theplatypus/atlas-001/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/theplatypus/atlas-001/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/theplatypus/atlas-001/compare/v0.18.0...v0.19.0
