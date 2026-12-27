@@ -8,3 +8,11 @@ tests/unit/fixtures/*.json
 
 # Written by git-cliff
 CHANGELOG.md
+
+# Written by the OpenSpec tool
+.agents/skills
+.claude/skills
+.claude/commands/opsx
+
+# A copy of the experiment, kept as it was
+docs/mountain-lab/mountain-lab.html

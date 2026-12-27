@@ -1,6 +1,7 @@
 # parameter-wiki Specification
 
 ## Purpose
+
 Defines the parameter wiki: one page per parameter topic explaining the real-world science behind it, with sources, and how the generator models it and what it simplifies, with a section per parameter. Also covers how the wiki is opened from the parameter panel, navigated, and closed.
 
 ## Requirements
