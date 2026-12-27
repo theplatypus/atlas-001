@@ -5,3 +5,6 @@ package-lock.json
 test-results
 playwright-report
 tests/unit/fixtures/*.json
+
+# Written by git-cliff
+CHANGELOG.md

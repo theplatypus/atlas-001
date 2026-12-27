@@ -15,7 +15,7 @@ Every commit on `main` uses the [Conventional Commits](https://www.conventionalc
 ```
 
 - **type**: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `build`, `ci` or `chore`.
-- **scope**: the area touched, in kebab-case. Scopes used so far: `world`, `pipeline`, `terrain`, `terrain-3d`, `zoom-detail`, `hydrology`, `rivers`, `climate`, `regions`, `tectonics`, `map`, `editor`, `openspec`.
+- **scope**: the area touched, in kebab-case. Scopes used so far: `world`, `pipeline`, `terrain`, `terrain-3d`, `zoom-detail`, `hydrology`, `rivers`, `climate`, `regions`, `tectonics`, `map`, `editor`, `openspec`, `release`.
 - **description**: imperative mood, lower-case first word, no trailing full stop, subject line at most 72 characters.
 - **body**: optional, wrapped at about 72 columns, explains what changed and why.
 - **OpenSpec changes**: a commit implementing an OpenSpec change names it in an `OpenSpec-Change: <change-name>` trailer, not in the subject. Proposing or archiving a change is `docs(openspec): propose <change>` / `docs(openspec): archive <change>`.
@@ -33,7 +33,18 @@ docs(openspec): archive erosion-noise
 
 - Work happens on feature branches, never directly on `main`. A finished feature branch is merged into `main` as described below.
 - `main` is checked out in its own plain worktree, `../world_builder_claude-main` (beside the main checkout), not in a feature worktree. Merge and tag from there: `git -C ../world_builder_claude-main merge --ff-only <branch>`. If that worktree is missing, recreate it with `git worktree add ../world_builder_claude-main main`.
-- After a merge that completes a feature (typically an archived OpenSpec change), tag `main` with a lightweight tag: the next minor version, `git tag v0.<N+1>.0` after the latest `v0.<N>.0`. Push the tag only when asked.
+- A merge that completes a feature (typically an archived OpenSpec change) is a release: see below.
+
+### Versions and changelog
+
+- The `version` in `package.json` and `package-lock.json` always equals the latest `v<version>` tag on `main`. The tagged commit is the one that sets it.
+- A completed feature raises the minor version: `v0.<N+1>.0` after `v0.<N>.0`. A release with fixes only raises the patch version.
+- `CHANGELOG.md` is written by [git-cliff](https://git-cliff.org) from the commit messages, as `cliff.toml` says. Never edit it by hand. `npm run changelog` prints what the next release would add.
+- To release, once the feature branch is up to date with `main` and ready to merge:
+  1. `npm version minor --no-git-tag-version` (or `patch`) sets the version in both files and rewrites `CHANGELOG.md`.
+  2. Commit the three files as the branch's last commit, `chore(release): v<version>`.
+  3. Fast-forward `main` to the branch, then tag that commit with a lightweight tag, `git tag v<version>`.
+- Push `main` and the tag only when asked.
 
 ### Merging branches into `main`
 
