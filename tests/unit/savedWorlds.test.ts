@@ -64,7 +64,7 @@ describe('worlds saved before the physical processes', () => {
 				);
 			}
 		},
-		60_000
+		180_000
 	);
 
 	it('take on each process with only its stage and those after it regenerated', async () => {
@@ -107,5 +107,5 @@ describe('worlds saved before the physical processes', () => {
 			expect(ran, key).toEqual(after(step, key));
 			expect(ran.length, key).toBeLessThan(steps.length);
 		}
-	}, 60_000);
+	});
 });

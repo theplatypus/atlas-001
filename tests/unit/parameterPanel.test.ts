@@ -157,7 +157,7 @@ describe('changes during a regeneration', () => {
 		expect(editor.paramsOf('biomes').moistureBias).toBe(200);
 		expect(editor.paramsOf('rivers').meander).toBe(0.3);
 		vi.restoreAllMocks();
-	}, 60_000);
+	});
 });
 
 describe('the parameter wiki', () => {

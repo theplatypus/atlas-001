@@ -6,13 +6,17 @@ export const BENCH_SEEDS = ['bench-1', 'bench-2', 'bench-3'] as const;
 
 /**
  * Generation time budgets on the reference machine (Apple M3 Pro), in
- * milliseconds: the whole pipeline per preset, and the relief and river
- * stages of a planet together.
+ * milliseconds, with the row kernels on threads: the whole pipeline per
+ * preset, and the relief and river stages of a planet together.
+ *
+ * Set a little above what generation takes, so that `npm run budget` fails
+ * when it gets slower. The goals are lower: 1, 2 and 5 s, and 2 s for the
+ * planet's relief and rivers (`docs/relief-skeleton/performance.md`).
  */
 export const BUDGETS = {
-	total: { region: 1000, continent: 2000, planet: 5000 } as Record<string, number>,
+	total: { region: 1500, continent: 2200, planet: 6500 } as Record<string, number>,
 	reliefStages: ['skeleton', 'height', 'flow', 'rivers'],
-	planetRelief: 2000
+	planetRelief: 3200
 };
 
 export interface PresetTiming {

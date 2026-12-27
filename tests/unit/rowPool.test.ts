@@ -168,7 +168,7 @@ describe('the row pool', () => {
 		const pooled = await outputHashes('region', 'row-pool');
 		expect(bands()).toBeGreaterThan(0);
 		expect(pooled).toEqual(inline);
-	}, 60_000);
+	});
 
 	it('runs every kernel on a planet, with the same world to the bit', async () => {
 		const inline = await outputHashes('planet', 'row-pool');
@@ -178,7 +178,7 @@ describe('the row pool', () => {
 		// Each is listed where the threads find it.
 		expect([...kernels].sort()).toEqual(Object.keys(ROW_KERNELS).sort());
 		expect(pooled).toEqual(inline);
-	}, 120_000);
+	});
 
 	it('passes a kernel’s error back to the caller', async () => {
 		const { pool } = pretendPool(2);

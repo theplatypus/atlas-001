@@ -74,7 +74,7 @@ describe('curved region borders', () => {
 				if (shared > 2) curved += 1;
 			});
 			expect(curved / graph.size).toBeGreaterThan(0.9);
-		}, 60000);
+		});
 	}
 
 	it('never makes a cell cross itself', async () => {
@@ -139,7 +139,7 @@ describe('curved region borders', () => {
 				}
 			});
 		},
-		20_000
+		180_000
 	);
 
 	it('keeps the straight Voronoi cells at zero curvature and noise', async () => {

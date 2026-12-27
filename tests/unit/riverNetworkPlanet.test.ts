@@ -8,11 +8,11 @@ describe('river network of a planet', () => {
 	let world: World;
 	beforeAll(async () => {
 		world = await generatePreset('planet', 'bench-1');
-	}, 120_000);
+	});
 
 	it('meets only at nodes and runs downhill, across the antimeridian too', () => {
 		expectSoundNetwork(world);
-	}, 60_000);
+	});
 
 	it('bends no more sharply near the poles than near the equator, whichever way it runs', () => {
 		/** Mean turn at a vertex, in degrees on the ground, of long reaches running one way. */

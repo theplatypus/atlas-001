@@ -53,7 +53,7 @@ describe('the relief skeleton stage', () => {
 			if (valleys.inDegree(id) >= 2) confluences++;
 		});
 		expect(confluences).toBeGreaterThan(100);
-	}, 60_000);
+	});
 
 	it('makes the skeleton again when a height parameter changes', async () => {
 		const world = createWorld({ seed: 'skeleton-stage' });
@@ -61,7 +61,7 @@ describe('the relief skeleton stage', () => {
 		expect(artifactState(world, ARTIFACT_SKELETON)).toBe('valid');
 		setStepParameter(world, 'height', 'maxElevation', 5000);
 		expect(artifactState(world, ARTIFACT_SKELETON)).toBe('dirty');
-	}, 60_000);
+	});
 });
 
 describe('flow through the skeleton’s valleys', () => {
@@ -116,7 +116,7 @@ describe('flow through the skeleton’s valleys', () => {
 		// Burning changes the routing only.
 		await runStep(world, 'flow');
 		expect(world.fields.require(FIELD_HEIGHT).data).toEqual(before);
-	}, 60_000);
+	});
 });
 
 describe('the skeleton generator', () => {
@@ -178,5 +178,5 @@ describe('worlds saved before the skeleton', () => {
 		await runStale(world);
 		expect(artifactState(world, ARTIFACT_SKELETON)).toBe('valid');
 		expect(artifactState(world, 'biomeMap')).toBe('valid');
-	}, 60_000);
+	});
 });

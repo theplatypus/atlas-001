@@ -25,7 +25,7 @@ beforeAll(async () => {
 	for (const preset of ['region', 'continent']) {
 		worlds[preset] = await calibrationWorld(preset, 'bench-1');
 	}
-}, 120_000);
+});
 
 const shareOf = (cw: CalibrationWorld) => (x: number, y: number) =>
 	sampleBilinear(cw.skeleton.share, x, y);
@@ -48,7 +48,7 @@ describe('tributaries in generations', () => {
 			tributariesOf(a, s, 2);
 			expect(tributariesOf(a, s, 4)).toEqual(tributariesOf(b, s, 4));
 		}
-	}, 120_000);
+	});
 
 	it('join a parent of the generation before, or the span itself', () => {
 		const cw = worlds.region!;
@@ -66,7 +66,7 @@ describe('tributaries in generations', () => {
 			}
 		}
 		expect(deepest).toBe(4);
-	}, 120_000);
+	});
 });
 
 describe('generation spacings', () => {
@@ -77,7 +77,7 @@ describe('generation spacings', () => {
 		for (const s of someSpans(cw, 30)) tributariesOf(b, s, 3);
 		const share = shareOf(cw);
 		expect([...generationSpacings(b, share)]).toEqual([...generationSpacings(a, share)]);
-	}, 120_000);
+	});
 
 	it('are the same measured a generation at a time or all at once', () => {
 		const cw = worlds.region!;
@@ -86,7 +86,7 @@ describe('generation spacings', () => {
 		for (let g = 0; g <= 3; g++) generationSpacings(a, share, g);
 		const b = forThread(cw.prepared);
 		expect([...generationSpacings(a, share)]).toEqual([...generationSpacings(b, share)]);
-	}, 120_000);
+	});
 
 	for (const preset of ['region', 'continent']) {
 		it(`fall with each generation and stop at the hillslope scale on a ${preset}`, () => {
@@ -100,7 +100,7 @@ describe('generation spacings', () => {
 				expect(spacings[g]!).toBeLessThan(spacings[g - 1]!);
 			}
 			expect(spacings[spacings.length - 1]!).toBeGreaterThanOrEqual(FINEST_SPACING_KM);
-		}, 120_000);
+		});
 	}
 });
 
@@ -166,7 +166,7 @@ describe('generations by level', () => {
 				expect(pixelsApart(levels[g]!, spacings[g]!)).toBeGreaterThanOrEqual(40 - 1e-9);
 				if (levels[g]! > 1) expect(pixelsApart(levels[g]! - 1, spacings[g]!)).toBeLessThan(40);
 			}
-		}, 120_000);
+		});
 	}
 
 	it('add no generation that would bring the spacing below 0.4 km', () => {

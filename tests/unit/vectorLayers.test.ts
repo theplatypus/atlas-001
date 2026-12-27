@@ -107,7 +107,7 @@ describe('relief', () => {
 				expect(within[i] === 1, `level ${a.level} cell ${i}`).toBe(height.data[i]! > a.level);
 			}
 		}
-	}, 60_000);
+	});
 });
 
 describe('biome map', () => {
@@ -180,7 +180,7 @@ describe('biome map', () => {
 			else if (count[i]) iceCells += 1;
 		}
 		expect(iceCells).toBeGreaterThan(0);
-	}, 60000);
+	});
 });
 
 describe('river geometry', () => {
@@ -193,7 +193,7 @@ describe('river geometry', () => {
 		// It was 24 MB before simplification and rounding. Meanders cost about
 		// a megabyte back, since a curve cannot be simplified to a straight line.
 		expect(bytes).toBeLessThan(5 * 1024 * 1024);
-	}, 60000);
+	});
 
 	it('still starts and ends every reach on its nodes', async () => {
 		const world = await generate('rivers');

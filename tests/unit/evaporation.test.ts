@@ -85,7 +85,7 @@ describe('seasonal potential evaporation', () => {
 		expect(median(0, 10)).toBeLessThan(1900);
 		expect(median(60, 70)).toBeGreaterThan(200);
 		expect(median(60, 70)).toBeLessThan(600);
-	}, 60_000);
+	});
 
 	it('leaves all the rain to run off ground that never thaws', async () => {
 		expect(runoff(350, 0)).toBe(350);
@@ -100,7 +100,7 @@ describe('seasonal potential evaporation', () => {
 			expect(runoff(rain[i]!, evaporation[i]!)).toBe(rain[i]!);
 		}
 		expect(frozen).toBeGreaterThan(20);
-	}, 60_000);
+	});
 });
 
 describe('potential evaporation from the mean temperature', () => {
@@ -114,5 +114,5 @@ describe('potential evaporation from the mean temperature', () => {
 			if (evaporation.data[i] !== expected) expect(evaporation.data[i], `cell ${i}`).toBe(expected);
 		}
 		expect(potentialEvaporation(-30)).toBe(100);
-	}, 60_000);
+	});
 });

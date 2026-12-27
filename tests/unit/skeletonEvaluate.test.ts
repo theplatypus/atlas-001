@@ -51,7 +51,7 @@ beforeAll(() => {
 	curves = skeletonCurves(graphs.valleys, graphs.ridges);
 	terrain = skeletonTerrain(input);
 	prepared = prepareSkeleton(curves, { extent: BELT_EXTENT, seed: input.seed, variation: 0.75 });
-}, 60_000);
+});
 
 /** The valleys in the opposite order. */
 function reversed(source: SkeletonCurves): SkeletonCurves {

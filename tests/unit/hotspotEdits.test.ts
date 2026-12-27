@@ -182,7 +182,7 @@ describe('hotspot edits', () => {
 		expect(artifactState(world, ARTIFACT_INTRAPLATE)).toBe('dirty');
 		expect(artifactState(world, 'height')).toBe('dirty');
 		expect(artifactState(world, 'biomeMap')).toBe('dirty');
-	}, 60_000);
+	});
 });
 
 describe('edited hotspots', () => {
@@ -268,7 +268,7 @@ describe('edited hotspots', () => {
 		expect(trackOf(world, 'hs_g0001')).toBeUndefined();
 		expect(world.geometries.get('intraplate/track/hs_g0001')).toBeUndefined();
 		if (removedIsolated) expect(reliefAt(world, removed)).toBeLessThan(0.05);
-	}, 60_000);
+	});
 
 	it('keeps hand edits through a change of count', async () => {
 		const world = await generate('hotspot-count', 4);

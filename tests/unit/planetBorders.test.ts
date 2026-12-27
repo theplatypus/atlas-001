@@ -59,7 +59,7 @@ describe('a planet saved before regions were built on the sphere', () => {
 			expect(contentHashes(world)).toEqual(EXPECTED);
 			if (recordedHashes) expect(compareWithRecorded(world, recordedHashes)).toEqual([]);
 		},
-		60_000
+		180_000
 	);
 
 	it('opens whole with nothing to regenerate', async () => {
@@ -83,7 +83,7 @@ describe('a planet saved before regions were built on the sphere', () => {
 		expect(after.nodes()).toEqual(ids);
 		expect(after.getNodeAttribute(ids[40]!, 'site')).toEqual(site);
 		expect(regionRing(world, ids[40]!)).not.toEqual(ring);
-	}, 60_000);
+	});
 });
 
 function regionRing(world: World, id: string): Position[] {
@@ -208,7 +208,7 @@ describe('regions built on the sphere', () => {
 				expect(wrong, `seed ${seed}, ${count} points`).toBe(0);
 			}
 		}
-	}, 60_000);
+	});
 
 	it('run once round the planet where one surrounds a pole', async () => {
 		let surrounded = 0;
@@ -316,7 +316,7 @@ describe('regions built on the sphere', () => {
 		});
 		expect(checked).toBeGreaterThan(10);
 		expect(detailed).toBeGreaterThan(4 * stored);
-	}, 60_000);
+	});
 });
 
 /** A longitude brought to within ±180. */
@@ -343,7 +343,7 @@ describe('a bounded world', () => {
 			}
 			expect(hashes[0]).toEqual(hashes[1]);
 		},
-		60_000
+		180_000
 	);
 });
 
@@ -373,7 +373,7 @@ describe("ground counted in a planet's regions", () => {
 			}
 			return best;
 		});
-	}, 60_000);
+	});
 
 	it('is the ground nearest to each', () => {
 		const cells = new Map<string, number[]>();

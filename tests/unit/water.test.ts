@@ -213,7 +213,7 @@ describe('water balance', () => {
 		const many = await sinks(1.5);
 		expect(some).toBeGreaterThan(none);
 		expect(many).toBeGreaterThan(some);
-	}, 20_000);
+	});
 
 	it('keeps fewer and smaller lakes as rivers cut deeper through basin rims', async () => {
 		const area = async (sill: number) => {
@@ -223,7 +223,7 @@ describe('water balance', () => {
 			return cells;
 		};
 		expect(await area(10)).toBeGreaterThan(await area(120));
-	}, 20_000);
+	});
 
 	it('keeps a closed basin from leaking past its lake', () => {
 		// A bowl three cells wide in a slope, its rim one cell east, in a

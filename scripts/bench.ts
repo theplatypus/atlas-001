@@ -5,7 +5,8 @@
 //   npm run bench -- --threads 6   row kernels on 6 threads (bare: all cores but one)
 //
 // Prints each stage's median duration over the bench seeds, and the totals,
-// in milliseconds. The budgets it is held to live in `budget.test.ts`.
+// in milliseconds. `npm run budget` holds generation to
+// its budgets, on threads.
 
 import {
 	BUDGETS,

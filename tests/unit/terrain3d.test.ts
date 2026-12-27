@@ -26,7 +26,7 @@ beforeAll(async () => {
 	await runStale(world);
 	snapshot = snapshotForDetail(world);
 	detail = createWorldDetail(snapshot);
-}, 60_000);
+});
 
 describe('lakes in the detail snapshot', () => {
 	it('holds every lake with its cells and water level', () => {
@@ -59,7 +59,7 @@ describe('tile signature', () => {
 		copy.pipeline.stepParams.water = { sillErosion: 0 };
 		await runStep(copy, 'water');
 		expect(tileSignature(copy, {})).not.toBe(before);
-	}, 60_000);
+	});
 
 	it('changes the tile signature when the climate changes, and only then', async () => {
 		const copy = createWorld({ seed: 'zoom-tiles' });
@@ -70,7 +70,7 @@ describe('tile signature', () => {
 		copy.pipeline.stepParams.climate = { lapseRate: 8 };
 		await runStep(copy, 'climate');
 		expect(tileSignature(copy, {})).not.toBe(before);
-	}, 60_000);
+	});
 });
 
 const tileOf = (lon: number, lat: number, z: number) => {
@@ -135,7 +135,7 @@ describe('3D relief (DEM) tiles', () => {
 			}
 		}
 		expect(land).toBeGreaterThan(1000);
-	}, 60_000);
+	});
 
 	it('keep the sea flat at a coast', () => {
 		// Far enough out that a tile holds both land and sea.

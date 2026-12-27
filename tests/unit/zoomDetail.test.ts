@@ -89,7 +89,7 @@ beforeAll(async () => {
 	setStepParameter(world, 'landMask', 'continentalIslands', 0);
 	await runStale(world);
 	detail = createWorldDetail(snapshotForDetail(world));
-}, 60_000);
+});
 
 /** Cells of a field, with their centre coordinates. */
 function* centres(field: { width: number; height: number; extent: World['metadata']['extent'] }) {
@@ -508,7 +508,7 @@ describe('volcanic islands in detail', () => {
 			});
 			if (!nearMask) islands.push(cells);
 		}
-	}, 120_000);
+	});
 
 	const centreOf = (i: number): Position => {
 		const { extent } = islandWorld.metadata;
@@ -917,14 +917,14 @@ describe('relief as the map shows it', () => {
 		}
 		const medians = measures.map((m) => m.median).sort((a, b) => a - b);
 		expect(medians[2]).toBeGreaterThanOrEqual(0.2);
-	}, 120_000);
+	});
 
 	it('keeps lowland plains gentle at zoom 11', () => {
 		const [x, y] = lowlandPlain();
 		const m = measureRelief(detail, x, y, 11);
 		console.log(`zoom 11, plain: ${percent(m)}`);
 		expect(m.median).toBeLessThan(0.05);
-	}, 60_000);
+	});
 });
 
 /** Whether any two segments of these lines cross, binned so it stays quick. */
@@ -1022,7 +1022,7 @@ describe('detailed region borders', () => {
 			);
 			expect(anyCrossing(around, 0.0005), id).toBeUndefined();
 		}
-	}, 60_000);
+	});
 
 	it('places a point in a detailed bulge in the region that bulges', () => {
 		const regions = world.graphs.get(GRAPH_REGIONS)!;
@@ -1465,7 +1465,7 @@ describe('calm stored valleys', () => {
 			setStepParameter(w, 'flow', 'diffuseFlow', 0);
 			await runStale(w);
 		}
-	}, 120_000);
+	});
 
 	it('leaves plains exactly as they were, away from rivers and lakes', () => {
 		for (const [name, w] of [
@@ -1540,7 +1540,7 @@ describe('calm stored valleys', () => {
 			return ratio;
 		});
 		for (const ratio of ratios) expect(ratio).toBeLessThanOrEqual(0.5);
-	}, 120_000);
+	});
 });
 
 describe('mountains from the relief skeleton', () => {
@@ -1693,7 +1693,7 @@ describe('mountains from the relief skeleton', () => {
 
 	it('shows the same valleys at every scale', () => {
 		expectSameValleys(sameValleys(detail, 41), 40);
-	}, 120_000);
+	});
 
 	it('shows the same valleys at every scale with finishing erosion, round the summit', () => {
 		// Erosion builds its blocks where it is first asked: round one place.

@@ -93,7 +93,7 @@ describe('air that keeps its water', () => {
 				expect(Math.abs(error), `${preset}, row ${row}`).toBeLessThan(0.005 * taken);
 			}
 		}
-	}, 60_000);
+	});
 
 	it('keeps rainfall in its calibrated range', () => {
 		for (const latitude of [5, 25, 45, 65, 80]) {

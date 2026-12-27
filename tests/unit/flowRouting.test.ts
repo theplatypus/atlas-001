@@ -53,7 +53,7 @@ describe('shared routing', () => {
 				seed: 12345
 			});
 		}
-	}, 60_000);
+	});
 
 	it('leaves it as it was on a wrapped grid with no outlet at all', () => {
 		const width = 40;
@@ -129,7 +129,7 @@ describe.each([
 
 	beforeAll(async () => {
 		[spread, single] = [await generated(1), await generated(0)];
-	}, 120_000);
+	});
 
 	it('keeps the water', () => {
 		const elevation = data(spread, FIELD_HEIGHT);

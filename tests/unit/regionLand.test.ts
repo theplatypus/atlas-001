@@ -277,7 +277,7 @@ describe('closed edges', () => {
 		}
 		// Without it the frame does cut land, on at least one of these worlds.
 		expect(open).toBeGreaterThan(0);
-	}, 60_000);
+	});
 
 	it('stops the headlands that bent borders carry to the frame', async () => {
 		/** The land mask alone, on the grid where each of these worlds reaches the frame. */
@@ -321,7 +321,7 @@ describe('closed edges', () => {
 				expect(inward, `${seed} cell ${i}`).toBeLessThan(band);
 			}
 		}
-	}, 60_000);
+	});
 
 	it('keeps every island off the frame, where open edges cut some', async () => {
 		/** Island cells on the frame and one cell in, where a shore shaved along it would run. */
@@ -354,7 +354,7 @@ describe('closed edges', () => {
 			setStepParameter(world, 'landMask', 'closedEdges', false);
 			expect((await islandsByFrame(world))[0], seed).toBeGreaterThan(0);
 		}
-	}, 60_000);
+	});
 
 	it('still lets a region on the edge be made land by hand', async () => {
 		const world = await generate('atlas-01');

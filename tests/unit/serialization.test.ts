@@ -164,7 +164,7 @@ describe('world serialization', () => {
 		// Regenerating it all from the first stage gives the same world.
 		await runStepAndDownstream(world, orderedSteps()[0]!.id);
 		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(loaded);
-	}, 60_000);
+	});
 
 	it('regenerates a world saved before editable hotspots with its hotspots and elevation unchanged', async () => {
 		// Saved by the editor as it was just before editable hotspots (commit
@@ -209,7 +209,7 @@ describe('world serialization', () => {
 		// Regenerating it all from the first stage gives the same world.
 		await runStepAndDownstream(world, orderedSteps()[0]!.id);
 		expect(Array.from(world.fields.require(FIELD_HEIGHT).data)).toEqual(loaded);
-	}, 60_000);
+	});
 
 	it('round-trips the hotspots, the islands switch and the hand-added hotspot counter', async () => {
 		const world = createWorld({ seed: 'hotspots-saved' });
@@ -235,7 +235,7 @@ describe('world serialization', () => {
 			Array.from(world.fields.require(FIELD_ISLANDS).data)
 		);
 		expect(restored.edits).toEqual(world.edits);
-	}, 60_000);
+	});
 
 	it('saves nothing more for an eroded world', async () => {
 		const fieldsOf = async (erosion: number) => {
@@ -252,7 +252,7 @@ describe('world serialization', () => {
 		expect(Object.keys(eroded).sort()).toEqual(Object.keys(plain).sort());
 		expect(eroded.height!.data.length).toBe(plain.height!.data.length);
 		expect(eroded.height!.data).not.toBe(plain.height!.data);
-	}, 60_000);
+	});
 
 	it('rejects a JSON document of an unknown format version', () => {
 		expect(() => json.deserialize({ formatVersion: 999 })).toThrow(

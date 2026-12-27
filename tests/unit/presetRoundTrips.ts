@@ -52,6 +52,6 @@ export function testPresetRoundTrips(presetId: string): void {
 			expect(world.edits).toHaveLength(10);
 			const recipe = await worldSerializer.encode(world, { kind: 'recipe' });
 			expect(recipe.length).toBeLessThanOrEqual(64 * 1024);
-		}, 60_000);
+		});
 	}
 }

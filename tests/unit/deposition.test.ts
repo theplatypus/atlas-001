@@ -124,7 +124,7 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 		input = inputOf(bare);
 		sediment = filled.fields.require(FIELD_SEDIMENT).data as Float32Array;
 		lobes = filled.fields.require(FIELD_DELTA_LAND).data;
-	}, 120_000);
+	});
 
 	it('is on by default, and accounted for', () => {
 		const { budget, sediment: laid } = deposit(input);
@@ -385,7 +385,7 @@ describe('sediment cover', () => {
 		}
 		expect(covered / land).toBeGreaterThan(0.01);
 		expect(covered / land).toBeLessThan(0.1);
-	}, 120_000);
+	});
 });
 
 describe('a delta lobe downstream', () => {
@@ -406,7 +406,7 @@ describe('a delta lobe downstream', () => {
 		const field = world.fields.require(FIELD_DELTA_LAND);
 		({ width, height } = field);
 		lobes = field.data;
-	}, 120_000);
+	});
 
 	it('lies inside the coastline, with a land biome', () => {
 		const { extent } = world.metadata;

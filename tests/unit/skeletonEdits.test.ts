@@ -144,7 +144,7 @@ describe('relief skeleton edits', () => {
 		for (const after of ['height', 'flowDirection', 'rivers', 'biomeMap']) {
 			expect(artifactState(world, after), after).toBe('dirty');
 		}
-	}, 60_000);
+	});
 
 	it('replay after the skeleton regenerates, each logged once', async () => {
 		const world = await generate('skeleton-edit-replay');
@@ -198,7 +198,7 @@ describe('relief skeleton edits', () => {
 		const kinds = world.edits.map((e) => e.kind);
 		expect(kinds.filter((k) => k === 'moveSkeletonAnchor')).toHaveLength(2);
 		expect(kinds.filter((k) => k === 'removeValley')).toHaveLength(1);
-	}, 60_000);
+	});
 
 	it('give the same world, every identity kept, when made again from the same seed and edits', async () => {
 		const make = async () => {
@@ -263,7 +263,7 @@ describe('relief skeleton edits', () => {
 				);
 			});
 		}
-	}, 120_000);
+	});
 
 	it('move the mouth of every tributary with the confluence they join at', async () => {
 		const world = await generate('skeleton-edit-confluence');
@@ -301,7 +301,7 @@ describe('relief skeleton edits', () => {
 			if (hit === 0) mouths++;
 		});
 		expect(mouths).toBeGreaterThanOrEqual(2);
-	}, 60_000);
+	});
 
 	it('leave a trunk’s outlet where it is', async () => {
 		const world = await generate('skeleton-edit-outlet');
@@ -319,7 +319,7 @@ describe('relief skeleton edits', () => {
 			})
 		).toBe(false);
 		expect(positionOf(graph, outlet)).toEqual(before);
-	}, 60_000);
+	});
 
 	it('put an anchor dropped outside the world just inside it', async () => {
 		const world = await generate('skeleton-edit-outside');
@@ -338,7 +338,7 @@ describe('relief skeleton edits', () => {
 		expect(x).toBeGreaterThan(extent.maxX - 1);
 		expect(y).toBeGreaterThan(extent.minY);
 		expect(y).toBeLessThan(extent.minY + 1);
-	}, 60_000);
+	});
 
 	it('change nothing for an anchor or a valley that is not there', async () => {
 		const world = await generate('skeleton-edit-missing');
@@ -361,7 +361,7 @@ describe('relief skeleton edits', () => {
 		).toBe(false);
 		expect(valleys(world).export()).toEqual(before);
 		expect(world.graphs.require(GRAPH_SKELETON_RIDGES).export()).toEqual(ridgesBefore);
-	}, 60_000);
+	});
 
 	it('remove a valley with everything upstream, keeping its parent’s anchor and the ridges', async () => {
 		const world = await generate('skeleton-edit-remove');
@@ -388,7 +388,7 @@ describe('relief skeleton edits', () => {
 		expect(positionOf(graph, valley.mouth)).toEqual(mouth);
 		expect(graph.outDegree(valley.mouth)).toBe(1);
 		expect(world.graphs.require(GRAPH_SKELETON_RIDGES).export()).toEqual(ridges);
-	}, 60_000);
+	});
 });
 
 describe('edited relief skeletons', () => {
@@ -469,7 +469,7 @@ describe('edited relief skeletons', () => {
 			const place = valleyPlace(after, c, x, y);
 			expect(place.distance).toBeLessThanOrEqual(place.floor);
 		}
-	}, 120_000);
+	});
 
 	it('leave high ground where a removed valley ran', async () => {
 		// Ice by latitude: the climate's carves troughs broad enough to reach
@@ -515,7 +515,7 @@ describe('edited relief skeletons', () => {
 			if (now >= top - 1) level++;
 		}
 		expect(level / clear.length).toBeGreaterThanOrEqual(0.5);
-	}, 120_000);
+	});
 
 	it('keep the rivers down their valleys to where they join, after a valley is removed', async () => {
 		// A river once left its valley after a removal changed the network
@@ -602,7 +602,7 @@ describe('edited relief skeletons', () => {
 			expect(points, trunk).toBeGreaterThan(0);
 			expect(off / points, `${trunk} after removing ${removed}`).toBeLessThan(0.1);
 		}
-	}, 120_000);
+	});
 
 	it('do nothing where a regenerated skeleton no longer has their anchors', async () => {
 		const world = await generate('skeleton-edit-changed');
@@ -667,5 +667,5 @@ describe('edited relief skeletons', () => {
 			expect(positionOf(regenerated, id)[0]).toBeCloseTo(edit.x, 12);
 		}
 		for (const id of lost) expect(regenerated.hasNode(id)).toBe(false);
-	}, 120_000);
+	});
 });

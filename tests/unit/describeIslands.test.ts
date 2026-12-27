@@ -17,7 +17,7 @@ let world: World;
 beforeAll(async () => {
 	world = createWorld({ seed: 'islands-downstream', createdAt: '2026-12-06T00:00:00.000Z' });
 	await runStale(world);
-}, 120_000);
+});
 
 /** The centre of an islands cell, in world coordinates. */
 function centreOf(index: number): [number, number] {

@@ -319,7 +319,7 @@ describe('continental islands', () => {
 			[0, 1, 0.3, 0.6].map((amount) => landMaskWorld({ continentalIslands: amount }))
 		);
 		[none, all, some, more] = worlds as [World, World, World, World];
-	}, 60_000);
+	});
 
 	it('cuts none at zero', () => {
 		const counts = none.pipeline.provenance.landMask!.counts;
@@ -499,5 +499,5 @@ describe('strait width', () => {
 			expect(Math.abs(w - other), `strait of ${k}`).toBeLessThan(coarseCell);
 		}
 		expect(compared).toBeGreaterThan(2);
-	}, 60_000);
+	});
 });

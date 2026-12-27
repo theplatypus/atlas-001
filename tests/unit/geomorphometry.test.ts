@@ -101,12 +101,12 @@ describe('calibration windows', () => {
 	let region: CalibrationWorld;
 	beforeAll(async () => {
 		region = await regionBench();
-	}, 60_000);
+	});
 
 	it('are the same every time, in the same order', async () => {
 		const again = await calibrationWorld('region', 'bench-7');
 		expect(again.windows.map((w) => [w.x, w.y])).toEqual(region.windows.map((w) => [w.x, w.y]));
-	}, 60_000);
+	});
 
 	it('are at least four on the region, each where the skeleton alone shapes the ground', () => {
 		console.log(
@@ -218,7 +218,7 @@ describe('drainage measures', () => {
 			);
 			expect(Number.isNaN(spacing.ratio) || spacing.ratio > 0).toBe(true);
 		}
-	}, 60_000);
+	});
 });
 
 describe('relief measures', () => {
@@ -262,7 +262,7 @@ describe('region bench-7 against real ranges', () => {
 	let region: CalibrationWorld;
 	beforeAll(async () => {
 		region = await regionBench();
-	}, 60_000);
+	});
 	const windows = () =>
 		region.windows.map((w) => sampleWindow(region.elevation, w, RELIEF_STEP_KM));
 
@@ -290,7 +290,7 @@ describe('region bench-7 against real ranges', () => {
 				)
 			);
 	};
-	bandCheck('slope', () => median(slopes().map((s) => s.mean)), 30_000);
+	bandCheck('slope', () => median(slopes().map((s) => s.mean)), 180_000);
 	bandCheck('flat', () => median(slopes().map((s) => s.flat)));
 	bandCheck(
 		'outletRatio',
@@ -298,6 +298,6 @@ describe('region bench-7 against real ranges', () => {
 			const { valleys } = generateSkeleton(beltInput());
 			return outletSpacing(valleys, BELT_LATITUDE, BELT_EXTENT.minX, BELT_EXTENT.maxX).ratio;
 		},
-		60_000
+		180_000
 	);
 });

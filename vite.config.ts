@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { availableParallelism } from 'node:os';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 import type { Connect, Plugin } from 'vite';
@@ -29,7 +30,13 @@ export default defineConfig({
 	test: {
 		include: ['tests/unit/**/*.test.ts'],
 		environment: 'node',
-		// Most tests generate whole worlds, several at once.
-		testTimeout: 20_000
+		setupFiles: ['tests/unit/helpers/breathe.ts'],
+		// Only to end a test that hangs. How long one takes depends on the
+		// machine and on what else it runs; `npm run budget` checks speed.
+		testTimeout: 180_000,
+		hookTimeout: 180_000,
+		// More files at once starve each other of the processor and time out.
+		minWorkers: 1,
+		maxWorkers: Math.min(6, availableParallelism())
 	}
 });

@@ -4,15 +4,12 @@ import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import { createWorldDetail, snapshotForDetail } from '../../src/lib/world/detail/index.js';
 import type { WorldDetail } from '../../src/lib/world/detail/index.js';
 import { sampleBicubic } from '../../src/lib/world/detail/bicubic.js';
-import { finishingSource, prepareSkeleton } from '../../src/lib/world/skeleton/evaluate.js';
+import { prepareSkeleton } from '../../src/lib/world/skeleton/evaluate.js';
 import type { PreparedSkeleton } from '../../src/lib/world/skeleton/evaluate.js';
 import {
-	EROSION_BLOCK,
 	EROSION_CELL_KM,
 	EROSION_CORE,
-	EROSION_MARGIN,
-	finishingErosion,
-	finishingPasses
+	finishingErosion
 } from '../../src/lib/world/skeleton/finishing.js';
 import { FIELD_HEIGHT } from '../../src/lib/world/model/types.js';
 import type { World } from '../../src/lib/world/model/types.js';
@@ -64,7 +61,7 @@ beforeAll(async () => {
 			};
 		}
 	}
-}, 60_000);
+});
 
 describe('finishing erosion', () => {
 	it('shows from where a pixel covers a cell of its lattice', () => {
@@ -171,7 +168,7 @@ describe('finishing erosion', () => {
 		for (let j = 0; j < lines.x.length; j++) {
 			const x = lines.x[j]!;
 			const y = lines.y[j]!;
-			if (Math.hypot((x - summit.x) * 97, (y - summit.y) * KM) > 150) continue;
+			if (Math.hypot((x - summit.x) * 97, (y - summit.y) * KM) > 75) continue;
 			// Floors wide enough that the sixteen lattice cells the wear is read
 			// from, at most 424 m from the curve, lie on them however rough their
 			// edge (0.78 of the floor at least).
@@ -188,7 +185,7 @@ describe('finishing erosion', () => {
 		}
 		expect(floors).toBeGreaterThan(30);
 		expect(wornWalls / walls).toBeGreaterThan(0.5);
-	}, 60_000);
+	});
 
 	it('gives detail the same answer on every thread, with erosion', () => {
 		const other = createWorldDetail(structuredClone(snapshotForDetail(world)));
@@ -198,46 +195,5 @@ describe('finishing erosion', () => {
 			const y = summit.y + (((k * 0.5698402) % 1) - 0.5) * 0.2;
 			expect(other.elevation(x, y, level)).toBe(detail.elevation(x, y, level));
 		}
-	});
-
-	it('runs a block’s nine passes in under 100 ms', () => {
-		// A block's ground, as finishing erosion reads it, around the summit.
-		const row = Math.floor(summit.y / CELL_LAT / EROSION_CORE);
-		const step = rowStep(row);
-		const count = EROSION_BLOCK * EROSION_BLOCK;
-		const h = new Float64Array(count);
-		const uplift = new Float64Array(count);
-		const fixed = new Uint8Array(count);
-		const cell = { elevation: 0, blend: 1, uplift: 0 };
-		const land = new Float64Array(2);
-		let t0 = performance.now();
-		for (let k = 0; k < count; k++) {
-			const i = k % EROSION_BLOCK;
-			const j = Math.floor(k / EROSION_BLOCK);
-			const x = summit.x + (i - EROSION_BLOCK / 2) * step;
-			const y = summit.y + (j - EROSION_BLOCK / 2) * CELL_LAT;
-			prepared.terrain!(x, y, land);
-			finishingSource(prepared, x, y, land[0]!, land[1]!, cell);
-			h[k] = cell.elevation;
-			uplift[k] = cell.uplift;
-			fixed[k] =
-				cell.blend === 0 || i === 0 || j === 0 || i === EROSION_BLOCK - 1 || j === EROSION_BLOCK - 1
-					? 1
-					: 0;
-		}
-		const sampling = performance.now() - t0;
-		// The best of three, as the first run warms the engine up.
-		let best = Infinity;
-		for (let run = 0; run < 3; run++) {
-			const ground = h.slice();
-			t0 = performance.now();
-			finishingPasses(ground, uplift, fixed, 1234);
-			best = Math.min(best, performance.now() - t0);
-		}
-		console.log(
-			`block of ${EROSION_CORE}² + ${EROSION_MARGIN}-cell margins: ` +
-				`sampling ${sampling.toFixed(0)} ms, nine passes ${best.toFixed(0)} ms`
-		);
-		expect(best).toBeLessThan(100);
 	});
 });

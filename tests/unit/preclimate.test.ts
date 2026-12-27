@@ -71,7 +71,7 @@ describe('the preliminary climate', () => {
 			await runStale(world);
 			const params = world.pipeline.stepParams.skeleton as SkeletonParams;
 			build = buildSkeleton(skeletonInput(world, params, 'bench-1::skeleton')!);
-		}, 60_000);
+		});
 
 		it('is close to the final climate away from the ranges', () => {
 			const { extent } = world.metadata;

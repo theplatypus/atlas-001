@@ -38,7 +38,7 @@ describe('river networks', () => {
 			// As many as before rivers were joined where they meet.
 			expect(tinyReaches(w, cellOf(w))).toBeLessThanOrEqual(3);
 		},
-		60_000
+		180_000
 	);
 
 	it('joins rivers that share their last cell before the shore', async () => {
@@ -59,7 +59,7 @@ describe('river networks', () => {
 		const without = new Set(confluences(straight));
 		const met = confluences(await world('region', 'bench-1')).filter((node) => !without.has(node));
 		expect(met).toEqual([]);
-	}, 30_000);
+	});
 
 	it.each(['bench-1', 'bench-3'])(
 		'keeps delta branches clear of rivers, one delta to a mouth (%s)',
@@ -92,7 +92,7 @@ describe('river networks', () => {
 			});
 			expect(branches).toBeGreaterThan(3);
 		},
-		60_000
+		180_000
 	);
 
 	it('splits rivers where they enter a lobe, into branches that end on its shore', async () => {
@@ -139,7 +139,7 @@ describe('river networks', () => {
 		}
 		// Most rivers that cross a lobe split on it.
 		expect(splits).toBeGreaterThan(crossing / 2);
-	}, 120_000);
+	});
 
 	it('crosses lobes as single channels with the delta catchment at 0', async () => {
 		const w = await generatePreset('region', 'bench-2', [['rivers', 'deltaCatchment', 0]]);
@@ -151,5 +151,5 @@ describe('river networks', () => {
 			return a.into === 'sea' && m !== null && lobes[Number(m[1]) * width + Number(m[2])]! > 0;
 		});
 		expect(across.length).toBeGreaterThan(5);
-	}, 60_000);
+	});
 });

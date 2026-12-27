@@ -243,7 +243,11 @@ The built app in Chrome on the M3 Pro, median of three, in ms. Other programs lo
 | continent bench-3 |          2913 |       1865 |             4905 |          2298 |
 | planet bench-1    |          9739 |       5150 |            14140 |          7003 |
 
-`npm run bench` runs on one thread, as the budget test does: 1.5 s, 2.2 s and 8.6 s.
+`npm run bench` runs on one thread: 1.5 s, 2.2 s and 8.6 s.
+
+### Budgets and goals
+
+The goals stay 1 s for a region, 2 s for a continent and 5 s for a planet, 2 s of it for its relief and rivers. On threads the continent meets its goal, at about 1.8 s; the region, at 1.3 s, and the planet, at 5.8 s, do not. Since `run-checks-in-ci`, `npm run budget` checks other limits, on threads: 1.5, 2.2 and 6.5 s, and 3.2 s for a planet's relief and rivers. They sit just above today's times, so that a change that makes generation slower fails. Lower them when it gets faster.
 
 ### What is left
 

@@ -53,7 +53,7 @@ let file: Uint8Array<ArrayBuffer>;
 beforeAll(async () => {
 	world = await editedWorld();
 	file = await worldSerializer.encode(world);
-}, 60_000);
+});
 
 afterEach(() => {
 	vi.useRealTimers();
@@ -152,7 +152,7 @@ describe('world files', () => {
 		);
 		await runStale(again.world);
 		expect(compareWithRecorded(again.world, again.recordedHashes!)).toEqual([]);
-	}, 60_000);
+	});
 
 	it('name the damaged chunk', async () => {
 		await expect(worldSerializer.decode(file.slice(0, -10))).rejects.toThrow(/chunk "geometries"/);
@@ -195,7 +195,7 @@ describe('recipes', () => {
 		await runStale(loaded);
 		expect(compareWithRecorded(loaded, recordedHashes!)).toEqual([]);
 		expect(hashesOf(loaded)).toEqual(hashesOf(world));
-	}, 60_000);
+	});
 
 	it('record the world as edited, not as its stages left it', async () => {
 		const moved = (await worldSerializer.decode(file)).world;
@@ -214,7 +214,7 @@ describe('recipes', () => {
 		expect(Object.keys(recordedHashes!)).toEqual([ARTIFACT_CONTROL_POINTS]);
 		await runStale(loaded);
 		expect(compareWithRecorded(loaded, recordedHashes!)).toEqual([]);
-	}, 60_000);
+	});
 
 	it('report only the stages that differ', () => {
 		const recorded = { ...hashesOf(world), height: 'another generator', gone: 'a removed stage' };

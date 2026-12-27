@@ -59,7 +59,7 @@ describe('rivers down the relief skeleton', () => {
 				)
 			});
 		}
-	}, 120_000);
+	});
 
 	it.each(SEEDS)('keeps mountain rivers to their valley floor (%s)', (seed) => {
 		const { world, prepared, index } = samples.get(seed)!;

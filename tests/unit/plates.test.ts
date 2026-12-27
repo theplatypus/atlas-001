@@ -433,5 +433,5 @@ describe('regions on a planet', () => {
 		expect(ratios.length).toBeGreaterThan(20);
 		expect(median).toBeGreaterThan(0.6);
 		expect(median).toBeLessThan(1.6);
-	}, 60000);
+	});
 });

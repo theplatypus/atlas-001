@@ -252,7 +252,7 @@ describe('mountains from tectonics only', () => {
 		expect(top).toBeLessThanOrEqual(ceiling);
 		expect(world.graphs.get(GRAPH_SKELETON_VALLEYS)?.order ?? 0).toBe(0);
 		expect(world.graphs.get(GRAPH_SKELETON_RIDGES)?.order ?? 0).toBe(0);
-	}, 60_000);
+	});
 });
 
 describe('height generator boundary', () => {
@@ -542,7 +542,7 @@ describe('stored mountains from the skeleton', () => {
 		plain = computeHeight(heightInputFor(world, false));
 		mask = maskOn(world, carved);
 		bare = carved.data.map((e, i) => e - carved.sediment[i]!);
-	}, 120_000);
+	});
 
 	it('is what the height stage stores, the same on every run', () => {
 		expect(world.fields.require(FIELD_HEIGHT).data).toEqual(carved.data);
@@ -729,7 +729,7 @@ describe('the highest peaks', () => {
 		const uncarved = computeHeight(heightInputFor(world, false)).max;
 		expect(top).toBeLessThanOrEqual(maxElevation);
 		expect(top).toBeGreaterThanOrEqual(0.9 * uncarved);
-	}, 60_000);
+	});
 });
 
 /**

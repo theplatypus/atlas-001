@@ -55,7 +55,7 @@ beforeAll(async () => {
 		place({ seed: 'bench-1', extent: { minX: -60, minY: -10, maxX: 60, maxY: 70 } }),
 		place({ seed: 'zoom-detail', extent: { minX: -30, minY: 45, maxX: 30, maxY: 84 } })
 	]);
-}, 120_000);
+});
 
 const METRES_PER_DEGREE = 111_195;
 
@@ -253,7 +253,7 @@ describe('detailed rivers', () => {
 			);
 			expect(added, `level ${level}`).toEqual([]);
 		}
-	}, 30_000);
+	});
 
 	it('stay on their channel down a skeleton valley', () => {
 		const { snapshot, detail } = region;
@@ -284,7 +284,7 @@ describe('detailed rivers', () => {
 			mouths++;
 		});
 		expect(mouths).toBeGreaterThan(300);
-	}, 30_000);
+	});
 
 	it('start and end on the detailed shores of lakes', () => {
 		const { snapshot, detail } = continent;
@@ -579,7 +579,7 @@ describe('detailed lakes', () => {
 		}
 		expect(inside).toBeGreaterThan(10_000);
 		expect(shore).toBeGreaterThan(1000);
-	}, 30_000);
+	});
 
 	it('are never at sea', () => {
 		const { detail, snapshot, cell } = continent;

@@ -55,7 +55,7 @@ let bare: Place;
 
 beforeAll(async () => {
 	[filled, bare] = await Promise.all([place(), place(0)]);
-}, 120_000);
+});
 
 /** Clear of river valleys, inner channels and lakes. */
 const clear = ({ valleys, detail, channel }: Place, x: number, y: number): boolean =>
@@ -126,7 +126,7 @@ describe('sediment at close zoom', () => {
 		}
 		expect(checked[0]).toBeGreaterThan(500);
 		expect(checked[1]).toBeGreaterThanOrEqual(30);
-	}, 60_000);
+	});
 
 	it('is cut by its rivers, in the mountains and outside', () => {
 		const { snapshot, detail, cell } = filled;

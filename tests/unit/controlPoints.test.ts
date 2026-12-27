@@ -191,7 +191,7 @@ describe('the Poisson-disc sampler', () => {
 				expect(bare, `${preset.id} ${seed}`).toBe(0);
 			}
 		}
-	}, 60_000);
+	});
 
 	it('spreads points evenly over the sphere', () => {
 		const top = Math.sin((GLOBE_EXTENT.maxY * Math.PI) / 180);
@@ -225,7 +225,7 @@ describe('dart throwing', () => {
 			expect(world.graphs.require(GRAPH_CONTROL_POINTS).order, run).toBe(points);
 			expect(hashArtifact(world, 'controlPoints'), run).toBe(hash);
 		}
-	}, 60_000);
+	});
 
 	it('respects its minimum spacing', () => {
 		const { extent } = WORLD_PRESETS[0]!;
@@ -244,5 +244,5 @@ describe('dart throwing', () => {
 		expect(world.graphs.require(GRAPH_CONTROL_POINTS).export()).toEqual(saved);
 		const moved = saved.nodes.filter((n) => n.attributes!.moved);
 		expect(moved.map((n) => n.key)).toEqual(['cp_g0005']);
-	}, 60_000);
+	});
 });

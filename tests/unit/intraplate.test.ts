@@ -256,7 +256,7 @@ describe('hotspot tracks', () => {
 			checked += 1;
 		}
 		expect(checked).toBeGreaterThan(5);
-	}, 60_000);
+	});
 
 	it('doubles in length when its plate goes twice as fast', async () => {
 		const world = await tracksPlanet(10);
@@ -289,7 +289,7 @@ describe('hotspot tracks', () => {
 			}
 		}
 		expect(doubled).toBeGreaterThan(0);
-	}, 60_000);
+	});
 
 	it('turns with its plate, and no other track changes', async () => {
 		const world = await tracksPlanet(20);
@@ -308,7 +308,7 @@ describe('hotspot tracks', () => {
 				expect(track, id).toEqual(before.get(id));
 			}
 		}
-	}, 60_000);
+	});
 });
 
 describe('hotspot relief', () => {
@@ -460,7 +460,7 @@ describe('intra-plate outputs', () => {
 		}
 		expect(list.filter(([, h]) => h.trackLength > 0).length).toBeGreaterThan(list.length / 2);
 		expect(world.geometries.get(SUTURES_GEOMETRY_ID)?.type).toBe('MultiLineString');
-	}, 60_000);
+	});
 
 	it('is the same from the same seed', async () => {
 		const a = await generate('same');

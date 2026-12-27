@@ -94,7 +94,7 @@ describe('skeleton points', () => {
 		const points = latticePoints(domain, 1, spacing);
 		expect(points.count).toBeLessThanOrEqual(120_000);
 		expect(points.count).toBeGreaterThan(20_000);
-	}, 120_000);
+	});
 });
 
 describe('skeleton graph', () => {
@@ -384,7 +384,7 @@ describe('the skeleton domain', () => {
 			if (prepared.mask[i]! >= 0.5 && domain.bound[i]! > DOMAIN_THRESHOLD) core++;
 		}
 		expect(core).toBe(domain.coreCells);
-	}, 120_000);
+	});
 
 	it('is empty, and so is the skeleton, without the plates', async () => {
 		const input = await presetInput('region');
@@ -393,7 +393,7 @@ describe('the skeleton domain', () => {
 		const output = generateSkeleton(flat);
 		expect(output.valleys.count).toBe(0);
 		expect(output.ridges.count).toBe(0);
-	}, 120_000);
+	});
 });
 
 describe('skeleton density', () => {
@@ -452,7 +452,7 @@ describe('skeleton density', () => {
 		}
 		expect(gaps.length).toBeGreaterThan(1000);
 		expect(median(gaps)).toBeLessThanOrEqual(8);
-	}, 120_000);
+	});
 
 	it('keeps a planet within its anchor cap', async () => {
 		const input = await presetInput('planet');
@@ -465,7 +465,7 @@ describe('skeleton density', () => {
 		for (let a = 0; a < output.ridges.count; a++) highest = Math.max(highest, output.ridges.z[a]!);
 		expect(highest).toBeLessThanOrEqual(7000);
 		expect(highest).toBeGreaterThanOrEqual(0.9 * 7000);
-	}, 120_000);
+	});
 });
 
 describe.each(['latitude', 'climate'] as const)(

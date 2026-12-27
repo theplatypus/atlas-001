@@ -52,7 +52,7 @@ describe('confluences of rivers down skeleton valleys', () => {
 
 	beforeAll(async () => {
 		for (const seed of SEEDS) worlds.set(seed, await generatePreset('region', seed));
-	}, 120_000);
+	});
 
 	it.each(SEEDS)('lie where the side valley comes in, not up the trunk (%s)', (seed) => {
 		const world = worlds.get(seed)!;

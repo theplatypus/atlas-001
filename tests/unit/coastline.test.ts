@@ -144,7 +144,7 @@ describe('coastline stage', () => {
 			// without simplification no cell can end up on the wrong side.
 			const world = await generate('coast', extent, 0);
 			expect(agreement(world)).toBe(1);
-		}, 60000);
+		});
 	}
 
 	it('stays within a hair of the mask once simplified', async () => {
@@ -174,7 +174,7 @@ describe('coastline stage', () => {
 				}
 			}
 		});
-	}, 60000);
+	});
 
 	it('joins the pieces of a landmass split by the antimeridian', async () => {
 		// Pinned as it was before the Poisson-disc sampler: on some planets a
@@ -212,7 +212,7 @@ describe('coastline stage', () => {
 			}
 		});
 		expect(westPieces).toBeGreaterThan(0);
-	}, 60000);
+	});
 
 	it('redraws the coast when the land is edited', async () => {
 		const world = await generate('coast');
@@ -332,5 +332,5 @@ describe('contour lines', () => {
 				expect(y).toBeLessThanOrEqual(extent.maxY);
 			}
 		}
-	}, 60000);
+	});
 });

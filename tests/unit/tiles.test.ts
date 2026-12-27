@@ -47,7 +47,7 @@ beforeAll(async () => {
 	await Promise.all([runStale(world), runStale(icy)]);
 	detail = createWorldDetail(snapshotForDetail(world));
 	icyDetail = createWorldDetail(snapshotForDetail(icy));
-}, 60_000);
+});
 
 const tileOf = (lon: number, lat: number, z: number) => {
 	const n = 2 ** z;

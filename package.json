@@ -16,6 +16,7 @@
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"test:e2e": "playwright test",
+		"budget": "vitest run --config vite.budget.config.ts",
 		"bench": "vite-node --config scripts/vite.bench.config.ts scripts/bench.ts",
 		"profile": "vite-node --config scripts/vite.bench.config.ts scripts/profile.ts",
 		"hashes": "vite-node --config scripts/vite.bench.config.ts scripts/hashes.ts",
