@@ -58,7 +58,7 @@ As in the unit tests, single limits are gone: 1 minute for something to appear, 
 
 - `static`: types, lint, build;
 - `unit`: Vitest's `--shard`, in 4 parts, on ARM machines;
-- `e2e`: Playwright's `--shard`, in 10 parts split by test rather than by file, on Chromium with software WebGL. The traces of failures are kept;
+- `e2e`: Playwright's `--shard`, split by test rather than by file, in 4 parts for the 3D tests, which take most of the time, and 4 for the others, on Chromium with software WebGL. The traces of failures are kept;
 - `checks`: passes only when the others do, so a branch rule needs one name.
 
 The Playwright web server builds the app itself, so each part builds once. That takes about 5 s, so sharing the build is not worth the wiring.

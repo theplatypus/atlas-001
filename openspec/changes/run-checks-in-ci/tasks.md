@@ -13,8 +13,8 @@
 
 ## 3. CI
 
-- [ ] 3.1 Add `.github/workflows/checks.yml` with the jobs of design §4. Verify that a pushed branch passes, and that a branch with a deliberate type error, and one with a failing test, each fail the `checks` job.
-- [ ] 3.2 Record each job's duration in the pull request. Verify that the slowest is under 15 minutes.
+- [x] 3.1 Add `.github/workflows/checks.yml` with the jobs of design §4. Verify that a pushed branch passes, and that a branch with a deliberate type error, and one with a failing test, each fail the `checks` job.
+- [x] 3.2 Record each job's duration here. Verify that the slowest is under 15 minutes. Recorded on 27 December 2026: static 65 s, unit 120 to 250 s, end-to-end 129 to 848 s in ten parts, after which the 3D tests, the slowest, got parts of their own.
 - [ ] 3.3 Add `.github/workflows/pages.yml` (design §5). Verify that the app generates a world, with its labels and tiles, when served from `/atlas-001` without the isolation headers, that a push to `main` publishes it, and that a failed check does not.
 
 ## 4. Docs
