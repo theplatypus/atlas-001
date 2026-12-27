@@ -57,11 +57,15 @@ As in the unit tests, single limits are gone: 1 minute for something to appear, 
 ### 4. CI in four kinds of job
 
 - `static`: types, lint, build;
-- `unit`: Vitest's `--shard`, in 4 parts;
-- `e2e`: Playwright's `--shard`, in 4 parts, on Chromium with software WebGL. The traces of failures are kept;
+- `unit`: Vitest's `--shard`, in 4 parts, on ARM machines;
+- `e2e`: Playwright's `--shard`, in 6 parts split by test rather than by file, on Chromium with software WebGL. The traces of failures are kept;
 - `checks`: passes only when the others do, so a branch rule needs one name.
 
 The Playwright web server builds the app itself, so each part builds once. That takes about 5 s, so sharing the build is not worth the wiring.
+
+The first run, on Intel machines, failed 10 unit tests that compare worlds bit for bit with recorded ones: the processors round some last digits differently (an elevation of 162.92771224332563 m against ...589 m). The README already says so of other browsers. The recordings come from Apple silicon, so the unit tests run on ARM. The end-to-end tests compare nothing with a recording and stay on Intel, so both kinds are exercised.
+
+It also showed two tests of the clock. One expected the relief never to ease between two clicks of the wheel, which a slow machine leaves far enough apart. And a test that ran for over a minute made Vitest report its own message as timed out, so each test now waits for Vitest's answers before it starts.
 
 ### 5. Publishing after the checks
 
@@ -73,6 +77,6 @@ Builds are named by their commit. SvelteKit's default is the time, which each co
 
 ## Risks / Trade-offs
 
-- [3D and globe tests are slow on software WebGL] → `terrain3d.spec.ts` alone takes 6.6 minutes here. If its part exceeds 15 minutes, split the file, rather than raise the limit.
+- [3D and globe tests are slow on software WebGL] → `terrain3d.spec.ts` alone takes 6.6 minutes here, and 11 on GitHub. If a part exceeds 15 minutes, add parts, rather than raise the limit.
 - [New limits accept today's speed] → The old ones stay in the performance notes as goals, and lowering a limit takes one line.
 - [Nobody runs `npm run budget`] → It is a task in every change that touches a generation stage, as `npm run bench` is now, and in the release checklist.

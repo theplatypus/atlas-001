@@ -8,6 +8,8 @@ export default defineConfig({
 	expect: { timeout: 60_000 },
 	// Speed is only checked on the reference machine.
 	grepInvert: process.env.CI ? /@speed/ : undefined,
+	// Tests share nothing, and some files take ten times as long as others.
+	fullyParallel: true,
 	// Each page generates worlds on several threads of its own.
 	workers: process.env.CI ? 1 : 4,
 	forbidOnly: Boolean(process.env.CI),

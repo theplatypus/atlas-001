@@ -259,14 +259,17 @@ test('a tilted map zooms steadily, and its relief eases to the zoom once at rest
 		[summit.x, summit.y]
 	);
 	await settle(page);
-	// Every frame: zoom, and the exaggeration drawn.
+	// Every frame: zoom, the exaggeration drawn, and which move it is part of
+	// (0 at rest).
 	await page.evaluate(() => {
 		const map = window.__atlas001Map;
 		const frames: number[][] = [];
 		(window as unknown as { __frames: number[][] }).__frames = frames;
+		let move = 0;
+		map.on('movestart', () => move++);
 		map.on('render', () => {
 			const live = (map as unknown as { terrain?: { exaggeration: number } }).terrain;
-			frames.push([map.getZoom(), live?.exaggeration ?? 0]);
+			frames.push([map.getZoom(), live?.exaggeration ?? 0, map.isMoving() ? move : 0]);
 		});
 	});
 	const box = (await page.getByTestId('map').boundingBox())!;
@@ -284,9 +287,13 @@ test('a tilted map zooms steadily, and its relief eases to the zoom once at rest
 		return { zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing() };
 	});
 	// The wheel zoomed in, never back, with the relief as it was while it moved.
-	const moving = frames.filter(([zoom], k) => k > 0 && zoom !== frames[k - 1]![0]);
+	// (Between two clicks a slow machine may leave the map at rest for long
+	// enough that its relief starts to ease, so each move is looked at alone.)
+	const moving = frames.filter(([, , move]) => move !== 0);
 	expect(moving.length).toBeGreaterThan(3);
-	expect(moving.every(([, exaggeration]) => exaggeration === 10)).toBe(true);
+	expect(moving[0]![1]).toBe(10);
+	const drawn = new Map(moving.map(([, exaggeration, move]) => [move, exaggeration]));
+	for (const [, exaggeration, move] of moving) expect(exaggeration).toBe(drawn.get(move));
 	// (MapLibre itself nudges a zoom onto the terrain by a few ten-thousandths;
 	// ground changing under the camera threw it back by hundredths and more.)
 	for (let k = 1; k < frames.length; k++) {
