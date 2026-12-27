@@ -20,16 +20,10 @@ async function openApp(page: Page): Promise<void> {
 async function generateWorld(page: Page): Promise<void> {
 	await page.getByTestId('apply-seed').click();
 	for (const stage of STAGES) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	// Rivers are drawn from tiles; wait until they are actually queryable.
-	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('rivers').length > 0,
-		undefined,
-		{ timeout: 20_000 }
-	);
+	await page.waitForFunction(() => window.__atlas001Map.querySourceFeatures('rivers').length > 0);
 	// The default view hides region borders and handles; these tests use them.
 	await showRegionsAndPoints(page);
 }
@@ -186,9 +180,7 @@ test('retuning rivers does not redo the flow routing', async ({ page }) => {
 
 	const before = Number(await page.getByTestId('river-edge-count').innerText());
 	await page.getByTestId('run-all').click();
-	await expect(page.getByTestId('stage-rivers')).toHaveAttribute('data-state', 'valid', {
-		timeout: 30_000
-	});
+	await expect(page.getByTestId('stage-rivers')).toHaveAttribute('data-state', 'valid');
 	// A stricter threshold means fewer rivers.
 	await expect
 		.poll(async () => Number(await page.getByTestId('river-edge-count').innerText()))

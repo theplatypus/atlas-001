@@ -12,12 +12,10 @@ test('lakes are drawn by kind, and can be hidden', async ({ page }) => {
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['water', 'rivers', 'biomeMap']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	const lakes = () => page.evaluate(() => window.__atlas001Map.querySourceFeatures('lakes').length);
-	await expect.poll(lakes, { timeout: 20_000 }).toBeGreaterThan(0);
+	await expect.poll(lakes).toBeGreaterThan(0);
 	await page.getByTestId('mode-rivers').click();
 	await expect(page.getByTestId('lake-count')).not.toHaveText('0');
 

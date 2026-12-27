@@ -13,9 +13,7 @@ async function generateWorld(page: Page): Promise<void> {
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['skeleton', 'height', 'rivers', 'biomeMap']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 }
 
@@ -208,9 +206,7 @@ test('dragging a confluence bends the valleys meeting there, logs one edit and r
 
 	await expect(page.getByTestId('edit-count')).toHaveText(String(edits + 1));
 	for (const stage of ['height', 'rivers', 'biomeMap']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	// After regeneration the anchor stays where it was dropped, with the valleys there.
 	await expect
@@ -485,9 +481,7 @@ test('removing a valley takes its tributaries with it, raises the ground and log
 	await page.getByTestId('remove-valley').click();
 	await expect(page.getByTestId('edit-count')).toHaveText(String(edits + 1));
 	for (const stage of ['skeleton', 'height', 'rivers', 'biomeMap']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	// Gone from the inspector and from the map, with its tributaries.
 	await expect(page.getByTestId('valley-inspector')).toHaveCount(0);

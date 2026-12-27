@@ -24,8 +24,6 @@ declare global {
 	}
 }
 
-test.setTimeout(120_000);
-
 async function generate(page: Page, size?: string, seed?: string): Promise<void> {
 	await page.setViewportSize({ width: 1200, height: 800 });
 	await page.goto('/');
@@ -33,9 +31,7 @@ async function generate(page: Page, size?: string, seed?: string): Promise<void>
 	if (size) await page.getByTestId('world-size').selectOption(size);
 	if (seed) await page.getByTestId('seed-input').fill(seed);
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	await page.waitForFunction(() => Boolean((window as unknown as Hooks).__atlas001Detail()));
 }
 
@@ -52,19 +48,15 @@ const demBuilds = (page: Page) =>
  * included, to load.
  */
 async function settle(page: Page): Promise<void> {
-	await page.waitForFunction(
-		() => {
-			const map = window.__atlas001Map;
-			if (map.isMoving() || !map.areTilesLoaded()) return false;
-			const live = (map as unknown as { terrain?: { exaggeration: number } }).terrain;
-			if (!live) return true;
-			const zoom = map.getZoom();
-			const wanted = Math.min(10, Math.max(1, 2 ** ((12 - zoom) / 1.8)));
-			return live.exaggeration === wanted && map.getTerrain()?.exaggeration === wanted;
-		},
-		undefined,
-		{ timeout: 30_000 }
-	);
+	await page.waitForFunction(() => {
+		const map = window.__atlas001Map;
+		if (map.isMoving() || !map.areTilesLoaded()) return false;
+		const live = (map as unknown as { terrain?: { exaggeration: number } }).terrain;
+		if (!live) return true;
+		const zoom = map.getZoom();
+		const wanted = Math.min(10, Math.max(1, 2 ** ((12 - zoom) / 1.8)));
+		return live.exaggeration === wanted && map.getTerrain()?.exaggeration === wanted;
+	});
 	await page.evaluate(
 		() =>
 			new Promise<void>((resolve) => {
@@ -190,7 +182,7 @@ test('3D relief raises the map, stretched by the zoom alone', async ({ page }) =
 	// height stands in proportion to it.
 	const at = async (zoom: number) => {
 		await page.evaluate(
-			([x, y, z]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
+			([x, y, z]) => void window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
 			[summit.x, summit.y, zoom]
 		);
 		await settle(page);
@@ -258,7 +250,12 @@ test('a tilted map zooms steadily, and its relief eases to the zoom once at rest
 	await setTerrain(page, true);
 	await page.evaluate(
 		([x, y]) =>
-			window.__atlas001Map.jumpTo({ center: [x!, y! - 0.4], zoom: 5, pitch: 65, bearing: -20 }),
+			void window.__atlas001Map.jumpTo({
+				center: [x!, y! - 0.4],
+				zoom: 5,
+				pitch: 65,
+				bearing: -20
+			}),
 		[summit.x, summit.y]
 	);
 	await settle(page);
@@ -382,7 +379,7 @@ test('raised ground meets a lake with no step at its shore', async ({ page }) =>
 	}, zoom);
 	expect(shore).toBeTruthy();
 	await page.evaluate(
-		([x, y, z]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
+		([x, y, z]) => void window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
 		[shore!.x, shore!.y, zoom]
 	);
 	await setTerrain(page, true);
@@ -410,7 +407,7 @@ test('turning 3D relief off returns to straight above, north up', async ({ page 
 	await generate(page);
 	await setTerrain(page, true);
 	await rightDrag(page);
-	await page.evaluate(() => window.__atlas001Map.setBearing(40));
+	await page.evaluate(() => void window.__atlas001Map.setBearing(40));
 	expect(await page.evaluate(() => window.__atlas001Map.getBearing())).toBe(40);
 	await setTerrain(page, false);
 	expect(
@@ -428,29 +425,24 @@ test('3D relief stays on over a new world and under any map', async ({ page }) =
 	await generate(page);
 	await setTerrain(page, true);
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	await settle(page);
 	expect(await page.evaluate(() => window.__atlas001Map.getTerrain()?.source)).toBe('terrain-dem');
 	// The new world's elevation tiles follow the new world shortly after it is
 	// built: its summit stands up once they are in.
 	await expect
-		.poll(
-			async () => {
-				const { summit } = await summitAndPlain(page);
-				// Terrain is only known where it is in view.
-				return page.evaluate(
-					([x, y]) => {
-						const map = window.__atlas001Map;
-						map.jumpTo({ center: [x!, y!] });
-						return map.queryTerrainElevation([x!, y!]) ?? 0;
-					},
-					[summit.x, summit.y]
-				);
-			},
-			{ timeout: 20_000 }
-		)
+		.poll(async () => {
+			const { summit } = await summitAndPlain(page);
+			// Terrain is only known where it is in view.
+			return page.evaluate(
+				([x, y]) => {
+					const map = window.__atlas001Map;
+					map.jumpTo({ center: [x!, y!] });
+					return map.queryTerrainElevation([x!, y!]) ?? 0;
+				},
+				[summit.x, summit.y]
+			);
+		})
 		.toBeGreaterThan(100);
 	await chooseMap(page, 'temperature');
 	await closeLayers(page);
@@ -485,7 +477,7 @@ test('a planet on the globe stands up in 3D relief', async ({ page }) => {
 	await setTerrain(page, true);
 	const { summit, plain } = await summitAndPlain(page);
 	await page.evaluate(
-		([x, y]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 3 }),
+		([x, y]) => void window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 3 }),
 		[summit.x, summit.y]
 	);
 	await settle(page);
@@ -725,7 +717,7 @@ test('clicking the sky over a tilted map does nothing', async ({ page }) => {
 	await generate(page);
 	await showRegionsAndPoints(page);
 	await setTerrain(page, true);
-	await page.evaluate(() => window.__atlas001Map.jumpTo({ pitch: 75, zoom: 5 }));
+	await page.evaluate(() => void window.__atlas001Map.jumpTo({ pitch: 75, zoom: 5 }));
 	await settle(page);
 	const box = (await page.getByTestId('map').boundingBox())!;
 	const sky = { x: box.x + box.width / 2, y: box.y + 12 };
@@ -747,7 +739,7 @@ test('clicking the sky over a tilted map does nothing', async ({ page }) => {
 	await expect(page.getByTestId('place-details')).toHaveCount(0);
 });
 
-test('relief, vector and elevation tiles build within budget over the highest range', async ({
+test('relief, vector and elevation tiles build within budget over the highest range @speed', async ({
 	page
 }) => {
 	await generate(page);
@@ -755,7 +747,7 @@ test('relief, vector and elevation tiles build within budget over the highest ra
 	const { summit } = await summitAndPlain(page);
 	for (const zoom of [8, 9, 10, 11, 12, 13, 14]) {
 		await page.evaluate(
-			([x, y, z]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
+			([x, y, z]) => void window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: z! }),
 			[summit.x, summit.y, zoom]
 		);
 		await settle(page);
@@ -788,7 +780,7 @@ const picture = async (page: Page) => (await page.screenshot()).toString('base64
 /** Turns the map on the spot and waits for it to rest. */
 async function turnTo(page: Page, bearing: number, duration = 400): Promise<void> {
 	await page.evaluate(
-		([b, d]) => window.__atlas001Map.rotateTo(b!, { duration: d! }),
+		([b, d]) => void window.__atlas001Map.rotateTo(b!, { duration: d! }),
 		[bearing, duration]
 	);
 	await settle(page);
@@ -798,7 +790,7 @@ test('a turned map in 3D relief is lit from the top-left of the screen', async (
 	await generate(page);
 	const { summit } = await summitAndPlain(page);
 	await page.evaluate(
-		([x, y]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 8 }),
+		([x, y]) => void window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 8 }),
 		[summit.x, summit.y]
 	);
 	await setTerrain(page, true);
@@ -813,11 +805,12 @@ test('a turned map in 3D relief is lit from the top-left of the screen', async (
 	});
 	/** Median brightness of slopes falling to the screen's top-left and away, against the same ground unlit. */
 	const lit = async (bearing: number) => {
-		await page.evaluate((b) => window.__atlas001Map.jumpTo({ pitch: 0, bearing: b }), bearing);
+		await page.evaluate((b) => void window.__atlas001Map.jumpTo({ pitch: 0, bearing: b }), bearing);
 		await settle(page);
 		const light = (visibility: string) =>
 			page.evaluate(
-				(v) => window.__atlas001Map.setLayoutProperty('view-light', 'visibility', v as 'visible'),
+				(v) =>
+					void window.__atlas001Map.setLayoutProperty('view-light', 'visibility', v as 'visible'),
 				visibility
 			);
 		const on = await picture(page);
@@ -895,7 +888,7 @@ test('turning the map in 3D relief builds nothing once it has been round', async
 	await generate(page);
 	const { summit } = await summitAndPlain(page);
 	await page.evaluate(
-		([x, y]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 9 }),
+		([x, y]) => void window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 9 }),
 		[summit.x, summit.y]
 	);
 	await setTerrain(page, true);
@@ -934,7 +927,7 @@ test('turning 3D relief off brings back the flat map as it was shaded', async ({
 	await generate(page);
 	const { summit } = await summitAndPlain(page);
 	await page.evaluate(
-		([x, y]) => window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 8 }),
+		([x, y]) => void window.__atlas001Map.jumpTo({ center: [x!, y!], zoom: 8 }),
 		[summit.x, summit.y]
 	);
 	await settle(page);
@@ -964,7 +957,7 @@ test('turning 3D relief off brings back the flat map as it was shaded', async ({
 	await setTerrain(page, false);
 	expect(await state()).toEqual({ light: 'none', baked: true });
 	await page.waitForFunction(() => window.__atlas001Map.getMaxPitch() === 0);
-	await page.evaluate((c) => window.__atlas001Map.jumpTo({ ...c, bearing: 0, pitch: 0 }), {
+	await page.evaluate((c) => void window.__atlas001Map.jumpTo({ ...c, bearing: 0, pitch: 0 }), {
 		center: camera.center as [number, number],
 		zoom: camera.zoom
 	});

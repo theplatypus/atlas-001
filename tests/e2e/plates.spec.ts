@@ -14,9 +14,7 @@ test('shows plate boundaries by kind, plates on the regions, and the uplift fiel
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['plates', 'tectonics', 'height']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 
 	await showRegionsAndPoints(page);
@@ -26,11 +24,7 @@ test('shows plate boundaries by kind, plates on the regions, and the uplift fiel
 	await openLayers(page);
 	await page.getByTestId('show-plates').check();
 	await closeLayers(page);
-	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('plates').length > 0,
-		undefined,
-		{ timeout: 20_000 }
-	);
+	await page.waitForFunction(() => window.__atlas001Map.querySourceFeatures('plates').length > 0);
 	const kinds = await page.evaluate(() => [
 		...new Set(
 			window.__atlas001Map
@@ -70,19 +64,14 @@ async function generateWithPlates(page: import('@playwright/test').Page): Promis
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['tectonics', 'height', 'biomeMap']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	await openLayers(page);
 	await page.getByTestId('handles-plates').click();
 	await page.getByTestId('show-plates').check();
 	await closeLayers(page);
-	await page.waitForFunction(
-		() =>
-			window.__atlas001Map.querySourceFeatures('plates').some((f) => f.properties?.part === 'tip'),
-		undefined,
-		{ timeout: 20_000 }
+	await page.waitForFunction(() =>
+		window.__atlas001Map.querySourceFeatures('plates').some((f) => f.properties?.part === 'tip')
 	);
 }
 
@@ -109,13 +98,9 @@ test("a plate's motion can be set from the inspector", async ({ page }) => {
 	await page.getByTestId('plate-speed').fill('12');
 	await page.getByTestId('plate-heading').fill('90');
 	await page.getByTestId('apply-plate-motion').click();
-	await expect(page.getByTestId('plate-motion')).toContainText('12.0 cm/yr towards 90°', {
-		timeout: 30_000
-	});
+	await expect(page.getByTestId('plate-motion')).toContainText('12.0 cm/yr towards 90°');
 	await expect(page.getByTestId('plate-motion')).toContainText('set by hand');
-	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid');
 });
 
 test("dragging a plate's arrow sets its motion", async ({ page }) => {
@@ -147,16 +132,14 @@ test("dragging a plate's arrow sets its motion", async ({ page }) => {
 	await page.mouse.down();
 	await page.mouse.move(tip.x + 30, tip.y - 30, { steps: 5 });
 	await page.mouse.up();
-	await expect.poll(arrowEdited, { timeout: 30_000 }).toBe(true);
+	await expect.poll(arrowEdited).toBe(true);
 });
 
 test('region colourings show over the vector relief', async ({ page }) => {
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	const opacity = () =>
 		page.evaluate(
 			() => window.__atlas001Map.getPaintProperty('region-fill', 'fill-opacity') as number
@@ -178,9 +161,7 @@ test('the intra-plate stage shows hotspots and sutures, which the layers menu tu
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['intraplate', 'height']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	const parts = () =>
 		page.evaluate(() => [
@@ -200,7 +181,7 @@ test('the intra-plate stage shows hotspots and sutures, which the layers menu tu
 	await expect(page.getByTestId('show-intraplate')).toBeChecked();
 	await expect(page.getByTestId('show-plates')).toBeChecked();
 	await closeLayers(page);
-	await expect.poll(async () => (await parts()).sort(), { timeout: 20_000 }).toContain('hotspot');
+	await expect.poll(async () => (await parts()).sort()).toContain('hotspot');
 	expect(await parts()).toContain('suture');
 
 	await openLayers(page);
@@ -225,9 +206,7 @@ test('hotspots can be dragged, added by shift-click and removed from the inspect
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['intraplate', 'height']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	await openLayers(page);
 	await page.getByTestId('handles-hotspots').click();
@@ -282,9 +261,7 @@ test('hotspots can be dragged, added by shift-click and removed from the inspect
 			return moved ? Math.hypot(moved.lng - start.lng, moved.lat - start.lat) : 0;
 		})
 		.toBeGreaterThan(0.5);
-	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid');
 
 	// Shift-click on open map, away from every handle, adds one.
 	const count = Object.keys((await handles()).byId).length;

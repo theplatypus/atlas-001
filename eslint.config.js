@@ -18,6 +18,21 @@ export default ts.config(
 		languageOptions: { parserOptions: { parser: ts.parser } }
 	},
 	{
+		files: ['tests/e2e/**/*.ts'],
+		rules: {
+			// The map's setters return the map. Sent back to the test, all of it is
+			// written out as text, which takes seconds and at times fails.
+			'no-restricted-syntax': [
+				'error',
+				{
+					selector:
+						"CallExpression[callee.property.name='evaluate'] > ArrowFunctionExpression > CallExpression.body[callee.property.name=/^(jumpTo|flyTo|easeTo|rotateTo|panTo|zoomTo|fitBounds|set[A-Z].*)$/]",
+					message: 'This sends the whole map back to the test. Put `void` before it.'
+				}
+			]
+		}
+	},
+	{
 		ignores: ['build/', '.svelte-kit/', 'node_modules/', 'test-results/', 'playwright-report/']
 	}
 );

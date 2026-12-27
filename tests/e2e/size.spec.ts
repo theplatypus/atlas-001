@@ -9,9 +9,7 @@ declare global {
 /** The world's extent, read from the land and water polygons, which tile it exactly. */
 async function worldBounds(page: Page) {
 	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('coastline').length > 0,
-		undefined,
-		{ timeout: 20_000 }
+		() => window.__atlas001Map.querySourceFeatures('coastline').length > 0
 	);
 	return page.evaluate(() => {
 		let minX = Infinity;
@@ -37,9 +35,7 @@ async function worldBounds(page: Page) {
 }
 
 async function waitGenerated(page: Page) {
-	await expect(page.getByTestId('stage-coastline')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-coastline')).toHaveAttribute('data-state', 'valid');
 }
 
 /** The World panel, whose size control is the one the welcome card mirrors. */

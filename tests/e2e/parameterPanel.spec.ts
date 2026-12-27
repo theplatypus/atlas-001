@@ -12,9 +12,7 @@ async function generateWorld(page: Page): Promise<void> {
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 60_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 }
 
 test('opens one topic at a time, on its own view', async ({ page }) => {
@@ -84,9 +82,7 @@ test('changes the parameter on release, not while dragging', async ({ page }) =>
 	await page.mouse.up();
 
 	await expect(page.getByTestId('reset-height-maxElevation')).toBeVisible();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 60_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	await expect(field).toHaveValue(held);
 });
 

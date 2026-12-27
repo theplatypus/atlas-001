@@ -12,13 +12,9 @@ async function generateWorld(page: Page): Promise<void> {
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['regions', 'rivers', 'biomeMap']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
-	await page.waitForFunction(() => window.__atlas001Map.loaded(), undefined, {
-		timeout: 20_000
-	});
+	await page.waitForFunction(() => window.__atlas001Map.loaded());
 	// The default view hides region borders and handles; these tests use them.
 	await showRegionsAndPoints(page);
 }
@@ -217,10 +213,8 @@ test('one control sets how finely every vector feature is drawn', async ({ page 
 	);
 	const standard = await vertices();
 	await detail.selectOption('coarse');
-	await expect(page.getByTestId('stage-coastline')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
-	await expect.poll(vertices, { timeout: 20_000 }).toBeLessThan(standard);
+	await expect(page.getByTestId('stage-coastline')).toHaveAttribute('data-state', 'valid');
+	await expect.poll(vertices).toBeLessThan(standard);
 	await expect(detail).toHaveValue('coarse');
 });
 
@@ -316,9 +310,7 @@ test('a region tint shows without the borders, which alone turn selection on', a
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	const visible = (layer: string) =>
 		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
 	await openLayers(page);
@@ -400,9 +392,7 @@ test('a visitor is offered a world from a random seed', async ({ page }) => {
 	});
 	await page.getByTestId('welcome-generate').click();
 	await expect(page.getByTestId('welcome')).toHaveCount(0);
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	// The seed it picked is shown, so the world can be made again.
 	const seed = await page.getByTestId('seed-input').inputValue();
 	expect(seed).toMatch(/^[a-z]+-[a-z]+-\d{1,2}$/);

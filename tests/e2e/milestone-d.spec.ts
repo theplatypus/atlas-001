@@ -27,9 +27,7 @@ async function openApp(page: Page): Promise<void> {
 async function generateWorld(page: Page): Promise<void> {
 	await page.getByTestId('apply-seed').click();
 	for (const stage of STAGES) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	// The default view hides region borders and handles; these tests use them.
 	await showRegionsAndPoints(page);
@@ -64,9 +62,7 @@ test('the same geography can be read under every climate layer', async ({ page }
 	const fingerprints = new Map<string, string>();
 	for (const layer of ['temperature', 'moisture']) {
 		await chooseMap(page, layer);
-		await expect
-			.poll(async () => (await rasterFingerprint(page)).colours, { timeout: 15_000 })
-			.toBeGreaterThan(10);
+		await expect.poll(async () => (await rasterFingerprint(page)).colours).toBeGreaterThan(10);
 		const { top } = await rasterFingerprint(page);
 		fingerprints.set(layer, top);
 	}
@@ -75,21 +71,17 @@ test('the same geography can be read under every climate layer', async ({ page }
 	// Biomes are vector shapes, with the raster reduced to shading over them.
 	await chooseMap(page, 'biomes');
 	await expect
-		.poll(
-			async () =>
-				page.evaluate(
-					() =>
-						new Set(
-							window.__atlas001Map.querySourceFeatures('biome-map').map((f) => f.properties?.color)
-						).size
-				),
-			{ timeout: 15_000 }
+		.poll(async () =>
+			page.evaluate(
+				() =>
+					new Set(
+						window.__atlas001Map.querySourceFeatures('biome-map').map((f) => f.properties?.color)
+					).size
+			)
 		)
 		.toBeGreaterThan(3);
 	// The raster is shading only: black and white at varying strength.
-	await expect
-		.poll(async () => (await rasterFingerprint(page)).colours, { timeout: 15_000 })
-		.toBeLessThanOrEqual(2);
+	await expect.poll(async () => (await rasterFingerprint(page)).colours).toBeLessThanOrEqual(2);
 
 	// Relief is drawn from its own tiles, coloured and shaded there, with no
 	// field raster over it.
@@ -159,9 +151,7 @@ test('retuning biomes does not recompute the climate', async ({ page }) => {
 	await expect(page.getByTestId('stage-biomes')).toHaveAttribute('data-state', 'dirty');
 
 	await page.getByTestId('run-all').click();
-	await expect(page.getByTestId('stage-biomes')).toHaveAttribute('data-state', 'valid', {
-		timeout: 30_000
-	});
+	await expect(page.getByTestId('stage-biomes')).toHaveAttribute('data-state', 'valid');
 });
 
 test('runs the climate in a web worker', async ({ page }) => {

@@ -17,9 +17,7 @@ async function openApp(page: Page): Promise<void> {
 async function generateWorld(page: Page): Promise<void> {
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['controlPoints', 'regions', 'landMask', 'height']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 30_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	// The default view hides region borders and handles; these tests use them.
 	await showRegionsAndPoints(page);
@@ -120,9 +118,7 @@ test('a terrain parameter change recomputes only what depends on it', async ({ p
 	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'dirty');
 
 	await page.getByTestId('run-all').click();
-	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid', {
-		timeout: 30_000
-	});
+	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid');
 });
 
 test('a sea level change dirties the land mask and everything below it', async ({ page }) => {
@@ -140,9 +136,7 @@ test('a sea level change dirties the land mask and everything below it', async (
 
 	const landBefore = await countLand(page);
 	await page.getByTestId('run-all').click();
-	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid', {
-		timeout: 30_000
-	});
+	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid');
 	// A higher sea level drowns land, never creates it.
 	expect(await countLand(page)).toBeLessThanOrEqual(landBefore);
 });
@@ -191,9 +185,7 @@ test('a manual land override survives regeneration', async ({ page }) => {
 	await expect(page.getByTestId('region-id')).toHaveText(regionId);
 	await page.getByTestId('toggle-land').click();
 	await expect(page.getByTestId('edit-count')).toHaveText('1');
-	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid', {
-		timeout: 30_000
-	});
+	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid');
 
 	// Regenerating the land mask replays the override instead of losing it.
 	await openStage(page, 'landMask');

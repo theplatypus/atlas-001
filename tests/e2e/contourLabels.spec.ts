@@ -17,8 +17,6 @@ declare global {
 	}
 }
 
-test.setTimeout(120_000);
-
 /** Requests to any origin but the app's, and console errors, from the page's start. */
 function watch(page: Page) {
 	const app = new URL(test.info().project.use.baseURL!).origin;
@@ -45,18 +43,14 @@ async function generate(page: Page, size?: string): Promise<void> {
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	if (size) await page.getByTestId('world-size').selectOption(size);
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	await page.waitForFunction(() => Boolean((window as unknown as Hooks).__atlas001Detail()));
 }
 
 /** Waits for the camera to stop and every tile in view to load and draw. */
 async function settle(page: Page): Promise<void> {
 	await page.waitForFunction(
-		() => !window.__atlas001Map.isMoving() && window.__atlas001Map.areTilesLoaded(),
-		undefined,
-		{ timeout: 30_000 }
+		() => !window.__atlas001Map.isMoving() && window.__atlas001Map.areTilesLoaded()
 	);
 	await page.evaluate(
 		() =>
@@ -86,7 +80,7 @@ const summit = (page: Page) =>
 	});
 
 async function jump(page: Page, center: [number, number], zoom: number): Promise<void> {
-	await page.evaluate(([c, z]) => window.__atlas001Map.jumpTo({ center: c, zoom: z }), [
+	await page.evaluate(([c, z]) => void window.__atlas001Map.jumpTo({ center: c, zoom: z }), [
 		center,
 		zoom
 	] as const);
@@ -227,7 +221,7 @@ test('"Contour heights" is offered beside the contour style, only with contours'
 	await expect(page.getByTestId('contour-labels')).toBeChecked();
 });
 
-test('labels show in both styles, on the globe and in 3D relief', async ({ page }) => {
+test('labels show in both styles', async ({ page }) => {
 	const seen = watch(page);
 	await generate(page, 'planet');
 	const top = await summit(page);
@@ -246,11 +240,20 @@ test('labels show in both styles, on the globe and in 3D relief', async ({ page 
 	// differently, but on the same levels.
 	expect([...new Set(illuminated.map((l) => l.level))].every((l) => plain.has(l))).toBe(true);
 
+	expect(seen.foreign).toEqual([]);
+	expect(seen.errors).toEqual([]);
+});
+
+test('labels show on the globe and in 3D relief', async ({ page }) => {
+	const seen = watch(page);
+	await generate(page, 'planet');
+	const top = await summit(page);
+	const z = await threshold(page);
+
+	// A planet opens on the globe.
 	await openLayers(page);
-	await page.getByTestId('projection-globe').click();
+	await expect(page.getByTestId('projection-globe')).toHaveAttribute('aria-pressed', 'true');
 	await closeLayers(page);
-	await settle(page);
-	// Turning the globe on frames the whole planet; back to the range.
 	await jump(page, top, z - 1);
 	await expect.poll(async () => (await labels(page, 'contour-label')).length).toBeGreaterThan(0);
 	expectIndexHeights(await labels(page, 'contour-label'));

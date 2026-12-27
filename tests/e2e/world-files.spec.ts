@@ -48,7 +48,7 @@ test('reloading a recipe', async ({ page }) => {
 	const { world: original } = await worldSerializer.decode(await readFile(FIXTURE));
 	const made = Buffer.from(await worldSerializer.encode(original, { kind: 'recipe' }));
 	await importFile(page, { name: 'made.recipe.world', mimeType: 'text/plain', buffer: made });
-	await expect(page.getByTestId('status')).toHaveText(/^Loaded recipe/, { timeout: 40_000 });
+	await expect(page.getByTestId('status')).toHaveText(/^Loaded recipe/);
 	const counts = ['region-node-count', 'region-edge-count', 'geometry-count'];
 	const before = await Promise.all(counts.map((id) => page.getByTestId(id).innerText()));
 	const download = await clickDownload(page, 'export-recipe');
@@ -59,9 +59,7 @@ test('reloading a recipe', async ({ page }) => {
 	// Opened by the same build, it gives the same world.
 	await openApp(page);
 	await importFile(page, { name: 'a.recipe.world', mimeType: 'text/plain', buffer: recipe });
-	await expect(page.getByTestId('status')).toHaveText(/^Loaded recipe "[^"]*"\.$/, {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('status')).toHaveText(/^Loaded recipe "[^"]*"\.$/);
 	await expect(page.getByTestId('edit-count')).toHaveText('2');
 	for (const [i, id] of counts.entries()) {
 		await expect(page.getByTestId(id)).toHaveText(before[i]!);
@@ -77,8 +75,7 @@ test('reloading a recipe', async ({ page }) => {
 	const buffer = Buffer.from(await packContainer(header, []));
 	await importFile(page, { name: 'b.recipe.world', mimeType: 'text/plain', buffer });
 	await expect(page.getByTestId('status')).toHaveText(
-		/^Loaded recipe "[^"]*"; regenerated with differences in: Rivers\.$/,
-		{ timeout: 40_000 }
+		/^Loaded recipe "[^"]*"; regenerated with differences in: Rivers\.$/
 	);
 });
 

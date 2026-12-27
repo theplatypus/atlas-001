@@ -38,9 +38,7 @@ async function generate(page: Page): Promise<void> {
 	// Wait for the whole pipeline, not just the regions: later stages keep the
 	// store busy and would swallow the next interaction.
 	for (const stage of ['controlPoints', 'regions', 'landMask', 'height']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 30_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	// The default view hides region borders and handles; these tests use them.
 	await showRegionsAndPoints(page);
@@ -310,9 +308,7 @@ test('a planet opens on the globe and fits the pane', async ({ page }) => {
 	await openApp(page);
 	await page.getByTestId('world-size').selectOption('planet');
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-rivers')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-rivers')).toHaveAttribute('data-state', 'valid');
 
 	await openLayers(page);
 	await expect(page.getByTestId('projection-globe')).toHaveAttribute('aria-pressed', 'true');
@@ -334,12 +330,21 @@ test('a planet opens on the globe and fits the pane', async ({ page }) => {
 	});
 	expect(framed.diameter).toBeLessThan(framed.shortest * 0.85);
 	expect(framed.diameter).toBeGreaterThan(framed.shortest * 0.7);
+});
 
-	// Flat, once chosen, is kept for the next planet; a region is always flat.
+test('the flat map, once chosen, is kept for the next planet; a region is always flat', async ({
+	page
+}) => {
+	await openApp(page);
+	await page.getByTestId('world-size').selectOption('planet');
+	await page.getByTestId('apply-seed').click();
+	await expect(page.getByTestId('stage-rivers')).toHaveAttribute('data-state', 'valid');
+	await openLayers(page);
+
 	const generate = async () => {
 		await page.getByTestId('apply-seed').click();
 		await expect(page.getByTestId('world-placeholder')).toBeVisible();
-		await expect(page.getByTestId('world-placeholder')).toHaveCount(0, { timeout: 40_000 });
+		await expect(page.getByTestId('world-placeholder')).toHaveCount(0);
 		// Clicking outside the layers panel closed it.
 		await openLayers(page);
 	};

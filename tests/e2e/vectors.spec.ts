@@ -13,9 +13,7 @@ async function generateWorld(page: Page): Promise<void> {
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
 	for (const stage of ['landMask', 'height', 'coastline', 'relief', 'biomeMap']) {
-		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid', {
-			timeout: 40_000
-		});
+		await expect(page.getByTestId(`stage-${stage}`)).toHaveAttribute('data-state', 'valid');
 	}
 	// The default view hides region borders and handles; these tests use them.
 	await showRegionsAndPoints(page);
@@ -37,9 +35,7 @@ test('draws the traced coastline by default', async ({ page }) => {
 	await openLayers(page);
 	await expect(page.getByTestId('show-coastline')).toBeChecked();
 	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('coastline').length > 0,
-		undefined,
-		{ timeout: 20_000 }
+		() => window.__atlas001Map.querySourceFeatures('coastline').length > 0
 	);
 	expect(await featureCount(page, 'coastline', 'shore')).toBeGreaterThan(0);
 	expect(await page.evaluate(() => Boolean(window.__atlas001Map.getLayer('coastline-line')))).toBe(
@@ -51,9 +47,7 @@ test('the default view: contours on, no region borders, no handles', async ({ pa
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-relief')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-relief')).toHaveAttribute('data-state', 'valid');
 	await openLayers(page);
 	await expect(page.getByTestId('show-contours')).toBeChecked();
 	await expect(page.getByTestId('show-regions')).not.toBeChecked();
@@ -63,20 +57,12 @@ test('the default view: contours on, no region borders, no handles', async ({ pa
 		page.evaluate((id) => window.__atlas001Map.getLayoutProperty(id, 'visibility'), layer);
 	expect(await visible('region-line')).toBe('none');
 	expect(await visible('control-points')).toBe('none');
-	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('contours').length > 0,
-		undefined,
-		{ timeout: 20_000 }
-	);
+	await page.waitForFunction(() => window.__atlas001Map.querySourceFeatures('contours').length > 0);
 });
 
 test('contour lines and the coast can be hidden', async ({ page }) => {
 	await generateWorld(page);
-	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('contours').length > 0,
-		undefined,
-		{ timeout: 20_000 }
-	);
+	await page.waitForFunction(() => window.__atlas001Map.querySourceFeatures('contours').length > 0);
 	const kinds = await page.evaluate(() =>
 		[
 			...new Set(
@@ -122,9 +108,7 @@ test('contour lines and the coast can be hidden', async ({ page }) => {
 	await page.getByTestId('show-coastline').uncheck();
 	await closeLayers(page);
 	await page.waitForFunction(
-		() => window.__atlas001Map.getLayoutProperty('coastline-line', 'visibility') === 'none',
-		undefined,
-		{ timeout: 20_000 }
+		() => window.__atlas001Map.getLayoutProperty('coastline-line', 'visibility') === 'none'
 	);
 });
 
@@ -144,9 +128,7 @@ test('draws relief from its tiles and biomes as vector shapes, each in its own v
 
 	await chooseMap(page, 'biomes');
 	await page.waitForFunction(
-		() => window.__atlas001Map.querySourceFeatures('biome-map').length > 0,
-		undefined,
-		{ timeout: 20_000 }
+		() => window.__atlas001Map.querySourceFeatures('biome-map').length > 0
 	);
 	expect(await visible('biome-water')).toBe(true);
 	expect(await visible('relief-raster')).toBe(false);
@@ -165,9 +147,7 @@ test('biomes follow the climate by default, or the regions when the stage says s
 
 	const shapes = await showParam(page, 'biomes', 'biomes', 'shapes');
 	await shapes.selectOption('regions');
-	await expect(page.getByTestId('stage-biomes')).toHaveAttribute('data-state', 'valid', {
-		timeout: 20_000
-	});
+	await expect(page.getByTestId('stage-biomes')).toHaveAttribute('data-state', 'valid');
 	await expect.poll(() => visibility('region-biome')).toBe('visible');
 	await expect.poll(() => visibility('biome-land')).toBe('none');
 	// The pipeline panel is outside the menu, so using it closed the menu.

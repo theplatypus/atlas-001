@@ -19,28 +19,21 @@ declare global {
 	}
 }
 
-test.setTimeout(90_000);
-
 async function generate(page: Page): Promise<void> {
 	await page.setViewportSize({ width: 1200, height: 800 });
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	await page.waitForFunction(() => Boolean(window.__atlas001Detail()));
 }
 
 /** A point on the stored shore. */
 async function shorePoint(page: Page): Promise<[number, number]> {
-	await page.waitForFunction(
-		() =>
-			window.__atlas001Map
-				.querySourceFeatures('coastline')
-				.some((f) => f.properties?.part === 'shore'),
-		undefined,
-		{ timeout: 20_000 }
+	await page.waitForFunction(() =>
+		window.__atlas001Map
+			.querySourceFeatures('coastline')
+			.some((f) => f.properties?.part === 'shore')
 	);
 	return page.evaluate(() => {
 		const shore = window.__atlas001Map
@@ -56,13 +49,18 @@ async function shorePoint(page: Page): Promise<[number, number]> {
 }
 
 async function zoomTo(page: Page, center: [number, number], zoom: number): Promise<void> {
+	// Idle, not `areTilesLoaded`: that is still true of the tiles from before
+	// the move until the map asks for new ones, a frame later.
 	await page.evaluate(
-		([c, z]) => window.__atlas001Map.jumpTo({ center: c as [number, number], zoom: z as number }),
+		([c, z]) =>
+			new Promise<void>((resolve) => {
+				const map = window.__atlas001Map;
+				map.jumpTo({ center: c as [number, number], zoom: z as number });
+				map.once('idle', () => resolve());
+				map.triggerRepaint();
+			}),
 		[center, zoom] as const
 	);
-	await page.waitForFunction(() => window.__atlas001Map.areTilesLoaded(), undefined, {
-		timeout: 30_000
-	});
 }
 
 /** Rendered shore vertices per degree of length, from close-zoom tiles. */
@@ -98,10 +96,10 @@ test('close zoom draws the coast from tiles, finer as one zooms in', async ({ pa
 		threshold
 	);
 	await zoomTo(page, shore, threshold);
-	await expect.poll(() => shoreDensity(page), { timeout: 20_000 }).toBeGreaterThan(0);
+	await expect.poll(() => shoreDensity(page)).toBeGreaterThan(0);
 	const coarse = await shoreDensity(page);
 	await zoomTo(page, shore, threshold + 4);
-	await expect.poll(() => shoreDensity(page), { timeout: 20_000 }).toBeGreaterThan(coarse * 4);
+	await expect.poll(() => shoreDensity(page)).toBeGreaterThan(coarse * 4);
 });
 
 test('tiles follow the world when it changes while zoomed in', async ({ page }) => {
@@ -115,7 +113,7 @@ test('tiles follow the world when it changes while zoomed in', async ({ page }) 
 		);
 	const before = await url();
 	expect(before).toMatch(/^wb:\/\/vector\/\d+\//);
-	await expect.poll(() => shoreDensity(page), { timeout: 20_000 }).toBeGreaterThan(0);
+	await expect.poll(() => shoreDensity(page)).toBeGreaterThan(0);
 	// Move the control point nearest the view's centre.
 	await showRegionsAndPoints(page);
 	const point = await page.evaluate(() => {
@@ -149,17 +147,13 @@ test('tiles follow the world when it changes while zoomed in', async ({ page }) 
 	await page.mouse.move(target.x + 60, target.y + 40, { steps: 8 });
 	await page.mouse.up();
 	await expect(page.getByTestId('edit-count')).toHaveText('1');
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
-	await expect.poll(url, { timeout: 20_000 }).not.toBe(before);
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
+	await expect.poll(url).not.toBe(before);
 	// The rivers drawn are the new world's.
 	const place = (await riverPlaces(page, threshold + 2))[0]!;
 	await zoomTo(page, place.at, threshold + 2);
 	await expect
-		.poll(() => drawn(page, ['rivers-detail', 'rivers-intermittent-detail'], 'edgeId'), {
-			timeout: 20_000
-		})
+		.poll(() => drawn(page, ['rivers-detail', 'rivers-intermittent-detail'], 'edgeId'))
 		.toContain(place.id);
 	const known = await page.evaluate(() => window.__atlas001Detail()!.rivers.map((r) => r.id));
 	for (const id of await drawn(page, ['rivers-detail', 'rivers-intermittent-detail'], 'edgeId')) {
@@ -271,11 +265,9 @@ test('the relief map is drawn from relief tiles, shaded or not as asked', async 
 	const threshold = await page.evaluate(() => window.__atlas001Detail()!.thresholdZoom);
 	await zoomTo(page, [lon, lat], 2);
 	await zoomTo(page, [lon, lat], threshold + 3);
+	await expect.poll(async () => Math.min(...(await loaded()))).toBeLessThanOrEqual(3);
 	await expect
-		.poll(async () => Math.min(...(await loaded())), { timeout: 20_000 })
-		.toBeLessThanOrEqual(3);
-	await expect
-		.poll(async () => Math.max(...(await loaded())), { timeout: 20_000 })
+		.poll(async () => Math.max(...(await loaded())))
 		.toBeGreaterThanOrEqual(Math.floor(threshold + 3));
 	expect(await page.evaluate(() => window.__atlas001Map.getLayer('elevation-raster'))).toBeFalsy();
 	expect(await tileUrl()).toContain('shade=1');
@@ -286,9 +278,7 @@ test('the relief map is drawn from relief tiles, shaded or not as asked', async 
 	await page.getByTestId('hillshade').uncheck();
 	await closeLayers(page);
 	await expect.poll(tileUrl).toContain('shade=0');
-	await expect
-		.poll(async () => (await loaded()).length, { timeout: 20_000 })
-		.toBeGreaterThan(before);
+	await expect.poll(async () => (await loaded()).length).toBeGreaterThan(before);
 
 	// Any other field map is an image of the field, with the relief tiles hidden.
 	await openLayers(page);
@@ -309,9 +299,7 @@ test('relief tiles cover a world of a new size, not the first one', async ({ pag
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('welcome-size').selectOption('continent');
 	await page.getByTestId('welcome-generate').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 40_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 	await expect
 		.poll(() =>
 			page.evaluate(
@@ -458,15 +446,13 @@ test('close up, rivers, lakes and sea ice are drawn from tiles', async ({ page }
 	const river = (await riverPlaces(page, zoom))[0]!;
 	await zoomTo(page, river.at, zoom);
 	const rivers = ['rivers-detail', 'rivers-intermittent-detail'];
-	await expect.poll(() => drawn(page, rivers, 'edgeId'), { timeout: 20_000 }).toContain(river.id);
+	await expect.poll(() => drawn(page, rivers, 'edgeId')).toContain(river.id);
 	expect(await drawn(page, ['rivers', 'rivers-intermittent'], 'edgeId')).toEqual([]);
 
 	const lake = await placeInLake(page, zoom);
 	expect(lake).toBeTruthy();
 	await zoomTo(page, [lake!.x, lake!.y], zoom);
-	await expect
-		.poll(() => drawn(page, ['lake-fill-detail'], 'lakeId'), { timeout: 20_000 })
-		.toContain(lake!.id);
+	await expect.poll(() => drawn(page, ['lake-fill-detail'], 'lakeId')).toContain(lake!.id);
 	expect(await drawn(page, ['lake-fill'], 'lakeId')).toEqual([]);
 
 	// Hidden from the menu, they are hidden up close too.
@@ -482,9 +468,7 @@ test('a river clicked up close is selected, with its path to the mouth', async (
 	const river = (await riverPlaces(page, zoom))[0]!;
 	await zoomTo(page, river.at, zoom);
 	await expect
-		.poll(() => drawn(page, ['rivers-detail', 'rivers-intermittent-detail'], 'edgeId'), {
-			timeout: 20_000
-		})
+		.poll(() => drawn(page, ['rivers-detail', 'rivers-intermittent-detail'], 'edgeId'))
 		.toContain(river.id);
 	const screen = await page.evaluate((at) => {
 		const map = window.__atlas001Map;
@@ -494,12 +478,8 @@ test('a river clicked up close is selected, with its path to the mouth', async (
 	}, river.at);
 	await page.mouse.click(screen.x, screen.y);
 	await expect(page.getByTestId('river-edge-id')).toHaveText(river.id);
-	await expect
-		.poll(() => drawn(page, ['river-selected-detail'], 'edgeId'), { timeout: 20_000 })
-		.toEqual([river.id]);
-	await expect
-		.poll(() => drawn(page, ['river-path-detail'], 'edgeId'), { timeout: 20_000 })
-		.toContain(river.id);
+	await expect.poll(() => drawn(page, ['river-selected-detail'], 'edgeId')).toEqual([river.id]);
+	await expect.poll(() => drawn(page, ['river-path-detail'], 'edgeId')).toContain(river.id);
 });
 
 test('a pin on a lake reports its water level and the depth of water there', async ({ page }) => {

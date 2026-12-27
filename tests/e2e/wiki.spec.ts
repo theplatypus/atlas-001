@@ -12,9 +12,7 @@ async function generateWorld(page: Page): Promise<void> {
 	await page.goto('/');
 	await page.waitForFunction(() => Boolean(window.__atlas001Map));
 	await page.getByTestId('apply-seed').click();
-	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid', {
-		timeout: 60_000
-	});
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
 }
 
 /** Whether a section's heading sits inside the wiki's scrolling page, in view. */
@@ -73,7 +71,7 @@ test('Escape closes the wiki only, and gives focus back', async ({ page }) => {
 	await expect(async () => {
 		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 		await expect(page.getByTestId('region-inspector')).toBeVisible({ timeout: 1_000 });
-	}).toPass({ timeout: 10_000 });
+	}).toPass();
 	const region = await page.getByTestId('region-id').innerText();
 
 	await openTopic(page, 'climate');
