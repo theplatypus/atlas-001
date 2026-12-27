@@ -3,7 +3,7 @@
 ## 1. Early
 
 - [ ] 1.1 Run the short browser suite (design §5) in Firefox and WebKit, and by hand in Safari. Verify by listing what fails here, each with a fix or a "not supported".
-- [ ] 1.2 **Owner:** choose the host and the address. Verify that both are written in the design.
+- [x] 1.2 **Owner:** choose the host and the address. Verify that both are written in the design.
 
 ## 2. In the app
 
@@ -14,10 +14,10 @@
 ## 3. Docs
 
 - [ ] 3.1 Move the README's text to `docs/architecture.md` and write the user's README. Verify that no link in either is broken, that the README is under 150 lines, and that someone who has never seen the project gets a world on screen and exported by following it.
-- [ ] 3.2 Extend the version rule of `CLAUDE.md` to 1.x, and write the release checklist: checks, `npm run budget`, a world saved by the version before, browsers, headers.
+- [ ] 3.2 Extend the version rule of `CLAUDE.md` to 1.x, and write the release checklist: checks, `npm run budget`, a world saved by the version before, browsers.
 
 ## 4. Publish
 
-- [ ] 4.1 Add the headers file and publishing from a tag. Verify with "Threads share memory" and "Nothing from elsewhere" on the preview address, and by rolling back once.
-- [ ] 4.2 Go through the release checklist on the preview address with a region, a continent and a planet, and record it.
+- [ ] 4.1 Verify "The same world without shared memory" and "Nothing from elsewhere" on the published site, and roll back once.
+- [ ] 4.2 Go through the release checklist on the published site with a region, a continent and a planet, and record it.
 - [ ] 4.3 Run `openspec validate release-v1 --strict`, set the version to 1.0.0, and tag `v1.0.0` once the owner agrees. Verify that the published About panel says 1.0.0.

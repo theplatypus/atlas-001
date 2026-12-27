@@ -25,16 +25,16 @@ Nine OpenSpec changes cover it. Each can be reviewed, built and merged alone. No
 
 The proposals assume an answer to each. Another answer changes the change named.
 
-| Decision             | Assumed                                                                                                              | Changes                           |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| Planets in v1        | Shipped, marked as a preview; `spherical-grid` comes after                                                           | `release-v1`                      |
-| Generation time      | The limits become what the app does today (1.5, 2.2 and 6.5 s) and catch anything slower; 1, 2 and 5 s stay as goals | `run-checks-in-ci`                |
-| Replacing a world    | No question asked, since the one before is kept                                                                      | `keep-worlds-safe`                |
-| Same seed, new lakes | Accepted, as for earlier river fixes                                                                                 | `connect-lakes`                   |
-| Languages            | English for everyone until French is chosen, whatever the browser prefers; the owner reads the French                | `add-languages`, `translate-wiki` |
-| Units                | Metric in both languages; only how they are written changes                                                          | `add-languages`                   |
-| Hosting              | Code on GitHub, `theplatypus/atlas-001`, public; site on Cloudflare Pages                                            | `run-checks-in-ci`, `release-v1`  |
-| Licence              | Settled: MIT                                                                                                         | `release-v1`                      |
+| Decision             | Assumed                                                                                                               | Changes                           |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Planets in v1        | Shipped, marked as a preview; `spherical-grid` comes after                                                            | `release-v1`                      |
+| Generation time      | The limits become what the app does today (1.5, 2.2 and 6.5 s) and catch anything slower; 1, 2 and 5 s stay as goals  | `run-checks-in-ci`                |
+| Replacing a world    | No question asked, since the one before is kept                                                                       | `keep-worlds-safe`                |
+| Same seed, new lakes | Accepted, as for earlier river fixes                                                                                  | `connect-lakes`                   |
+| Languages            | English for everyone until French is chosen, whatever the browser prefers; the owner reads the French                 | `add-languages`, `translate-wiki` |
+| Units                | Metric in both languages; only how they are written changes                                                           | `add-languages`                   |
+| Hosting              | Code on GitHub, `theplatypus/atlas-001`, public; site on GitHub Pages, `theplatypus.github.io/atlas-001`, from `main` | `run-checks-in-ci`, `release-v1`  |
+| Licence              | Settled: MIT                                                                                                          | `release-v1`                      |
 
 ## Left out of v1
 

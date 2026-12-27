@@ -2,14 +2,14 @@
 
 ## ADDED Requirements
 
-### Requirement: The published app generates at full speed
+### Requirement: The published app stands on its own
 
-The app SHALL be published so that its generation threads share one copy of a world's fields, as they do in development. It SHALL load everything it needs from the address it is served from, and nothing from elsewhere.
+The published app SHALL generate the same worlds as in development, whether or not its host lets generation threads share memory. It SHALL load everything it needs from the address it is served from, and nothing from elsewhere.
 
-#### Scenario: Threads share memory
+#### Scenario: The same world without shared memory
 
-- **WHEN** the published app is opened
-- **THEN** the page is isolated from other origins, and the threads share a world's fields rather than copying them
+- **WHEN** a seed is generated in the published app, on a host that does not isolate the page from other origins
+- **THEN** the world is the one the same seed and parameters give in development
 
 #### Scenario: Nothing from elsewhere
 
