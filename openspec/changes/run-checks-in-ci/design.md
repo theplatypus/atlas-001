@@ -24,7 +24,7 @@ The unit suite adds up to about 2,500 s of tests, run in 284 s on 11 workers. Th
 **Non-Goals:**
 
 - A speed check in CI. Shared runners vary too much for limits this tight.
-- Raising test timeouts to hide slow tests.
+- Using timeouts to check speed.
 
 ## Decisions
 
@@ -40,9 +40,21 @@ The limits are 11 to 18% above the measured medians. Single runs vary by up to 4
 
 ### 2. Fewer workers for the unit suite
 
-Cap Vitest's workers on many-core machines so world-generating files stop starving each other, and pick the number by measurement: the highest that passes three times in a row.
+Cap Vitest's workers on many-core machines so world-generating files stop starving each other, and pick the number by measurement: 6, which passed three times in a row in 190 to 194 s, with a load average of about 17. That is also faster than 8, which took 211 to 274 s and failed once in three, on limits since removed. 11 workers took 284 s.
 
-### 3. CI in four kinds of job
+Most failures under load were time limits of 20 to 60 s, on tests that take 5 to 30 s alone. Raising each one would only move the problem, and the spec asks for unit tests that do not depend on the machine's speed. So a test no longer has a limit of its own: one limit of 3 minutes, for all, ends a test that hangs. Speed is checked by `npm run budget`, which also gains the one speed check that was still among the unit tests (finishing erosion's nine passes).
+
+The longest of them, "leaves valley floors as they are", went from 36 s to 7 s by checking the valleys within 75 km of the summit rather than 150 km: 263 places, where it asks for more than 30.
+
+### 3. Tests never send the map back
+
+The end-to-end timeout was not load. Sixteen calls ended in one of the map's setters, which return the map, so Playwright wrote all of it out as text: seconds each time, and a failure when it passed 512 MB. They now return nothing, and a lint rule refuses the pattern. The two longest planet tests are also split in two.
+
+The zoom tests also waited for the wrong thing. After a move they waited until all tiles were loaded, which is still true of the tiles from before the move until the map asks for new ones. They now wait for the map to be idle.
+
+As in the unit tests, single limits are gone: 1 minute for something to appear, 3 for a test. The one test that measures speed, the tile budget, is marked `@speed` and left out of CI.
+
+### 4. CI in four kinds of job
 
 - `static`: types, lint, build;
 - `unit`: Vitest's `--shard`, in 4 parts;
@@ -50,6 +62,12 @@ Cap Vitest's workers on many-core machines so world-generating files stop starvi
 - `checks`: passes only when the others do, so a branch rule needs one name.
 
 The Playwright web server builds the app itself, so each part builds once. That takes about 5 s, so sharing the build is not worth the wiring.
+
+### 5. Publishing after the checks
+
+`pages.yml` builds the site for the folder GitHub Pages serves it from and deploys it. `checks.yml` calls it once `checks` passes on a push to `main`, so a commit that fails is never published. It can also be run by hand.
+
+The folder comes from GitHub through `BASE_PATH`, so a domain of its own later needs no change to the code. Without it, as in development and in the tests, the app is served from the root.
 
 ## Risks / Trade-offs
 

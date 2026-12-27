@@ -44,10 +44,12 @@ docs(openspec): archive erosion-noise
   1. `npm version minor --no-git-tag-version` (or `patch`) sets the version in both files and rewrites `CHANGELOG.md`.
   2. Commit the three files as the branch's last commit, `chore(release): v<version>`.
   3. Fast-forward `main` to the branch, then tag that commit with a lightweight tag, `git tag v<version>`.
-- Push `main` and the tag only when asked.
+- Push `main` and the tag only when asked. A push to `main` also publishes the site, https://theplatypus.github.io/atlas-001/, once its checks pass.
 
 ### Merging branches into `main`
 
+- Merge a branch only when its checks pass: `npm run check`, `npm run lint`, `npm test`, `npm run build` and `npm run test:e2e`. GitHub runs them on every push (`.github/workflows/checks.yml`), and its `checks` job passes only when all of them do.
+- A change that touches a generation stage also passes `npm run budget`, on the reference machine with little else running. GitHub does not check it.
 - Prefer a fast-forward (`git merge --ff-only <branch>`) when the branch is ahead of `main`; its commits must then already follow the format above.
 - When a real merge commit is needed, keep it as an explicit merge commit (`--no-ff`) titled:
 

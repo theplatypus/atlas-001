@@ -177,8 +177,12 @@ npm test           # unit tests (vitest)
 npm run test:e2e   # end-to-end tests (playwright)
 npm run check      # svelte-check, TypeScript strict
 npm run lint       # eslint + prettier
+npm run budget     # generation time against its budgets, on a quiet machine
 npm run calibrate  # the relief skeleton measured against real ranges
 ```
+
+GitHub runs the checks on every push, and publishes `main` to
+https://theplatypus.github.io/atlas-001/ when they pass.
 
 ## Layout
 
@@ -781,11 +785,13 @@ checksum tells which chunk of a damaged file is broken. The code is in
   `Cross-Origin-Embedder-Policy: require-corp`, as `npm run dev` and
   `npm run preview` do. Without them each thread gets its own copy, which is
   slower but gives the same world.
-- Generation has a time budget, measured by `npm run bench` on the three
-  presets: a region within 1 s, a continent within 2 s, a planet within 5 s.
-  In the browser a region takes about 1.2 s, a continent 1.7 to 1.9 s and a
-  planet about 5.4 s. The budget test runs on one thread, where all three are
-  over; `docs/relief-skeleton/performance.md` records where the time goes.
+- Generation has a time budget, checked by `npm run budget` on the three
+  presets: a region within 1.5 s, a continent within 2.2 s, a planet within
+  6.5 s, on threads and on the reference machine (an Apple M3 Pro). These are
+  set just above what generation takes, to catch it getting slower. The goals
+  are 1, 2 and 5 s; `docs/relief-skeleton/performance.md` records where the
+  time goes. Neither the unit tests nor GitHub check them, since they only
+  mean something on that machine.
 - Water spreads over several neighbours only on open ground that has not
   gathered a channel. From there on, and in filled hollows and the skeleton's
   valleys, routing is D8: each cell sends all its water to one neighbour, which

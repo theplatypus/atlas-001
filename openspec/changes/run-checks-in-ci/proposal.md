@@ -21,6 +21,7 @@ This comes first so that every other v1 change is judged by checks that mean som
 - **The budgets are measured as the app runs, on threads, and set from what it does today:** 1.5 s for a region, 2.2 s for a continent and 6.5 s for a planet, of which 3.2 s for its relief and river stages. A run over them fails. Today's 1 s, 2 s and 5 s stay written down as goals.
 - **`npm test` and `npm run test:e2e` pass on an otherwise idle reference machine**, with a limit on how many worlds are generated at once.
 - **CI on every push and pull request** runs types, lint, unit tests, the build and the end-to-end tests, the slow suites split into parallel parts.
+- **The site is published by the same run**: a push to `main` whose checks pass goes to GitHub Pages, at `https://theplatypus.github.io/atlas-001/`.
 - **Before any of it, a first push** to `theplatypus/atlas-001` on GitHub. Until then the only copy of the project is on one machine.
 
 ## Capabilities
@@ -35,7 +36,7 @@ _None._
 
 ## Impact
 
-- **Code:** `.prettierignore`, `package.json` scripts, `vite.config.ts`, `playwright.config.ts`, `tests/unit/budget.test.ts` (moved out of the unit suite), `src/lib/world/bench/benchmark.ts` (limits), `scripts/bench.ts`, and a new `.github/workflows/checks.yml`.
+- **Code:** `.prettierignore`, `package.json` scripts, `vite.config.ts`, `playwright.config.ts`, `tests/unit/budget.test.ts` (moved out of the unit suite), `src/lib/world/bench/benchmark.ts` (limits), `scripts/bench.ts`, `svelte.config.js` (the folder the site is served from), and new `.github/workflows/checks.yml` and `pages.yml`.
 - **Docs:** the README's commands and its "Generation has a time budget" note, and `CLAUDE.md`, which gains the rule that a branch is merged with its checks passing.
-- **Not in this change:** making generation faster, and deploying (see `release-v1`).
+- **Not in this change:** making generation faster.
 - **Assumption:** the code is hosted on GitHub.
