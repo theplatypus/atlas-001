@@ -106,12 +106,34 @@ export const en = {
 		random: 'Generate a world from a random seed',
 		size: 'Size',
 		generate: 'Generate new world',
-		help: 'Discards the current world and runs the whole pipeline on this seed.',
+		help: 'Runs the whole pipeline on this seed.',
+		helpKept: 'The world on the map now is kept.',
 		export: 'Export',
 		exportRecipe: 'Export recipe',
 		recipeHint:
 			'Only the seed, parameters and edits: a small file to share, regenerated when it is opened',
 		import: 'Import'
+	},
+	/** Worlds saved in the browser. */
+	savedWorlds: {
+		continue: 'Continue',
+		recent: 'Recent worlds',
+		others: 'Other recent worlds',
+		states: { saved: 'Saved', saving: 'Saving…', unsaved: 'Not saved yet' },
+		cannotSave: 'Cannot be saved here',
+		onMap: 'On the map',
+		open: (seed: string) => `Open world "${seed}"`,
+		remove: 'Remove from this browser',
+		removeWorld: (seed: string) => `Remove world "${seed}" from this browser`,
+		customSize: (width: string, height: string) => `Custom (${width} x ${height})`,
+		kept: (seed: string) => `World "${seed}" was kept.`,
+		goBack: 'Go back to it',
+		confirmLoss:
+			'This browser cannot save worlds, and there are edits that were not exported. Replace the world and lose them?',
+		problems: {
+			full: 'This browser has no room left to save worlds. Export the ones you want to keep.',
+			refused: 'This browser cannot save worlds. Export the ones you want to keep.'
+		}
 	},
 	size: {
 		custom: 'Custom…',
@@ -447,6 +469,8 @@ export const en = {
 		setToLand: (id: string) => `${id} set to land.`,
 		setToOcean: (id: string) => `${id} set to ocean.`,
 		loadingRecipe: (name: string) => `Loading recipe "${name}"…`,
+		openingSaved: 'Opening the saved world…',
+		backToWorld: (name: string) => `Back to world "${name}".`,
 		loadedWorld: (name: string) => `Loaded world "${name}".`,
 		loadedRecipe: (name: string) => `Loaded recipe "${name}".`,
 		recipeDiffers: (name: string, stages: string) =>
@@ -465,6 +489,7 @@ export const en = {
 	errors: {
 		exportFailed: (why: string) => `Export failed: ${why}`,
 		importFailed: (why: string) => `Import failed: ${why}`,
+		openFailed: (why: string) => `Could not open the saved world: ${why}`,
 		notWorld: 'Not a world file',
 		damaged: (cause: string) => `The world file is damaged: ${cause}`,
 		newer: (version: number) =>

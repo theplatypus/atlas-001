@@ -562,6 +562,8 @@ output hashes, entity counts.
 - "Remove point" in the inspector deletes one.
 - Export/Import round-trips the whole world, including the edit log (see
   [World files](#world-files)).
+- The world is saved in the browser a second after each run or edit, and the
+  ones it replaces are kept: see [Saved worlds](#saved-worlds).
 
 - "Language" switches between English and French, on the welcome card and in the
   preferences beside the layers menu. The browser remembers it; a world has no language, so its file is
@@ -775,6 +777,30 @@ checksum tells which chunk of a damaged file is broken. The code is in
 - **`.world.json`**, the format before, still opens. Exporting it again converts
   it. The file's first bytes tell the formats apart, not its name.
 - A build from before version 2 cannot open a `.world` file.
+
+## Saved worlds
+
+The browser keeps the last ten worlds, in its IndexedDB. The welcome card offers
+to continue the last one, "Recent worlds" in the World panel lists them all, and
+after a world is replaced, the status line has a button to go back to it. Nothing
+leaves the browser.
+
+**The browser's copy is not a backup.** Browsers may clear a site's storage when
+the disk is full, and Safari does so after some days without a visit. Clearing
+the site's data removes it too. Export the worlds you want to keep.
+
+- The last two worlds are kept whole, as Export writes them, so they open exactly
+  as they were, even after an update of the app. Older ones are kept as recipes,
+  and regenerated when opened.
+- A world is saved between runs, never half made. Its files are made on a thread
+  of their own (`src/lib/editor/storage/`), to which it is copied a few
+  milliseconds at a time.
+- Closing the page asks for confirmation only while the last changes are not
+  saved.
+- Two tabs never overwrite each other's worlds: a world already open in one is
+  saved as a new one in the other.
+- When the browser cannot save, as in some private windows, the status line says
+  so once, and the editor asks before edits that were not exported are lost.
 
 ## Known simplifications
 

@@ -127,6 +127,7 @@ export function numbersFor(language: LanguageId, words: UnitWords) {
 	const plurals = new Intl.PluralRules(language);
 	const lists = new Intl.ListFormat(language, { type: 'unit' });
 	const times = new Intl.DateTimeFormat(language, { timeStyle: 'medium' });
+	const moments = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' });
 	const letter = (point: string): string => point.replaceAll('W', WEST[language]);
 
 	const unitOptions = (unit: Unit): Intl.NumberFormatOptions =>
@@ -211,6 +212,8 @@ export function numbersFor(language: LanguageId, words: UnitWords) {
 		/** A heading in degrees as one of the sixteen compass points. */
 		compass: (heading: number): string => letter(COMPASS[Math.round(heading / 22.5) % 16]!),
 		time: (date: Date): string => times.format(date),
+		/** A day and the time on it. */
+		moment: (date: Date): string => moments.format(date),
 		list: (items: readonly string[]): string => lists.format(items),
 		/** Numbers one after another: French keeps the comma for decimals. */
 		series: (items: readonly string[]): string => items.join(language === 'fr' ? '\u00a0; ' : ', '),

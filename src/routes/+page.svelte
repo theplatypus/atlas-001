@@ -20,16 +20,28 @@
 	 * room for all three columns.
 	 */
 	const said = $derived(language.text.page);
+	const saved = $derived(language.text.savedWorlds);
 	let leftOpen = $state(true);
 	let rightOpen = $state(true);
 
+	const previous = $derived(editor.keeper.previous);
+
 	onMount(() => {
+		void editor.keepWorlds();
 		if (window.innerWidth < 1100) {
 			leftOpen = false;
 			rightOpen = false;
 		}
 	});
 </script>
+
+<!-- Another tab may have saved a world since this one was last looked at. -->
+<svelte:window
+	onfocus={() => editor.keeper.refresh()}
+	onbeforeunload={(event) => {
+		if (editor.keeper.atRisk) event.preventDefault();
+	}}
+/>
 
 <div class="app" class:left-closed={!leftOpen} class:right-closed={!rightOpen}>
 	<aside class="left" aria-hidden={!leftOpen}>
@@ -64,7 +76,21 @@
 		>
 			{rightOpen ? '›' : '‹'}
 		</button>
-		<p class="status" data-testid="status">{editor.message}</p>
+		<div class="status">
+			<p data-testid="status">{editor.message}</p>
+			{#if previous}
+				<p class="previous" data-testid="previous-world">
+					{saved.kept(previous.seed)}
+					<button
+						disabled={editor.opening}
+						onclick={() => editor.openSaved(previous.key)}
+						data-testid="previous-world-back"
+					>
+						{saved.goBack}
+					</button>
+				</p>
+			{/if}
+		</div>
 	</main>
 
 	<aside class="right" aria-hidden={!rightOpen}>
@@ -155,7 +181,6 @@
 		position: absolute;
 		left: 0.75rem;
 		bottom: 0.75rem;
-		margin: 0;
 		padding: 0.35rem 0.6rem;
 		background: rgba(10, 15, 26, 0.85);
 		border: 1px solid var(--border);
@@ -163,5 +188,16 @@
 		font-size: 0.76rem;
 		color: var(--muted);
 		max-width: 60%;
+	}
+	.status p {
+		margin: 0;
+	}
+	.status .previous {
+		margin-top: 0.3rem;
+	}
+	.previous button {
+		margin-left: 0.3rem;
+		padding: 0.15rem 0.45rem;
+		font-size: inherit;
 	}
 </style>

@@ -192,12 +192,38 @@ const texts: Catalogue = {
 		random: 'Générer un monde à partir d’une graine au hasard',
 		size: 'Taille',
 		generate: 'Générer un nouveau monde',
-		help: 'Abandonne le monde actuel et exécute toutes les étapes avec cette graine.',
+		help: 'Exécute toutes les étapes avec cette graine.',
+		helpKept: 'Le monde actuellement sur la carte est gardé.',
 		export: 'Exporter',
 		exportRecipe: 'Exporter la recette',
 		recipeHint:
 			'Seulement la graine, les paramètres et les modifications : un petit fichier à partager, régénéré à l’ouverture',
 		import: 'Importer'
+	},
+	savedWorlds: {
+		continue: 'Continuer',
+		recent: 'Mondes récents',
+		others: 'Autres mondes récents',
+		states: {
+			saved: 'Enregistré',
+			saving: 'Enregistrement…',
+			unsaved: 'Pas encore enregistré'
+		},
+		cannotSave: 'Impossible à enregistrer ici',
+		onMap: 'Sur la carte',
+		open: (seed) => `Ouvrir le monde « ${seed} »`,
+		remove: 'Retirer de ce navigateur',
+		removeWorld: (seed) => `Retirer le monde « ${seed} » de ce navigateur`,
+		customSize: (width, height) => `Personnalisée (${width} x ${height})`,
+		kept: (seed) => `Le monde « ${seed} » a été gardé.`,
+		goBack: 'Y revenir',
+		confirmLoss:
+			'Ce navigateur ne peut pas enregistrer de mondes, et des modifications n’ont pas été exportées. Remplacer le monde et les perdre ?',
+		problems: {
+			full: 'Ce navigateur n’a plus de place pour enregistrer des mondes. Exportez ceux que vous voulez garder.',
+			refused:
+				'Ce navigateur ne peut pas enregistrer de mondes. Exportez ceux que vous voulez garder.'
+		}
 	},
 	size: {
 		custom: 'Personnalisée…',
@@ -549,6 +575,8 @@ const texts: Catalogue = {
 		setToLand: (id) => `Région ${id} changée en terre.`,
 		setToOcean: (id) => `Région ${id} changée en mer.`,
 		loadingRecipe: (name) => `Chargement de la recette « ${name} »…`,
+		openingSaved: 'Ouverture du monde enregistré…',
+		backToWorld: (name) => `Retour au monde « ${name} ».`,
 		loadedWorld: (name) => `Monde « ${name} » chargé.`,
 		loadedRecipe: (name) => `Recette « ${name} » chargée.`,
 		recipeDiffers: (name, stages) =>
@@ -565,6 +593,7 @@ const texts: Catalogue = {
 	errors: {
 		exportFailed: (why) => `Échec de l’export : ${why}`,
 		importFailed: (why) => `Échec de l’import : ${why}`,
+		openFailed: (why) => `Le monde enregistré n’a pas pu être ouvert : ${why}`,
 		notWorld: 'ce fichier n’est pas un monde',
 		damaged: (cause) => `le fichier du monde est endommagé (${cause})`,
 		newer: (version) =>

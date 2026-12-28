@@ -42,6 +42,8 @@ _Alternative: whole files for all ten._ Up to 440 MB, which browsers may refuse 
 
 One second after the last run or edit, and never while a stage runs, since a world is then half made. A change during a save marks the world unsaved and starts another once it ends. Replacing a world with unsaved changes encodes it first, which the copy-first rule above makes safe.
 
+The files are made on a thread of their own. Copying a planet to it in one go would itself hold the page up for some 300 ms, mostly to export the graphs, so the copy is made of parts of a few milliseconds, with the page free to answer in between. A change while it is copied gives the copy up, and the world is saved after that change instead. If the thread does not start, as when the site was updated since the page was opened, the page makes the files itself.
+
 A world with stale stages, when auto-regeneration is off, is saved as it stands: the file format already keeps their state.
 
 ### 3. Continue rather than resume
@@ -54,10 +56,25 @@ A question on every new world trains people to dismiss it, and exploring seeds i
 
 ### 5. Two tabs
 
-Each tab writes its own record, under the key of the world it shows. Neither overwrites the other. Continuing the same world in two tabs makes a new record in the second.
+Each tab writes its own record, under the key of the world it shows. Neither overwrites the other. Continuing the same world in two tabs makes a new record in the second. A tab holds a Web Lock on the key of its world, which tells the second that it is taken.
+
+### 6. When it is on the map, and when it changed
+
+Records are ordered by when their world was last on the map, and show when it last changed. Opening a world makes it the latest without changing it, so that it stays whole when the dice then replaces it.
 
 ## Risks / Trade-offs
 
-- [Encoding a planet may stall the page: the 2.1 s is mostly compression, off the thread, but copying the graphs to text is not] → Task 1.2 measures the longest stall in the browser. Above 100 ms, encoding moves to a worker.
+- [Encoding a planet may stall the page: the 2.1 s is mostly compression, off the thread, but copying the graphs to text is not] → Task 1.2 measures the longest stall in the browser. Above 100 ms, encoding moves to a worker. It did: see the measurements below.
 - [Browsers may clear storage for sites rarely visited, and Safari does so after days] → Ask for persistent storage on the first edit, and keep Export where it is. The README says the browser's copy is not a backup.
 - [A record from a newer version of the app] → It fails to open with the serializer's own error, and stays in the list.
+
+## Measurements
+
+The longest task of the page that belongs to a save, in the built app, in headless Chromium on the reference machine (December 2026, over at least four saves each, with other work running on the machine):
+
+|        | Encoded by the page | On a thread, copied in parts |
+| ------ | ------------------: | ---------------------------: |
+| Region |              253 ms |                         9 ms |
+| Planet |            1,244 ms |                        21 ms |
+
+The first column counts every long task seen during a save, redraws of the map included. The second comes from a trace, which tells them apart, and is processor time. From the end of the wait to the stored record, a region takes about 0.4 s and a planet 1 to 2 s.

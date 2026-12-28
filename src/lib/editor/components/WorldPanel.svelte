@@ -2,9 +2,17 @@
 	import { editor } from '../stores/editorStore.svelte.js';
 	import { causeOf, importError } from '../errorText.js';
 	import { language } from '$i18n/language.svelte.js';
+	import RecentWorlds from './RecentWorlds.svelte';
 	import SizePicker from './SizePicker.svelte';
 
 	const said = $derived(language.text.worldPanel);
+	const saved = $derived(language.text.savedWorlds);
+	const saveState = $derived(
+		editor.keeper.failed && editor.keeper.state !== 'saved'
+			? saved.cannotSave
+			: saved.states[editor.keeper.state]
+	);
+
 	let seedInput = $state(editor.seed);
 	let fileInput: HTMLInputElement;
 	// The field shows the seed of the world on the map, however it got there -
@@ -103,7 +111,7 @@
 	<button onclick={applySeed} data-testid="apply-seed" disabled={editor.busy}>
 		{said.generate}
 	</button>
-	<p class="help">{said.help}</p>
+	<p class="help">{editor.keeper.failed ? said.help : `${said.help} ${said.helpKept}`}</p>
 
 	<div class="io">
 		<button
@@ -131,6 +139,16 @@
 			data-testid="import-file"
 		/>
 	</div>
+
+	{#if editor.keeper.recents.length > 0 || editor.hasWorld}
+		<div class="recent">
+			<h3>{saved.recent}</h3>
+			{#if editor.hasWorld}
+				<span data-testid="save-state" data-state={editor.keeper.state}>{saveState}</span>
+			{/if}
+		</div>
+		<RecentWorlds worlds={editor.keeper.recents} />
+	{/if}
 </section>
 
 <style>
@@ -186,6 +204,19 @@
 		flex: 1 1 auto;
 		padding-inline: 0.4rem;
 		white-space: nowrap;
+	}
+	.recent {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		margin-top: 0.3rem;
+		font-size: 0.7rem;
+		color: var(--muted);
+	}
+	h3 {
+		margin: 0;
+		font-size: 0.78rem;
+		font-weight: 600;
 	}
 	.hidden {
 		display: none;

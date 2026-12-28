@@ -2,16 +2,23 @@
 	import { editor } from '../stores/editorStore.svelte.js';
 	import { language } from '$i18n/language.svelte.js';
 	import LanguagePicker from './LanguagePicker.svelte';
+	import RecentWorlds from './RecentWorlds.svelte';
 	import SizePicker from './SizePicker.svelte';
+	import { describeSaved } from '../storage/describeSaved.js';
 	import { ARTIFACT_CONTROL_POINTS } from '$world/model/types.js';
 
 	/**
 	 * The first thing a visitor sees: an empty map, and one button that fills
-	 * it. Shown until there is a world - generated, or imported - and never
-	 * again after.
+	 * it, or the last world to go on with. Shown until there is a world -
+	 * generated, imported or opened - and never again after. It waits until the
+	 * saved worlds are known, so that nothing moves under the cursor.
 	 */
-	const empty = $derived(editor.stateOf(ARTIFACT_CONTROL_POINTS) === 'missing' && !editor.busy);
+	const empty = $derived(
+		editor.stateOf(ARTIFACT_CONTROL_POINTS) === 'missing' && !editor.busy && editor.keeper.ready
+	);
+	const last = $derived(editor.keeper.recents[0]);
 	const said = $derived(language.text.welcome);
+	const saved = $derived(language.text.savedWorlds);
 </script>
 
 {#if empty}
@@ -19,12 +26,30 @@
 		<div class="language"><LanguagePicker testid="welcome-language" /></div>
 		<h1 id="welcome-title">atlas-001</h1>
 		<p>{said.intro}</p>
+		{#if last}
+			<button
+				class="primary continue"
+				disabled={editor.opening}
+				onclick={() => editor.openSaved(last.key)}
+				data-testid="welcome-continue"
+			>
+				{saved.continue}
+				<small>{last.seed} · {describeSaved(language.text, last)}</small>
+			</button>
+			{#if editor.keeper.recents.length > 1}
+				<details>
+					<summary>{saved.others}</summary>
+					<RecentWorlds worlds={editor.keeper.recents.slice(1)} />
+				</details>
+			{/if}
+			<hr />
+		{/if}
 		<div class="size">
 			<span>{said.size}</span>
 			<SizePicker testid="welcome-size" />
 		</div>
 		<button
-			class="primary"
+			class:primary={!last}
 			onclick={() => editor.generateRandomWorld()}
 			data-testid="welcome-generate"
 		>
@@ -42,6 +67,8 @@
 		transform: translate(-50%, -50%);
 		z-index: 4;
 		width: min(22rem, calc(100% - 2rem));
+		max-height: calc(100% - 2rem);
+		overflow-y: auto;
 		box-sizing: border-box;
 		display: flex;
 		flex-direction: column;
@@ -88,6 +115,31 @@
 	}
 	.primary:hover:not(:disabled) {
 		background: #356cab;
+	}
+	.continue {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+	.continue small {
+		font-size: 0.72rem;
+		font-weight: 400;
+		overflow-wrap: anywhere;
+	}
+	details {
+		text-align: left;
+		font-size: 0.78rem;
+		color: var(--muted);
+	}
+	summary {
+		cursor: pointer;
+		margin-bottom: 0.4rem;
+	}
+	hr {
+		width: 100%;
+		margin: 0;
+		border: none;
+		border-top: 1px solid var(--border);
 	}
 	.hint {
 		font-size: 0.72rem;

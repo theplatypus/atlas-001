@@ -19,7 +19,7 @@ import {
 import { paramsOfTopic, topicById } from '../paramLayout.js';
 import type { TopicId } from '../paramLayout.js';
 import { sameParamValue, writeParamValue } from '../paramValues.js';
-import { runError } from '../errorText.js';
+import { importError, runError } from '../errorText.js';
 import { writeCounts } from '../stageCounts.js';
 import { language } from '$i18n/language.svelte.js';
 import { paramTexts } from '$i18n/worldTexts.js';
@@ -79,6 +79,12 @@ import {
 } from '$world/pipeline/pipeline.js';
 import type { StepRunResult } from '$world/pipeline/pipeline.js';
 import { compareWithRecorded, worldSerializer } from '$world/serialization/serializer.js';
+import type { LoadedWorld, SaveKind } from '$world/serialization/serializer.js';
+import type { WorldEditDraft } from '$world/model/edits.js';
+import { encodeWorld } from '../storage/encodeWorld.js';
+import { SavedWorlds } from '../storage/savedWorlds.js';
+import { WorldKeeper } from '../storage/worldKeeper.svelte.js';
+import type { Opened } from '../storage/worldKeeper.svelte.js';
 
 export type Selection =
 	| { kind: 'region'; id: RegionId }
@@ -109,6 +115,18 @@ export const DEFAULT_SEED = 'atlas-01';
  */
 class EditorStore {
 	#world: World = startAtPreferredDetail(createWorld({ seed: DEFAULT_SEED }));
+	/** Saves the world in the browser as it is worked on, and keeps the ones before it. */
+	readonly keeper = new WorldKeeper(encodeWorld, (problem) =>
+		this.bump((t) => t.savedWorlds.problems[problem])
+	);
+	/** Counts the worlds asked for, so that one slow to open does not replace a later one. */
+	#asked = 0;
+	/** A saved world is being read. */
+	opening = $state(false);
+
+	constructor() {
+		this.keeper.replace(this.#world);
+	}
 
 	version = $state(0);
 	selection = $state<Selection>(null);
@@ -281,13 +299,14 @@ class EditorStore {
 	// --- world lifecycle -------------------------------------------------
 
 	/**
-	 * Discards the current world and generates a fresh one.
+	 * Replaces the current world, which is kept, with a fresh one.
 	 *
 	 * This always rebuilds, even when the seed text is unchanged, so the button
 	 * doubles as a reset. It runs the pipeline straight away: asking for a new
 	 * world and getting a blank map is not a useful outcome.
 	 */
 	async newWorld(seed: string, extent?: WorldExtent): Promise<void> {
+		this.#ask();
 		this.#replaceWorld(
 			startAtPreferredDetail(createWorld({ seed, extent: extent ?? this.presetExtent }))
 		);
@@ -301,7 +320,12 @@ class EditorStore {
 	 * world on the flat map; between two worlds of the same kind, the shape
 	 * chosen by hand is kept.
 	 */
-	#replaceWorld(world: World): void {
+	#replaceWorld(world: World, from?: { opened?: Opened; imported?: boolean }): void {
+		this.keeper.replace(world, from);
+		this.#show(world);
+	}
+
+	#show(world: World): void {
 		const planet = spansGlobe(world.metadata.extent);
 		if (planet !== spansGlobe(this.#world.metadata.extent)) this.globeView = planet;
 		this.#world = world;
@@ -309,8 +333,27 @@ class EditorStore {
 		this.hasWorld = artifactState(world, ARTIFACT_CONTROL_POINTS) !== 'missing';
 	}
 
+	/** Another world is asked for. Returns whether yet another has been since. */
+	#ask(): () => boolean {
+		this.opening = false;
+		const asked = ++this.#asked;
+		return () => asked !== this.#asked;
+	}
+
+	/**
+	 * Whether the world on the map may be replaced. Only asks when the browser
+	 * cannot save it, since it is kept otherwise.
+	 */
+	#mayReplace(openedKey?: string): boolean {
+		if (!this.keeper.mustAsk(openedKey)) return true;
+		const agreed = window.confirm(language.text.savedWorlds.confirmLoss);
+		if (agreed) this.keeper.giveUp();
+		return agreed;
+	}
+
 	/** A new world opens on the default view, whatever was being looked at. */
 	setSeed(seed: string): void {
+		if (!this.#mayReplace()) return;
 		this.#viewBeforeStep = null;
 		this.applyView(DEFAULT_VIEW);
 		void this.newWorld(seed);
@@ -453,8 +496,8 @@ class EditorStore {
 	// --- pipeline --------------------------------------------------------
 
 	async run(stepId: StepId): Promise<void> {
-		await this.#guard(async () => {
-			const result = await runStep(this.#world, stepId);
+		await this.#guard(async (world) => {
+			const result = await runStep(world, stepId);
 			this.bump((t) =>
 				t.status.stageRan(
 					t.world.stages[stepId]!.label,
@@ -467,8 +510,8 @@ class EditorStore {
 	}
 
 	async runDownstream(stepId: StepId): Promise<void> {
-		await this.#guard(async () => {
-			const results = await runStepAndDownstream(this.#world, stepId);
+		await this.#guard(async (world) => {
+			const results = await runStepAndDownstream(world, stepId);
 			const total = results.reduce((sum, r) => sum + r.durationMs, 0);
 			this.bump((t) => t.status.regenerated(results.length, total));
 		});
@@ -483,25 +526,26 @@ class EditorStore {
 			this.#rerun = true;
 			return;
 		}
-		await this.#guard(async () => {
-			const world = this.#world;
+		await this.#guard(async (world) => {
 			const results = await runStale(world);
+			const changed = results.length > 0;
+			// Replaced during the run: what the line says is about another world.
+			if (world !== this.#world) return changed;
 			const report = this.#upgradeReport(world, results) ?? this.#recipeReport(world);
 			if (report) {
 				this.bump(report);
-				return;
-			}
-			if (results.length === 0) {
+			} else if (!changed) {
 				this.bump((t) => t.status.upToDate);
-				return;
+			} else {
+				const total = results.reduce((sum, r) => sum + r.durationMs, 0);
+				this.bump((t) => t.status.computed(results.length, total));
 			}
-			const total = results.reduce((sum, r) => sum + r.durationMs, 0);
-			this.bump((t) => t.status.computed(results.length, total));
+			return changed;
 		});
 	}
 
 	setParam(stepId: StepId, key: string, value: unknown): void {
-		setStepParameter(this.#world, stepId, key, value);
+		this.#setParameter(stepId, key, value);
 		this.bump((t) =>
 			t.status.paramSet(
 				t.world.stages[stepId]!.label,
@@ -528,7 +572,7 @@ class EditorStore {
 	/** Sets every stage parameter a detail preset covers, then regenerates once. */
 	setGeometryDetail(level: GeometryDetail): void {
 		for (const [step, key, value] of GEOMETRY_DETAIL[level].settings)
-			setStepParameter(this.#world, step, key, value);
+			this.#setParameter(step, key, value);
 		this.bump((t) => t.status.detailSet(t.detail[level]));
 		// Choosing it on the welcome card must not make a world.
 		if (this.liveUpdate && this.hasWorld) void this.runAll();
@@ -551,21 +595,26 @@ class EditorStore {
 		const changed = paramsOfTopic(topic).filter((p) => this.isChanged(p.step, p.key));
 		if (changed.length === 0) return;
 		for (const { step, key } of changed) {
-			setStepParameter(this.#world, step, key, getStep(step).defaultParams[key]);
+			this.#setParameter(step, key, getStep(step).defaultParams[key]);
 		}
 		this.bump((t) => t.status.topicReset(t.topics[topicId], changed.length));
 		if (this.liveUpdate) void this.runAll();
 	}
 
-	async #guard(fn: () => Promise<void>): Promise<void> {
+	/** Runs stages on the world on the map. `fn` returns false if it changed nothing. */
+	async #guard(fn: (world: World) => Promise<boolean | void>): Promise<void> {
 		if (this.busy) return;
 		this.busy = true;
+		const world = this.#world;
+		let changed = true;
+		this.keeper.runStarted(world);
 		try {
-			await fn();
+			changed = (await fn(world)) !== false;
 		} catch (error) {
 			this.bump((t) => runError(t, error));
 		} finally {
 			this.busy = false;
+			this.keeper.runEnded(world, changed);
 			this.version += 1;
 			// Still to come when the world was replaced during the run.
 			if (!this.#rerun) {
@@ -580,13 +629,24 @@ class EditorStore {
 
 	// --- editing ---------------------------------------------------------
 
+	/** Records an edit of the world on the map, which is then to be saved. */
+	#edit(edit: WorldEditDraft): void {
+		recordEdit(this.#world, edit);
+		this.keeper.edited();
+	}
+
+	#setParameter(stepId: StepId, key: string, value: unknown): void {
+		setStepParameter(this.#world, stepId, key, value);
+		this.keeper.edited();
+	}
+
 	/**
 	 * Moves a river node and bends the reaches that meet it. Nothing is
 	 * derived from the rivers, so nothing needs regenerating: the edit is
 	 * applied in place, and replayed whenever the rivers are rebuilt.
 	 */
 	moveRiverNode(nodeId: string, x: number, y: number): void {
-		recordEdit(this.#world, { kind: 'moveRiverNode', target: ARTIFACT_RIVERS, nodeId, x, y });
+		this.#edit({ kind: 'moveRiverNode', target: ARTIFACT_RIVERS, nodeId, x, y });
 		this.selection = { kind: 'riverNode', id: nodeId };
 		this.bump((t) => t.status.riverNodeMoved(nodeId));
 	}
@@ -599,7 +659,7 @@ class EditorStore {
 	setPlateMotion(plateId: string, speed: number, heading: number): void {
 		const plates = this.#world.graphs.get(GRAPH_PLATES);
 		if (!plates?.hasNode(plateId)) return;
-		recordEdit(this.#world, {
+		this.#edit({
 			kind: 'setPlateMotion',
 			target: ARTIFACT_PLATES,
 			plateId,
@@ -618,7 +678,7 @@ class EditorStore {
 	 * recomputed; the plates are not.
 	 */
 	moveHotspot(hotspotId: string, x: number, y: number): void {
-		recordEdit(this.#world, { kind: 'moveHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
+		this.#edit({ kind: 'moveHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
 		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		this.selection = { kind: 'hotspot', id: hotspotId };
 		this.bump((t) => t.status.moved(hotspotId));
@@ -631,7 +691,7 @@ class EditorStore {
 	 * everything built on them are recomputed.
 	 */
 	moveSkeletonAnchor(anchorId: SkeletonAnchorId, x: number, y: number): void {
-		recordEdit(this.#world, {
+		this.#edit({
 			kind: 'moveSkeletonAnchor',
 			target: ARTIFACT_SKELETON,
 			anchorId,
@@ -649,7 +709,7 @@ class EditorStore {
 	 * recomputed.
 	 */
 	removeValley(valleyId: ValleyId): void {
-		recordEdit(this.#world, { kind: 'removeValley', target: ARTIFACT_SKELETON, valleyId });
+		this.#edit({ kind: 'removeValley', target: ARTIFACT_SKELETON, valleyId });
 		invalidateDownstream(this.#world, ARTIFACT_SKELETON);
 		if (this.selection?.kind === 'valley' && this.selection.id === valleyId) {
 			this.selection = null;
@@ -661,7 +721,7 @@ class EditorStore {
 	/** Adds a hotspot by hand, with an `hs_m####` id, and selects it. */
 	addHotspot(x: number, y: number): string {
 		const hotspotId = nextManualHotspotId(this.#world.metadata.counters);
-		recordEdit(this.#world, { kind: 'addHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
+		this.#edit({ kind: 'addHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
 		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		this.selection = { kind: 'hotspot', id: hotspotId };
 		this.bump((t) => t.status.added(hotspotId));
@@ -670,7 +730,7 @@ class EditorStore {
 	}
 
 	removeHotspot(hotspotId: string): void {
-		recordEdit(this.#world, { kind: 'removeHotspot', target: ARTIFACT_HOTSPOTS, hotspotId });
+		this.#edit({ kind: 'removeHotspot', target: ARTIFACT_HOTSPOTS, hotspotId });
 		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		if (this.selection?.kind === 'hotspot' && this.selection.id === hotspotId) {
 			this.selection = null;
@@ -690,7 +750,7 @@ class EditorStore {
 	}
 
 	moveControlPoint(pointId: ControlPointId, x: number, y: number): void {
-		recordEdit(this.#world, {
+		this.#edit({
 			kind: 'moveControlPoint',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId,
@@ -706,7 +766,7 @@ class EditorStore {
 
 	addControlPoint(x: number, y: number): ControlPointId {
 		const pointId = nextManualControlPointId(this.#world.metadata.counters);
-		recordEdit(this.#world, {
+		this.#edit({
 			kind: 'addControlPoint',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId,
@@ -721,7 +781,7 @@ class EditorStore {
 	}
 
 	removeControlPoint(pointId: ControlPointId): void {
-		recordEdit(this.#world, {
+		this.#edit({
 			kind: 'removeControlPoint',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId
@@ -737,7 +797,7 @@ class EditorStore {
 	toggleControlPointLock(pointId: ControlPointId): void {
 		const graph = this.#world.graphs.get(GRAPH_CONTROL_POINTS);
 		const locked = graph?.getNodeAttribute(pointId, 'locked') === true;
-		recordEdit(this.#world, {
+		this.#edit({
 			kind: 'setControlPointLock',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId,
@@ -849,12 +909,20 @@ class EditorStore {
 
 	/** The world as a file. Ask between runs: a stage under way is half made. */
 	exportWorld(): Promise<Uint8Array<ArrayBuffer>> {
-		return worldSerializer.encode(this.#world);
+		return this.#export('full');
 	}
 
 	/** Only what regenerates the world: its seed, parameters and edits. */
 	exportRecipe(): Promise<Uint8Array<ArrayBuffer>> {
-		return worldSerializer.encode(this.#world, { kind: 'recipe' });
+		return this.#export('recipe');
+	}
+
+	async #export(kind: SaveKind): Promise<Uint8Array<ArrayBuffer>> {
+		const world = this.#world;
+		const edits = world.edits.length;
+		const file = await worldSerializer.encode(world, { kind });
+		this.keeper.exported(world, edits);
+		return file;
 	}
 
 	/**
@@ -862,10 +930,60 @@ class EditorStore {
 	 * If the file cannot be read, this throws and the current world stays.
 	 */
 	async importWorld(bytes: Uint8Array): Promise<void> {
-		const { world, recordedHashes, upgraded } = await worldSerializer.decode(bytes);
-		this.#replaceWorld(world);
+		const superseded = this.#ask();
+		const loaded = await worldSerializer.decode(bytes);
+		if (superseded() || !this.#mayReplace()) return;
+		this.#replaceWorld(loaded.world, { imported: true });
+		await this.#afterLoading(loaded);
+	}
+
+	/**
+	 * Saves worlds in this browser from now on, and reads the ones it has.
+	 * Until this is called nothing is saved.
+	 */
+	async keepWorlds(): Promise<void> {
+		await this.keeper.start(new SavedWorlds());
+	}
+
+	/**
+	 * Puts a saved world back on the map. If it cannot be opened, the status
+	 * line says so, and the current world and the list stay as they are.
+	 */
+	async openSaved(key: string): Promise<void> {
+		if (key === this.keeper.currentKey) return;
+		const superseded = this.#ask();
+		if (this.keeper.holds(key)) {
+			if (!this.#mayReplace(key)) return;
+			const back = this.keeper.putBack(key);
+			this.#show(back.world);
+			this.hasWorld = back.made;
+			this.#followWorld();
+			this.bump((t) => t.status.backToWorld(back.world.metadata.name));
+			return;
+		}
+		this.opening = true;
+		this.bump((t) => t.status.openingSaved);
+		try {
+			const loaded = await worldSerializer.decode(await this.keeper.read(key));
+			if (superseded() || !this.#mayReplace()) return;
+			const opened = await this.keeper.open(key);
+			if (superseded()) {
+				opened.release?.();
+				return;
+			}
+			this.#replaceWorld(loaded.world, { opened });
+			this.opening = false;
+			await this.#afterLoading(loaded);
+		} catch (error) {
+			if (!superseded()) this.bump((t) => t.errors.openFailed(importError(t, error)));
+		} finally {
+			if (!superseded()) this.opening = false;
+		}
+	}
+
+	/** The selection and the size control follow the world that is now on the map. */
+	#followWorld(): void {
 		this.selection = null;
-		// The size control follows the world that is now on the map.
 		const extent = this.#world.metadata.extent;
 		const preset = presetMatching(extent);
 		if (preset) {
@@ -874,6 +992,11 @@ class EditorStore {
 			this.customSize = footprintOf(extent);
 			this.worldPreset = 'custom';
 		}
+	}
+
+	/** Regenerates what was just put on the map, if its file asks for it, and says what it is. */
+	async #afterLoading({ world, recordedHashes, upgraded }: LoadedWorld): Promise<void> {
+		this.#followWorld();
 		if (upgraded) {
 			this.#upgraded = world;
 			this.bump((t) => t.status.upgradingPlanet(world.metadata.name));
@@ -1040,7 +1163,7 @@ class EditorStore {
 		const regions = this.#world.graphs.get(GRAPH_REGIONS);
 		if (!regions?.hasNode(regionId)) return;
 		const land = regions.getNodeAttribute(regionId, 'land') === true;
-		recordEdit(this.#world, {
+		this.#edit({
 			kind: 'overrideRegionLandState',
 			target: ARTIFACT_LAND_MASK,
 			regionId,
