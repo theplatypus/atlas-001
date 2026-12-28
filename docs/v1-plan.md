@@ -2,7 +2,7 @@
 
 v1 is a desktop web app that people other than its author can use: they can shape a world without losing it, take it elsewhere, and know what to rely on. The generator is close to that already. What is missing is mostly around it.
 
-Nine OpenSpec changes cover it. Each can be reviewed, built and merged alone. The first two are done, released as v0.22.0 and v0.23.0.
+Nine OpenSpec changes cover it. Each can be reviewed, built and merged alone. The first two are done, released as v0.22.0 and v0.23.0, and so are the third and the eighth, released together as v0.25.0.
 
 | Order | Change                                                                                         | What a user gets                                                              | Tasks | Needs  |
 | ----: | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ----: | ------ |
@@ -13,12 +13,12 @@ Nine OpenSpec changes cover it. Each can be reviewed, built and merged alone. Th
 |     5 | [`undo-edits`](../openspec/changes/undo-edits/proposal.md)                                     | Undo and redo for every edit and parameter                                    |     8 | 1, 3   |
 |     6 | [`export-images-and-heightmaps`](../openspec/changes/export-images-and-heightmaps/proposal.md) | A map image and a 16-bit heightmap                                            |     9 | 1, 3   |
 |     7 | [`name-worlds-and-places`](../openspec/changes/name-worlds-and-places/proposal.md)             | A name for the world, and labels on the map                                   |     7 | 5      |
-|     8 | [`translate-wiki`](../openspec/changes/translate-wiki/proposal.md)                             | The parameter wiki in French                                                  |     7 | 3      |
+|     8 | [`translate-wiki`](../openspec/changes/archive/2026-12-28-translate-wiki/proposal.md)          | The parameter wiki in French                                                  |     7 | 3      |
 |     9 | [`release-v1`](../openspec/changes/release-v1/proposal.md)                                     | A public site, version 1.0.0, a README for users, planets marked as a preview |    10 | 1 to 6 |
 
 - **Languages come early on purpose.** `add-languages` touches every component. Once it is in, the changes after it write each text in both languages as they go, and the type check catches one that is forgotten.
 - **At the same time:** 2 and 8 can run beside any other. 4 and 6 meet only in the World panel. 4 and 5 both change the editor store, so one goes after the other. While 3 is open, nothing else should touch the interface.
-- **If time runs short:** 7 and 8 can follow v1. Wiki pages without a translation show in English, with a note.
+- **If time runs short:** 7 can follow v1.
 - **Early:** task 1.1 of `release-v1`, trying Firefox and Safari, since neither has been tested.
 
 ## Decisions for the owner

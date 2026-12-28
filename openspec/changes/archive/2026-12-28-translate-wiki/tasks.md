@@ -9,11 +9,11 @@
 
 ## 2. French
 
-- [ ] 2.1 Translate climate, land and terrain, with the diagrams they use. Verify with the wiki's tests. **Owner:** read each page, and settle every remark before it is merged.
-  - Translated on 2026-12-28, with their diagrams, and passing the tests. Waiting for the owner to read them.
-- [ ] 2.2 Translate plates, volcanoes, valleys and rivers, in the same way.
+- [x] 2.1 Translate climate, land and terrain, with the diagrams they use. Verify with the wiki's tests. **Owner:** read each page, and settle every remark before it is merged.
+  - Translated on 2026-12-28, with their diagrams, and passing the tests. The owner read the ten pages and found them good, with no remarks (2026-12-28).
+- [x] 2.2 Translate plates, volcanoes, valleys and rivers, in the same way.
   - The same. The English was corrected where it did not say what the generator does: an overflowing lake sits at the level of the cut, not below it (valleys, rivers), and of two oceanic plates the denser one gets the trench (plates).
-- [ ] 2.3 Translate biomes, drawing and quality, in the same way.
+- [x] 2.3 Translate biomes, drawing and quality, in the same way.
   - The same. The English link to Robert Whittaker led to a list of people of that name.
 
 ## 3. Check
