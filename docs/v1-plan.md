@@ -38,7 +38,7 @@ The proposals assume an answer to each. Another answer changes the change named.
 
 ## Left out of v1
 
-- **`spherical-grid`:** planets to the poles. The next big change after v1. The two changes that prepare it, `spherical-regions` and `planet-grid-interface`, are on `main`; its own 41 tasks are not started.
+- **[`spherical-grid`](../openspec/changes/archive/2026-12-28-spherical-grid/proposal.md):** planets to the poles. Planned for after v1, but done already, released as v0.24.0. `release-v1` still counts on it coming later, and so marks planets as a preview.
 - **Land cover symbols:** set aside on their own branch.
 - **More geology or climate realism, and faster generation.**
 - **Phones and touch editing, accounts, sync, other languages, miles and Fahrenheit.**
