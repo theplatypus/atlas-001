@@ -20,6 +20,7 @@
 
 - [x] 4.1 Update the existing end-to-end tests that reload the page, listing them here. Verify that `npm run test:e2e` passes.
       Only "reloading a recipe" in `world-files.spec.ts` opens the page a second time. It imports a file rather than use the card, and passes unchanged.
-- [ ] 4.2 Try it by hand in Chrome, Firefox and Safari, with a planet, and note the storage each reports.
-      So far by script, with a planet generated, saved, and continued after a reload, 42 MB stored. Chrome 159: 10.8 GB offered. WebKit 27.2, Playwright's and not Safari: 1.0 GB. Neither had granted persistent storage, which is only asked for on the first edit. Left: Firefox, and Safari by hand.
+- [x] 4.2 Try it by hand in Chrome, Firefox and Safari, with a planet, and note the storage each reports.
+      So far by script, with a planet generated, saved, and continued after a reload, 42 MB stored. Chrome 159: 10.8 GB offered. WebKit 27.2, Playwright's and not Safari: 1.0 GB. Neither had granted persistent storage, which is only asked for on the first edit.
+      Firefox and Safari: tried by hand by the owner on 2026-12-29, before the French interface was merged in. Both work. The storage they offer was not noted.
 - [x] 4.3 Update the README, and run `npm run check`, lint, the unit suite and `openspec validate keep-worlds-safe --strict`.
