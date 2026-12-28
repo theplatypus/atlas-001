@@ -32,7 +32,7 @@ The proposals assume an answer to each. Another answer changes the change named.
 | Replacing a world    | No question asked, since the one before is kept                                                                       | `keep-worlds-safe`                |
 | Same seed, new lakes | Accepted, as for earlier river fixes                                                                                  | `connect-lakes`                   |
 | Languages            | English for everyone until French is chosen, whatever the browser prefers; the owner reads the French                 | `add-languages`, `translate-wiki` |
-| Units                | Metric in both languages; only how they are written changes                                                           | `add-languages`                   |
+| Units                | Metric in both languages; feet and miles come after v1                                                                | `add-languages`                   |
 | Hosting              | Code on GitHub, `theplatypus/atlas-001`, public; site on GitHub Pages, `theplatypus.github.io/atlas-001`, from `main` | `run-checks-in-ci`, `release-v1`  |
 | Licence              | Settled: MIT                                                                                                          | `release-v1`                      |
 
@@ -41,5 +41,6 @@ The proposals assume an answer to each. Another answer changes the change named.
 - **[`spherical-grid`](../openspec/changes/archive/2026-12-28-spherical-grid/proposal.md):** planets to the poles. Planned for after v1, but done already, released as v0.24.0. `release-v1` still counts on it coming later, and so marks planets as a preview.
 - **Land cover symbols:** set aside on their own branch.
 - **More geology or climate realism, and faster generation.**
-- **Phones and touch editing, accounts, sync, other languages, miles and Fahrenheit.**
+- **[`add-imperial-units`](../openspec/changes/add-imperial-units/proposal.md):** feet, miles and Fahrenheit, as a setting apart from the language. It has 10 tasks and can follow `add-languages` at any time; v1 does not wait for it.
+- **Phones and touch editing, accounts, sync, and other languages.**
 - **More export formats:** GeoTIFF, meshes, vectors, print layouts.
