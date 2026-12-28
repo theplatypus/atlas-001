@@ -2,6 +2,12 @@
 
 Every release of atlas-001, latest first. Written by git-cliff from the commit messages: do not edit by hand.
 
+## [0.24.0] - 2026-12-28
+
+### Added
+
+- **world:** put planets on a sphere that reaches both poles ([6ca8ee1](https://github.com/theplatypus/atlas-001/commit/6ca8ee1bad85cdddf6d2a7fe2ef20907594fc776))
+
 ## [0.23.0] - 2026-12-28
 
 ### Added
@@ -322,6 +328,7 @@ Milestone A, interactive graph geography.
 
 - **world:** milestone A, interactive graph geography ([e97256f](https://github.com/theplatypus/atlas-001/commit/e97256f9ea49dd893313250e4b2aa7ec93c0e4fb))
 
+[0.24.0]: https://github.com/theplatypus/atlas-001/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/theplatypus/atlas-001/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/theplatypus/atlas-001/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/theplatypus/atlas-001/compare/v0.20.0...v0.21.0
