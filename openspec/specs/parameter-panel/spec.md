@@ -60,7 +60,7 @@ At most one topic SHALL be open at a time. Opening a topic SHALL switch the map 
 
 ### Requirement: Number parameters as sliders
 
-Every number parameter SHALL be shown as a slider over its declared range beside a number field, with its unit, and the slider SHALL mark the parameter's default. A parameter declared on a logarithmic scale SHALL move geometrically along its slider. Moving the slider SHALL show the value as it moves and SHALL change the parameter only when the slider is released or moved by a key press, so that a drag regenerates once. A value typed in the number field SHALL take effect when confirmed, clamped to the range and rounded to the step.
+Every number parameter SHALL be shown as a slider over its declared range beside a number field, with its unit, and the slider SHALL mark the parameter's default. A parameter declared on a logarithmic scale SHALL move geometrically along its slider. Moving the slider SHALL show the value as it moves and SHALL change the parameter only when the slider is released or moved by a key press, so that a drag regenerates once. A value typed in the number field SHALL be read as the interface's language writes numbers, and SHALL take effect when confirmed, clamped to the range and rounded to the step. In French, a point SHALL be read as a decimal sign as a comma is. Something that is not a number SHALL leave the parameter as it was.
 
 #### Scenario: A drag regenerates once
 
@@ -81,6 +81,16 @@ Every number parameter SHALL be shown as a slider over its declared range beside
 
 - **WHEN** a number parameter's slider is shown
 - **THEN** a mark under its track shows where the default lies
+
+#### Scenario: A decimal comma
+
+- **WHEN** the interface is in French and "23,4" is typed in the axial tilt field and confirmed
+- **THEN** the axial tilt is 23.4 degrees, and the field shows "23,4"
+
+#### Scenario: Not a number
+
+- **WHEN** "abc" is typed in a number field and confirmed
+- **THEN** the field shows the value it had, and nothing regenerates
 
 ### Requirement: Changes during a regeneration are not lost
 
@@ -116,7 +126,7 @@ Each parameter SHALL show its one-line summary under its control. Each parameter
 
 ### Requirement: Search across topics
 
-A search field SHALL filter every parameter, across all topics, by its label, summary, key, search aliases, group or topic, ignoring case and accents, once at least two characters are typed. While a search is active, the panel SHALL list the matching parameters as working controls, each naming its topic, and choosing a topic name SHALL open that topic and clear the search. Clearing the search SHALL bring back the open topic.
+A search field SHALL filter every parameter, across all topics, by its label, summary, search aliases, group or topic in the interface's language, or by its key, ignoring case and accents, once at least two characters are typed. While a search is active, the panel SHALL list the matching parameters as working controls, each naming its topic, and choosing a topic name SHALL open that topic and clear the search. Clearing the search SHALL bring back the open topic.
 
 #### Scenario: Finding scattered parameters
 
@@ -132,6 +142,11 @@ A search field SHALL filter every parameter, across all topics, by its label, su
 
 - **WHEN** a matching parameter is changed from the search results
 - **THEN** it changes exactly as it would from its topic
+
+#### Scenario: Searching in French
+
+- **WHEN** the interface is in French and "precipitations" is typed in the search field, without its accent
+- **THEN** the base rainfall is among the matches, under its French label
 
 ### Requirement: Pipeline stage list
 
@@ -149,9 +164,9 @@ The stages SHALL be listed below the parameter topics, one row per stage in pipe
 
 ### Requirement: Detail in Map drawing
 
-The Map drawing topic SHALL start with the Detail setting, the same setting as in the map layers panel, followed by the simplification and smoothing parameters it sets. Changing it in either place SHALL show in both.
+The Map drawing topic SHALL start with the Detail setting, the same setting as in the preferences, followed by the simplification and smoothing parameters it sets. Changing it in either place SHALL show in both.
 
 #### Scenario: One setting, two places
 
 - **WHEN** Detail is set to coarse in the Map drawing topic
-- **THEN** the map layers panel shows coarse, and the coast simplification shows the coarse preset's value
+- **THEN** the preferences show coarse, and the coast simplification shows the coarse preset's value

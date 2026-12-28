@@ -14,7 +14,7 @@ A layers menu SHALL open from a button on the map showing the current map. It SH
 - regions (a tint - none, land and sea, plates, debug colours - and "Borders and selection");
 - what is drawn on top (coastline, rivers, lakes, contours with their interval, their style - plain or illuminated - and "Contour heights", sea ice, plate boundaries, hotspots and sutures, adjacency links);
 - handles;
-- display (flat map or globe, 3D relief, Detail).
+- display (flat map or globe, 3D relief).
 
 Escape or a press anywhere outside the menu SHALL close it.
 
