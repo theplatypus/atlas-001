@@ -1,6 +1,7 @@
-import { isDiagonal } from '../../fields/directions.js';
+import { isDiagonal, SIDES } from '../../fields/directions.js';
 import { gridOf } from '../../fields/grid.js';
-import type { GridSpec } from '../../fields/grid.js';
+import type { FieldGrid, GridSpec } from '../../fields/grid.js';
+import { MinHeap } from '../flow/minHeap.js';
 import { flowSplitter } from '../flow/mfd.js';
 
 /**
@@ -45,15 +46,22 @@ export interface WaterInput {
 export type LakeKind = 'fresh' | 'saline' | 'playa';
 
 export interface LakeRecord {
-	/** The basin cell all of the basin drains through: a stable key for the lake. */
-	exit: number;
+	/**
+	 * A cell to know the lake by: the one all of its basin drains through, or,
+	 * for a smaller pool of a basin that holds several, the pool's lowest.
+	 */
+	key: number;
 	kind: LakeKind;
 	/** Water surface, metres. */
 	level: number;
 	/** Deepest point, metres below the surface. */
 	depth: number;
 	cells: number;
-	/** Discharge reaching the lake, and leaving it, in the units of `discharge`. */
+	/**
+	 * Discharge reaching the lake, and leaving it, in the units of `discharge`.
+	 * A basin's water is counted on the pool it drains through, or else on its
+	 * biggest; the others have none.
+	 */
 	inflow: number;
 	outflow: number;
 }
@@ -116,7 +124,8 @@ export function runoff(precipitation: number, evaporation: number): number {
  *   rivers have made in that rim. The lake spreads until it evaporates what
  *   reaches it: if it fills to the cut it overflows as a freshwater lake; if
  *   not it is a saline lake with no outlet, and if almost nothing reaches it
- *   a dry salt flat.
+ *   a dry salt flat. A lake is one body of water: where ground above the
+ *   water parts it into pools, each is a lake.
  */
 export function computeWater(input: WaterInput): WaterOutput {
 	const started = Date.now();
@@ -253,13 +262,13 @@ export function computeWater(input: WaterInput): WaterOutput {
 
 	/**
 	 * Puts a lake in basin `b`, given everything that reaches it, and returns
-	 * what flows on. The lake fills from its lowest cell up until its surface
+	 * what flows on. The lake spreads from its lowest cell until its surface
 	 * evaporates the inflow, or until it reaches the cut in the rim.
 	 */
 	function settleLake(b: number, inflow: number): number {
 		const members = basinCells[b]!;
-		const sorted = members.slice().sort((p, q) => elevation[p]! - elevation[q]!);
-		// Fill from the lowest cell up until the surface evaporates the inflow.
+		const sorted = spreadingOrder(grid, elevation, members);
+		// Spread over the ground until the surface evaporates the inflow.
 		const fill = (candidates: number[]) => {
 			let evaporated = 0;
 			for (let n = 0; n < candidates.length; n++) {
@@ -292,22 +301,36 @@ export function computeWater(input: WaterInput): WaterOutput {
 				Math.max(MIN_LAKE_CELLS, Math.round(candidates.length * 0.3))
 			);
 		}
-		const covered = candidates.slice(0, reach);
-		const id = lakes.length;
-		for (const i of covered) lake[i] = id;
-		const level = elevation[covered[covered.length - 1]!]!;
+		// Pools too small to show are left out.
+		const pools = patchesOf(grid, candidates.slice(0, reach)).filter(
+			(pool) => pool.length >= MIN_LAKE_CELLS
+		);
+		if (pools.length === 0) return inflow;
+		// The pool the basin drains through stands for it, or else the biggest.
+		const outlet = pools.findIndex((pool) => pool.includes(basinExit[b]!));
+		if (outlet > 0) pools.unshift(...pools.splice(outlet, 1));
 		const outflow = overflows ? Math.max(0, inflow - evaporated) : 0;
-		lakes.push({
-			exit: basinExit[b]!,
-			kind,
-			level,
-			depth: level - elevation[covered[0]!]!,
-			cells: covered.length,
-			inflow,
-			outflow
+		const first = lakes.length;
+		pools.forEach((pool, n) => {
+			let low = pool[0]!;
+			let level = -Infinity;
+			for (const i of pool) {
+				lake[i] = lakes.length;
+				if (elevation[i]! < elevation[low]!) low = i;
+				if (elevation[i]! > level) level = elevation[i]!;
+			}
+			lakes.push({
+				key: n === 0 ? basinExit[b]! : low,
+				kind,
+				level,
+				depth: level - elevation[low]!,
+				cells: pool.length,
+				inflow: n === 0 ? inflow : 0,
+				outflow: n === 0 ? outflow : 0
+			});
 		});
 		if (!overflows) {
-			// A closed basin keeps all its water: everything in it runs to the
+			// A closed basin keeps all its water: everything in it runs to a
 			// lake, and none of it reaches the rim. Flow routing filled the
 			// basin flat and sent some of it straight for the rim, so whatever
 			// in the basin does not reach the lake on its way carries nothing.
@@ -317,7 +340,7 @@ export function computeWater(input: WaterInput): WaterOutput {
 				let i = start;
 				let found = false;
 				for (;;) {
-					if (lake[i] === id) {
+					if (lake[i]! >= first) {
 						found = true;
 						break;
 					}
@@ -335,11 +358,71 @@ export function computeWater(input: WaterInput): WaterOutput {
 				return found;
 			};
 			for (const i of members) {
-				if (lake[i] !== id && !resolve(i)) discharge[i] = 0;
+				if (lake[i]! < first && !resolve(i)) discharge[i] = 0;
 			}
 		}
 		return outflow;
 	}
 
 	return { discharge, lake, lakes, computeMs: Date.now() - started };
+}
+
+/**
+ * A basin's cells in the order its water covers them: from the lowest, always
+ * on to the lowest cell beside the water, over sides. Of cells level with each
+ * other the nearest to the lowest goes first, so the water is one round patch
+ * even where sediment has filled the floor flat. Where several places are the
+ * lowest, it starts in the broadest: a pocket no deeper than the floor beside
+ * it does not fill first. Parts of the basin joined to the rest only at a
+ * corner follow, each from its own lowest cell.
+ */
+function spreadingOrder(grid: FieldGrid, elevation: Float32Array, members: number[]): number[] {
+	const rising = members.slice().sort((p, q) => elevation[p]! - elevation[q]! || p - q);
+	// The cells not reached yet, with their height counted in steps up.
+	const dry = new Map<number, number>();
+	let steps = 0;
+	rising.forEach((i, k) => {
+		if (k > 0 && elevation[i]! > elevation[rising[k - 1]!]!) steps += 1;
+		dry.set(i, steps);
+	});
+	const lowest = rising.filter((i) => dry.get(i) === 0);
+	const broadest = patchesOf(grid, lowest)[0]![0]!;
+	const order: number[] = [];
+	const shore = new MinHeap(rising.length);
+	for (const start of [broadest, ...rising]) {
+		if (!dry.delete(start)) continue;
+		shore.push(start, 0);
+		while (shore.size > 0) {
+			const i = shore.pop();
+			order.push(i);
+			for (const d of SIDES) {
+				const j = grid.neighbour(i, d);
+				const step = dry.get(j);
+				if (step === undefined) continue;
+				dry.delete(j);
+				const away = grid.cellsApart(start, j);
+				// Under one step, whatever the distance.
+				shore.push(j, step + away / (away + 1));
+			}
+		}
+	}
+	return order;
+}
+
+/** The patches some cells form, joined over sides, biggest first. */
+function patchesOf(grid: FieldGrid, cells: number[]): number[][] {
+	const left = new Set(cells);
+	const patches: number[][] = [];
+	for (const start of cells) {
+		if (!left.delete(start)) continue;
+		const patch = [start];
+		for (let n = 0; n < patch.length; n++) {
+			for (const d of SIDES) {
+				const j = grid.neighbour(patch[n]!, d);
+				if (left.delete(j)) patch.push(j);
+			}
+		}
+		patches.push(patch);
+	}
+	return patches.sort((a, b) => b.length - a.length);
 }

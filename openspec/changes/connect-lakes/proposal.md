@@ -18,10 +18,10 @@ Regions have it too, mildly: 4 of the 13 lakes on three regions.
 
 ## What Changes
 
-- **A lake is one connected body of water.** It spreads outwards from the lowest cell of its basin, always to the lowest cell on its shore.
+- **A lake is one connected body of water.** It spreads outwards from the lowest cell of its basin, always to the lowest cell on its shore, and to the nearest of those that are level.
 - **Separate pools are separate lakes.** Where the ground between two hollows of one basin stands above the water, each keeps a lake of its own, with its own surface level and outline. Today they share one record.
 - **Pools under 3 cells are not kept**, as for any lake today.
-- **BREAKING**: lakes change for the same seed, and with them the rivers that end in or leave them. Worlds saved whole keep their stored lakes until the water stage regenerates. Recipes report the water and river stages as different, as for any generator change.
+- **BREAKING**: lakes change for the same seed, and with them the rivers that end in or leave them. Worlds saved whole keep their stored lakes until the water stage regenerates. Rainfall changes with them, because the climate works out where lakes will lie by the same rule, and biomes follow the rain. Recipes report those stages as different, as for any generator change.
 
 ## Capabilities
 
@@ -35,7 +35,8 @@ _None._
 
 ## Impact
 
-- **Code:** `src/lib/world/generation/water/computeWater.ts`, and how `steps/water.ts` names lakes. The rivers stage reads which lake covers a cell, and close zoom and the place details read lakes by index: neither changes.
-- **Worlds:** lakes, the discharge below them, rivers and what is drawn from them. Relief, climate and biomes stay the same.
+- **Code:** `src/lib/world/generation/water/computeWater.ts`, and how `steps/water.ts` names lakes. The rivers stage lets a river start in any freshwater lake, not only in the one its basin's outflow is counted on. Close zoom and the place details read lakes by index and do not change.
+- **Worlds:** lakes, the discharge below them, rivers and what is drawn from them. With "Conserve moisture" on, as in every new world, also rainfall, biomes and the regions' climate, since `climate/lakes.ts` foresees lakes with the same kernel, as the climate spec requires. On the four worlds traced, mean rainfall on land moves by at most 0.2%, but a lake that changes shape changes the rain near it. Relief, flow and temperature stay the same.
+- **Old worlds:** a world saved before the physical processes regenerates as it was but for its lakes, discharge and rivers, as after `join-rivers-where-they-meet`.
 - **Tests:** water, hydrology and river tests, stage hashes, and the fixtures that hold lakes.
 - **Coordination:** `spherical-grid` moves the same kernel to another grid. It modifies "Flow routing", not this requirement, and spreading over neighbours carries over as it is.

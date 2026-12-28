@@ -303,7 +303,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const drains = new Set<number>();
 		world.graphs.get(GRAPH_LAKES)?.forEachNode((id, attributes) => {
 			lakeIds.set(attributes.index as number, id);
-			if ((attributes.outflow as number) > 0) drains.add(attributes.index as number);
+			// Fresh water is what overflows. A basin's outflow is only counted on
+			// one of its pools, but rivers can leave any of them.
+			if (attributes.kind === 'fresh') drains.add(attributes.index as number);
 		});
 		const lakeAt = (i: number): number => lakeField.data[i]! - 1;
 

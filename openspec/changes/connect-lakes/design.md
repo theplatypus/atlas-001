@@ -17,6 +17,8 @@ A prototype outside the repo compared today's lakes with three fixes, on two pla
 | region `bench-3`        | 7, 28, 16                     | 5, 23, 5                                |
 | region `amber-reef-7`   | 2, 141, 2                     | 2, 141, 2                               |
 
+The prototype broke ties by cell index. As built, with the two rules of decision 1, the five larger worlds hold 88, 93, 24, 30 and 21 lakes.
+
 With the chosen fix every lake is drawn as exactly one polygon. The water stage takes about as long: 187 and 196 ms on the planets, against 212 and 233.
 
 ## Goals / Non-Goals
@@ -35,7 +37,14 @@ With the chosen fix every lake is drawn as exactly one polygon. The water stage 
 
 ### 1. Spread from the lowest cell
 
-Order the basin's cells by a flood from its lowest: take the lowest cell on the shore of what is taken, ties broken by cell index, and repeat. Then fill in that order as today. On level ground the lake grows as a compact patch; on uneven ground it covers the same cells as today until it has to climb a saddle.
+Order the basin's cells by a flood from its lowest: take the lowest cell on the shore of what is taken, of level ones the nearest to where the flood began, and repeat. Then fill in that order as today. On level ground the lake grows as a compact patch; on uneven ground it covers the same cells as today until it has to climb a saddle.
+
+Two rules settle ties, which level floors are full of:
+
+- _The nearest cell first, not the lowest index._ By index, 70 cells of a floor 30 wide are a strip three rows tall along its northern edge.
+- _Start in the broadest of the lowest places._ On continent `bench-2` one basin's lowest ground is a floor of about 100 cells and a pocket of one, equally low. Starting in the pocket, the water climbed 12 m up its sides and left the floor dry.
+
+A basin's cells are gathered across corners too, so the flood starts again in any part it cannot reach over sides.
 
 _Alternative: break ties in the sort by distance from the lowest cell._ This mends dead-level floors only. A floor with two hollows would still give one lake in two places.
 
@@ -49,13 +58,15 @@ Two cells that touch only at a corner are drawn as two polygons. Spreading over 
 
 An overflowing lake is cut back to the ground below its rim, and that cut can split it. Keeping only the pool around the lowest cell lost up to 45% of a continent's lake cells (`bench-3`: 1,761 to 973), one of them a large lake. So each side-connected pool of at least 3 cells becomes a lake.
 
-- The biggest pool stands for the basin: it keeps today's id, from the cell the basin drains through, and carries the inflow and outflow.
+- The pool holding the cell the basin drains through stands for the basin, or else the biggest: it keeps today's id, from that cell, and carries the inflow and outflow. Were it always the biggest, a smaller pool whose lowest cell is that one would get the same id.
 - Every other pool is named after its own lowest cell, has the same kind, and records no inflow or outflow of its own.
+- Rivers can leave any pool of an overflowing basin, so the rivers stage asks whether a lake is fresh, not whether it has an outflow. For a basin with one lake the two are the same.
 
 ## Risks / Trade-offs
 
-- [Continent `bench-3` still loses 16% of its lake cells, and one saline lake turns fresh. The cause is not traced] → Task 1.2 traces it before the fix is settled. If it is the order cells are filled in, it is accepted and recorded; if a pool is lost, it is a bug.
-- [A river may leave through the basin's exit while the biggest pool lies elsewhere] → Tests check that every outflow still starts inside a lake. If one does not, the pool nearest the exit carries it.
+- [Continent `bench-3` loses 15% of its lake cells, and two saline lakes turn fresh] → Traced (task 1.2): rain, not the order. On the same rain the old and new orders keep 1,495 and 1,490 cells. No pool is lost, so it is accepted.
+- [Rainfall and biomes change too, which this change did not foresee] → The climate spec requires lakes to be foreseen by the water stage's own rule. Keeping the old rule there would water the air from striped lakes that no longer exist.
+- [A river may leave through the basin's exit while the biggest pool lies elsewhere] → Tests check that every outflow still starts inside a lake. They failed on continent `bench-3` and planet `bench-1`, where rivers left a second pool: hence the rule for fresh lakes above.
 - [Small lakes vanish where they were scattered cells: 3 on the test regions] → They were never drawn as lakes, only as dots.
 
 ## Migration Plan

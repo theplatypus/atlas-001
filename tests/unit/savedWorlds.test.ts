@@ -17,8 +17,9 @@ import {
 /**
  * What the generator made of each of these files just before the physical
  * processes, one hash per field, graph and set of geometries: commit a38888d,
- * with rivers that start at their valley's mouth no longer running back up it
- * (docs/physical-processes/baseline.md). Hashes only compare within one
+ * with rivers that start at their valley's mouth no longer running back up it,
+ * and with every lake one body of water, which changes the lakes, the discharge
+ * and the rivers of the recipes (docs/physical-processes/baseline.md). Hashes only compare within one
  * JavaScript engine: if they all change with a new version of Node, check
  * against that code before recording them again.
  */
@@ -68,12 +69,12 @@ describe('worlds saved before the physical processes', () => {
 			expect(world.fields.get(FIELD_FLOW_DIFFUSE)).toBeUndefined();
 
 			// A recipe keeps a hash per artifact, so the stages whose artifacts
-			// have a new field are named, and the rivers for commit a38888d,
-			// which came after these recipes.
+			// have a new field are named, the rivers for commit a38888d and the
+			// water for connected lakes, which came after these recipes.
 			if (recordedHashes) {
 				const stages = compareWithRecorded(world, recordedHashes);
 				expect(stages.filter((id) => id !== rounded?.step).sort()).toEqual(
-					['climate', 'flow', 'height', 'rivers', 'skeleton'].sort()
+					['climate', 'flow', 'height', 'rivers', 'skeleton', 'water'].sort()
 				);
 			}
 		},

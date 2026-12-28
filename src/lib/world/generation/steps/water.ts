@@ -177,7 +177,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		const tally: Record<LakeKind, number> = { fresh: 0, saline: 0, playa: 0 };
 		output.lakes.forEach((lake, index) => {
 			const cells = members[index]!;
-			const lakeId = `lk_${cellName(grid, lake.exit)}`;
+			const lakeId = `lk_${cellName(grid, lake.key)}`;
 			const geometryId = `${LAKE_GEOMETRY_PREFIX}${lakeId}`;
 			const polygons = outline(cells, grid);
 			if (polygons.length === 0) return;
@@ -193,7 +193,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			}
 			// A lake that drains is placed at its outlet; a closed one at its
 			// deepest cell, which is where its rivers end up.
-			const anchor = lake.outflow > 0 ? lake.exit : cells[0]!;
+			const anchor = lake.outflow > 0 ? lake.key : cells[0]!;
 			const [x, y] = grid.lonLatByCells(anchor, place);
 			const attributes: LakeAttributes = {
 				kind: lake.kind,

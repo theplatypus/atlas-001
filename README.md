@@ -479,8 +479,10 @@ expensive fill and accumulation, nor the water balance.
 where it is dry); a channel crossing dry ground loses water at a rate set by
 its width, so the square root of its flow falls steadily and a great river
 crosses a desert that swallows a small one. Each basin flow routing filled
-keeps a lake, filled from its lowest cell until its surface evaporates what
-reaches it. If it fills to the rim it overflows as a freshwater lake, and the
+keeps a lake, which spreads from its lowest cell, always on to the lowest cell
+beside the water, until its surface evaporates what reaches it. So a lake is
+one body of water, and where ground above the water parts it into pools, each
+pool of at least three cells is a lake of its own. If it fills to the rim it overflows as a freshwater lake, and the
 overflow cuts the rim - deeper for more water, the stream power law - so the
 lake sits below the cut; a basin shallower than the cut drains away. If it
 evaporates everything first it is a saline lake with no outlet, and if almost

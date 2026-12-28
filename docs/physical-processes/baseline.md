@@ -26,6 +26,8 @@ The worlds as they were before the `physical-processes` change (commit `bb5a242`
 
 The river fix `934b3ed` was merged during this change, and it draws rivers differently in every world. `hashes-before.json` was recorded again with it, and with one small fix that follows from it: a river starting at its valley's mouth no longer runs a little back up the valley first (`steps/rivers.ts`). That fix applies to saved worlds too. It alone changes a few junctions, in the rivers of the three continents and the three planets; nothing else of this change does. The river hashes in `before.json` are from before it.
 
+The change `connect-lakes` makes every lake one body of water, in saved worlds too. In the four recipes here it changes only the lakes, the discharge and the rivers, whose hashes in `tests/unit/fixtures/before-physical-processes.json` were recorded again with it. `hashes-before.json` was not: its regions and continents already differed from the land mask on.
+
 To check that the saved-world settings still give these worlds:
 
 ```

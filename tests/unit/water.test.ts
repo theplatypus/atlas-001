@@ -170,7 +170,9 @@ describe('water balance', () => {
 		expect(kinds).toEqual(new Set(['fresh', 'saline', 'playa']));
 		for (const lake of lakesOf(world).values()) {
 			expect(lake.cells).toBeGreaterThanOrEqual(3);
-			if (lake.kind === 'fresh') expect(lake.outflow).toBeGreaterThan(0);
+			// A basin's water is counted on one of its lakes: the others have none.
+			const counted = lake.inflow > 0;
+			if (lake.kind === 'fresh' && counted) expect(lake.outflow).toBeGreaterThan(0);
 			else expect(lake.outflow).toBe(0);
 		}
 	});
