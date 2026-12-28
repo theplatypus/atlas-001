@@ -2,6 +2,12 @@
 
 Every release of atlas-001, latest first. Written by git-cliff from the commit messages: do not edit by hand.
 
+## [0.23.0] - 2026-12-28
+
+### Added
+
+- **hydrology:** make every lake one body of water ([e123511](https://github.com/theplatypus/atlas-001/commit/e1235115198099e61e67d80fe53dfef1ae3ff416))
+
 ## [0.22.0] - 2026-12-27
 
 ### Fixed
@@ -316,6 +322,7 @@ Milestone A, interactive graph geography.
 
 - **world:** milestone A, interactive graph geography ([e97256f](https://github.com/theplatypus/atlas-001/commit/e97256f9ea49dd893313250e4b2aa7ec93c0e4fb))
 
+[0.23.0]: https://github.com/theplatypus/atlas-001/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/theplatypus/atlas-001/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/theplatypus/atlas-001/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/theplatypus/atlas-001/compare/v0.19.0...v0.20.0
