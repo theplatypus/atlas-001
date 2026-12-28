@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { language } from '$i18n/language.svelte.js';
+	import NumberField from './NumberField.svelte';
 	import { CUSTOM_LIMITS, WORLD_PRESETS, customExtent } from '$world/model/world.js';
 
 	/**
@@ -13,19 +15,16 @@
 	let { testid }: { testid: string } = $props();
 
 	const used = $derived(customExtent(editor.customSize));
-	const degrees = (value: number, positive: string, negative: string) => {
-		const rounded = Math.round(value * 10) / 10;
-		if (rounded === 0) return '0°';
-		return `${Math.abs(rounded)}°${rounded > 0 ? positive : negative}`;
-	};
+	const said = $derived(language.text.size);
+	const n = $derived(language.text.numbers);
 	const footprint = $derived(
-		`${Math.round((used.maxX - used.minX) * 10) / 10} × ${Math.round((used.maxY - used.minY) * 10) / 10}°, ` +
-			`${degrees(used.minY, 'N', 'S')}–${degrees(used.maxY, 'N', 'S')}, ` +
-			`${degrees(used.minX, 'E', 'W')}–${degrees(used.maxX, 'E', 'W')}`
+		`${n.plain(used.maxX - used.minX, 1)} × ${n.write('angle', used.maxY - used.minY, 1)}, ` +
+			`${n.latitude(used.minY)}–${n.latitude(used.maxY)}, ` +
+			`${n.longitude(used.minX)}–${n.longitude(used.maxX)}`
 	);
 
-	const set = (key: keyof typeof editor.customSize, value: string) => {
-		editor.customSize = { ...editor.customSize, [key]: Number(value) };
+	const set = (key: keyof typeof editor.customSize, value: number) => {
+		editor.customSize = { ...editor.customSize, [key]: value };
 	};
 </script>
 
@@ -36,59 +35,63 @@
 		data-testid={testid}
 	>
 		{#each WORLD_PRESETS as preset (preset.id)}
-			<option value={preset.id}>{preset.label}</option>
+			<option value={preset.id}>{language.text.world.sizes[preset.id] ?? preset.id}</option>
 		{/each}
-		<option value="custom">Custom…</option>
+		<option value="custom">{said.custom}</option>
 	</select>
 
 	{#if editor.worldPreset === 'custom'}
 		<div class="custom">
 			<label>
-				<span>Width</span>
-				<input
-					type="number"
+				<span>{said.width}</span>
+				<NumberField
 					min={CUSTOM_LIMITS.minWidth}
 					max={CUSTOM_LIMITS.maxWidth}
-					step="1"
+					step={1}
+					digits={2}
+					live
 					value={editor.customSize.width}
-					oninput={(e) => set('width', e.currentTarget.value)}
-					data-testid="size-width"
+					onvalue={(next) => set('width', next)}
+					testid="size-width"
 				/>
 			</label>
 			<label>
-				<span>Height</span>
-				<input
-					type="number"
+				<span>{said.height}</span>
+				<NumberField
 					min={CUSTOM_LIMITS.minHeight}
 					max={CUSTOM_LIMITS.maxHeight}
-					step="1"
+					step={1}
+					digits={2}
+					live
 					value={editor.customSize.height}
-					oninput={(e) => set('height', e.currentTarget.value)}
-					data-testid="size-height"
+					onvalue={(next) => set('height', next)}
+					testid="size-height"
 				/>
 			</label>
 			<label>
-				<span>Centre lat</span>
-				<input
-					type="number"
+				<span>{said.latitude}</span>
+				<NumberField
 					min={-CUSTOM_LIMITS.maxLat}
 					max={CUSTOM_LIMITS.maxLat}
-					step="1"
+					step={1}
+					digits={2}
+					live
 					value={editor.customSize.centerLat}
-					oninput={(e) => set('centerLat', e.currentTarget.value)}
-					data-testid="size-lat"
+					onvalue={(next) => set('centerLat', next)}
+					testid="size-lat"
 				/>
 			</label>
 			<label>
-				<span>Centre lon</span>
-				<input
-					type="number"
+				<span>{said.longitude}</span>
+				<NumberField
 					min={-CUSTOM_LIMITS.maxLon}
 					max={CUSTOM_LIMITS.maxLon}
-					step="1"
+					step={1}
+					digits={2}
+					live
 					value={editor.customSize.centerLon}
-					oninput={(e) => set('centerLon', e.currentTarget.value)}
-					data-testid="size-lon"
+					onvalue={(next) => set('centerLon', next)}
+					testid="size-lon"
 				/>
 			</label>
 			<p class="footprint" data-testid="size-footprint">{footprint}</p>
@@ -125,7 +128,7 @@
 		color: var(--muted);
 		text-align: left;
 	}
-	.custom input {
+	.custom :global(input) {
 		width: 100%;
 		box-sizing: border-box;
 	}

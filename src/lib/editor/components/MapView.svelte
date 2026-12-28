@@ -9,6 +9,8 @@
 	import { renderPlaceDetails } from '../placeDetails.js';
 	import { RulerControl } from '../ruler.js';
 	import { onMapSurface } from '../surface.js';
+	import { relabelMap } from '../mapLabels.js';
+	import { language } from '$i18n/language.svelte.js';
 	import { editor, trackWorld } from '../stores/editorStore.svelte.js';
 	import {
 		biomeColor,
@@ -151,7 +153,7 @@
 	let detailVersion = $state(0);
 	/** The map's bearing when it last came to rest, which illuminated contours are lit for. */
 	let bearing = $state(0);
-	const ruler = new RulerControl();
+	const ruler = new RulerControl(() => language.text);
 	let pinFrame = 0;
 	detailsPopup.on('close', () => {
 		pin?.remove();
@@ -160,7 +162,6 @@
 		const element = document.createElement('div');
 		element.className = 'place-pin';
 		element.dataset.testid = 'place-pin';
-		element.title = 'Drag to explore; close the details to remove';
 		element.innerHTML =
 			'<svg viewBox="0 0 24 32" width="24" height="32" aria-hidden="true">' +
 			'<path d="M12 31s10-11.2 10-18.5C22 6.2 17.5 1.5 12 1.5S2 6.2 2 12.5C2 19.8 12 31 12 31z" ' +
@@ -174,8 +175,10 @@
 		const { lng, lat } = pin.getLngLat();
 		detailsPopup
 			.setLngLat([lng, lat])
-			.setDOMContent(renderPlaceDetails(editor.describeAt(lng, lat, shownDetail())));
+			.setDOMContent(renderPlaceDetails(editor.describeAt(lng, lat, shownDetail()), language.text));
 		if (!detailsPopup.isOpen()) detailsPopup.addTo(map);
+		// The popup just made its close button anew.
+		relabelMap(map, language.text);
 	};
 	const placePin = (lngLat: maplibregl.LngLat): void => {
 		if (!map) return;
@@ -1592,6 +1595,15 @@
 		if (!ready) return;
 		setData('lakes', lakes);
 	});
+	// Svelte does not draw the map's buttons, the ruler or the pin and its
+	// details: they are written again when the language changes.
+	$effect(() => {
+		const text = language.text;
+		if (!ready || !map) return;
+		relabelMap(map, text);
+		ruler.relabel();
+		if (pin && detailsPopup.isOpen()) untrack(describePin);
+	});
 	// The pinned details follow the world as it is regenerated or edited.
 	$effect(() => {
 		trackWorld();
@@ -2271,8 +2283,10 @@
 
 {#if regionsStale}
 	<div class="stale" data-testid="stale-regions-banner" role="status">
-		<span>Regions are out of date — cells no longer match the control points.</span>
-		<button onclick={() => editor.runAll()} disabled={editor.busy}>Regenerate</button>
+		<span>{language.text.map.regionsStale}</span>
+		<button onclick={() => editor.runAll()} disabled={editor.busy}
+			>{language.text.map.regenerate}</button
+		>
 	</div>
 {/if}
 

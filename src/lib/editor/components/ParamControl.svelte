@@ -1,9 +1,13 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { language } from '$i18n/language.svelte.js';
+	import { kindOf } from '$i18n/numbers.js';
+	import { paramTexts } from '$i18n/worldTexts.js';
+	import NumberField from './NumberField.svelte';
 	import { topicOfParam } from '../paramLayout.js';
 	import {
 		clampToSpec,
-		formatParamValue,
+		decimalsOf,
 		positionOf,
 		sameParamValue,
 		sliderRange,
@@ -24,6 +28,9 @@
 	const fallback = $derived(editor.defaultOf(step, paramKey));
 	const changed = $derived(editor.isChanged(step, paramKey));
 	const paramId = $derived(`${step}.${paramKey}`);
+	const said = $derived(language.text.params);
+	const own = $derived(paramTexts(language.text, step, paramKey));
+	const kind = $derived(spec.kind === 'number' ? kindOf(spec) : undefined);
 	const topic = $derived(topicOfParam(step, paramKey));
 	const testId = $derived(`param-${step}-${paramKey}`);
 
@@ -50,24 +57,24 @@
 
 <div class="param" class:changed data-param={paramId}>
 	<div class="head">
-		<label for={testId}>{spec.label}</label>
+		<label for={testId}>{own.label}</label>
 		{#if topic}
 			<button
 				class="icon"
-				aria-label={`About ${spec.label}`}
+				aria-label={said.about(own.label)}
 				aria-haspopup="dialog"
-				title="Open in the wiki"
+				title={said.openWiki}
 				data-testid={`help-${step}-${paramKey}`}
 				onclick={() => editor.openWiki(topic.id, paramId)}>i</button
 			>
 		{/if}
 		<span class="spacer"></span>
 		{#if changed}
-			<span class="dot" title="Changed from its default" aria-label="Changed"></span>
+			<span class="dot" title={said.changedHint} aria-label={said.changed}></span>
 			<button
 				class="icon"
-				aria-label={`Reset ${spec.label} to its default`}
-				title="Reset to the default"
+				aria-label={said.reset(own.label)}
+				title={said.resetHint}
 				data-testid={`reset-${step}-${paramKey}`}
 				onclick={() => editor.resetParam(step, paramKey)}>↺</button
 			>
@@ -93,7 +100,7 @@
 					max={range.max}
 					step={range.step}
 					value={held ?? positionOf(spec, value as number)}
-					aria-label={spec.label}
+					aria-label={own.label}
 					data-testid={`${testId}-slider`}
 					oninput={(e) => (held = Number(e.currentTarget.value))}
 					onchange={(e) => {
@@ -105,25 +112,21 @@
 				<span
 					class="default"
 					style:left={`calc(${defaultFraction * 100}% + ${(0.5 - defaultFraction) * 12}px)`}
-					title="Default"
+					title={said.default}
 				></span>
 			</div>
 			<span class="field">
-				<input
+				<NumberField
 					id={testId}
-					type="number"
 					min={spec.min}
 					max={spec.max}
 					step={spec.step}
-					value={formatParamValue(spec, shown)}
-					data-testid={testId}
-					onchange={(e) => {
-						const next = clampToSpec(spec, Number(e.currentTarget.value));
-						e.currentTarget.value = formatParamValue(spec, next);
-						commit(next);
-					}}
+					digits={decimalsOf(spec.step)}
+					value={shown}
+					onvalue={(next) => spec.kind === 'number' && commit(clampToSpec(spec, next))}
+					testid={testId}
 				/>
-				<span class="unit">{spec.unit ?? ''}</span>
+				<span class="unit">{kind ? language.text.numbers.unit(kind) : ''}</span>
 			</span>
 		</div>
 	{:else if spec.kind === 'choice'}
@@ -134,7 +137,7 @@
 			onchange={(e) => commit(e.currentTarget.value)}
 		>
 			{#each spec.options as option (option.value)}
-				<option value={option.value}>{option.label}</option>
+				<option value={option.value}>{own.options?.[option.value] ?? option.value}</option>
 			{/each}
 		</select>
 	{:else if spec.kind === 'string'}
@@ -147,7 +150,7 @@
 		/>
 	{/if}
 
-	<p class="summary">{spec.summary}</p>
+	<p class="summary">{own.summary}</p>
 </div>
 
 <style>
@@ -218,7 +221,7 @@
 		align-items: center;
 		gap: 0.25rem;
 	}
-	.field input {
+	.field :global(input) {
 		width: 4.4rem;
 	}
 	/* A fixed column, so every slider on the panel has the same length. */

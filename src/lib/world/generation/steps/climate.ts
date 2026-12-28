@@ -137,6 +137,7 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			label: 'Temperature noise',
 			summary: 'Breaks the latitude bands up so isotherms are not straight lines.',
 			unit: '°C',
+			difference: true,
 			kind: 'number',
 			min: 0,
 			max: 10,

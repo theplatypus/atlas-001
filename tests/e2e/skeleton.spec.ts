@@ -372,7 +372,7 @@ test('clicking a valley shows it in the inspector and highlights it', async ({ p
 	await expect(page.getByTestId('valley-length')).toHaveText(/^[\d.]+ km$/);
 	await expect(page.getByTestId('valley-area')).toHaveText(/^[\d,]+ km²$/);
 	await expect(page.getByTestId('valley-bed')).toHaveText(
-		/^-?\d+ m at its mouth, -?\d+ m at its head$/
+		/^-?[\d,]+ m at its mouth, -?[\d,]+ m at its head$/
 	);
 	await expect(page.getByTestId('valley-ice')).not.toBeEmpty();
 	await expect(page.getByTestId('valley-parent')).toHaveText(/^vl_/);
@@ -426,7 +426,7 @@ test('clicking a valley shows it in the inspector and highlights it', async ({ p
 	await expect(page.getByTestId('ridge-id')).toHaveText(ridge!.id);
 	await expect(page.getByTestId('ridge-length')).toHaveText(/^[\d.]+ km$/);
 	await expect(page.getByTestId('ridge-crest')).toHaveText(
-		/^-?\d+ m at its highest, -?\d+ m at its lowest$/
+		/^-?[\d,]+ m at its highest, -?[\d,]+ m at its lowest$/
 	);
 	await expect(page.getByTestId('valley-inspector')).toHaveCount(0);
 });

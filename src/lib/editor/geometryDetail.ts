@@ -1,4 +1,5 @@
 import type { StepId } from '$world/model/ids.js';
+import type { World } from '$world/model/types.js';
 
 /**
  * How finely vector features are drawn, as one control.
@@ -17,14 +18,12 @@ type Setting = readonly [step: StepId, key: string, value: number];
 export const GEOMETRY_DETAIL: Record<
 	GeometryDetail,
 	{
-		label: string;
 		settings: readonly Setting[];
 		/** How far a contour line may move to drop a vertex, in grid cells: a view setting. */
 		contourSimplify: number;
 	}
 > = {
 	fine: {
-		label: 'Fine',
 		settings: [
 			['coastline', 'simplify', 0.05],
 			['relief', 'simplify', 0.05],
@@ -36,7 +35,6 @@ export const GEOMETRY_DETAIL: Record<
 		contourSimplify: 0.05
 	},
 	standard: {
-		label: 'Standard',
 		settings: [
 			['coastline', 'simplify', 0.25],
 			['relief', 'simplify', 0.25],
@@ -48,7 +46,6 @@ export const GEOMETRY_DETAIL: Record<
 		contourSimplify: 0.25
 	},
 	coarse: {
-		label: 'Coarse',
 		settings: [
 			['coastline', 'simplify', 0.75],
 			['relief', 'simplify', 0.75],
@@ -72,4 +69,39 @@ export function matchingDetail(
 		if (preset.settings.every(([step, key, value]) => paramsOf(step)[key] === value)) return level;
 	}
 	return 'custom';
+}
+
+const STORED_AS = 'atlas-001:detail';
+
+/** The detail this browser draws new worlds at: standard until another is chosen. */
+export function preferredDetail(): GeometryDetail {
+	try {
+		const stored = localStorage.getItem(STORED_AS);
+		if (stored !== null && Object.hasOwn(GEOMETRY_DETAIL, stored)) return stored as GeometryDetail;
+	} catch {
+		// No storage here, or it is refused.
+	}
+	return 'standard';
+}
+
+export function rememberDetail(level: GeometryDetail): void {
+	try {
+		localStorage.setItem(STORED_AS, level);
+	} catch {
+		// Storage is refused in some private windows: the choice lasts for this world.
+	}
+}
+
+/**
+ * Starts a new world at the preferred detail. Written as the parameters it is
+ * made with, like those sized to its extent, and not as edits of it.
+ */
+export function startAtPreferredDetail(world: World): World {
+	const level = preferredDetail();
+	if (level !== 'standard') {
+		for (const [step, key, value] of GEOMETRY_DETAIL[level].settings) {
+			world.pipeline.stepParams[step] = { ...world.pipeline.stepParams[step], [key]: value };
+		}
+	}
+	return world;
 }

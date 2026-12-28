@@ -10,13 +10,6 @@ export function distanceKm(a: Point, b: Point): number {
 	return arcDistance(a[0], a[1], b[0], b[1]) * KM_PER_DEGREE;
 }
 
-/** A distance as a person reads it: metres when short, whole kilometres when long. */
-export function formatDistance(km: number): string {
-	if (km < 1) return `${Math.round(km * 1000)} m`;
-	if (km < 100) return `${km.toFixed(1)} km`;
-	return `${Math.round(km).toLocaleString('en-US')} km`;
-}
-
 /**
  * The shortest way between two points over the sphere, as a line of points.
  *

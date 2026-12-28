@@ -169,6 +169,17 @@ export function hashArtifact(
  */
 const graphDigest = graphMemo(digestGraph);
 
+/** A stage that failed: which one, and what it threw as its `cause`. */
+export class StageError extends Error {
+	constructor(
+		readonly stepId: StepId,
+		cause: unknown
+	) {
+		super(cause instanceof Error ? cause.message : String(cause), { cause });
+		this.name = 'StageError';
+	}
+}
+
 export async function runStep(
 	world: World,
 	stepId: StepId,
@@ -222,9 +233,9 @@ export async function runStep(
 		};
 		return { stepId, durationMs, counts, replayedEdits, lostEdits };
 	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		for (const output of step.outputs) setState(world, output, 'error', message);
-		throw error;
+		const failed = new StageError(stepId, error);
+		for (const output of step.outputs) setState(world, output, 'error', failed.message);
+		throw failed;
 	}
 }
 

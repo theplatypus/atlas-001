@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { editor, STEPS } from '../stores/editorStore.svelte.js';
 	import { topicsOfStep } from '../paramLayout.js';
+	import { writeCounts } from '../stageCounts.js';
+	import { language } from '$i18n/language.svelte.js';
 	import type { ArtifactState } from '$world/model/types.js';
 
 	/**
@@ -9,6 +11,9 @@
 	 * the topics holding its parameters - the parameters themselves live in the
 	 * parameter panel.
 	 */
+	const text = $derived(language.text);
+	const said = $derived(text.pipeline);
+
 	const STATE_GLYPH: Record<ArtifactState, string> = {
 		valid: '✓',
 		dirty: '○',
@@ -31,64 +36,61 @@
 
 <section class="strip">
 	<header>
-		<h2>Pipeline</h2>
+		<h2>{said.title}</h2>
 		<button onclick={() => editor.runAll()} disabled={editor.busy} data-testid="run-all">
-			Run stale
+			{said.runStale}
 		</button>
 	</header>
 
-	<ol class="stages" aria-label="Stages">
+	<ol class="stages" aria-label={said.stages}>
 		{#each STEPS as step, index (step.id)}
 			{@const state = stepState(step.id)}
+			{@const stage = text.world.stages[step.id]!}
 			{@const open = editor.selectedStage === step.id}
 			<li>
 				<button
 					class="stage {state}"
 					class:selected={open}
 					aria-expanded={open}
-					title={`${step.label}: ${state}`}
+					title={said.stageState(stage.label, text.states[state])}
 					data-testid={`stage-${step.id}`}
 					data-state={state}
 					onclick={() => editor.selectStage(open ? null : step.id)}
 				>
 					<span class="glyph" aria-hidden="true">{STATE_GLYPH[state]}</span>
 					<span class="index">{index + 1}</span>
-					<span class="name">{step.label}</span>
-					{#if state !== 'valid'}<span class="state">{state}</span>{/if}
+					<span class="name">{stage.label}</span>
+					{#if state !== 'valid'}<span class="state">{text.states[state]}</span>{/if}
 					<span class="chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
 				</button>
 				{#if open}
 					{@const provenance = editor.provenanceOf(step.id)}
 					{@const topics = topicsOfStep(step.id)}
 					<div class="details" data-testid={`stage-details-${step.id}`}>
-						<p class="description">{step.description}</p>
+						<p class="description">{stage.description}</p>
 						<dl>
-							<dt>Inputs</dt>
+							<dt>{said.inputs}</dt>
 							<dd>{step.inputs.length ? step.inputs.join(', ') : '—'}</dd>
-							<dt>Outputs</dt>
+							<dt>{said.outputs}</dt>
 							<dd>{step.outputs.join(', ')}</dd>
-							<dt>Seed namespace</dt>
+							<dt>{said.seedNamespace}</dt>
 							<dd class="mono">{editor.seed}::{step.id}</dd>
 							{#if provenance}
-								<dt>Duration</dt>
-								<dd>{provenance.durationMs.toFixed(1)} ms</dd>
-								<dt>Entities</dt>
-								<dd>
-									{Object.entries(provenance.counts)
-										.map(([k, v]) => `${v} ${k}`)
-										.join(', ') || '—'}
-								</dd>
-								<dt>Params hash</dt>
+								<dt>{said.duration}</dt>
+								<dd>{text.numbers.write('duration', provenance.durationMs)}</dd>
+								<dt>{said.entities}</dt>
+								<dd>{writeCounts(text, provenance.counts) || '—'}</dd>
+								<dt>{said.paramsHash}</dt>
 								<dd class="mono">{provenance.parametersHash.slice(0, 12)}</dd>
-								<dt>Generated</dt>
-								<dd>{new Date(provenance.generatedAt).toLocaleTimeString()}</dd>
+								<dt>{said.generated}</dt>
+								<dd>{text.numbers.time(new Date(provenance.generatedAt))}</dd>
 								{#if provenance.notes?.length}
-									<dt>Ran</dt>
+									<dt>{said.ran}</dt>
 									<dd data-testid={`notes-${step.id}`}>{provenance.notes.join('; ')}</dd>
 								{/if}
 							{/if}
 							{#if topics.length}
-								<dt>Parameters</dt>
+								<dt>{said.parameters}</dt>
 								<dd class="links">
 									{#each topics as topic (topic.id)}
 										<button
@@ -97,7 +99,7 @@
 											onclick={() => {
 												editor.paramQuery = '';
 												editor.showTopic(topic.id);
-											}}>{topic.label}</button
+											}}>{text.topics[topic.id]}</button
 										>
 									{/each}
 								</dd>
@@ -107,10 +109,10 @@
 							<button
 								onclick={() => editor.run(step.id)}
 								disabled={editor.busy}
-								data-testid={`run-${step.id}`}>Regenerate stage</button
+								data-testid={`run-${step.id}`}>{said.regenerate}</button
 							>
 							<button onclick={() => editor.runDownstream(step.id)} disabled={editor.busy}>
-								+ downstream
+								{said.downstream}
 							</button>
 						</div>
 					</div>
@@ -119,12 +121,9 @@
 		{/each}
 	</ol>
 
-	<label
-		class="live"
-		title="When off, an edit only marks the stages after it dirty; the map keeps the previous result until you regenerate."
-	>
+	<label class="live" title={said.autoHint}>
 		<input type="checkbox" bind:checked={editor.liveUpdate} data-testid="live-update" />
-		Auto-regenerate after edits
+		{said.auto}
 	</label>
 </section>
 
@@ -227,7 +226,8 @@
 	}
 	dl {
 		display: grid;
-		grid-template-columns: auto 1fr;
+		/* A long name wraps rather than squeeze its value out. */
+		grid-template-columns: fit-content(50%) 1fr;
 		gap: 0.15rem 0.6rem;
 		margin: 0 0 0.5rem;
 	}

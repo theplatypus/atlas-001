@@ -1,30 +1,33 @@
 import type { PlaceDetails } from './describe.js';
 import { ISLAND_ARC, ISLAND_HOTSPOT } from '$world/model/types.js';
 import type { IslandOrigin } from '$world/model/types.js';
+import type { BiomeId } from '$world/biome/biomes.js';
+import type { Catalogue } from '$i18n/en.js';
+import type { Kind } from '$i18n/numbers.js';
 
 /** What raised an island, as the details say it. */
-export function islandOriginLabel(origin: IslandOrigin): string {
+export function islandOriginLabel(origin: IslandOrigin, text: Catalogue): string {
 	return origin === ISLAND_HOTSPOT
-		? 'Hotspot volcano'
+		? text.place.hotspotVolcano
 		: origin === ISLAND_ARC
-			? 'Island-arc volcano'
-			: 'Drowned coastal relief';
+			? text.place.arcVolcano
+			: text.place.coastalIsland;
 }
 
 /**
- * The right-click details as DOM, for a map popup.
+ * The right-click details as DOM, for a map popup, in the language of `text`.
  *
  * Built from nodes rather than an HTML string, so nothing in the world - a
  * name a user typed, one day - can be read as markup.
  */
-export function renderPlaceDetails(details: PlaceDetails): HTMLElement {
+export function renderPlaceDetails(details: PlaceDetails, text: Catalogue): HTMLElement {
 	const root = document.createElement('div');
 	root.className = 'place-details';
 	root.dataset.testid = 'place-details';
 
-	const heading = (text: string) => {
+	const heading = (title: string) => {
 		const h = document.createElement('h4');
-		h.textContent = text;
+		h.textContent = title;
 		root.append(h);
 	};
 	const rows = (entries: Array<[string, string | undefined]>) => {
@@ -39,111 +42,78 @@ export function renderPlaceDetails(details: PlaceDetails): HTMLElement {
 		}
 		if (dl.childElementCount > 0) root.append(dl);
 	};
-	const n = (value: number | undefined, unit: string, digits = 0) =>
-		value === undefined || !Number.isFinite(value) ? undefined : `${value.toFixed(digits)} ${unit}`;
+	const n = text.numbers;
+	const said = text.place;
+	const known = (kind: Kind, value: number | undefined): string | undefined =>
+		value === undefined || !Number.isFinite(value) ? undefined : n.write(kind, value);
+	const landOrSea = (land: boolean): string => (land ? said.land : said.sea);
+	const biome = (id: BiomeId | undefined): string | undefined => id && text.world.biomes[id];
 
-	const latitude = `${Math.abs(details.lat).toFixed(2)}°${details.lat >= 0 ? 'N' : 'S'}`;
-	const longitude = `${Math.abs(details.lon).toFixed(2)}°${details.lon >= 0 ? 'E' : 'W'}`;
-	heading(`${latitude} ${longitude}`);
+	heading(n.place(details.lon, details.lat));
 	const { here } = details;
 	rows([
-		['Surface', here.surface === undefined ? undefined : here.surface === 'land' ? 'Land' : 'Sea'],
-		['Island', here.island === undefined ? undefined : islandOriginLabel(here.island)],
-		['Elevation', n(here.elevation, 'm')],
-		['Biome', here.biome],
-		['Temperature', n(here.temperature, '°C', 1)],
+		[said.surface, here.surface && landOrSea(here.surface === 'land')],
+		[said.island, here.island === undefined ? undefined : islandOriginLabel(here.island, text)],
+		[said.elevation, known('elevation', here.elevation)],
+		[said.biome, biome(here.biome)],
+		[said.temperature, known('temperature', here.temperature)],
 		[
-			'Seasons',
+			said.seasons,
 			here.summer !== undefined && here.winter !== undefined
-				? `${here.winter.toFixed(0)} to ${here.summer.toFixed(0)} °C`
+				? n.range('temperature', here.winter, here.summer, 0)
 				: undefined
 		],
-		['Rainfall', n(here.rainfall, 'mm/yr')],
-		['Growing season', n(here.growingMonths, 'months', 1)]
+		[said.rainfall, known('rainfall', here.rainfall)],
+		[said.growingSeason, known('months', here.growingMonths)]
 	]);
 
 	if (details.region) {
 		const r = details.region;
-		heading(`Region ${r.id}`);
+		heading(said.region(r.id));
 		rows([
-			['Kind', r.land ? 'Land' : 'Sea'],
-			['Biome', r.biome],
-			['Mean elevation', n(r.elevation, 'm')],
-			['Mean temperature', n(r.temperature, '°C', 1)],
-			['Mean rainfall', n(r.rainfall, 'mm/yr')],
-			['Area', `${Math.round(r.areaKm2).toLocaleString()} km²`]
+			[said.kind, landOrSea(r.land)],
+			[said.biome, biome(r.biome)],
+			[said.meanElevation, known('elevation', r.elevation)],
+			[said.meanTemperature, known('temperature', r.temperature)],
+			[said.meanRainfall, known('rainfall', r.rainfall)],
+			[said.area, n.write('area', r.areaKm2)]
 		]);
 	}
 	const water = details.water;
 	if (water?.lake) {
 		const lake = water.lake;
-		heading(
-			lake.kind === 'playa'
-				? 'Salt flat'
-				: lake.kind === 'saline'
-					? 'Saline lake, no outlet'
-					: 'Freshwater lake'
-		);
+		heading(said.lakes[lake.kind]);
 		rows([
-			['Area', `${Math.round(lake.areaKm2).toLocaleString()} km²`],
-			['Depth here', n(lake.depthHere, 'm')],
-			['Greatest depth', lake.kind === 'playa' ? undefined : n(lake.depth, 'm')],
-			['Outlet', lake.drains ? 'Drains to a river' : 'None: water leaves by evaporation']
+			[said.area, n.write('area', lake.areaKm2)],
+			[said.depthHere, known('elevation', lake.depthHere)],
+			[said.greatestDepth, lake.kind === 'playa' ? undefined : known('elevation', lake.depth)],
+			[said.outlet, lake.drains ? said.drains : said.noOutlet]
 		]);
 	} else if (water?.flow !== undefined && water.flow >= 1) {
-		rows([
-			[
-				'Water flow',
-				`${water.flow < 100 ? water.flow.toFixed(0) : Math.round(water.flow).toLocaleString()} m³/s`
-			]
-		]);
+		rows([[said.flow, n.write('flow', water.flow)]]);
 	}
 	if (details.plate) {
 		const plate = details.plate;
-		heading(`Plate ${plate.id}`);
+		heading(said.plate(plate.id));
 		rows([
-			['Kind', plate.kind === 'continental' ? 'Continental' : 'Oceanic'],
-			['Motion', `${plate.speed.toFixed(1)} cm/yr towards ${compass(plate.heading)}`],
+			[said.kind, said.plateKinds[plate.kind]],
+			[said.motion, said.motionTowards(plate.speed, plate.heading)],
 			[
-				'Tectonics',
+				said.tectonics,
 				plate.uplift === undefined
 					? undefined
 					: plate.uplift > 0.15
-						? 'Uplift (mountain belt or ridge)'
+						? said.uplift
 						: plate.uplift < -0.15
-							? 'Subsidence (trench or rift)'
-							: 'Quiet plate interior'
+							? said.subsidence
+							: said.quiet
 			]
 		]);
 	}
 	if (details.body) {
-		heading(
-			details.body.kind === 'land' ? `Landmass ${details.body.id}` : `Water ${details.body.id}`
-		);
-		rows([['Area', `${Math.round(details.body.areaKm2).toLocaleString()} km²`]]);
+		const { id, kind, areaKm2 } = details.body;
+		heading(kind === 'land' ? said.landmass(id) : said.water(id));
+		rows([[said.area, n.write('area', areaKm2)]]);
 	}
 	return root;
-}
-
-/** A heading in degrees as one of the sixteen compass points. */
-function compass(heading: number): string {
-	const points = [
-		'N',
-		'NNE',
-		'NE',
-		'ENE',
-		'E',
-		'ESE',
-		'SE',
-		'SSE',
-		'S',
-		'SSW',
-		'SW',
-		'WSW',
-		'W',
-		'WNW',
-		'NW',
-		'NNW'
-	];
-	return points[Math.round(heading / 22.5) % 16]!;
 }

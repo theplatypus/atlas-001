@@ -7,7 +7,8 @@ import type { StepId } from '$world/model/ids.js';
  * says where it goes. The panel is sorted by what a person wants to change -
  * islands, mountains, rain - and not by the stage that computes it, so the
  * hotspot parameters of three stages sit together under Volcanoes & islands.
- * Changing one still changes it on its own stage, exactly as before.
+ * Changing one still changes it on its own stage, exactly as before. The names
+ * of the topics and groups are in the language catalogues, `src/lib/i18n`.
  *
  * Every declared parameter is placed exactly once: `tests/unit/paramLayout.test.ts`
  * fails on a parameter left out, placed twice, or no longer declared.
@@ -24,24 +25,34 @@ export type TopicId =
 	| 'drawing'
 	| 'quality';
 
+export type GroupId =
+	| 'continentNoise'
+	| 'regions'
+	| 'ancientRanges'
+	| 'coasts'
+	| 'terrainNoise'
+	| 'planet'
+	| 'temperature'
+	| 'rain'
+	| 'seasons';
+
 export interface Placement {
 	step: StepId;
 	key: string;
 	/** Shown when the topic opens; the others wait behind its More fold. */
 	main?: boolean;
-	/** Words people search for that the label and summary lack. */
+	/** English words people search for that the label and summary lack. */
 	aliases?: readonly string[];
 }
 
 export interface ParamGroup {
-	/** Unnamed for the topic's own head, named for a group within it. */
-	label?: string;
+	/** None for the topic's own head; a group within it is named by its id. */
+	id?: GroupId;
 	params: readonly Placement[];
 }
 
 export interface Topic {
 	id: TopicId;
-	label: string;
 	/** The stage whose map view opening the topic shows. */
 	focusStep: StepId;
 	groups: readonly ParamGroup[];
@@ -58,7 +69,6 @@ const main = (step: StepId, key: string, aliases?: readonly string[]): Placement
 export const TOPICS: readonly Topic[] = [
 	{
 		id: 'land',
-		label: 'Land & sea',
 		focusStep: 'landMask',
 		groups: [
 			{
@@ -74,7 +84,7 @@ export const TOPICS: readonly Topic[] = [
 				]
 			},
 			{
-				label: 'Continent noise',
+				id: 'continentNoise',
 				params: [
 					p('landMask', 'noiseScale'),
 					p('landMask', 'octaves'),
@@ -83,7 +93,7 @@ export const TOPICS: readonly Topic[] = [
 				]
 			},
 			{
-				label: 'Regions',
+				id: 'regions',
 				params: [
 					p('controlPoints', 'minSpacing'),
 					p('controlPoints', 'margin'),
@@ -102,7 +112,6 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'plates',
-		label: 'Plates & mountains',
 		focusStep: 'tectonics',
 		groups: [
 			{
@@ -116,7 +125,7 @@ export const TOPICS: readonly Topic[] = [
 				]
 			},
 			{
-				label: 'Ancient ranges',
+				id: 'ancientRanges',
 				params: [
 					p('intraplate', 'olderPlateCount', { aliases: ['suture', 'old mountains'] }),
 					p('intraplate', 'sutureWidth', { aliases: ['old mountains'] }),
@@ -127,7 +136,6 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'volcanoes',
-		label: 'Volcanoes & islands',
 		focusStep: 'hotspots',
 		groups: [
 			{
@@ -146,7 +154,6 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'terrain',
-		label: 'Terrain texture',
 		focusStep: 'height',
 		groups: [
 			{
@@ -165,7 +172,7 @@ export const TOPICS: readonly Topic[] = [
 				]
 			},
 			{
-				label: 'Coasts & sea floor',
+				id: 'coasts',
 				params: [
 					p('height', 'coastFalloff', { aliases: ['shore', 'beach'] }),
 					p('height', 'shelfWidth', { aliases: ['continental shelf', 'shallow'] }),
@@ -173,7 +180,7 @@ export const TOPICS: readonly Topic[] = [
 				]
 			},
 			{
-				label: 'Terrain noise',
+				id: 'terrainNoise',
 				params: [
 					p('height', 'noiseScale'),
 					p('height', 'octaves'),
@@ -185,7 +192,6 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'valleys',
-		label: 'Valleys & erosion',
 		focusStep: 'skeleton',
 		groups: [
 			{
@@ -209,7 +215,6 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'rivers',
-		label: 'Rivers & lakes',
 		focusStep: 'rivers',
 		groups: [
 			{
@@ -226,11 +231,10 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'climate',
-		label: 'Climate',
 		focusStep: 'climate',
 		groups: [
 			{
-				label: 'Planet',
+				id: 'planet',
 				params: [
 					main('climate', 'meanTemperature', ['heat', 'greenhouse']),
 					main('climate', 'axialTilt', ['obliquity', 'seasons']),
@@ -239,7 +243,7 @@ export const TOPICS: readonly Topic[] = [
 				]
 			},
 			{
-				label: 'Temperature',
+				id: 'temperature',
 				params: [
 					p('climate', 'heatTransport', { aliases: ['gradient', 'latitude'] }),
 					p('climate', 'lapseRate', { aliases: ['altitude', 'cold'] }),
@@ -249,7 +253,7 @@ export const TOPICS: readonly Topic[] = [
 				]
 			},
 			{
-				label: 'Rain',
+				id: 'rain',
 				params: [
 					main('climate', 'baseRainfall', ['precipitation', 'rain', 'moisture']),
 					main('climate', 'circulationStrength', ['hadley', 'desert', 'wind']),
@@ -264,7 +268,7 @@ export const TOPICS: readonly Topic[] = [
 				]
 			},
 			{
-				label: 'Seasons',
+				id: 'seasons',
 				params: [
 					p('climate', 'seasonalDamping', { aliases: ['winter', 'summer'] }),
 					p('climate', 'oceanHeatDepth', { aliases: ['winter', 'summer', 'sea'] }),
@@ -276,7 +280,6 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'biomes',
-		label: 'Biomes',
 		focusStep: 'biomes',
 		groups: [
 			{
@@ -290,7 +293,6 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'drawing',
-		label: 'Map drawing',
 		focusStep: 'coastline',
 		groups: [
 			{
@@ -307,7 +309,6 @@ export const TOPICS: readonly Topic[] = [
 	},
 	{
 		id: 'quality',
-		label: 'Quality',
 		focusStep: 'height',
 		groups: [
 			{

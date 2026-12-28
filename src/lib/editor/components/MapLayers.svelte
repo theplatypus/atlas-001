@@ -1,9 +1,8 @@
 <script lang="ts">
-	import { GEOMETRY_DETAIL } from '../geometryDetail.js';
-	import type { GeometryDetail } from '../geometryDetail.js';
 	import { DELTA_LAND_RAMP, SEDIMENT_RAMP } from '../../rendering/fieldImage.js';
 	import type { RampStop } from '../../rendering/fieldImage.js';
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { language } from '$i18n/language.svelte.js';
 
 	type MapLayer = typeof editor.fieldLayer;
 	type Tint = typeof editor.baseLayer;
@@ -19,41 +18,28 @@
 	 */
 	let open = $state(false);
 
-	const MAPS: { value: MapLayer; label: string }[] = [
-		{ value: 'elevation', label: 'Relief' },
-		{ value: 'biomes', label: 'Biomes' },
-		{ value: 'temperature', label: 'Temperature' },
-		{ value: 'moisture', label: 'Moisture' },
-		{ value: 'growingSeason', label: 'Growing season' },
-		{ value: 'tectonics', label: 'Tectonic uplift' },
-		{ value: 'sediment', label: 'Sediment' },
-		{ value: 'deltaLand', label: 'Delta land' },
-		{ value: 'none', label: 'Blank' }
-	];
-	const SEASONS: { value: MapLayer; label: string }[] = [
-		{ value: 'temperature', label: 'Annual' },
-		{ value: 'summer', label: 'Warmest month' },
-		{ value: 'winter', label: 'Coldest month' }
-	];
-	const HANDLES: { value: typeof editor.handles; label: string; title: string }[] = [
-		{ value: 'regions', label: 'Regions', title: 'Control points: drag to reshape regions' },
-		{ value: 'rivers', label: 'Rivers', title: 'River nodes: drag to bend rivers' },
-		{
-			value: 'plates',
-			label: 'Plates',
-			title: 'Motion arrows: drag a tip to change how a plate moves'
-		},
-		{
-			value: 'hotspots',
-			label: 'Hotspots',
-			title: 'Hotspots: drag to move, shift-click to add, click to inspect'
-		},
-		{
-			value: 'skeleton',
-			label: 'Skeleton',
-			title: 'Ridges and valleys: drag an anchor to move it, and the terrain follows'
-		},
-		{ value: 'none', label: 'None', title: 'No handles: the map is only for looking and selecting' }
+	const text = $derived(language.text);
+	const said = $derived(text.layers);
+
+	const MAPS = [
+		'elevation',
+		'biomes',
+		'temperature',
+		'moisture',
+		'growingSeason',
+		'tectonics',
+		'sediment',
+		'deltaLand',
+		'none'
+	] as const satisfies readonly MapLayer[];
+	const SEASONS = ['temperature', 'summer', 'winter'] as const satisfies readonly MapLayer[];
+	const HANDLES: readonly (typeof editor.handles)[] = [
+		'regions',
+		'rivers',
+		'plates',
+		'hotspots',
+		'skeleton',
+		'none'
 	];
 	let root: HTMLDivElement;
 	/** A press anywhere outside the menu - on the map most of all - closes it. */
@@ -65,12 +51,7 @@
 	 * alike; every fourth is drawn heavier.
 	 */
 	const CONTOUR_INTERVALS = [50, 100, 250, 500, 1000];
-	const TINTS: { value: Tint; label: string }[] = [
-		{ value: 'plain', label: 'None' },
-		{ value: 'land', label: 'Land / sea' },
-		{ value: 'plate', label: 'Plates' },
-		{ value: 'debug', label: 'Debug' }
-	];
+	const TINTS: readonly Tint[] = ['plain', 'land', 'plate', 'debug'];
 
 	const css = (stop: RampStop) => `rgb(${stop.color.join(' ')})`;
 	/** The sediment ramp's stops, evenly spaced: each is about ten times the last. */
@@ -78,11 +59,9 @@
 
 	const isTemperature = (layer: MapLayer) =>
 		layer === 'temperature' || layer === 'summer' || layer === 'winter';
-	const current = $derived(
-		MAPS.find((m) =>
-			isTemperature(editor.fieldLayer) ? m.value === 'temperature' : m.value === editor.fieldLayer
-		)?.label ?? 'Map'
-	);
+	const isShown = (map: MapLayer) =>
+		map === 'temperature' ? isTemperature(editor.fieldLayer) : editor.fieldLayer === map;
+	const current = $derived(said.maps[MAPS.find(isShown) ?? 'none']);
 
 	function chooseMap(layer: MapLayer): void {
 		// Picking Temperature again keeps whichever season is showing.
@@ -102,7 +81,7 @@
 		data-testid="layers-toggle"
 		aria-expanded={open}
 		aria-controls="map-layers"
-		title="Choose what the map shows"
+		title={said.toggle}
 		onclick={() => (open = !open)}
 	>
 		<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -120,33 +99,29 @@
 			id="map-layers"
 			data-testid="layers-menu"
 			role="group"
-			aria-label="Map layers"
+			aria-label={said.title}
 		>
 			<section>
-				<h3>Map</h3>
+				<h3>{said.map}</h3>
 				<div class="chips">
-					{#each MAPS as map (map.value)}
-						{@const active =
-							map.value === 'temperature'
-								? isTemperature(editor.fieldLayer)
-								: editor.fieldLayer === map.value}
+					{#each MAPS as map (map)}
 						<button
 							class="chip"
-							class:active
-							aria-pressed={active}
-							data-testid={`map-${map.value}`}
-							onclick={() => chooseMap(map.value)}>{map.label}</button
+							class:active={isShown(map)}
+							aria-pressed={isShown(map)}
+							data-testid={`map-${map}`}
+							onclick={() => chooseMap(map)}>{said.maps[map]}</button
 						>
 					{/each}
 				</div>
 				{#if isTemperature(editor.fieldLayer)}
-					<div class="segmented" role="group" aria-label="Season">
-						{#each SEASONS as season (season.value)}
+					<div class="segmented" role="group" aria-label={said.season}>
+						{#each SEASONS as season (season)}
 							<button
-								class:active={editor.fieldLayer === season.value}
-								aria-pressed={editor.fieldLayer === season.value}
-								data-testid={`season-${season.value}`}
-								onclick={() => (editor.fieldLayer = season.value)}>{season.label}</button
+								class:active={editor.fieldLayer === season}
+								aria-pressed={editor.fieldLayer === season}
+								data-testid={`season-${season}`}
+								onclick={() => (editor.fieldLayer = season)}>{said.seasons[season]}</button
 							>
 						{/each}
 					</div>
@@ -155,52 +130,50 @@
 					<div class="legend" data-testid="sediment-legend">
 						<div class="ramp" style:background={sedimentRamp}></div>
 						<div class="ticks">
-							{#each SEDIMENT_RAMP as stop (stop.at)}<span>{stop.at} m</span>{/each}
+							{#each SEDIMENT_RAMP as stop (stop.at)}
+								<span>{text.numbers.write('elevation', stop.at)}</span>
+							{/each}
 						</div>
-						<p class="note">Thickness of the rock laid down again after erosion.</p>
+						<p class="note">{said.sedimentNote}</p>
 					</div>
 				{:else if editor.fieldLayer === 'deltaLand'}
 					<p class="note swatch" data-testid="delta-land-legend">
 						<span style:background={css(DELTA_LAND_RAMP[1]!)}></span>
-						{editor.shownField
-							? 'Land rivers built out into the sea.'
-							: 'None: deposition is off, or this world has not been generated with it.'}
+						{editor.shownField ? said.deltaLand : said.noDeltaLand}
 					</p>
 				{/if}
 				{#if editor.fieldLayer === 'biomes'}
 					<p class="note" data-testid="biome-borders-note">
-						{editor.biomesFollowRegions
-							? 'Biomes follow region borders.'
-							: 'Biomes follow the climate, cell by cell.'}
-						Set under Pipeline › Biomes › Biome borders.
+						{editor.biomesFollowRegions ? said.biomesByRegion : said.biomesByCell}
+						{said.biomesWhere}
 					</p>
 				{/if}
 				<label class="check">
 					<input type="checkbox" bind:checked={editor.hillshade} data-testid="hillshade" />
-					Shade the relief
+					{said.hillshade}
 				</label>
 			</section>
 
 			<section>
-				<h3>Regions</h3>
-				<div class="segmented" role="group" aria-label="Tint regions by">
-					{#each TINTS as tint (tint.value)}
+				<h3>{said.regions}</h3>
+				<div class="segmented" role="group" aria-label={said.tintBy}>
+					{#each TINTS as tint (tint)}
 						<button
-							class:active={editor.baseLayer === tint.value}
-							aria-pressed={editor.baseLayer === tint.value}
-							data-testid={`tint-${tint.value}`}
-							onclick={() => (editor.baseLayer = tint.value)}>{tint.label}</button
+							class:active={editor.baseLayer === tint}
+							aria-pressed={editor.baseLayer === tint}
+							data-testid={`tint-${tint}`}
+							onclick={() => (editor.baseLayer = tint)}>{said.tints[tint]}</button
 						>
 					{/each}
 				</div>
 				<label class="check">
 					<input type="checkbox" bind:checked={editor.showRegions} data-testid="show-regions" />
-					Borders and selection
+					{said.borders}
 				</label>
 			</section>
 
 			<section>
-				<h3>On top</h3>
+				<h3>{said.onTop}</h3>
 				<div class="checks">
 					<label class="check">
 						<input
@@ -208,27 +181,27 @@
 							bind:checked={editor.showCoastline}
 							data-testid="show-coastline"
 						/>
-						Coastline
+						{said.coastline}
 					</label>
 					<label class="check">
 						<input type="checkbox" bind:checked={editor.showRivers} data-testid="show-rivers" />
-						Rivers
+						{said.rivers}
 					</label>
 					<label class="check">
 						<input type="checkbox" bind:checked={editor.showLakes} data-testid="show-lakes" />
-						Lakes
+						{said.lakes}
 					</label>
 					<label class="check">
 						<input type="checkbox" bind:checked={editor.showContours} data-testid="show-contours" />
-						Contours
+						{said.contours}
 					</label>
 					<label class="check">
 						<input type="checkbox" bind:checked={editor.showSeaIce} data-testid="show-sea-ice" />
-						Sea ice
+						{said.seaIce}
 					</label>
 					<label class="check">
 						<input type="checkbox" bind:checked={editor.showPlates} data-testid="show-plates" />
-						Plate boundaries
+						{said.plates}
 					</label>
 					<label class="check">
 						<input
@@ -236,27 +209,27 @@
 							bind:checked={editor.showIntraplate}
 							data-testid="show-intraplate"
 						/>
-						Hotspots and sutures
+						{said.intraplate}
 					</label>
 					<label class="check">
 						<input type="checkbox" bind:checked={editor.showAdjacency} />
-						Adjacency links
+						{said.adjacency}
 					</label>
 				</div>
 				{#if editor.showContours}
 					<label class="row wide">
-						<span>Contours every</span>
+						<span>{said.contourInterval}</span>
 						<select bind:value={editor.contourInterval} data-testid="contour-interval">
 							{#each CONTOUR_INTERVALS as interval (interval)}
-								<option value={interval}>{interval} m</option>
+								<option value={interval}>{text.numbers.write('elevation', interval)}</option>
 							{/each}
 						</select>
 					</label>
 					<label class="row wide">
-						<span>Contour style</span>
+						<span>{said.contourStyle}</span>
 						<select bind:value={editor.contourStyle} data-testid="contour-style">
-							<option value="plain">Plain</option>
-							<option value="illuminated">Illuminated</option>
+							<option value="plain">{said.contourPlain}</option>
+							<option value="illuminated">{said.contourIlluminated}</option>
 						</select>
 					</label>
 					<label class="check">
@@ -265,60 +238,46 @@
 							bind:checked={editor.contourLabels}
 							data-testid="contour-labels"
 						/>
-						Contour heights
+						{said.contourLabels}
 					</label>
 				{/if}
 			</section>
 
 			<section>
-				<h3>Handles</h3>
-				<div class="segmented" role="group" aria-label="Handles to drag">
-					{#each HANDLES as handle (handle.value)}
+				<h3>{said.handles}</h3>
+				<div class="chips thirds" role="group" aria-label={said.handlesToDrag}>
+					{#each HANDLES as handle (handle)}
 						<button
-							class:active={editor.handles === handle.value}
-							aria-pressed={editor.handles === handle.value}
-							data-testid={`handles-${handle.value}`}
-							title={handle.title}
-							onclick={() => (editor.handles = handle.value)}>{handle.label}</button
+							class="chip"
+							class:active={editor.handles === handle}
+							aria-pressed={editor.handles === handle}
+							data-testid={`handles-${handle}`}
+							title={said.handleKinds[handle].title}
+							onclick={() => (editor.handles = handle)}>{said.handleKinds[handle].label}</button
 						>
 					{/each}
 				</div>
 			</section>
 
 			<section>
-				<h3>Display</h3>
-				<div class="segmented" role="group" aria-label="Shape">
+				<h3>{said.display}</h3>
+				<div class="segmented" role="group" aria-label={said.shape}>
 					<button
 						class:active={!editor.globeView}
 						aria-pressed={!editor.globeView}
 						data-testid="projection-flat"
-						onclick={() => (editor.globeView = false)}>Flat map</button
+						onclick={() => (editor.globeView = false)}>{said.flat}</button
 					>
 					<button
 						class:active={editor.globeView}
 						aria-pressed={editor.globeView}
 						data-testid="projection-globe"
-						onclick={() => (editor.globeView = true)}>Globe</button
+						onclick={() => (editor.globeView = true)}>{said.globe}</button
 					>
 				</div>
 				<label class="check">
 					<input type="checkbox" bind:checked={editor.terrain3d} data-testid="terrain-3d" />
-					3D relief
-				</label>
-				<label class="row">
-					<span>Detail</span>
-					<select
-						value={editor.geometryDetail}
-						onchange={(e) => editor.setGeometryDetail(e.currentTarget.value as GeometryDetail)}
-						data-testid="geometry-detail"
-						title="How finely coastlines, relief, biomes, rivers and borders are drawn. Finer is smoother and heavier."
-					>
-						{#each Object.entries(GEOMETRY_DETAIL) as [level, preset] (level)}
-							<option value={level}>{preset.label}</option>
-						{/each}
-						{#if editor.geometryDetail === 'custom'}<option value="custom" disabled>Custom</option
-							>{/if}
-					</select>
+					{said.relief3d}
 				</label>
 			</section>
 		</div>
@@ -329,7 +288,8 @@
 	.layers {
 		position: absolute;
 		top: 0.75rem;
-		right: 2rem;
+		/* Beside the preferences button. */
+		right: 4.5rem;
 		z-index: 3;
 		display: flex;
 		flex-direction: column;
@@ -385,6 +345,9 @@
 		display: grid;
 		grid-template-columns: 1fr 1fr;
 		gap: 0.25rem;
+	}
+	.chips.thirds {
+		grid-template-columns: repeat(3, 1fr);
 	}
 	.chip {
 		text-align: left;

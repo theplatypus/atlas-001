@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { en } from '../../src/lib/i18n/en.js';
 import { STEPS } from '../../src/lib/world/pipeline/registry.js';
 import {
 	PLACEMENTS,
@@ -28,7 +29,7 @@ describe('parameter layout', () => {
 	});
 
 	it('lists the topics in their order', () => {
-		expect(TOPICS.map((t) => t.label)).toEqual([
+		expect(TOPICS.map((t) => en.topics[t.id])).toEqual([
 			'Land & sea',
 			'Plates & mountains',
 			'Volcanoes & islands',
@@ -47,7 +48,7 @@ describe('parameter layout', () => {
 			if (topic.id === 'drawing') continue;
 			expect(
 				paramsOfTopic(topic).some((p) => p.main),
-				topic.label
+				topic.id
 			).toBe(true);
 		}
 	});
@@ -79,7 +80,7 @@ describe('parameter layout', () => {
 	});
 
 	it('keeps the ancient ranges together', () => {
-		const group = topicById('plates').groups.find((g) => g.label === 'Ancient ranges');
+		const group = topicById('plates').groups.find((g) => g.id === 'ancientRanges');
 		expect(group?.params.map((p) => id(p.step, p.key))).toEqual([
 			'intraplate.olderPlateCount',
 			'intraplate.sutureWidth',
@@ -88,7 +89,7 @@ describe('parameter layout', () => {
 	});
 
 	it("finds the topics holding a stage's parameters", () => {
-		expect(topicsOfStep('height').map((t) => t.label)).toEqual([
+		expect(topicsOfStep('height').map((t) => en.topics[t.id])).toEqual([
 			'Land & sea',
 			'Plates & mountains',
 			'Volcanoes & islands',

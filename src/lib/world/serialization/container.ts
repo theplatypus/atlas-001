@@ -1,3 +1,5 @@
+import { damaged, newer, notWorld } from './worldFileError.js';
+
 /**
  * The binary world file: a header and compressed chunks.
  *
@@ -93,21 +95,19 @@ export async function packContainer(
 
 /** Reads a container's header; its chunks are read when asked for. */
 export async function openContainer(bytes: Uint8Array): Promise<Container> {
-	if (!hasMagic(bytes)) throw new Error('Not a world file');
-	if (bytes.length < PREAMBLE_BYTES) throw damaged('header');
+	if (!hasMagic(bytes)) throw notWorld();
+	if (bytes.length < PREAMBLE_BYTES) throw unreadable('header');
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	const version = view.getUint32(MAGIC.length, true);
-	if (version !== CONTAINER_VERSION) {
-		throw new Error(
-			`Unsupported world format version ${version} (expected ${CONTAINER_VERSION} or earlier)`
-		);
-	}
+	if (version > CONTAINER_VERSION) throw newer(version, CONTAINER_VERSION);
+	// Version 1 never had this header.
+	if (version !== CONTAINER_VERSION) throw unreadable('header');
 	const start = PREAMBLE_BYTES + view.getUint32(MAGIC.length + 4, true);
 	const { chunks, ...header } = await intact('header', async () => {
 		const text = decodeText(await gunzip(slice(bytes, PREAMBLE_BYTES, start)));
 		return parseExact(text) as Record<string, unknown> & { chunks: ChunkEntry[] };
 	});
-	if (!Array.isArray(chunks)) throw damaged('header');
+	if (!Array.isArray(chunks)) throw unreadable('header');
 	return {
 		header,
 		chunks,
@@ -126,8 +126,8 @@ function slice(bytes: Uint8Array, from: number, to: number): Uint8Array {
 	return bytes.subarray(from, to);
 }
 
-function damaged(what: string, cause?: unknown): Error {
-	return new Error(`The world file is damaged: its ${what} cannot be read`, { cause });
+function unreadable(what: string, cause?: unknown): Error {
+	return damaged(`its ${what} cannot be read`, cause);
 }
 
 /** Runs `read`, naming the part of the file it was reading if it fails. */
@@ -135,7 +135,7 @@ export async function intact<T>(what: string, read: () => T | Promise<T>): Promi
 	try {
 		return await read();
 	} catch (cause) {
-		throw damaged(what, cause);
+		throw unreadable(what, cause);
 	}
 }
 

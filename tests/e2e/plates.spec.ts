@@ -56,7 +56,7 @@ test('shows plate boundaries by kind, plates on the regions, and the uplift fiel
 	const box = (await page.getByTestId('map').boundingBox())!;
 	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' });
 	await expect(page.getByTestId('place-details')).toContainText('Plate');
-	await expect(page.getByTestId('place-details')).toContainText('cm/yr');
+	await expect(page.getByTestId('place-details')).toContainText('cm/y');
 });
 
 async function generateWithPlates(page: import('@playwright/test').Page): Promise<void> {
@@ -98,7 +98,7 @@ test("a plate's motion can be set from the inspector", async ({ page }) => {
 	await page.getByTestId('plate-speed').fill('12');
 	await page.getByTestId('plate-heading').fill('90');
 	await page.getByTestId('apply-plate-motion').click();
-	await expect(page.getByTestId('plate-motion')).toContainText('12.0 cm/yr towards 90°');
+	await expect(page.getByTestId('plate-motion')).toContainText('12.0 cm/y towards 90°');
 	await expect(page.getByTestId('plate-motion')).toContainText('set by hand');
 	await expect(page.getByTestId('stage-height')).toHaveAttribute('data-state', 'valid');
 });

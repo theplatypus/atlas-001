@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { en } from '../../src/lib/i18n/en.js';
 import { createWorld } from '../../src/lib/world/model/world.js';
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import {
@@ -61,8 +62,8 @@ describe('place details on islands', () => {
 	});
 
 	it('labels each origin', () => {
-		expect(islandOriginLabel(ISLAND_HOTSPOT)).toBe('Hotspot volcano');
-		expect(islandOriginLabel(ISLAND_ARC)).toBe('Island-arc volcano');
-		expect(islandOriginLabel(ISLAND_COASTAL)).toBe('Drowned coastal relief');
+		expect(islandOriginLabel(ISLAND_HOTSPOT, en)).toBe('Hotspot volcano');
+		expect(islandOriginLabel(ISLAND_ARC, en)).toBe('Island-arc volcano');
+		expect(islandOriginLabel(ISLAND_COASTAL, en)).toBe('Drowned coastal relief');
 	});
 });

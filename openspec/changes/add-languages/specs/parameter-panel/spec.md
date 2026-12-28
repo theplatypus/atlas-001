@@ -2,6 +2,15 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Detail in Map drawing
+
+The Map drawing topic SHALL start with the Detail setting, the same setting as in the preferences, followed by the simplification and smoothing parameters it sets. Changing it in either place SHALL show in both.
+
+#### Scenario: One setting, two places
+
+- **WHEN** Detail is set to coarse in the Map drawing topic
+- **THEN** the preferences show coarse, and the coast simplification shows the coarse preset's value
+
 ### Requirement: Number parameters as sliders
 
 Every number parameter SHALL be shown as a slider over its declared range beside a number field, with its unit, and the slider SHALL mark the parameter's default. A parameter declared on a logarithmic scale SHALL move geometrically along its slider. Moving the slider SHALL show the value as it moves and SHALL change the parameter only when the slider is released or moved by a key press, so that a drag regenerates once. A value typed in the number field SHALL be read as the interface's language writes numbers, and SHALL take effect when confirmed, clamped to the range and rounded to the step. In French, a point SHALL be read as a decimal sign as a comma is. Something that is not a number SHALL leave the parameter as it was.

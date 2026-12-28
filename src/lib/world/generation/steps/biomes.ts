@@ -77,6 +77,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 			label: 'Biome temperature shift',
 			summary: 'Added to temperature for choosing biomes only; the climate is unchanged.',
 			unit: '°C',
+			difference: true,
 			kind: 'number',
 			min: -15,
 			max: 15,

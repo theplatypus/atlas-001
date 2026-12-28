@@ -16,7 +16,8 @@ const config = {
 		alias: {
 			$world: 'src/lib/world',
 			$rendering: 'src/lib/rendering',
-			$editor: 'src/lib/editor'
+			$editor: 'src/lib/editor',
+			$i18n: 'src/lib/i18n'
 		}
 	}
 };

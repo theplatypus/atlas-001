@@ -1,5 +1,9 @@
 import type { ParamSpec } from '$world/pipeline/step.js';
-import { formatParamValue } from '$editor/paramValues.js';
+import { decimalsOf } from '$editor/paramValues.js';
+import type { Catalogue } from '$i18n/en.js';
+import { kindOf } from '$i18n/numbers.js';
+import type { LanguageId } from '$i18n/numbers.js';
+import { paramTexts } from '$i18n/worldTexts.js';
 
 /**
  * The plain parts of the parameter wiki: reading a page's outline, telling
@@ -8,8 +12,17 @@ import { formatParamValue } from '$editor/paramValues.js';
  * panel can use it without loading the wiki.
  */
 
-/** The three parts every topic page has, in this order. */
-export const PAGE_PARTS = ['In the real world', 'How the generator does it', 'Parameters'] as const;
+/** The three parts every topic page has, in this order, in each language. */
+export const PAGE_PARTS: Record<LanguageId, readonly [string, string, string]> = {
+	en: ['In the real world', 'How the generator does it', 'Parameters'],
+	fr: ['Dans le monde réel', 'Comment procède le générateur', 'Paramètres']
+};
+
+/** The language of an outside source: English unless its address says French. */
+export function languageOfSource(href: string): LanguageId {
+	const { hostname } = new URL(href);
+	return /^fr\.|\.fr$/.test(hostname) ? 'fr' : 'en';
+}
 
 /** A parameter section's heading text: `<step>.<key>`, nothing else. */
 const PARAM_KEY = /^([a-z][A-Za-z]*)\.([a-z][A-Za-z0-9]*)$/;
@@ -120,23 +133,37 @@ export function outlineOf(markdown: string): PageOutline {
  * The facts a parameter declares, as one line under its wiki heading: range,
  * unit and default for a number, options for a choice, default for a switch.
  */
-export function factsLine(spec: ParamSpec, fallback: unknown): string {
+export function factsLine(
+	text: Catalogue,
+	step: string,
+	spec: ParamSpec,
+	fallback: unknown
+): string {
+	const { numbers: n, wiki } = text;
 	switch (spec.kind) {
 		case 'number': {
-			const unit = spec.unit ? ` ${spec.unit}` : '';
-			const value = (v: number) => formatParamValue(spec, v);
-			const scale = spec.scale === 'log' ? ' · logarithmic slider' : '';
+			const kind = kindOf(spec);
 			// The default as declared: Earth's 0.0167, not rounded to the slider's step.
-			const exact = String(Number((fallback as number).toPrecision(6)));
-			return `${value(spec.min)} – ${value(spec.max)}${unit}, default ${exact}${unit}${scale}`;
+			const exact = decimalsOf(Number((fallback as number).toPrecision(6)));
+			return wiki.numberFacts(
+				n.range(kind, spec.min, spec.max, decimalsOf(spec.step)),
+				kind ? n.write(kind, fallback as number, exact) : n.plain(fallback as number, exact),
+				spec.scale === 'log'
+			);
 		}
-		case 'choice':
-			return `One of: ${spec.options
-				.map((o) => (o.value === fallback ? `${o.label} (default)` : o.label))
-				.join(', ')}`;
+		case 'choice': {
+			const label = (value: string) => paramTexts(text, step, spec.key).options?.[value] ?? value;
+			return wiki.choiceFacts(
+				n.list(
+					spec.options.map((o) =>
+						o.value === fallback ? wiki.defaultOption(label(o.value)) : label(o.value)
+					)
+				)
+			);
+		}
 		case 'boolean':
-			return fallback === true ? 'On by default' : 'Off by default';
+			return fallback === true ? wiki.onByDefault : wiki.offByDefault;
 		case 'string':
-			return `Default: “${String(fallback ?? '')}”`;
+			return wiki.textFacts(String(fallback ?? ''));
 	}
 }

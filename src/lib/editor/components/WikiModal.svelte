@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { language } from '$i18n/language.svelte.js';
+	import type { Catalogue } from '$i18n/en.js';
 	import { TOPICS } from '../paramLayout.js';
 	import type { TopicId } from '../paramLayout.js';
 	import type { RenderedPage } from '../../wiki/wiki.js';
@@ -10,6 +12,8 @@
 	 * sections on the left, the page on the right. The wiki's code, `marked`
 	 * and its pages are fetched the first time it opens, not before.
 	 */
+	const text = $derived(language.text);
+	const said = $derived(text.wiki);
 	let dialog: HTMLDialogElement;
 	let pageEl = $state<HTMLElement>();
 	let page = $state<RenderedPage | null>(null);
@@ -31,21 +35,22 @@
 		}
 	});
 
-	// Load the asked-for page, then bring the asked-for section into view.
+	// Load the asked-for page, then bring the asked-for section into view. A
+	// change of language loads the page again.
 	$effect(() => {
 		const wiki = editor.wiki;
 		if (!wiki) return;
-		void show(wiki.topic, wiki.section);
+		void show(wiki.topic, wiki.section, text);
 	});
 
-	async function show(topic: TopicId, section: string | null): Promise<void> {
+	async function show(topic: TopicId, section: string | null, text: Catalogue): Promise<void> {
 		const mine = ++request;
-		if (page?.topic !== topic) {
+		if (page?.topic !== topic || page.language !== text.id) {
 			loading = true;
 			failed = null;
 			try {
 				wikiModule ??= import('../../wiki/wiki.js');
-				const rendered = await (await wikiModule).loadPage(topic);
+				const rendered = await (await wikiModule).loadPage(topic, text);
 				if (mine !== request) return;
 				page = rendered;
 			} catch (error) {
@@ -101,7 +106,7 @@
 <dialog
 	bind:this={dialog}
 	class="wiki"
-	aria-label="Parameter wiki"
+	aria-label={said.title}
 	data-testid="wiki"
 	onclose={onClose}
 	onkeydown={(e) => {
@@ -114,15 +119,15 @@
 	}}
 >
 	<div class="frame">
-		<nav aria-label="Wiki contents">
+		<nav aria-label={said.contents}>
 			<select
 				class="narrow-nav"
-				aria-label="Topic"
+				aria-label={said.topic}
 				value={current ?? ''}
 				onchange={(e) => editor.openWiki(e.currentTarget.value as TopicId)}
 			>
 				{#each TOPICS as topic (topic.id)}
-					<option value={topic.id}>{topic.label}</option>
+					<option value={topic.id}>{text.topics[topic.id]}</option>
 				{/each}
 			</select>
 			<ul class="topics">
@@ -133,7 +138,7 @@
 							class:current={current === topic.id}
 							aria-current={current === topic.id ? 'page' : undefined}
 							data-testid={`wiki-nav-${topic.id}`}
-							onclick={() => editor.openWiki(topic.id)}>{topic.label}</button
+							onclick={() => editor.openWiki(topic.id)}>{text.topics[topic.id]}</button
 						>
 						{#if current === topic.id && page?.topic === topic.id}
 							<ul class="sections">
@@ -152,20 +157,24 @@
 		<div class="main">
 			<button
 				class="close"
-				aria-label="Close the wiki"
+				aria-label={said.close}
 				data-testid="wiki-close"
 				onclick={() => dialog.close()}>✕</button
 			>
 			<article bind:this={pageEl}>
 				{#if failed}
-					<p class="status">The page could not be loaded: {failed}</p>
+					<p class="status">{said.failed(failed)}</p>
 				{:else if loading && page?.topic !== current}
-					<p class="status" data-testid="wiki-loading">Loading…</p>
+					<p class="status" data-testid="wiki-loading">{said.loading}</p>
 				{:else if page}
+					{#if !page.translated}
+						<p class="status note" data-testid="wiki-untranslated">{said.untranslated}</p>
+					{/if}
 					<!-- Links are anchors, so the keyboard already reaches them; this only routes their clicks. -->
 					<div
 						class="prose"
 						role="presentation"
+						lang={page.translated ? undefined : 'en'}
 						data-testid={`wiki-page-${page.topic}`}
 						onclick={onPageClick}
 					>

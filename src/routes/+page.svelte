@@ -1,6 +1,7 @@
 <script lang="ts">
 	import MapLayers from '$editor/components/MapLayers.svelte';
 	import MapView from '$editor/components/MapView.svelte';
+	import PreferencesMenu from '$editor/components/PreferencesMenu.svelte';
 	import Welcome from '$editor/components/Welcome.svelte';
 	import WorldPlaceholder from '$editor/components/WorldPlaceholder.svelte';
 	import ParameterPanel from '$editor/components/ParameterPanel.svelte';
@@ -9,6 +10,7 @@
 	import WorldPanel from '$editor/components/WorldPanel.svelte';
 	import WikiModal from '$editor/components/WikiModal.svelte';
 	import { editor } from '$editor/stores/editorStore.svelte.js';
+	import { language } from '$i18n/language.svelte.js';
 	import { onMount } from 'svelte';
 
 	/**
@@ -17,6 +19,7 @@
 	 * 1100px. They collapse instead, and start collapsed when there is not enough
 	 * room for all three columns.
 	 */
+	const said = $derived(language.text.page);
 	let leftOpen = $state(true);
 	let rightOpen = $state(true);
 
@@ -41,12 +44,13 @@
 		<MapView />
 		<WorldPlaceholder />
 		<MapLayers />
+		<PreferencesMenu />
 		<Welcome />
 		<button
 			class="handle handle-left"
 			data-testid="toggle-left-panel"
 			aria-expanded={leftOpen}
-			title={leftOpen ? 'Hide the world and pipeline panel' : 'Show the world and pipeline panel'}
+			title={leftOpen ? said.hideLeft : said.showLeft}
 			onclick={() => (leftOpen = !leftOpen)}
 		>
 			{leftOpen ? '‹' : '›'}
@@ -55,7 +59,7 @@
 			class="handle handle-right"
 			data-testid="toggle-right-panel"
 			aria-expanded={rightOpen}
-			title={rightOpen ? 'Hide the graph inspector' : 'Show the graph inspector'}
+			title={rightOpen ? said.hideRight : said.showRight}
 			onclick={() => (rightOpen = !rightOpen)}
 		>
 			{rightOpen ? '›' : '‹'}

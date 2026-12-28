@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { language } from '$i18n/language.svelte.js';
 	import { TOPICS, topicById } from '../paramLayout.js';
 	import type { ParamGroup, Placement, TopicId } from '../paramLayout.js';
 	import { MIN_QUERY, searchParams } from '../paramSearch.js';
@@ -14,11 +15,13 @@
 	 * header, one open at a time, its main parameters shown and the rest behind
 	 * More; a search lists matches from every topic.
 	 */
+	const text = $derived(language.text);
+	const said = $derived(text.params);
 	let search: HTMLInputElement;
 	let moreOpen = $state<Partial<Record<TopicId, boolean>>>({});
 
 	const searching = $derived(editor.paramQuery.trim().length >= MIN_QUERY);
-	const results = $derived(searching ? searchParams(editor.paramQuery) : []);
+	const results = $derived(searching ? searchParams(editor.paramQuery, text) : []);
 
 	/** A group's placements that are, or are not, main. */
 	function part(group: ParamGroup, main: boolean): Placement[] {
@@ -45,15 +48,15 @@
 </script>
 
 <section class="panel">
-	<h2>Parameters</h2>
+	<h2>{said.title}</h2>
 
 	<input
 		bind:this={search}
 		bind:value={editor.paramQuery}
 		class="search"
 		type="search"
-		placeholder="Search parameters  ( / )"
-		aria-label="Search parameters"
+		placeholder={said.searchHint}
+		aria-label={said.search}
 		data-testid="param-search"
 		onkeydown={(e) => {
 			if (e.key === 'Escape') {
@@ -72,12 +75,14 @@
 						data-testid={`result-topic-${placed.step}-${placed.key}`}
 						onclick={() => openFromResult(placed.topic.id)}
 					>
-						{placed.topic.label}{placed.group.label ? ` · ${placed.group.label}` : ''}
+						{text.topics[placed.topic.id]}{placed.group.id
+							? ` · ${text.groups[placed.group.id]}`
+							: ''}
 					</button>
 					<ParamControl step={placed.step} paramKey={placed.key} />
 				</div>
 			{:else}
-				<p class="empty">No parameter matches “{editor.paramQuery.trim()}”.</p>
+				<p class="empty">{said.noMatch(editor.paramQuery.trim())}</p>
 			{/each}
 		</div>
 	{:else}
@@ -92,8 +97,10 @@
 						data-testid={`topic-${entry.id}`}
 						onclick={() => editor.showTopic(open ? null : entry.id)}
 					>
-						<span class="label">{entry.label}</span>
-						{#if count > 0}<span class="count" title={`${count} changed`}>{count}</span>{/if}
+						<span class="label">{text.topics[entry.id]}</span>
+						{#if count > 0}<span class="count" title={said.changedCount(count)}
+								>{text.numbers.plain(count)}</span
+							>{/if}
 						<span class="chevron" aria-hidden="true">▾</span>
 					</button>
 					{#if open}
@@ -102,7 +109,7 @@
 						<div
 							class="topic-body"
 							role="region"
-							aria-label={topic.label}
+							aria-label={text.topics[topic.id]}
 							data-testid={`topic-body-${topic.id}`}
 						>
 							<div class="toolbar">
@@ -112,7 +119,7 @@
 									data-testid={`wiki-topic-${topic.id}`}
 									onclick={() => editor.openWiki(topic.id)}
 								>
-									About {topic.label}
+									{said.about(text.topics[topic.id])}
 								</button>
 								<button
 									class="small"
@@ -120,37 +127,36 @@
 									data-testid={`reset-topic-${topic.id}`}
 									onclick={() => editor.resetTopic(topic.id)}
 								>
-									Reset topic
+									{said.resetTopic}
 								</button>
 							</div>
 
 							{#if topic.id === 'drawing'}
 								<label class="detail">
-									<span>Detail</span>
+									<span>{said.detail}</span>
 									<select
 										value={editor.geometryDetail}
 										onchange={(e) =>
 											editor.setGeometryDetail(e.currentTarget.value as GeometryDetail)}
 										data-testid="topic-geometry-detail"
 									>
-										{#each Object.entries(GEOMETRY_DETAIL) as [level, preset] (level)}
-											<option value={level}>{preset.label}</option>
+										{#each Object.keys(GEOMETRY_DETAIL) as GeometryDetail[] as level (level)}
+											<option value={level}>{text.detail[level]}</option>
 										{/each}
 										{#if editor.geometryDetail === 'custom'}<option value="custom" disabled
-												>Custom</option
+												>{text.detail.custom}</option
 											>{/if}
 									</select>
 								</label>
 								<p class="summary">
-									Sets the line simplifications, river smoothing and region border points at once;
-									changing one shows Custom.
+									{said.detailHelp}
 								</p>
 							{/if}
 
-							{#each topic.groups as group, index (group.label ?? index)}
+							{#each topic.groups as group, index (group.id ?? index)}
 								{@const mains = part(group, true)}
 								{#if mains.length}
-									{#if group.label}<h4>{group.label}</h4>{/if}
+									{#if group.id}<h4>{text.groups[group.id]}</h4>{/if}
 									{#each mains as placed (`${placed.step}.${placed.key}`)}
 										<ParamControl step={placed.step} paramKey={placed.key} />
 									{/each}
@@ -164,14 +170,15 @@
 									data-testid={`more-${topic.id}`}
 									onclick={() => (moreOpen[topic.id] = !moreOpen[topic.id])}
 								>
-									{moreOpen[topic.id] ? '▾' : '▸'} More ({rest})
+									{moreOpen[topic.id] ? '▾' : '▸'}
+									{said.more(rest)}
 								</button>
 								{#if moreOpen[topic.id]}
 									<div class="more-body">
-										{#each topic.groups as group, index (group.label ?? index)}
+										{#each topic.groups as group, index (group.id ?? index)}
 											{@const others = part(group, false)}
 											{#if others.length}
-												{#if group.label}<h4>{group.label}</h4>{/if}
+												{#if group.id}<h4>{text.groups[group.id]}</h4>{/if}
 												{#each others as placed (`${placed.step}.${placed.key}`)}
 													<ParamControl step={placed.step} paramKey={placed.key} />
 												{/each}

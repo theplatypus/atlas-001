@@ -24,7 +24,7 @@ import { pointInRing } from '$world/geometry/geometry.js';
 import type { PolygonGeometry, Position } from '$world/geometry/geometry.js';
 import type { RegionAttributes } from '$world/generation/steps/regions.js';
 import type { CoastlineNodeAttributes } from '$world/generation/steps/coastline.js';
-import { biomeById, biomeByIndex } from '$world/biome/biomes.js';
+import { biomeByIndex } from '$world/biome/biomes.js';
 import { plateVelocity } from '$world/generation/steps/plates.js';
 import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BiomeId } from '$world/biome/biomes.js';
@@ -55,7 +55,7 @@ export interface PlaceDetails {
 		rainfall?: number;
 		/** Months of the year warm enough to grow. */
 		growingMonths?: number;
-		biome?: string;
+		biome?: BiomeId;
 		/** What raised the island the point is on, when it is on one. */
 		island?: IslandOrigin;
 	};
@@ -63,7 +63,7 @@ export interface PlaceDetails {
 	region?: {
 		id: string;
 		land: boolean;
-		biome?: string;
+		biome?: BiomeId;
 		elevation?: number;
 		temperature?: number;
 		rainfall?: number;
@@ -135,7 +135,7 @@ export function describePlace(
 			rainfall: at(FIELD_MOISTURE),
 			growingMonths: growing === undefined ? undefined : growing * 12,
 			// A category, so sampled rather than interpolated.
-			biome: biomeField ? biomeByIndex(biomeField.sampleNearest(lon, lat)).label : undefined
+			biome: biomeField ? biomeByIndex(biomeField.sampleNearest(lon, lat)).id : undefined
 		}
 	};
 
@@ -173,7 +173,7 @@ export function describePlace(
 		details.region = {
 			id,
 			land: a.land === true,
-			biome: a.biome ? biomeById(a.biome as BiomeId).label : undefined,
+			biome: a.biome as BiomeId | undefined,
 			elevation: a.elevation?.mean,
 			temperature: a.temperatureMean,
 			rainfall: a.moistureMean,

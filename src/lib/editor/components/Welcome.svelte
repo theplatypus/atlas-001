@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { language } from '$i18n/language.svelte.js';
+	import LanguagePicker from './LanguagePicker.svelte';
 	import SizePicker from './SizePicker.svelte';
 	import { ARTIFACT_CONTROL_POINTS } from '$world/model/types.js';
 
@@ -9,17 +11,16 @@
 	 * again after.
 	 */
 	const empty = $derived(editor.stateOf(ARTIFACT_CONTROL_POINTS) === 'missing' && !editor.busy);
+	const said = $derived(language.text.welcome);
 </script>
 
 {#if empty}
 	<div class="welcome" data-testid="welcome" role="dialog" aria-labelledby="welcome-title">
+		<div class="language"><LanguagePicker testid="welcome-language" /></div>
 		<h1 id="welcome-title">atlas-001</h1>
-		<p>
-			Continents, plates, mountains, climate, rivers and biomes, generated from a seed and editable
-			as you go.
-		</p>
+		<p>{said.intro}</p>
 		<div class="size">
-			<span>Size</span>
+			<span>{said.size}</span>
 			<SizePicker testid="welcome-size" />
 		</div>
 		<button
@@ -27,9 +28,9 @@
 			onclick={() => editor.generateRandomWorld()}
 			data-testid="welcome-generate"
 		>
-			Generate a world
+			{said.generate}
 		</button>
-		<p class="hint">From a random seed. To pick your own, use the World panel.</p>
+		<p class="hint">{said.hint}</p>
 	</div>
 {/if}
 
@@ -51,6 +52,10 @@
 		border-radius: 8px;
 		box-shadow: 0 12px 40px rgb(0 0 0 / 0.5);
 		text-align: center;
+	}
+	.language {
+		align-self: flex-end;
+		margin: -0.6rem -0.7rem 0 0;
 	}
 	h1 {
 		margin: 0;

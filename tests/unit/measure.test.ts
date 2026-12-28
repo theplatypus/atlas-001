@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { distanceKm, formatDistance, greatCirclePath } from '../../src/lib/editor/measure.js';
+import { distanceKm, greatCirclePath } from '../../src/lib/editor/measure.js';
 
 describe('ruler measures', () => {
 	it('measures great-circle distances on an Earth-sized world', () => {
@@ -10,12 +10,6 @@ describe('ruler measures', () => {
 		expect(distanceKm([0, 60], [1, 60])).toBeCloseTo(55.6, 0);
 		// The short way round, across the antimeridian.
 		expect(distanceKm([179, 0], [-179, 0])).toBeCloseTo(222.4, 0);
-	});
-
-	it('writes distances as a person reads them', () => {
-		expect(formatDistance(0.25)).toBe('250 m');
-		expect(formatDistance(12.345)).toBe('12.3 km');
-		expect(formatDistance(4321.6)).toBe('4,322 km');
 	});
 
 	it('draws the great circle, ends included, continuous across the antimeridian', () => {

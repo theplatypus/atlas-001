@@ -53,7 +53,15 @@ _Alternative: follow the browser's preference._ Friendlier to French visitors, a
 
 ### 4. One module writes numbers and units
 
-It wraps `Intl.NumberFormat`, `DateTimeFormat` and `ListFormat`, and keeps the formatters, which are slow to create. `Intl` writes the units it knows. For km², m³/s, W/m²/K, deg², Myr and cells it writes the number, and the catalogue holds the unit. Angles use the narrow form, and months the long one ("7.5 months", "7,5 mois"). A test forbids `toFixed` and `toLocaleString` on what is shown elsewhere in the editor.
+It wraps `Intl.NumberFormat`, `DateTimeFormat` and `ListFormat`, and keeps the formatters, which are slow to create. `Intl` writes the units it knows. For km², m³/s, W/m²/K, deg², /km, Myr and cells it writes the number, and the catalogue holds the unit. Angles use the narrow form, and months the long one ("7.5 months", "7,5 mois"). A test forbids `toFixed` and `toLocaleString` on what is shown elsewhere in the editor.
+
+Callers never name a unit. They say what kind of quantity a value is, and give it in the unit the world stores: `write('elevation', 3000)`, `write('distance', 12345)`. One table gives each kind its unit and its decimals. The kinds are elevation, depth or thickness, distance, area, temperature, temperature difference, lapse rate, rainfall in a year, rainfall per distance, drying per distance, water flow and plate speed. Reading typed text goes through the same table and gives back the stored unit. No text in the catalogue contains a unit: "Speed (cm/yr)" becomes "Speed", with the unit beside the field.
+
+Parameters keep declaring `unit`, but from a fixed list, so that a unit the table lacks is a compile error. °C stands for two kinds, so the noise and the biome shift also declare `difference: true`; the mean temperature does not.
+
+Metric needs none of this: a temperature and a difference are written alike. It is done now because this change goes over every number anyway, and `add-imperial-units` then changes the table instead of its callers.
+
+_Alternative: pass the unit, `write(3000, 'meter')`._ Shorter, but °C would not say which kind it is, and every caller would be visited again for a second set of units.
 
 Coordinates and winds use the language's compass: 12.30° W is 12,30° O in French, and NNW is NNO.
 
@@ -64,9 +72,11 @@ With `type="number"` the browser picks the decimal sign, and Chrome goes by its 
 ### 6. What stays in English
 
 - **Seeds.** `pale-lagoon-63` is a key, and must give the same world to everyone.
+- **Ids.** `hs_g0002` or `vl_v1_12_8` names one thing in the world file, whatever the language. The word before it is translated: "Region rg_g0012" is "Région rg_g0012". A status message that shows a parameter's key today (`axialTilt = 23.4`) shows its label instead, since a parameter has one.
 - **The notes stages save**, shown in the pipeline's stage details. Translating them would mean saving codes and values instead of sentences, which changes the file format for a detail few open.
 - **Technical errors:** a damaged file's cause, a bug. The sentence around them is translated.
 - **Contour heights** are plain digits, the same in both languages.
+- **The `/lab` page.** It is a development page, and `release-v1` takes it out of the published site. Its texts and its number field stay as they are, and the tests that look for forgotten texts and other formatting skip it.
 
 ## Risks / Trade-offs
 

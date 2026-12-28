@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
+	import { causeOf, importError } from '../errorText.js';
+	import { language } from '$i18n/language.svelte.js';
 	import SizePicker from './SizePicker.svelte';
 
+	const said = $derived(language.text.worldPanel);
 	let seedInput = $state(editor.seed);
 	let fileInput: HTMLInputElement;
 	// The field shows the seed of the world on the map, however it got there -
@@ -35,7 +38,7 @@
 			anchor.click();
 			URL.revokeObjectURL(url);
 		} catch (error) {
-			editor.bump(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
+			editor.bump((t) => t.errors.exportFailed(causeOf(error)));
 		}
 	}
 
@@ -47,17 +50,17 @@
 			await editor.importWorld(new Uint8Array(await file.arrayBuffer()));
 			seedInput = editor.seed;
 		} catch (error) {
-			editor.bump(`Import failed: ${error instanceof Error ? error.message : String(error)}`);
+			editor.bump((t) => t.errors.importFailed(importError(t, error)));
 		}
 		input.value = '';
 	}
 </script>
 
 <section class="panel">
-	<h2>World</h2>
+	<h2>{said.title}</h2>
 
 	<div class="seed">
-		<label for="seed-input">Seed</label>
+		<label for="seed-input">{said.seed}</label>
 		<input
 			id="seed-input"
 			type="text"
@@ -67,8 +70,8 @@
 		/>
 		<button
 			class="dice"
-			title="Generate a world from a random seed"
-			aria-label="Generate a world from a random seed"
+			title={said.random}
+			aria-label={said.random}
 			data-testid="random-seed"
 			disabled={editor.busy}
 			onclick={() => editor.generateRandomWorld()}
@@ -93,14 +96,14 @@
 		</button>
 	</div>
 	<div class="choice size">
-		<span>Size</span>
+		<span>{said.size}</span>
 		<SizePicker testid="world-size" />
 	</div>
 
 	<button onclick={applySeed} data-testid="apply-seed" disabled={editor.busy}>
-		Generate new world
+		{said.generate}
 	</button>
-	<p class="help">Discards the current world and runs the whole pipeline on this seed.</p>
+	<p class="help">{said.help}</p>
 
 	<div class="io">
 		<button
@@ -108,17 +111,17 @@
 			data-testid="export-world"
 			disabled={editor.busy}
 		>
-			Export
+			{said.export}
 		</button>
 		<button
 			onclick={() => download(() => editor.exportRecipe(), '.recipe.world')}
 			data-testid="export-recipe"
 			disabled={editor.busy}
-			title="Only the seed, parameters and edits: a small file to share, regenerated when it is opened"
+			title={said.recipeHint}
 		>
-			Export recipe
+			{said.exportRecipe}
 		</button>
-		<button onclick={() => fileInput.click()} data-testid="import-world">Import</button>
+		<button onclick={() => fileInput.click()} data-testid="import-world">{said.import}</button>
 		<input
 			class="hidden"
 			type="file"
@@ -176,6 +179,7 @@
 	}
 	.io {
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.3rem;
 	}
 	.io button {

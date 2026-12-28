@@ -10,10 +10,20 @@ import { randomSeed } from '../randomSeed.js';
 import type { WorldDetail } from '$world/detail/index.js';
 import { DEFAULT_CONTOURS } from '$rendering/contours.js';
 import type { MapViewSettings } from '../views.js';
-import { GEOMETRY_DETAIL, matchingDetail } from '../geometryDetail.js';
+import {
+	GEOMETRY_DETAIL,
+	matchingDetail,
+	rememberDetail,
+	startAtPreferredDetail
+} from '../geometryDetail.js';
 import { paramsOfTopic, topicById } from '../paramLayout.js';
 import type { TopicId } from '../paramLayout.js';
-import { sameParamValue } from '../paramValues.js';
+import { sameParamValue, writeParamValue } from '../paramValues.js';
+import { runError } from '../errorText.js';
+import { writeCounts } from '../stageCounts.js';
+import { language } from '$i18n/language.svelte.js';
+import { paramTexts } from '$i18n/worldTexts.js';
+import type { Catalogue } from '$i18n/en.js';
 import type { ParamSpec } from '$world/pipeline/step.js';
 import type { GeometryDetail } from '../geometryDetail.js';
 import { describePlace } from '../describe.js';
@@ -84,6 +94,9 @@ export type Selection =
 /** Which graph the inspector is currently reading. */
 export type GraphMode = MapViewSettings['graphMode'];
 
+/** Something to say, in whichever language is chosen when it is read. */
+export type Say = (text: Catalogue) => string;
+
 export const DEFAULT_SEED = 'atlas-01';
 
 /**
@@ -95,7 +108,7 @@ export const DEFAULT_SEED = 'atlas-01';
  * is driven by a `version` counter bumped whenever the world changes.
  */
 class EditorStore {
-	#world: World = createWorld({ seed: DEFAULT_SEED });
+	#world: World = startAtPreferredDetail(createWorld({ seed: DEFAULT_SEED }));
 
 	version = $state(0);
 	selection = $state<Selection>(null);
@@ -105,7 +118,8 @@ class EditorStore {
 	 * a new one is first being made. An edit's regeneration leaves it true.
 	 */
 	hasWorld = $state(false);
-	message = $state('No world yet: generate one to begin.');
+	/** What the status line says, kept unsaid so that it follows the language. */
+	#say = $state.raw<Say>((t) => t.status.empty);
 	// What the map shows. Initialised from DEFAULT_VIEW, which is where a new
 	// world returns them; see views.ts for what each means.
 	/** How region polygons are coloured. */
@@ -209,9 +223,14 @@ class EditorStore {
 		return this.#world.metadata.seed;
 	}
 
-	bump(message?: string): void {
+	/** The status line. */
+	get message(): string {
+		return this.#say(language.text);
+	}
+
+	bump(say?: Say): void {
 		this.version += 1;
-		if (message !== undefined) this.message = message;
+		if (say) this.#say = say;
 	}
 
 	stateOf(artifactId: string): ArtifactState {
@@ -269,9 +288,11 @@ class EditorStore {
 	 * world and getting a blank map is not a useful outcome.
 	 */
 	async newWorld(seed: string, extent?: WorldExtent): Promise<void> {
-		this.#replaceWorld(createWorld({ seed, extent: extent ?? this.presetExtent }));
+		this.#replaceWorld(
+			startAtPreferredDetail(createWorld({ seed, extent: extent ?? this.presetExtent }))
+		);
 		this.selection = null;
-		this.bump(`New world from seed "${seed}" — generating…`);
+		this.bump((t) => t.status.newWorld(seed));
 		await this.runAll();
 	}
 
@@ -434,9 +455,13 @@ class EditorStore {
 	async run(stepId: StepId): Promise<void> {
 		await this.#guard(async () => {
 			const result = await runStep(this.#world, stepId);
-			this.bump(
-				`${getStep(stepId).label}: ${formatCounts(result.counts)} in ${result.durationMs.toFixed(1)} ms` +
-					(result.replayedEdits > 0 ? ` (${result.replayedEdits} edits replayed)` : '')
+			this.bump((t) =>
+				t.status.stageRan(
+					t.world.stages[stepId]!.label,
+					writeCounts(t, result.counts),
+					result.durationMs,
+					result.replayedEdits
+				)
 			);
 		});
 	}
@@ -445,7 +470,7 @@ class EditorStore {
 		await this.#guard(async () => {
 			const results = await runStepAndDownstream(this.#world, stepId);
 			const total = results.reduce((sum, r) => sum + r.durationMs, 0);
-			this.bump(`Regenerated ${results.length} stage(s) in ${total.toFixed(1)} ms.`);
+			this.bump((t) => t.status.regenerated(results.length, total));
 		});
 	}
 
@@ -467,17 +492,23 @@ class EditorStore {
 				return;
 			}
 			if (results.length === 0) {
-				this.bump('Everything is already up to date.');
+				this.bump((t) => t.status.upToDate);
 				return;
 			}
 			const total = results.reduce((sum, r) => sum + r.durationMs, 0);
-			this.bump(`Computed ${results.length} stage(s) in ${total.toFixed(1)} ms.`);
+			this.bump((t) => t.status.computed(results.length, total));
 		});
 	}
 
 	setParam(stepId: StepId, key: string, value: unknown): void {
 		setStepParameter(this.#world, stepId, key, value);
-		this.bump(`${getStep(stepId).label}: ${key} = ${String(value)}`);
+		this.bump((t) =>
+			t.status.paramSet(
+				t.world.stages[stepId]!.label,
+				paramTexts(t, stepId, key).label,
+				writeParamValue(t, `${stepId}.${key}`, this.specOf(stepId, key), value)
+			)
+		);
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -496,11 +527,17 @@ class EditorStore {
 
 	/** Sets every stage parameter a detail preset covers, then regenerates once. */
 	setGeometryDetail(level: GeometryDetail): void {
-		const preset = GEOMETRY_DETAIL[level];
-		for (const [step, key, value] of preset.settings)
+		for (const [step, key, value] of GEOMETRY_DETAIL[level].settings)
 			setStepParameter(this.#world, step, key, value);
-		this.bump(`Geometry detail: ${preset.label.toLowerCase()}.`);
-		if (this.liveUpdate) void this.runAll();
+		this.bump((t) => t.status.detailSet(t.detail[level]));
+		// Choosing it on the welcome card must not make a world.
+		if (this.liveUpdate && this.hasWorld) void this.runAll();
+	}
+
+	/** Sets the detail, and keeps it for the worlds generated from now on in this browser. */
+	preferDetail(level: GeometryDetail): void {
+		rememberDetail(level);
+		this.setGeometryDetail(level);
 	}
 
 	/** Puts one parameter back to its stage's default. */
@@ -516,7 +553,7 @@ class EditorStore {
 		for (const { step, key } of changed) {
 			setStepParameter(this.#world, step, key, getStep(step).defaultParams[key]);
 		}
-		this.bump(`${topic.label}: ${changed.length} parameter(s) reset.`);
+		this.bump((t) => t.status.topicReset(t.topics[topicId], changed.length));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -526,7 +563,7 @@ class EditorStore {
 		try {
 			await fn();
 		} catch (error) {
-			this.bump(`Error: ${error instanceof Error ? error.message : String(error)}`);
+			this.bump((t) => runError(t, error));
 		} finally {
 			this.busy = false;
 			this.version += 1;
@@ -551,7 +588,7 @@ class EditorStore {
 	moveRiverNode(nodeId: string, x: number, y: number): void {
 		recordEdit(this.#world, { kind: 'moveRiverNode', target: ARTIFACT_RIVERS, nodeId, x, y });
 		this.selection = { kind: 'riverNode', id: nodeId };
-		this.bump(`Moved river node ${nodeId}.`);
+		this.bump((t) => t.status.riverNodeMoved(nodeId));
 	}
 
 	/**
@@ -571,7 +608,7 @@ class EditorStore {
 		});
 		invalidateDownstream(this.#world, ARTIFACT_PLATES);
 		this.selection = { kind: 'plate', id: plateId };
-		this.bump(`${plateId} set to ${speed.toFixed(1)} cm/yr towards ${Math.round(heading)}°.`);
+		this.bump((t) => t.status.plateMotion(plateId, speed, heading));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -584,7 +621,7 @@ class EditorStore {
 		recordEdit(this.#world, { kind: 'moveHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
 		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		this.selection = { kind: 'hotspot', id: hotspotId };
-		this.bump(`Moved ${hotspotId}.`);
+		this.bump((t) => t.status.moved(hotspotId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -602,7 +639,7 @@ class EditorStore {
 			y
 		});
 		invalidateDownstream(this.#world, ARTIFACT_SKELETON);
-		this.bump(`Moved ${anchorId}.`);
+		this.bump((t) => t.status.moved(anchorId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -617,7 +654,7 @@ class EditorStore {
 		if (this.selection?.kind === 'valley' && this.selection.id === valleyId) {
 			this.selection = null;
 		}
-		this.bump(`Removed ${valleyId} and the valleys upstream of it.`);
+		this.bump((t) => t.status.valleyRemoved(valleyId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -627,7 +664,7 @@ class EditorStore {
 		recordEdit(this.#world, { kind: 'addHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
 		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		this.selection = { kind: 'hotspot', id: hotspotId };
-		this.bump(`Added ${hotspotId}.`);
+		this.bump((t) => t.status.added(hotspotId));
 		if (this.liveUpdate) void this.runAll();
 		return hotspotId;
 	}
@@ -638,7 +675,7 @@ class EditorStore {
 		if (this.selection?.kind === 'hotspot' && this.selection.id === hotspotId) {
 			this.selection = null;
 		}
-		this.bump(`Removed ${hotspotId}.`);
+		this.bump((t) => t.status.removed(hotspotId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -663,7 +700,7 @@ class EditorStore {
 		// The control point graph is still valid (the edit was applied in
 		// place); everything derived from it is not.
 		invalidateDownstream(this.#world, ARTIFACT_CONTROL_POINTS);
-		this.bump(`Moved ${pointId}.`);
+		this.bump((t) => t.status.moved(pointId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -678,7 +715,7 @@ class EditorStore {
 		});
 		invalidateDownstream(this.#world, ARTIFACT_CONTROL_POINTS);
 		this.selection = { kind: 'controlPoint', id: pointId };
-		this.bump(`Added ${pointId}.`);
+		this.bump((t) => t.status.added(pointId));
 		if (this.liveUpdate) void this.runAll();
 		return pointId;
 	}
@@ -693,7 +730,7 @@ class EditorStore {
 		if (this.selection?.kind === 'controlPoint' && this.selection.id === pointId) {
 			this.selection = null;
 		}
-		this.bump(`Removed ${pointId}.`);
+		this.bump((t) => t.status.removed(pointId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -706,7 +743,7 @@ class EditorStore {
 			pointId,
 			locked: !locked
 		});
-		this.bump(`${pointId} ${locked ? 'unlocked' : 'locked'}.`);
+		this.bump((t) => (locked ? t.status.unlocked(pointId) : t.status.locked(pointId)));
 	}
 
 	// --- selection -------------------------------------------------------
@@ -839,14 +876,14 @@ class EditorStore {
 		}
 		if (upgraded) {
 			this.#upgraded = world;
-			this.bump(`Upgrading planet "${world.metadata.name}"…`);
+			this.bump((t) => t.status.upgradingPlanet(world.metadata.name));
 			await this.runAll();
 		} else if (recordedHashes) {
 			this.#recipe = { world, lastEdit: world.edits.at(-1), recordedHashes };
-			this.bump(`Loading recipe "${world.metadata.name}"…`);
+			this.bump((t) => t.status.loadingRecipe(world.metadata.name));
 			await this.runAll();
 		} else {
-			this.bump(`Loaded world "${world.metadata.name}".`);
+			this.bump((t) => t.status.loadedWorld(world.metadata.name));
 		}
 	}
 
@@ -854,16 +891,13 @@ class EditorStore {
 	 * What to say of a planet from before planets reached their poles, once it
 	 * is regenerated. Null when none is waiting.
 	 */
-	#upgradeReport(world: World, results: readonly StepRunResult[]): string | null {
+	#upgradeReport(world: World, results: readonly StepRunResult[]): Say | null {
 		// The run may be of the world that was open before it.
 		if (this.#upgraded !== world) return null;
 		this.#upgraded = null;
 		const lost = results.reduce((sum, r) => sum + r.lostEdits, 0);
-		const edits =
-			lost === 0
-				? 'All its edits still apply.'
-				: `${lost} of its edits no longer ${lost === 1 ? 'finds' : 'find'} what ${lost === 1 ? 'it names, and stays' : 'they name, and stay'} in the log.`;
-		return `Upgraded planet "${world.metadata.name}" to reach its poles, and regenerated it. ${edits}`;
+		const { name } = world.metadata;
+		return (t) => t.status.upgradedPlanet(name, lost);
 	}
 
 	/**
@@ -871,16 +905,17 @@ class EditorStore {
 	 * other than when it was saved. Null when no recipe is waiting, or when it
 	 * was edited while it ran, since it is then meant to differ.
 	 */
-	#recipeReport(world: World): string | null {
+	#recipeReport(world: World): Say | null {
 		const recipe = this.#recipe;
 		// The run may be of the world that was open before it.
 		if (recipe?.world !== world) return null;
 		this.#recipe = null;
 		if (world.edits.at(-1) !== recipe.lastEdit) return null;
-		const loaded = `Loaded recipe "${world.metadata.name}"`;
+		const { name } = world.metadata;
 		const differ = compareWithRecorded(world, recipe.recordedHashes);
-		if (differ.length === 0) return `${loaded}.`;
-		return `${loaded}; regenerated with differences in: ${differ.map((id) => getStep(id).label).join(', ')}.`;
+		if (differ.length === 0) return (t) => t.status.loadedRecipe(name);
+		return (t) =>
+			t.status.recipeDiffers(name, t.numbers.list(differ.map((id) => t.world.stages[id]!.label)));
 	}
 
 	// --- rivers ----------------------------------------------------------
@@ -1013,15 +1048,9 @@ class EditorStore {
 		});
 		// The mask itself stays valid: the override was applied in place.
 		invalidateDownstream(this.#world, ARTIFACT_LAND_MASK);
-		this.bump(`${regionId} set to ${land ? 'ocean' : 'land'}.`);
+		this.bump((t) => (land ? t.status.setToOcean(regionId) : t.status.setToLand(regionId)));
 		if (this.liveUpdate) void this.runAll();
 	}
-}
-
-function formatCounts(counts: Record<string, number>): string {
-	const entries = Object.entries(counts);
-	if (entries.length === 0) return 'done';
-	return entries.map(([k, v]) => `${v} ${k}`).join(', ');
 }
 
 // The pipeline's row kernels run on threads here, unlike in Node.

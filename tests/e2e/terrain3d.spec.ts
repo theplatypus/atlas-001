@@ -645,7 +645,7 @@ test('a pin dropped on a raised summit reports the summit', async ({ page }) => 
 	);
 	expect(expected).toBeGreaterThan(300);
 	const text = await details.innerText();
-	const shown = Number(/Elevation\s+(-?[\d.]+) m/.exec(text)![1]);
+	const shown = Number(/Elevation\s+(-?[\d.,]+) m/.exec(text)![1]!.replace(',', ''));
 	// Picking a point on raised ground reads back a coarse depth, so the
 	// place found under the cursor can be a few pixels off: on a steep summit,
 	// some tens of metres.

@@ -4,6 +4,24 @@ import type { WorldPatch } from './patch.js';
 import type { RngSource } from '../generation/rng.js';
 
 /**
+ * The units a parameter may be declared in. A fixed list, so that one the
+ * interface cannot write does not compile (see `src/lib/i18n/numbers.ts`).
+ */
+export type ParamUnit =
+	| 'm'
+	| 'mm'
+	| 'mm/yr'
+	| 'mm/km'
+	| '/km'
+	| '°'
+	| '°C'
+	| '°C/km'
+	| 'deg²'
+	| 'cells'
+	| 'Myr'
+	| 'W/m²/K';
+
+/**
  * UI-facing description of a step parameter, used to build controls generically.
  *
  * Keyed by the parameters a step actually declares, so a renamed parameter
@@ -17,8 +35,10 @@ export type ParamSpec<P extends Record<string, unknown> = Record<string, unknown
 			min: number;
 			max: number;
 			step: number;
-			/** Shown beside the value, never inside the label: `m`, `°C`, `mm/yr`. */
-			unit?: string;
+			/** Shown beside the value, never inside the label. */
+			unit?: ParamUnit;
+			/** For °C: a difference between temperatures, not a temperature. */
+			difference?: true;
 			/**
 			 * How the slider moves over the range. A logarithmic range is laid
 			 * out over `value + step`, so it may start at 0.

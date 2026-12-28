@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers, closeLayers, showRegionsAndPoints } from './layers.js';
+import { openLayers, closeLayers, openPreferences, showRegionsAndPoints } from './layers.js';
 
 declare global {
 	interface Window {
@@ -198,7 +198,7 @@ test('regions can be hidden', async ({ page }) => {
 
 test('one control sets how finely every vector feature is drawn', async ({ page }) => {
 	await generateWorld(page);
-	await openLayers(page);
+	await openPreferences(page);
 	const detail = page.getByTestId('geometry-detail');
 	await expect(detail).toHaveValue('standard');
 	const vertices = () =>

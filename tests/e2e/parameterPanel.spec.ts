@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers } from './layers.js';
+import { openLayers, openPreferences } from './layers.js';
 import { openTopic, showParam } from './params.js';
 
 declare global {
@@ -117,11 +117,11 @@ test('finds scattered parameters by search', async ({ page }) => {
 	await expect(page.getByTestId('topic-volcanoes')).toHaveAttribute('aria-expanded', 'true');
 });
 
-test('shares Detail between Map drawing and the layers panel', async ({ page }) => {
+test('shares Detail between Map drawing and the preferences', async ({ page }) => {
 	await generateWorld(page);
 	await openTopic(page, 'drawing');
 	await page.getByTestId('topic-geometry-detail').selectOption('coarse');
-	await openLayers(page);
+	await openPreferences(page);
 	await expect(page.getByTestId('geometry-detail')).toHaveValue('coarse');
 	await page.getByTestId('more-drawing').click();
 	await expect(page.getByTestId('param-coastline-simplify')).toHaveValue('0.75');

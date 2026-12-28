@@ -499,8 +499,10 @@ test('a pin on a lake reports its water level and the depth of water there', asy
 		[lake.x, lake.y] as const
 	);
 	await page.mouse.click(screen.x, screen.y, { button: 'right' });
-	const value = (label: string) =>
-		page.getByTestId('place-details').locator(`dt:text-is("${label}") + dd`).first().innerText();
+	const value = async (label: string) => {
+		const row = page.getByTestId('place-details').locator(`dt:text-is("${label}") + dd`);
+		return (await row.first().innerText()).replace(',', '');
+	};
 	await expect(page.getByTestId('place-details')).toContainText(/lake|Salt flat/i);
 	expect(Math.abs(parseFloat(await value('Elevation')) - lake.level)).toBeLessThanOrEqual(1);
 	const depth = parseFloat(await value('Depth here'));

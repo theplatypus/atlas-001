@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { en } from '../../src/lib/i18n/en.js';
 import { editor } from '../../src/lib/editor/stores/editorStore.svelte.js';
 import { searchParams } from '../../src/lib/editor/paramSearch.js';
 import {
@@ -57,10 +58,10 @@ describe('slider values', () => {
 });
 
 describe('parameter search', () => {
-	const found = (query: string) => searchParams(query).map((p) => `${p.step}.${p.key}`);
+	const found = (query: string) => searchParams(query, en).map((p) => `${p.step}.${p.key}`);
 
 	it('finds the hotspot parameters of every stage, under Volcanoes & islands', () => {
-		const results = searchParams('hotspot');
+		const results = searchParams('hotspot', en);
 		const ids = results.map((p) => `${p.step}.${p.key}`);
 		for (const id of [
 			'hotspots.count',
@@ -72,7 +73,7 @@ describe('parameter search', () => {
 		}
 		for (const p of results.filter((r) => r.step !== 'height' || r.key !== 'hotspotIslands')) {
 			if (p.topic.id !== 'volcanoes') continue;
-			expect(p.topic.label).toBe('Volcanoes & islands');
+			expect(en.topics[p.topic.id]).toBe('Volcanoes & islands');
 		}
 	});
 
@@ -134,11 +135,12 @@ describe('changes during a regeneration', () => {
 
 		const messages: string[] = [];
 		const bump = editor.bump.bind(editor);
-		vi.spyOn(editor, 'bump').mockImplementation((message?: string) => {
+		vi.spyOn(editor, 'bump').mockImplementation((say) => {
+			const message = say?.(en);
 			// Every pass ends on one of these, whether it had work left or not.
 			if (message?.startsWith('Computed') || message?.startsWith('Everything is already'))
 				messages.push(message);
-			bump(message);
+			bump(say);
 		});
 
 		editor.setParam('rivers', 'minCatchment', 8);

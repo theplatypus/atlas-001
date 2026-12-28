@@ -1,4 +1,6 @@
 import type { ParamSpec } from '$world/pipeline/step.js';
+import type { Catalogue } from '$i18n/en.js';
+import { kindOf } from '$i18n/numbers.js';
 
 /** A number parameter's specification. */
 export type NumberSpec = Extract<ParamSpec, { kind: 'number' }>;
@@ -16,7 +18,7 @@ export function sameParamValue(spec: ParamSpec | undefined, a: unknown, b: unkno
 }
 
 /** Decimals of the step, so snapped values print as `0.35`, not `0.35000000000000003`. */
-function decimalsOf(step: number): number {
+export function decimalsOf(step: number): number {
 	const text = String(step);
 	if (text.includes('e-')) return Number(text.split('e-')[1]);
 	return text.includes('.') ? text.split('.')[1]!.length : 0;
@@ -62,7 +64,18 @@ export function valueAt(spec: NumberSpec, position: number): number {
 	return clampToSpec(spec, raw);
 }
 
-/** A value as the number field shows it. */
-export function formatParamValue(spec: NumberSpec, value: number): string {
-	return String(Number(value.toFixed(Math.max(decimalsOf(spec.step), 0))));
+/** A parameter's value in full, as a message names it. */
+export function writeParamValue(
+	text: Catalogue,
+	id: string,
+	spec: ParamSpec | undefined,
+	value: unknown
+): string {
+	if (spec?.kind === 'number' && typeof value === 'number') {
+		const kind = kindOf(spec);
+		const digits = decimalsOf(spec.step);
+		return kind ? text.numbers.write(kind, value, digits) : text.numbers.plain(value, digits);
+	}
+	if (spec?.kind === 'boolean') return value === true ? text.params.on : text.params.off;
+	return text.world.params[id]?.options?.[String(value)] ?? String(value);
 }

@@ -1,5 +1,6 @@
 import * as maplibregl from 'maplibre-gl';
-import { distanceKm, formatDistance, greatCirclePath } from './measure.js';
+import type { Catalogue } from '$i18n/en.js';
+import { distanceKm, greatCirclePath } from './measure.js';
 import { onMapSurface } from './surface.js';
 
 type Point = [number, number];
@@ -30,6 +31,9 @@ export class RulerControl implements maplibregl.IControl {
 	 */
 	#ready = false;
 
+	/** `text` gives the texts of the moment; `relabel` applies them after a change. */
+	constructor(private readonly text: () => Catalogue) {}
+
 	get active(): boolean {
 		return this.#active;
 	}
@@ -43,8 +47,6 @@ export class RulerControl implements maplibregl.IControl {
 		const button = document.createElement('button');
 		button.type = 'button';
 		button.className = 'ruler-button';
-		button.title = 'Measure a distance';
-		button.setAttribute('aria-label', 'Measure a distance');
 		button.setAttribute('aria-pressed', 'false');
 		button.dataset.testid = 'ruler-toggle';
 		button.innerHTML =
@@ -55,6 +57,7 @@ export class RulerControl implements maplibregl.IControl {
 		container.append(button);
 		this.#container = container;
 		this.#button = button;
+		this.relabel();
 		map.on('click', this.#onClick);
 		map.on('mousemove', this.#onMove);
 		window.addEventListener('keydown', this.#onKey);
@@ -68,6 +71,14 @@ export class RulerControl implements maplibregl.IControl {
 		this.#label?.remove();
 		this.#container?.remove();
 		this.#map = undefined;
+	}
+
+	/** Writes the button's title and the distance again, in the language of the moment. */
+	relabel(): void {
+		const { ruler } = this.text().map;
+		if (this.#button) this.#button.title = ruler;
+		this.#button?.setAttribute('aria-label', ruler);
+		if (this.#active) this.#draw();
 	}
 
 	toggle(on = !this.#active): void {
@@ -162,7 +173,10 @@ export class RulerControl implements maplibregl.IControl {
 				properties: {},
 				geometry: { type: 'LineString', coordinates: path }
 			});
-			label = { at: path[Math.floor(path.length / 2)]!, text: formatDistance(distanceKm(a, b)) };
+			label = {
+				at: path[Math.floor(path.length / 2)]!,
+				text: this.text().numbers.write('distance', distanceKm(a, b))
+			};
 		}
 		(map.getSource(SOURCE) as maplibregl.GeoJSONSource).setData({
 			type: 'FeatureCollection',

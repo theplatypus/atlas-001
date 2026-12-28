@@ -1,3 +1,4 @@
+import { damaged, newer, notWorld } from './worldFileError.js';
 import type { SerializedGraph } from 'graphology-types';
 import type { ArtifactId, GeometryId, GraphId, StepId } from '../model/ids.js';
 import type { PipelineState, World, WorldMetadata } from '../model/types.js';
@@ -146,12 +147,12 @@ export class JsonWorldSerializer {
 
 	read(input: unknown): Pick<LoadedWorld, 'world' | 'upgraded'> {
 		const doc = input as WorldDocument;
-		if (!doc || typeof doc !== 'object') throw new Error('World document is not an object');
-		if (doc.formatVersion !== FORMAT_VERSION) {
-			throw new Error(
-				`Unsupported world format version ${doc.formatVersion} (expected ${FORMAT_VERSION})`
-			);
+		if (!doc || typeof doc !== 'object') throw notWorld();
+		// Some other program's JSON.
+		if (typeof doc.formatVersion !== 'number' || doc.formatVersion < FORMAT_VERSION) {
+			throw notWorld();
 		}
+		if (doc.formatVersion !== FORMAT_VERSION) throw newer(doc.formatVersion, FORMAT_VERSION);
 		const fields = new FieldStore();
 		for (const [id, serialized] of Object.entries(doc.fields ?? {})) {
 			fields.set(id, fieldFrom(id, serialized, decodeBase64(serialized.data)));
@@ -172,7 +173,17 @@ export class JsonWorldSerializer {
 	}
 
 	parse(text: string): World {
-		return this.deserialize(JSON.parse(text));
+		return this.readText(text).world;
+	}
+
+	readText(text: string): Pick<LoadedWorld, 'world' | 'upgraded'> {
+		let doc: unknown;
+		try {
+			doc = JSON.parse(text);
+		} catch (cause) {
+			throw damaged(cause instanceof Error ? cause.message : String(cause), cause);
+		}
+		return this.read(doc);
 	}
 }
 
@@ -254,8 +265,8 @@ export class BinaryWorldSerializer implements WorldSerializer {
 
 	#decodeJson(bytes: Uint8Array): Pick<LoadedWorld, 'world' | 'upgraded'> {
 		const first = bytes.find((b) => b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d);
-		if (first !== 0x7b) throw new Error('Not a world file');
-		return new JsonWorldSerializer().read(JSON.parse(decodeText(bytes)));
+		if (first !== 0x7b) throw notWorld();
+		return new JsonWorldSerializer().readText(decodeText(bytes));
 	}
 }
 

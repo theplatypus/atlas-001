@@ -16,8 +16,16 @@
 	import type { PlateAttributes } from '$world/generation/steps/plates.js';
 	import type { RegionId, ValleyId } from '$world/model/ids.js';
 	import { ridgeFacts, valleyFacts } from '$world/skeleton/inspect.js';
+	import { writeAttribute } from '../attributeText.js';
+	import NumberField from './NumberField.svelte';
+	import { language } from '$i18n/language.svelte.js';
+	import type { RiverEdgeAttributes } from '$world/generation/steps/rivers.js';
 	import { biomeById } from '$world/biome/biomes.js';
 	import type { BiomeId } from '$world/biome/biomes.js';
+
+	const text = $derived(language.text);
+	const said = $derived(text.inspector);
+	const n = $derived(text.numbers);
 
 	/**
 	 * A region is shown here as a graph node; the map shows the same region as a
@@ -69,7 +77,7 @@
 		const id = editor.selectedRiverEdgeId;
 		const graph = editor.world.graphs.get(GRAPH_RIVERS);
 		if (!id || !graph?.hasEdge(id)) return null;
-		const attributes = graph.getEdgeAttributes(id) as Record<string, unknown>;
+		const attributes = graph.getEdgeAttributes(id) as unknown as RiverEdgeAttributes;
 		const source = graph.source(id);
 		const target = graph.target(id);
 		return {
@@ -91,6 +99,7 @@
 		if (!id || !graph?.hasNode(id)) return null;
 		return {
 			id,
+			kind: graph.getNodeAttribute(id, 'kind') as string,
 			attributes: graph.getNodeAttributes(id) as Record<string, unknown>,
 			upstream: graph.inEdges(id),
 			downstream: graph.outEdges(id)
@@ -121,7 +130,11 @@
 
 	function applyMotion(): void {
 		if (!plate) return;
-		editor.setPlateMotion(plate.id, Number(speedDraft), Number(headingDraft));
+		editor.setPlateMotion(
+			plate.id,
+			Math.min(MAX_PLATE_SPEED, Math.max(0, speedDraft)),
+			((headingDraft % 360) + 360) % 360
+		);
 	}
 
 	/**
@@ -162,11 +175,6 @@
 			: undefined;
 	});
 
-	/** Lengths and areas read best rounded to what they can mean. */
-	function km(value: number): string {
-		return value >= 10 ? `${Math.round(value)} km` : `${value.toFixed(1)} km`;
-	}
-
 	const point = $derived.by(() => {
 		trackWorld();
 		const id = editor.selectedControlPointId;
@@ -174,80 +182,61 @@
 		if (!id || !graph?.hasNode(id)) return null;
 		return { id, attributes: graph.getNodeAttributes(id) as Record<string, unknown> };
 	});
-
-	function fmt(value: unknown): string {
-		if (typeof value === 'number') return value.toFixed(4).replace(/\.?0+$/, '');
-		if (Array.isArray(value)) return value.map(fmt).join(', ');
-		if (value && typeof value === 'object') {
-			return Object.entries(value as Record<string, unknown>)
-				.map(([k, v]) => `${k} ${fmt(v)}`)
-				.join(' · ');
-		}
-		return String(value);
-	}
-
-	/** Elevation reads better in metres than in the generic attribute formatter. */
-	function metres(value: unknown): string {
-		return typeof value === 'number' ? `${Math.round(value)} m` : '—';
-	}
 </script>
 
 <section class="panel">
-	<h2>Graph inspector</h2>
+	<h2>{said.title}</h2>
 
-	<div class="modes" role="group" aria-label="Graph">
+	<div class="modes" role="group" aria-label={said.graph}>
 		<button
 			class:active={editor.graphMode === 'regions'}
 			data-testid="mode-regions"
-			onclick={() => (editor.graphMode = 'regions')}>Regions</button
+			onclick={() => (editor.graphMode = 'regions')}>{said.regions}</button
 		>
 		<button
 			class:active={editor.graphMode === 'rivers'}
 			data-testid="mode-rivers"
-			onclick={() => (editor.graphMode = 'rivers')}>Rivers</button
+			onclick={() => (editor.graphMode = 'rivers')}>{said.rivers}</button
 		>
 	</div>
 
 	{#if editor.graphMode === 'rivers'}
 		{#if riverStats}
 			<dl class="counts" data-testid="river-counts">
-				<dt>River nodes</dt>
-				<dd data-testid="river-node-count">{riverStats.nodes}</dd>
-				<dt>Segments</dt>
-				<dd data-testid="river-edge-count">{riverStats.edges}</dd>
-				<dt>Sources</dt>
-				<dd>{riverStats.sources}</dd>
-				<dt>Confluences</dt>
-				<dd>{riverStats.junctions}</dd>
-				<dt>Mouths</dt>
-				<dd>{riverStats.mouths}</dd>
-				<dt>Dry ends</dt>
-				<dd data-testid="river-sink-count">{riverStats.sinks}</dd>
-				<dt>Deltas</dt>
-				<dd data-testid="river-delta-count">{riverStats.deltas}</dd>
-				<dt>Lakes</dt>
-				<dd data-testid="lake-count">{riverStats.lakes}</dd>
-				<dt>Max order</dt>
-				<dd data-testid="river-max-order">{riverStats.maxOrder}</dd>
+				<dt>{said.riverNodes}</dt>
+				<dd data-testid="river-node-count">{n.plain(riverStats.nodes)}</dd>
+				<dt>{said.segments}</dt>
+				<dd data-testid="river-edge-count">{n.plain(riverStats.edges)}</dd>
+				<dt>{said.sources}</dt>
+				<dd>{n.plain(riverStats.sources)}</dd>
+				<dt>{said.confluences}</dt>
+				<dd>{n.plain(riverStats.junctions)}</dd>
+				<dt>{said.mouths}</dt>
+				<dd>{n.plain(riverStats.mouths)}</dd>
+				<dt>{said.dryEnds}</dt>
+				<dd data-testid="river-sink-count">{n.plain(riverStats.sinks)}</dd>
+				<dt>{said.deltas}</dt>
+				<dd data-testid="river-delta-count">{n.plain(riverStats.deltas)}</dd>
+				<dt>{said.lakes}</dt>
+				<dd data-testid="lake-count">{n.plain(riverStats.lakes)}</dd>
+				<dt>{said.maxOrder}</dt>
+				<dd data-testid="river-max-order">{n.plain(riverStats.maxOrder)}</dd>
 			</dl>
 		{:else}
-			<p class="hint">Run the river stage to build the network.</p>
+			<p class="hint">{said.noRivers}</p>
 		{/if}
 
 		{#if !riverEdge && !riverNode && riverStats}
-			<p class="hint">
-				Click a river on the map. Its path to the sea is highlighted, and you can walk the graph
-				upstream or downstream from here.
-			</p>
+			<p class="hint">{said.riversHint}</p>
 		{/if}
 
 		{#if riverNode}
 			<article data-testid="river-node-inspector">
-				<h3>{riverNode.attributes.kind} <span class="mono">{riverNode.id}</span></h3>
+				<h3>{text.word(riverNode.kind)} <span class="mono">{riverNode.id}</span></h3>
 				<dl>
 					{#each Object.entries(riverNode.attributes) as [key, value] (key)}
-						<dt>{key}</dt>
-						<dd>{fmt(value)}</dd>
+						<dt>{text.attribute(key)}</dt>
+						<dd>{writeAttribute(text, value)}</dd>
 					{/each}
 				</dl>
 			</article>
@@ -255,31 +244,33 @@
 
 		{#if riverEdge}
 			<article data-testid="river-edge-inspector">
-				<h3>Segment <span class="mono" data-testid="river-edge-id">{riverEdge.id}</span></h3>
+				<h3>
+					{said.segment} <span class="mono" data-testid="river-edge-id">{riverEdge.id}</span>
+				</h3>
 				<dl>
-					<dt>from</dt>
-					<dd class="mono">{riverEdge.source} ({riverEdge.sourceKind})</dd>
-					<dt>to</dt>
-					<dd class="mono">{riverEdge.target} ({riverEdge.targetKind})</dd>
-					<dt>order</dt>
-					<dd data-testid="river-edge-order">{riverEdge.attributes.order}</dd>
-					<dt>length</dt>
-					<dd>{fmt(riverEdge.attributes.length)}</dd>
-					<dt>drop</dt>
-					<dd>{metres(riverEdge.attributes.drop)}</dd>
-					<dt>slope</dt>
-					<dd>{fmt(riverEdge.attributes.slope)} m/unit</dd>
-					<dt>discharge proxy</dt>
-					<dd>{fmt(riverEdge.attributes.accumulation)} cells</dd>
+					<dt>{said.from}</dt>
+					<dd class="mono">{riverEdge.source} ({text.word(riverEdge.sourceKind)})</dd>
+					<dt>{said.to}</dt>
+					<dd class="mono">{riverEdge.target} ({text.word(riverEdge.targetKind)})</dd>
+					<dt>{said.order}</dt>
+					<dd data-testid="river-edge-order">{n.plain(riverEdge.attributes.order)}</dd>
+					<dt>{said.length}</dt>
+					<dd>{n.plain(riverEdge.attributes.length, 4)}</dd>
+					<dt>{said.drop}</dt>
+					<dd>{n.write('elevation', riverEdge.attributes.drop)}</dd>
+					<dt>{said.slope}</dt>
+					<dd>{n.write('mapSlope', riverEdge.attributes.slope)}</dd>
+					<dt>{said.discharge}</dt>
+					<dd>{n.write('cells', riverEdge.attributes.accumulation)}</dd>
 				</dl>
 
-				<h4>Path to the sea</h4>
+				<h4>{said.pathToSea}</h4>
 				<p class="path" data-testid="river-path-length">
-					{pathToMouth.length} segment{pathToMouth.length === 1 ? '' : 's'} downstream
+					{said.segmentsDownstream(pathToMouth.length)}
 				</p>
 
 				{#if riverEdge.upstream.length}
-					<h4>Upstream</h4>
+					<h4>{said.upstream}</h4>
 					<ul class="neighbors" data-testid="river-upstream">
 						{#each riverEdge.upstream as edgeId (edgeId)}
 							<li>
@@ -291,7 +282,7 @@
 					</ul>
 				{/if}
 				{#if riverEdge.downstream.length}
-					<h4>Downstream</h4>
+					<h4>{said.downstream}</h4>
 					<ul class="neighbors" data-testid="river-downstream">
 						{#each riverEdge.downstream as edgeId (edgeId)}
 							<li>
@@ -306,45 +297,45 @@
 		{/if}
 	{:else}
 		<dl class="counts">
-			<dt>Region nodes</dt>
-			<dd data-testid="region-node-count">{summary.regionNodes}</dd>
-			<dt>Region edges</dt>
-			<dd data-testid="region-edge-count">{summary.regionEdges}</dd>
-			<dt>Control points</dt>
-			<dd data-testid="control-point-count">{summary.pointNodes}</dd>
-			<dt>Geometries</dt>
-			<dd data-testid="geometry-count">{summary.geometries}</dd>
-			<dt>Manual edits</dt>
-			<dd data-testid="edit-count">{summary.edits}</dd>
+			<dt>{said.regionNodes}</dt>
+			<dd data-testid="region-node-count">{n.plain(summary.regionNodes)}</dd>
+			<dt>{said.regionEdges}</dt>
+			<dd data-testid="region-edge-count">{n.plain(summary.regionEdges)}</dd>
+			<dt>{said.controlPoints}</dt>
+			<dd data-testid="control-point-count">{n.plain(summary.pointNodes)}</dd>
+			<dt>{said.geometries}</dt>
+			<dd data-testid="geometry-count">{n.plain(summary.geometries)}</dd>
+			<dt>{said.manualEdits}</dt>
+			<dd data-testid="edit-count">{n.plain(summary.edits)}</dd>
 		</dl>
 
 		{#if !region && !point && !hotspot && !valley && !ridge}
 			<p class="hint">
-				{#if editor.handles === 'hotspots'}
-					Click a hotspot on the map. Shift-click adds one; drag one to move it.
-				{:else if editor.handles === 'skeleton'}
-					Click a valley or a ridge on the map. Drag an anchor to move it.
-				{:else}
-					Click a region or a control point on the map. Shift-click adds a point; drag a point to
-					move it.
-				{/if}
+				{editor.handles === 'hotspots'
+					? said.hotspotsHint
+					: editor.handles === 'skeleton'
+						? said.skeletonHint
+						: said.regionsHint}
 			</p>
 		{/if}
 
 		{#if plate}
 			<article data-testid="plate-inspector">
-				<h3>Plate <span class="mono" data-testid="plate-id">{plate.id}</span></h3>
+				<h3>{said.plate} <span class="mono" data-testid="plate-id">{plate.id}</span></h3>
 				<dl>
-					<dt>kind</dt>
-					<dd>{plate.attributes.kind}</dd>
-					<dt>regions</dt>
-					<dd>{plate.attributes.regionCount}</dd>
-					<dt>land</dt>
-					<dd>{Math.round(plate.attributes.landShare * 100)}%</dd>
-					<dt>motion</dt>
+					<dt>{said.kind}</dt>
+					<dd>{text.word(plate.attributes.kind)}</dd>
+					<dt>{said.plateRegions}</dt>
+					<dd>{n.plain(plate.attributes.regionCount)}</dd>
+					<dt>{said.land}</dt>
+					<dd>{n.write('percent', plate.attributes.landShare * 100)}</dd>
+					<dt>{said.motion}</dt>
 					<dd data-testid="plate-motion">
-						{plate.attributes.speed.toFixed(1)} cm/yr towards {plate.attributes.heading.toFixed(0)}°
-						{#if plate.attributes.motionEdited}(set by hand){/if}
+						{said.motionTowards(
+							plate.attributes.speed,
+							plate.attributes.heading,
+							Boolean(plate.attributes.motionEdited)
+						)}
 					</dd>
 				</dl>
 				<form
@@ -355,93 +346,102 @@
 					}}
 				>
 					<label>
-						Speed (cm/yr)
-						<input
-							type="number"
-							min="0"
-							max={MAX_PLATE_SPEED}
-							step="0.5"
-							bind:value={speedDraft}
-							data-testid="plate-speed"
-						/>
+						{said.speed}
+						<span class="field">
+							<NumberField
+								min={0}
+								max={MAX_PLATE_SPEED}
+								step={0.5}
+								digits={1}
+								live
+								value={speedDraft}
+								onvalue={(next) => (speedDraft = next)}
+								testid="plate-speed"
+							/>
+							{n.unit('plateSpeed')}
+						</span>
 					</label>
 					<label>
-						Heading (°)
-						<input
-							type="number"
-							min="0"
-							max="359"
-							step="5"
-							bind:value={headingDraft}
-							data-testid="plate-heading"
-						/>
+						{said.heading}
+						<span class="field">
+							<NumberField
+								min={0}
+								max={359}
+								step={5}
+								digits={0}
+								live
+								value={headingDraft}
+								onvalue={(next) => (headingDraft = next)}
+								testid="plate-heading"
+							/>
+							{n.unit('angle')}
+						</span>
 					</label>
-					<button type="submit" data-testid="apply-plate-motion">Set motion</button>
+					<button type="submit" data-testid="apply-plate-motion">{said.setMotion}</button>
 				</form>
-				<p class="hint">
-					Or drag the tip of the plate's arrow on the map, with plate boundaries shown.
-				</p>
+				<p class="hint">{said.motionHint}</p>
 			</article>
 		{/if}
 
 		{#if hotspot}
 			<article data-testid="hotspot-inspector">
-				<h3>Hotspot <span class="mono" data-testid="hotspot-id">{hotspot.id}</span></h3>
+				<h3>{said.hotspot} <span class="mono" data-testid="hotspot-id">{hotspot.id}</span></h3>
 				<dl>
-					<dt>position</dt>
+					<dt>{said.position}</dt>
 					<dd data-testid="hotspot-position">
-						{hotspot.attributes.position[0].toFixed(2)}°, {hotspot.attributes.position[1].toFixed(
-							2
-						)}°
-						{#if hotspot.attributes.manual}(added by hand){:else if hotspot.attributes.moved}(moved
-							by hand){/if}
+						{n.place(hotspot.attributes.position[0], hotspot.attributes.position[1])}
+						{hotspot.attributes.manual
+							? said.addedByHand
+							: hotspot.attributes.moved
+								? said.movedByHand
+								: ''}
 					</dd>
 					{#if hotspot.track}
-						<dt>plate</dt>
+						<dt>{said.plateOf}</dt>
 						<dd data-testid="hotspot-plate">{hotspot.track.plate}</dd>
-						<dt>under</dt>
+						<dt>{said.under}</dt>
 						<dd data-testid="hotspot-surface">
-							{#if hotspot.track.land}land{:else if hotspot.island}sea, rising into an island{:else}sea,
-								a seamount{/if}
+							{hotspot.track.land
+								? said.underLand
+								: hotspot.island
+									? said.underIsland
+									: said.underSeamount}
 						</dd>
-						<dt>track</dt>
-						<dd data-testid="hotspot-track">{Math.round(hotspot.track.trackLength)} km</dd>
-						<dt>volcanoes</dt>
-						<dd data-testid="hotspot-volcanoes">{hotspot.track.volcanoes}</dd>
+						<dt>{said.track}</dt>
+						<dd data-testid="hotspot-track">{n.write('distance', hotspot.track.trackLength)}</dd>
+						<dt>{said.volcanoes}</dt>
+						<dd data-testid="hotspot-volcanoes">{n.plain(hotspot.track.volcanoes)}</dd>
 					{:else}
-						<dt>track</dt>
-						<dd>not traced yet: regenerate the intra-plate relief</dd>
+						<dt>{said.track}</dt>
+						<dd>{said.noTrack}</dd>
 					{/if}
 				</dl>
 				<div class="actions">
 					<button data-testid="remove-hotspot" onclick={() => editor.removeHotspot(hotspot.id)}
-						>Remove hotspot</button
+						>{said.removeHotspot}</button
 					>
 				</div>
-				<p class="hint">Drag it on the map, with hotspot handles shown, to move it.</p>
+				<p class="hint">{said.moveHotspotHint}</p>
 			</article>
 		{/if}
 
 		{#if valley}
 			<article data-testid="valley-inspector">
-				<h3>Valley <span class="mono" data-testid="valley-id">{valley.id}</span></h3>
+				<h3>{said.valley} <span class="mono" data-testid="valley-id">{valley.id}</span></h3>
 				<dl>
-					<dt>order</dt>
-					<dd data-testid="valley-order">{valley.order}</dd>
-					<dt>length</dt>
-					<dd data-testid="valley-length">{km(valley.lengthKm)}</dd>
-					<dt>drains</dt>
-					<dd data-testid="valley-area">{Math.round(valley.areaKm2).toLocaleString('en')} km²</dd>
-					<dt>bed</dt>
-					<dd data-testid="valley-bed">
-						{metres(valley.mouthZ)} at its mouth, {metres(valley.headZ)} at its head
-					</dd>
-					<dt>ice</dt>
+					<dt>{said.order}</dt>
+					<dd data-testid="valley-order">{n.plain(valley.order)}</dd>
+					<dt>{said.length}</dt>
+					<dd data-testid="valley-length">{n.write('distance', valley.lengthKm)}</dd>
+					<dt>{said.drains}</dt>
+					<dd data-testid="valley-area">{n.write('area', valley.areaKm2)}</dd>
+					<dt>{said.bed}</dt>
+					<dd data-testid="valley-bed">{said.bedHeights(valley.mouthZ, valley.headZ)}</dd>
+					<dt>{said.ice}</dt>
 					<dd data-testid="valley-ice">
-						{#if valley.glacial >= 0.05}glaciers carved it ({Math.round(valley.glacial * 100)}% at
-							most){:else}none: water cut it{/if}
+						{valley.glacial >= 0.05 ? said.glacial(valley.glacial * 100) : said.notGlacial}
 					</dd>
-					<dt>joins</dt>
+					<dt>{said.joins}</dt>
 					<dd data-testid="valley-joins">
 						{#if valley.joins}
 							<button
@@ -450,117 +450,109 @@
 							>
 								<span class="mono">{valley.joins}</span>
 							</button>
-						{:else}nothing: it leaves the mountains here{/if}
+						{:else}{said.joinsNothing}{/if}
 					</dd>
-					<dt>tributaries</dt>
+					<dt>{said.tributaries}</dt>
 					<dd data-testid="valley-tributaries">
-						{valley.tributaries}{#if valley.upstream > valley.tributaries}, {valley.upstream} valleys
-							upstream in all{/if}
+						{said.tributaryCount(valley.tributaries, valley.upstream)}
 					</dd>
 					{#if valley.moved}
-						<dt>edited</dt>
-						<dd>an anchor was moved by hand</dd>
+						<dt>{said.edited}</dt>
+						<dd>{said.anchorMoved}</dd>
 					{/if}
 				</dl>
 				<div class="actions">
 					<button
 						data-testid="remove-valley"
-						onclick={() => editor.removeValley(valley.id as ValleyId)}>Remove valley</button
+						onclick={() => editor.removeValley(valley.id as ValleyId)}>{said.removeValley}</button
 					>
 				</div>
-				<p class="hint">
-					Removing it takes {valley.upstream === 0
-						? 'no other valley'
-						: valley.upstream === 1
-							? 'the valley upstream of it'
-							: `the ${valley.upstream} valleys upstream of it`} with it, and leaves the high ground where
-					it ran.
-				</p>
+				<p class="hint">{said.removeValleyHint(valley.upstream)}</p>
 			</article>
 		{/if}
 
 		{#if ridge}
 			<article data-testid="ridge-inspector">
-				<h3>Ridge <span class="mono" data-testid="ridge-id">{ridge.id}</span></h3>
+				<h3>{said.ridge} <span class="mono" data-testid="ridge-id">{ridge.id}</span></h3>
 				<dl>
-					<dt>length</dt>
-					<dd data-testid="ridge-length">{km(ridge.lengthKm)}</dd>
-					<dt>crest</dt>
-					<dd data-testid="ridge-crest">
-						{metres(ridge.highestZ)} at its highest, {metres(ridge.lowestZ)} at its lowest
-					</dd>
+					<dt>{said.length}</dt>
+					<dd data-testid="ridge-length">{n.write('distance', ridge.lengthKm)}</dd>
+					<dt>{said.crest}</dt>
+					<dd data-testid="ridge-crest">{said.crestHeights(ridge.highestZ, ridge.lowestZ)}</dd>
 					{#if ridge.moved}
-						<dt>edited</dt>
-						<dd>an anchor was moved by hand</dd>
+						<dt>{said.edited}</dt>
+						<dd>{said.anchorMoved}</dd>
 					{/if}
 				</dl>
-				<p class="hint">Drag its anchors on the map, with skeleton handles shown, to move it.</p>
+				<p class="hint">{said.moveRidgeHint}</p>
 			</article>
 		{/if}
 
 		{#if point}
 			<article data-testid="point-inspector">
-				<h3>Control point <span class="mono">{point.id}</span></h3>
+				<h3>{said.controlPoint} <span class="mono">{point.id}</span></h3>
 				<dl>
 					{#each Object.entries(point.attributes) as [key, value] (key)}
-						<dt>{key}</dt>
-						<dd>{fmt(value)}</dd>
+						<dt>{text.attribute(key)}</dt>
+						<dd>{writeAttribute(text, value)}</dd>
 					{/each}
 				</dl>
 				<div class="actions">
 					<button onclick={() => editor.toggleControlPointLock(point.id)}>
-						{point.attributes.locked ? 'Unlock' : 'Lock'}
+						{point.attributes.locked ? said.unlock : said.lock}
 					</button>
-					<button onclick={() => editor.removeControlPoint(point.id)}>Remove point</button>
+					<button onclick={() => editor.removeControlPoint(point.id)}>{said.removePoint}</button>
 				</div>
 			</article>
 		{/if}
 
 		{#if region}
 			<article data-testid="region-inspector">
-				<h3>Region <span class="mono" data-testid="region-id">{region.id}</span></h3>
+				<h3>{said.region} <span class="mono" data-testid="region-id">{region.id}</span></h3>
 				<dl>
 					{#each Object.entries(region.attributes) as [key, value] (key)}
 						{#if key !== 'elevation' && key !== 'temperatureMean' && key !== 'moistureMean' && key !== 'biome'}
-							<dt>{key}</dt>
+							<dt>{text.attribute(key)}</dt>
 							<dd class:mono={key === 'geometryId' || key === 'sourceControlPointId'}>
-								{fmt(value)}
+								{writeAttribute(text, value)}
 							</dd>
 						{/if}
 					{/each}
-					<dt>degree</dt>
-					<dd data-testid="region-degree">{region.neighbors.length}</dd>
+					<dt>{said.degree}</dt>
+					<dd data-testid="region-degree">{n.plain(region.neighbors.length)}</dd>
 				</dl>
 
 				{#if region.elevation}
-					<h4>Elevation</h4>
+					<h4>{said.elevation}</h4>
 					<dl data-testid="region-elevation">
-						<dt>min</dt>
-						<dd>{metres(region.elevation.min)}</dd>
-						<dt>mean</dt>
-						<dd data-testid="region-elevation-mean">{metres(region.elevation.mean)}</dd>
-						<dt>max</dt>
-						<dd>{metres(region.elevation.max)}</dd>
+						<dt>{said.min}</dt>
+						<dd>{n.write('elevation', region.elevation.min)}</dd>
+						<dt>{said.mean}</dt>
+						<dd data-testid="region-elevation-mean">
+							{n.write('elevation', region.elevation.mean)}
+						</dd>
+						<dt>{said.max}</dt>
+						<dd>{n.write('elevation', region.elevation.max)}</dd>
 					</dl>
 				{/if}
 
 				{#if region.climate}
-					<h4>Climate</h4>
+					<h4>{said.climate}</h4>
 					<dl data-testid="region-climate">
-						<dt>temperature</dt>
-						<dd data-testid="region-temperature">{region.climate.temperature.toFixed(1)} °C</dd>
-						<dt>rainfall</dt>
-						<dd data-testid="region-moisture">{Math.round(region.climate.moisture)} mm</dd>
+						<dt>{said.temperature}</dt>
+						<dd data-testid="region-temperature">
+							{n.write('temperature', region.climate.temperature)}
+						</dd>
+						<dt>{said.rainfall}</dt>
+						<dd data-testid="region-moisture">{n.write('rainfall', region.climate.moisture)}</dd>
 						{#if region.climate.biome}
-							<dt>biome</dt>
+							<dt>{said.biome}</dt>
 							<dd data-testid="region-biome">
 								<span
 									class="swatch"
-									style="background: rgb({biomeById(region.climate.biome as BiomeId).color.join(
-										','
-									)})"
+									style="background: rgb({biomeById(region.climate.biome).color.join(',')})"
 								></span>
-								{biomeById(region.climate.biome as BiomeId).label}
+								{text.world.biomes[region.climate.biome]}
 							</dd>
 						{/if}
 					</dl>
@@ -569,20 +561,18 @@
 				{#if region.attributes.land !== undefined}
 					<div class="actions">
 						<button onclick={() => editor.toggleRegionLand(region.id)} data-testid="toggle-land">
-							Set to {region.attributes.land ? 'ocean' : 'land'}
+							{region.attributes.land ? said.setToOcean : said.setToLand}
 						</button>
 					</div>
 				{/if}
 
-				<h4>Adjacent nodes</h4>
+				<h4>{said.adjacentNodes}</h4>
 				<ul class="neighbors" data-testid="region-neighbors">
 					{#each region.neighbors as neighbor (neighbor.id)}
 						<li>
 							<button onclick={() => editor.selectRegion(neighbor.id)}>
 								<span class="mono">{neighbor.id}</span>
-								<span class="meta"
-									>area {neighbor.area.toFixed(2)} · d {neighbor.length.toFixed(2)}</span
-								>
+								<span class="meta">{said.neighbour(neighbor.area, neighbor.length)}</span>
 							</button>
 						</li>
 					{/each}
@@ -605,8 +595,11 @@
 		gap: 0.15rem;
 		font-size: 0.75rem;
 	}
-	.motion input {
-		width: 100%;
+	.motion .field {
+		display: grid;
+		grid-template-columns: 1fr auto;
+		align-items: center;
+		gap: 0.3rem;
 	}
 	.motion button {
 		grid-column: span 2;
@@ -641,7 +634,8 @@
 	}
 	dl {
 		display: grid;
-		grid-template-columns: auto 1fr;
+		/* A long name wraps rather than squeeze its value out. */
+		grid-template-columns: fit-content(50%) 1fr;
 		gap: 0.15rem 0.6rem;
 		margin: 0;
 		font-size: 0.78rem;

@@ -112,9 +112,12 @@ a map is read: the map (relief, biomes, a climate field, tectonic uplift or
 blank), then what the regions add over it (a tint - land and sea, plates or
 debug colours - and their borders), then what is drawn on top (coast, rivers,
 lakes, contours with their interval, style and "Contour heights", plate boundaries, hotspots and sutures, sea ice), then which handles can be dragged,
-then the display (flat or globe, 3D relief, and one
-Detail control for how finely every vector feature is drawn). A click on the
-map closes the menu. 3D relief raises the map by its detailed elevation, on the
+then the display (flat or globe, 3D relief). A click on the
+map closes the menu. The preferences button beside it holds what belongs to
+the user rather than to the world: the language, and one Detail control for how
+finely every vector feature is drawn. Both are kept in the browser; the detail
+is that of the worlds generated from then on, and an opened file keeps its own.
+3D relief raises the map by its detailed elevation, on the
 flat map or the globe, with every map and overlay draped over it: the sea lies
 flat at sea level and each lake flat at its water level. The light stands at
 the top-left of the screen however the map is turned, on every map and on
@@ -215,6 +218,7 @@ src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
   tiles/                close-zoom vector and relief tiles, built in a worker
   poles/                the globe beyond 85.05 degrees, which no tile reaches
 src/lib/editor/         Svelte stores and components
+src/lib/i18n/           every text and number shown, in English and French
 src/routes/lab/         dev page rendering the mountain-lab reference patch
 static/glyphs/          the map's font glyphs (see below)
 scripts/                build-glyphs.mjs, which makes them; bench, hashes and
@@ -559,10 +563,44 @@ output hashes, entity counts.
 - Export/Import round-trips the whole world, including the edit log (see
   [World files](#world-files)).
 
+- "Language" switches between English and French, on the welcome card and in the
+  preferences beside the layers menu. The browser remembers it; a world has no language, so its file is
+  the same in both. Ids, seeds and the notes a stage writes stay in English.
+
 `window.__atlas001Map` exposes the MapLibre instance for debugging and for
 end-to-end tests that need to project world coordinates to pixels;
 `window.__atlas001Detail()` the close-zoom detail the map draws, and
 `window.__atlas001TileTimings()` how long the worker took over recent tiles.
+
+## Languages
+
+Every text of the interface is in a catalogue: `src/lib/i18n/en.ts`, and
+`fr.ts` with `frWorld.ts` for French. The names and summaries of stages,
+parameters and biomes are written in English where the world declares them, and
+only their French is in a catalogue. English ships with the application; another
+language is fetched when it is chosen. The `/lab` page is in English only.
+
+**To add a text**, add a key to `en.ts` and read it from `language.text` in a
+component. `npm run check` then fails until `fr.ts` has the key too. A text with
+a value in it is a function. In `fr.ts`, type plain spaces before `:` or `?`: the
+catalogue makes them no-break ones. The French terms are in
+[docs/languages/glossary.md](docs/languages/glossary.md). A new parameter, stage
+or biome needs its French in `frWorld.ts`: a unit test fails without it.
+
+**To write a number**, use `numbers` of the catalogue and name the kind of
+quantity: `text.numbers.write('elevation', metres)`. It chooses the unit, the
+decimals and the separators, and `numbers.read` reads what a user types. A text
+never names a unit, and unit tests refuse a number formatted anywhere else.
+
+**To add a language**, for example German:
+
+1. Add its id to `LanguageId` in `numbers.ts`, and what differs there: compass
+   letters, spacing, and how a typed comma is read.
+2. Write `de.ts` as a `Catalogue`, with the words `Intl` has no unit for.
+3. Add it to `LANGUAGES` in `language.svelte.ts`, and to its import.
+4. Add it to the tests in `tests/unit/languages.test.ts`.
+5. Put translated wiki pages in `src/lib/wiki/pages/de/`, and diagrams with words
+   in `src/lib/wiki/img/de/`. A page without one is shown in English, and says so.
 
 ## Climate
 
