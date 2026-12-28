@@ -24,6 +24,11 @@ export function languageOfSource(href: string): LanguageId {
 	return /^fr\.|\.fr$/.test(hostname) ? 'fr' : 'en';
 }
 
+/** The English page a translation was made from: the start of its SHA-256. */
+export function reviewedHash(markdown: string): string | null {
+	return /^<!-- Made from the English page ([0-9a-f]{16})\. -->$/m.exec(markdown)?.[1] ?? null;
+}
+
 /** A parameter section's heading text: `<step>.<key>`, nothing else. */
 const PARAM_KEY = /^([a-z][A-Za-z]*)\.([a-z][A-Za-z0-9]*)$/;
 

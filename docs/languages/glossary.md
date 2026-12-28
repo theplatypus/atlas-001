@@ -118,6 +118,28 @@ both are listed. The French texts are in `src/lib/i18n/fr.ts` and
 | tropical rainforest      | forêt tropicale humide |                              |
 | temperate rainforest     | forêt humide tempérée  |                              |
 
+## In the wiki
+
+| English                   | French                       | Note                                 |
+| ------------------------- | ---------------------------- | ------------------------------------ |
+| shortcuts                 | simplifications du modèle    | what the generator leaves out        |
+| close zoom                | zoom rapproché               |                                      |
+| drainage divide           | ligne de partage des eaux    |                                      |
+| trunk valley              | vallée principale            |                                      |
+| overdeepening             | surcreusement                |                                      |
+| lip (glacial)             | verrou                       |                                      |
+| alluvial fan              | cône alluvial                |                                      |
+| distributary              | défluent                     | "bras" for those the generator draws |
+| delta apex                | tête de delta                |                                      |
+| outflow (of a lake)       | émissaire                    |                                      |
+| losing stream             | cours d’eau perdant          |                                      |
+| runoff                    | ruissellement                |                                      |
+| potential evaporation     | évaporation potentielle      |                                      |
+| stream power law          | loi de puissance fluviale    | no settled French name               |
+| landscape evolution model | modèle d’évolution du relief |                                      |
+| hill shading              | ombrage du relief            |                                      |
+| aliasing                  | repliement de spectre        |                                      |
+
 ## How the texts are written
 
 - The user is addressed as "vous", and buttons are infinitives: "Générer un

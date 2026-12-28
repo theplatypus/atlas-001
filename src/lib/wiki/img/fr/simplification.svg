@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 260" width="640" height="260" font-family="system-ui, sans-serif" font-size="13">
+  <title>Simplification de Douglas-Peucker d’une ligne brisée</title>
+  <rect width="640" height="260" fill="#0f1725" rx="6"/>
+  <!-- tolerance band: every point within EPS of the simplified line -->
+  <polyline points="40,132 186.1,83.2 259.1,109.4 286.5,89.7 405.2,140.4 432.6,130.1 451.9,157.1 600,170" fill="none" stroke="#6ea8fe" stroke-opacity="0.22" stroke-width="28" stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- original line -->
+  <polyline points="40,132 67.3,132.3 86.7,110.4 113,122.1 140.4,93.6 159.7,103.9 186.1,83.2 213.4,102.2 232.8,89.1 259.1,109.4 286.5,89.7 305.8,108.1 332.2,96 359.5,125.4 378.9,117.1 405.2,140.4 432.6,130.1 451.9,157.1 478.3,145.7 505.6,165.6 525,151.7 551.3,175.9 578.7,164.4 600,170" fill="none" stroke="#c9d4e5" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- simplified line -->
+  <polyline points="40,132 186.1,83.2 259.1,109.4 286.5,89.7 405.2,140.4 432.6,130.1 451.9,157.1 600,170" fill="none" stroke="#f2c46d" stroke-width="2.5" stroke-linejoin="round"/>
+  <g stroke-width="1.5">
+    <circle cx="40" cy="132" r="4" fill="#f2c46d" stroke="#0f1725"/>
+    <circle cx="67.3" cy="132.3" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="86.7" cy="110.4" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="113" cy="122.1" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="140.4" cy="93.6" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="159.7" cy="103.9" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="186.1" cy="83.2" r="4" fill="#f2c46d" stroke="#0f1725"/>
+    <circle cx="213.4" cy="102.2" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="232.8" cy="89.1" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="259.1" cy="109.4" r="4" fill="#f2c46d" stroke="#0f1725"/>
+    <circle cx="286.5" cy="89.7" r="4" fill="#f2c46d" stroke="#0f1725"/>
+    <circle cx="305.8" cy="108.1" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="332.2" cy="96" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="359.5" cy="125.4" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="378.9" cy="117.1" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="405.2" cy="140.4" r="4" fill="#f2c46d" stroke="#0f1725"/>
+    <circle cx="432.6" cy="130.1" r="4" fill="#f2c46d" stroke="#0f1725"/>
+    <circle cx="451.9" cy="157.1" r="4" fill="#f2c46d" stroke="#0f1725"/>
+    <circle cx="478.3" cy="145.7" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="505.6" cy="165.6" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="525" cy="151.7" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="551.3" cy="175.9" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="578.7" cy="164.4" r="2.6" fill="#0f1725" stroke="#c9d4e5"/>
+    <circle cx="600" cy="170" r="4" fill="#f2c46d" stroke="#0f1725"/>
+  </g>
+  <path d="M526 163.6 L524.7 177.5" stroke="#e8eef7" stroke-width="1.5"/>
+  <path d="M519.7 177.5 H529.7" stroke="#e8eef7" stroke-width="1.5"/>
+  <text x="524.7" y="195.5" fill="#e8eef7" text-anchor="middle">tolérance</text>
+  <g fill="#c9d4e5">
+    <text x="40" y="236">originale : 24 points</text>
+    <text x="220" y="236" fill="#f2c46d">simplifiée : 8 points</text>
+    <text x="420" y="236" fill="#9cc3ff">bande : dans la tolérance</text>
+  </g>
+</svg>

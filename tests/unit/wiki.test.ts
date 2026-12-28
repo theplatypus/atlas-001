@@ -1,7 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { en } from '../../src/lib/i18n/en.js';
-import { PAGE_PARTS, classifyLink, outlineOf } from '../../src/lib/wiki/anchors.js';
+import { fr } from '../../src/lib/i18n/fr.js';
+import { PAGE_PARTS, classifyLink, outlineOf, reviewedHash } from '../../src/lib/wiki/anchors.js';
 import { PLACEMENTS, TOPICS, paramsOfTopic, topicById } from '../../src/lib/editor/paramLayout.js';
 import type { TopicId } from '../../src/lib/editor/paramLayout.js';
 
@@ -11,18 +13,20 @@ import type { TopicId } from '../../src/lib/editor/paramLayout.js';
  * image a page uses leads somewhere.
  */
 const WIKI = new URL('../../src/lib/wiki/', import.meta.url);
+/** Where a topic's page is, in a language. */
+const pathOf = (id: string, language: string) => `pages/${language === 'en' ? '' : 'fr/'}${id}.md`;
 const known = new Set(PLACEMENTS.map((p) => `${p.step}.${p.key}`));
 
-const pages = TOPICS.map((t) => ['en', t.id] as const);
+const pages = [en, fr].flatMap((text) => TOPICS.map((t) => [text.id, t.id] as const));
 
 describe.each(pages)('the page in %s on %s', (language, id) => {
-	const path = `pages/${id}.md`;
+	const path = pathOf(id, language);
 	const read = () => readFileSync(new URL(path, WIKI), 'utf8');
 	const parts = PAGE_PARTS[language];
 
 	it('exists, titled with the topic', () => {
 		expect(existsSync(new URL(path, WIKI)), path).toBe(true);
-		expect(outlineOf(read()).title).toBe(en.topics[id]);
+		expect(outlineOf(read()).title).toBe((language === 'fr' ? fr : en).topics[id]);
 	});
 
 	it('has its three parts, in order', () => {
@@ -62,4 +66,46 @@ describe.each(pages)('the page in %s on %s', (language, id) => {
 			expect(image.alt.trim().length, `${image.src} alt`).toBeGreaterThan(0);
 		}
 	});
+});
+
+describe.each(TOPICS.map((t) => t.id))('the French page on %s', (id) => {
+	const english = () => readFileSync(new URL(pathOf(id, 'en'), WIKI), 'utf8');
+	const french = () => readFileSync(new URL(pathOf(id, 'fr'), WIKI), 'utf8');
+
+	it('was reviewed since the English one last changed', () => {
+		const hash = createHash('sha256').update(english()).digest('hex').slice(0, 16);
+		expect(
+			reviewedHash(french()),
+			`review pages/fr/${id}.md, then run: npm run wiki:reviewed -- ${id}`
+		).toBe(hash);
+	});
+
+	it('has the same sections, inside links and images as the English one', () => {
+		const shape = (markdown: string) => {
+			const { sections, links, images } = outlineOf(markdown);
+			return {
+				sections: sections.map((s) => `${s.step}.${s.key}`),
+				links: links
+					.map((l) => l.href)
+					.filter((href) => classifyLink(href).kind !== 'outside')
+					.sort(),
+				outside: links.filter((l) => classifyLink(l.href).kind === 'outside').length,
+				images: images.map((i) => i.src)
+			};
+		};
+		expect(shape(french())).toEqual(shape(english()));
+	});
+});
+
+it('every diagram with words in it has a French one', () => {
+	const words = (name: string) => readFileSync(new URL(`img/${name}`, WIKI), 'utf8');
+	const labelled = readdirSync(new URL('img/', WIKI)).filter(
+		(name) => name.endsWith('.svg') && /<text\b/.test(words(name))
+	);
+	expect(labelled.length).toBeGreaterThan(0);
+	for (const name of labelled) {
+		expect(existsSync(new URL(`img/fr/${name}`, WIKI)), `img/fr/${name}`).toBe(true);
+		const size = (svg: string) => /viewBox="[^"]*"/.exec(svg)?.[0];
+		expect(size(words(`fr/${name}`)), name).toBe(size(words(name)));
+	}
 });

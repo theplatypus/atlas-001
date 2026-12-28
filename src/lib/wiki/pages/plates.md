@@ -88,7 +88,7 @@ How wide mountain belts, trenches, ridges and rifts are, in region spacings, the
 
 ### height.trenchDepth
 
-Depth a full-strength subduction trench adds below the surrounding sea floor, scaled by [Tectonic influence](#height.tectonicInfluence). Trenches form on the sinking side where an ocean meets a continent or a denser oceanic plate, deepest where the plates close fastest. A trench starts at the foot of the shelf: it reaches full depth half a [Shelf width](#height.shelfWidth) out from the shore, so one right against a coast is shallower. Because it adds to the basin floor, the deepest trenches go below [Max depth](#height.maxDepth).
+Depth a full-strength subduction trench adds below the surrounding sea floor, scaled by [Tectonic influence](#height.tectonicInfluence). Trenches form on the sinking side: the ocean's where it meets a continent, and the denser plate's where two oceanic plates meet. They are deepest where the plates close fastest. A trench starts at the foot of the shelf: it reaches full depth half a [Shelf width](#height.shelfWidth) out from the shore, so one right against a coast is shallower. Because it adds to the basin floor, the deepest trenches go below [Max depth](#height.maxDepth).
 
 ### intraplate.olderPlateCount
 

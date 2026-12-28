@@ -602,6 +602,10 @@ never names a unit, and unit tests refuse a number formatted anywhere else.
 5. Put translated wiki pages in `src/lib/wiki/pages/de/`, and diagrams with words
    in `src/lib/wiki/img/de/`. A page without one is shown in English, and says so.
 
+**To change a wiki page**, change it in both languages. A unit test fails when an
+English page changed and the French one was not looked at since: once it is right,
+`npm run wiki:reviewed -- climate` records it.
+
 ## Climate
 
 Temperature comes from how much sunlight each latitude receives over a year,

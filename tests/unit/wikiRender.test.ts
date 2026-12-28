@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { en } from '../../src/lib/i18n/en.js';
+import { fr } from '../../src/lib/i18n/fr.js';
 import { classifyLink, factsLine, outlineOf, paramOfHeading } from '../../src/lib/wiki/anchors.js';
 import { loadPage, renderPage } from '../../src/lib/wiki/wiki.js';
 import { getStep } from '../../src/lib/world/pipeline/registry.js';
@@ -107,6 +108,12 @@ describe('wiki rendering', () => {
 });
 
 describe('the language of a page', () => {
+	it('is the interface’s, where the page exists in it', async () => {
+		const page = await loadPage('climate', fr);
+		expect(page).toMatchObject({ language: 'fr', translated: true });
+		expect(page.html).toContain('Dans le monde réel');
+	});
+
 	it('is English otherwise, and the page says so', async () => {
 		// A language whose pages are still to be written.
 		const page = await loadPage('climate', { ...en, id: 'xx' } as unknown as typeof en);

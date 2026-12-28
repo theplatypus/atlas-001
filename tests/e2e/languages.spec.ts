@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { hashArtifact } from '../../src/lib/world/pipeline/pipeline.js';
 import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
 import { closeLayers, openLayers, openPreferences, showRegionsAndPoints } from './layers.js';
-import { showParam } from './params.js';
+import { openTopic, showParam } from './params.js';
 
 async function openApp(page: Page): Promise<void> {
 	await page.goto('/');
@@ -254,6 +254,31 @@ test('a file that is not a world says so in French', async ({ page }) => {
 	await open('later.world', later);
 	await expect(status(page)).toContainText('version plus récente');
 	await expect(status(page)).toContainText('format de monde 9');
+});
+
+test('the wiki is in French, its diagrams too, and marks the sources that are not', async ({
+	page
+}) => {
+	await openApp(page);
+	await chooseFrench(page);
+	await openTopic(page, 'climate');
+	await page.getByTestId('help-climate-axialTilt').click();
+	const wiki = page.getByTestId('wiki-page-climate');
+	await expect(wiki).toContainText('Dans le monde réel');
+	await expect(page.getByTestId('wiki-untranslated')).toHaveCount(0);
+	await expect(page.getByTestId('wiki-nav-land')).toHaveText('Terres et mers');
+	const tilt = page.getByTestId('wiki-section-climate-axialTilt');
+	await expect(tilt).toHaveText('Inclinaison de l’axe');
+	await expect(tilt.locator('+ .facts')).toContainText('par défaut 23,4°');
+	const diagram = await wiki
+		.locator('.figure img')
+		.first()
+		.evaluate(async (img) => (await fetch((img as HTMLImageElement).src)).text());
+	expect(diagram).toContain('air humide venu de la mer');
+	await expect(wiki.locator('a.outside[hreflang="en"]').first()).toBeVisible();
+	await expect(wiki.locator('.source-language').first()).toHaveText('(en)');
+	// French sources carry no mark.
+	await expect(wiki.locator('a.outside[href*="//fr."][hreflang]')).toHaveCount(0);
 });
 
 test('the map detail is a preference: kept for new worlds, not for opened ones', async ({

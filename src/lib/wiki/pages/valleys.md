@@ -56,7 +56,7 @@ The skeleton is checked against real ranges on fixed calibration worlds: valley 
 4. Upstream cell counts are added up downstream, the flow accumulation that [Rivers & lakes](#topic:rivers) start from.
 5. On open ground where less than the [Channel area](#flow.channelArea) has gathered, water spreads over every lower neighbour rather than the steepest one: widely on gentle slopes, and almost all to the steepest neighbour above 10 m per km ([Diffuse flow](#flow.diffuseFlow)). Filled hollows, the skeleton's valleys and channels always send their water one way.
 
-**Lakes & discharge** then puts a lake in each filled hollow that holds water, as its topic page explains. A lake that overflows has its rim cut by [Sill erosion](#water.sillErosion), and sits below the cut.
+**Lakes & discharge** then puts a lake in each filled hollow that holds water, as its topic page explains. A lake that overflows has its rim cut by [Sill erosion](#water.sillErosion), and settles at the level of the cut.
 
 **Shortcuts.** This is not a simulation of erosion through time.
 
@@ -112,7 +112,7 @@ How much land it takes to gather a channel. Water stops spreading once this much
 
 ### water.sillErosion
 
-How deep the water overflowing a basin has cut through its rim. The cut grows with the square root of the overflow: this many metres for a hundred cells' worth of discharge, so a lake fed by a big river is cut down further. The lake then sits below the cut, and a hollow shallower than the cut drains away and keeps no lake. A closed basin, whose lake evaporates everything that reaches it, is never cut. Lower values keep more and larger lakes; at 0 every overflowing basin fills to its brim. It works with [Glaciation](#skeleton.glaciation), whose deep basins survive large cuts, and with [Climate influence](#water.climateInfluence) and [Channel loss](#water.channelLoss), which decide how much water overflows.
+How deep the water overflowing a basin has cut through its rim. The cut grows with the square root of the overflow: this many metres for a hundred cells' worth of discharge, so a lake fed by a big river is cut down further. The lake then settles at the level of the cut, and a hollow shallower than the cut drains away and keeps no lake. A closed basin, whose lake evaporates everything that reaches it, is never cut. Lower values keep more and larger lakes; at 0 every overflowing basin fills to its brim. It works with [Glaciation](#skeleton.glaciation), whose deep basins survive large cuts, and with [Climate influence](#water.climateInfluence) and [Channel loss](#water.channelLoss), which decide how much water overflows.
 
 ### flow.fillEpsilon
 
