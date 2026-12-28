@@ -54,11 +54,6 @@ export interface RegionParams extends Record<string, unknown> {
 	 * room the border has. 0 keeps the smooth curves.
 	 */
 	borderNoise: number;
-	/**
-	 * What a planet's cells are built on: the sphere, or the Mercator plane as
-	 * for planets saved before the sphere. No effect on a bounded world.
-	 */
-	diagram: 'sphere' | 'mercator';
 }
 
 export interface RegionAttributes {
@@ -112,8 +107,7 @@ export interface RegionEdgeAttributes {
 /**
  * Phase 2 — Voronoi regions.
  *
- * Built on the sphere for a planet, in the Mercator plane for a bounded world
- * (and for a planet saved before the sphere, see `diagram`).
+ * Built on the sphere for a planet, in the Mercator plane for a bounded world.
  *
  * Produces the `regions` graph (one node per Voronoi cell, one edge per pair of
  * cells sharing a boundary) plus one polygon geometry per region.
@@ -141,8 +135,7 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		clipMargin: 0,
 		curvature: 0.45,
 		borderPoints: 8,
-		borderNoise: 0.35,
-		diagram: 'sphere'
+		borderNoise: 0.35
 	},
 
 	paramSpecs: [
@@ -190,16 +183,6 @@ export const regionsStep: GenerationStep<RegionParams> = {
 			min: 2,
 			max: 16,
 			step: 1
-		},
-		{
-			key: 'diagram',
-			label: 'Planet borders',
-			summary: "How a planet's regions are cut; on the flat map is how planets saved earlier were.",
-			kind: 'choice',
-			options: [
-				{ value: 'sphere', label: 'On the sphere' },
-				{ value: 'mercator', label: 'On the flat map' }
-			]
 		}
 	],
 
@@ -235,7 +218,8 @@ export const regionsStep: GenerationStep<RegionParams> = {
 		const regionOf = (i: number): RegionId => regionIdForControlPoint(pointIds[i]!);
 		const flatCells = (): Cells => {
 			/**
-			 * On a planet the diagram has to join up across the antimeridian. Copies
+			 * A planet has these cells only with too few points for the sphere.
+			 * There the diagram has to join up across the antimeridian. Copies
 			 * of every generator are placed one world to the left and one to the
 			 * right, so a cell at the edge is bounded by its true neighbour rather
 			 * than by the edge of the map. Only the middle copy is kept; the clip box
@@ -324,9 +308,8 @@ export const regionsStep: GenerationStep<RegionParams> = {
 								)
 				: undefined;
 		const cells =
-			(wraps && params.diagram === 'sphere'
-				? sphereCells(coords, relaxation, e.minY + m, e.maxY - m, curved)
-				: undefined) ?? flatCells();
+			(wraps ? sphereCells(coords, relaxation, e.minY + m, e.maxY - m, curved) : undefined) ??
+			flatCells();
 
 		const graph = new Graph({ type: 'undirected' });
 		const geometryChanges: GeometryPatch[] = [
@@ -442,8 +425,7 @@ function sphereCells(
  * counted in the region nearest along the surface.
  */
 export function regionsOnSphere(world: ReadonlyWorld): boolean {
-	const params = { ...regionsStep.defaultParams, ...world.pipeline.stepParams[STEP_ID] };
-	return spansGlobe(world.metadata.extent) && params.diagram === 'sphere';
+	return spansGlobe(world.metadata.extent);
 }
 
 /**
@@ -461,13 +443,18 @@ export function regionsOnSphere(world: ReadonlyWorld): boolean {
  */
 const DEGREES = 180 / Math.PI;
 
+/** As far as the plane goes: a pole is infinitely far up it. */
+const PLANE_LIMIT = 89.5;
+
 function mercatorY(latitude: number): number {
-	const clamped = Math.max(-89.5, Math.min(89.5, latitude));
+	const clamped = Math.max(-PLANE_LIMIT, Math.min(PLANE_LIMIT, latitude));
 	return DEGREES * Math.log(Math.tan(Math.PI / 4 + clamped / DEGREES / 2));
 }
 
 function latitudeOf(y: number): number {
-	return DEGREES * (2 * Math.atan(Math.exp(y / DEGREES)) - Math.PI / 2);
+	const latitude = DEGREES * (2 * Math.atan(Math.exp(y / DEGREES)) - Math.PI / 2);
+	// What reaches the end of the plane reaches the pole.
+	return Math.abs(latitude) > PLANE_LIMIT - 1e-9 ? 90 * Math.sign(latitude) : latitude;
 }
 
 function toWorkingPlane(sites: Float64Array): Float64Array {

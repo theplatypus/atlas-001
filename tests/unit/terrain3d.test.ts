@@ -1,3 +1,4 @@
+import { rasterSpec } from '../../src/lib/world/fields/grid.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createWorld } from '../../src/lib/world/model/world.js';
 import { runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
@@ -96,7 +97,7 @@ function summit(): [number, number] {
 /** A place in the middle of one of a lake's cells. */
 function inLake(lake: DetailLake): [number, number] {
 	const { data, grid } = snapshot.lakes!.field;
-	const { width, height, extent } = grid;
+	const { width, height, extent } = rasterSpec(grid);
 	const i = data.indexOf(lake.index + 1);
 	return [
 		extent.minX + (((i % width) + 0.5) / width) * (extent.maxX - extent.minX),

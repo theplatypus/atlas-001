@@ -55,15 +55,7 @@ export function applyPatch(world: World, patch: WorldPatch): void {
 	for (const change of patch.fieldChanges ?? []) {
 		switch (change.kind) {
 			case 'setField':
-				world.fields.set(
-					change.fieldId,
-					new ScalarField({
-						width: change.width,
-						height: change.height,
-						extent: change.extent,
-						data: change.data
-					})
-				);
+				world.fields.set(change.fieldId, new ScalarField(change));
 				break;
 			case 'removeField':
 				world.fields.delete(change.fieldId);

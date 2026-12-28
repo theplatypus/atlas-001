@@ -1,4 +1,3 @@
-import { isDiagonal } from '../../fields/directions.js';
 import type { FieldGrid } from '../../fields/grid.js';
 import { KM_PER_DEGREE } from '../../fields/lonLatGrid.js';
 import { hypot } from '../../geometry/hypot.js';
@@ -29,12 +28,8 @@ const SPREADING_EXPONENT = 1.1;
 const SINGLE_EXPONENT = 10;
 
 /** How many cells make the channel area, given in square degrees: by a cell's mean area, as rivers count theirs. */
-export function channelCells(
-	extent: { minX: number; maxX: number; minY: number; maxY: number },
-	cells: number,
-	channelArea: number
-): number {
-	return (channelArea * cells) / ((extent.maxX - extent.minX) * (extent.maxY - extent.minY));
+export function channelCells(grid: FieldGrid, channelArea: number): number {
+	return (channelArea * grid.cellCount) / grid.squareDegrees;
 }
 
 /** Splits cells' water among their lower neighbours. */
@@ -59,21 +54,9 @@ export function flowSplitter(grid: FieldGrid, filled: Float32Array): FlowSplitte
 	const share = new Float64Array(9);
 	const to = new Int32Array(9);
 	const slopes = new Float64Array(9);
-	// As the grid's own steps: metres to each neighbour, and the width of the
-	// contour water crosses on its way there.
-	const steps = grid.steps.map((degrees) => degrees * KM_PER_DEGREE * 1000);
-	const contours = new Float64Array(steps.length);
-	for (let from = 0; from < steps.length; from += 9) {
-		const wide = grid.steps[from + 5]!;
-		const high = grid.steps[from + 7]!;
-		for (let d = 1; d <= 8; d++) {
-			contours[from + d] = isDiagonal(d)
-				? hypot(wide, high) / 4
-				: d === 4 || d === 5
-					? high / 2
-					: wide / 2;
-		}
-	}
+	const { steps } = grid;
+	/** The width of the contour water crosses on its way to each neighbour. */
+	const contours = new Float64Array(9);
 	const lower = (i: number): void => {
 		const inside = !grid.onEdge(i);
 		const here = filled[i]!;
@@ -89,13 +72,18 @@ export function flowSplitter(grid: FieldGrid, filled: Float32Array): FlowSplitte
 		let steepest = 0;
 		for (let d = 1; d <= 8; d++) {
 			const j = to[d]!;
-			const slope = j < 0 ? 0 : (here - filled[j]!) / steps[at + d]!;
+			const slope = j < 0 ? 0 : (here - filled[j]!) / (steps[at + d]! * KM_PER_DEGREE * 1000);
 			slopes[d] = slope;
 			if (slope > steepest) steepest = slope;
 		}
 		const t = Math.min(1, Math.max(0, (steepest - GENTLE_SLOPE) / (STEEP_SLOPE - GENTLE_SLOPE)));
 		const exponent =
 			SPREADING_EXPONENT + (SINGLE_EXPONENT - SPREADING_EXPONENT) * t * t * (3 - 2 * t);
+		const wide = steps[at + 5]!;
+		const high = steps[at + 7]!;
+		contours[1] = contours[3] = contours[6] = contours[8] = hypot(wide, high) / 4;
+		contours[2] = contours[7] = wide / 2;
+		contours[4] = contours[5] = high / 2;
 		let total = 0;
 		for (let d = 1; d <= 8; d++) {
 			const slope = slopes[d]!;
@@ -104,8 +92,8 @@ export function flowSplitter(grid: FieldGrid, filled: Float32Array): FlowSplitte
 				slope <= 0
 					? 0
 					: slope === steepest
-						? contours[at + d]!
-						: contours[at + d]! * Math.pow(slope / steepest, exponent);
+						? contours[d]!
+						: contours[d]! * Math.pow(slope / steepest, exponent);
 			share[d] = part;
 			total += part;
 		}

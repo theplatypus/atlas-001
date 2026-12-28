@@ -12,7 +12,16 @@ import type { PreparedSkeleton } from '../../src/lib/world/skeleton/evaluate.js'
 import { sampleGrid } from '../../src/lib/world/skeleton/domain.js';
 import type { TerrainGrid } from '../../src/lib/world/generation/height/landTerrain.js';
 import type { SkeletonInput, SkeletonOutput } from '../../src/lib/world/skeleton/types.js';
-import { BELT_EXTENT, beltInput } from './helpers/skeletonFixtures.js';
+import type { WorldExtent } from '../../src/lib/world/model/types.js';
+import { placeOf, RADIUS_KM } from '../../src/lib/world/skeleton/space.js';
+import type { Place } from '../../src/lib/world/skeleton/space.js';
+import { lonLatOf } from '../../src/lib/world/geometry/sphericalVoronoi.js';
+import {
+	BELT_EXTENT,
+	beltInput,
+	PLANET_BELT_LONGITUDE,
+	planetBeltInput
+} from './helpers/skeletonFixtures.js';
 
 const KM = 111.32;
 
@@ -44,15 +53,6 @@ function elevation(skeleton: PreparedSkeleton, x: number, y: number): number {
 	return skeletonElevation(skeleton, x, y, target, base);
 }
 
-beforeAll(() => {
-	input = beltInput();
-	output = generateSkeleton(input);
-	const graphs = skeletonGraphs(output);
-	curves = skeletonCurves(graphs.valleys, graphs.ridges);
-	terrain = skeletonTerrain(input);
-	prepared = prepareSkeleton(curves, { extent: BELT_EXTENT, seed: input.seed, variation: 0.75 });
-});
-
 /** The valleys in the opposite order. */
 function reversed(source: SkeletonCurves): SkeletonCurves {
 	const v = source.valleys;
@@ -83,17 +83,86 @@ function reversed(source: SkeletonCurves): SkeletonCurves {
 	return { ...source, valleys: { offsets, x, y, z, area, glacial, order, salt } };
 }
 
-describe('mountain elevation from the skeleton', () => {
+/** A place on the ground `km` from `from` on the way to `to`. */
+function towards(from: Place, to: Place, km: number): [number, number] {
+	const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+	const mix = [0, 1, 2].map((k) => from[k]! + ((to[k]! - from[k]!) * km) / length);
+	return lonLatOf(mix as Place);
+}
+
+interface BeltWorld {
+	input: () => SkeletonInput;
+	extent: WorldExtent;
+	/** A place in or beside the belt, from two shares of 0 to 1. */
+	place: (u: number, v: number) => [number, number];
+	/** Lines across the belt: a place on each by its distance from the start, and their length, km. */
+	lines: { at: (km: number) => [number, number]; length: number }[];
+}
+
+const onMap: BeltWorld = {
+	input: beltInput,
+	extent: BELT_EXTENT,
+	place: (u, v) => [8 + 8 * u, 35 + 6 * v],
+	lines: Array.from({ length: 10 }, (_, line) => {
+		const y = BELT_EXTENT.minY + ((line + 0.5) / 10) * (BELT_EXTENT.maxY - BELT_EXTENT.minY);
+		const kx = KM * Math.cos((y * Math.PI) / 180);
+		return {
+			at: (km) => [BELT_EXTENT.minX + km / kx, y],
+			length: (BELT_EXTENT.maxX - BELT_EXTENT.minX) * kx
+		};
+	})
+};
+
+const onPlanet: BeltWorld = {
+	input: planetBeltInput,
+	extent: { minX: -180, minY: -90, maxX: 180, maxY: 90 },
+	place: (u, v) => {
+		const y = -10 + 88 * v;
+		return [PLANET_BELT_LONGITUDE + (6 * (u - 0.5)) / Math.cos((y * Math.PI) / 180), y];
+	},
+	lines: [
+		// Along the belt and over the edge between two faces, where a parallel
+		// would run out of the belt; over the pole; and round it.
+		[34, 10, 47, 11],
+		[38, 30, 47, 38],
+		[42, 32, 37, 41],
+		[30, 45, 50, 47],
+		[25, 60, 55, 62],
+		[40, 86, -140, 86],
+		[0, 88, 80, 87],
+		[-50, 88.5, 130, 88.5]
+	].map(([ax, ay, bx, by]) => {
+		const from = placeOf(ax!, ay!, [0, 0, 0]);
+		const to = placeOf(bx!, by!, [0, 0, 0]);
+		return {
+			at: (km) => towards(from, to, km),
+			length: Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2])
+		};
+	})
+};
+
+describe.each([
+	['a bounded world', onMap],
+	['a planet', onPlanet]
+])('mountain elevation from the skeleton of %s', (_name, world) => {
+	beforeAll(() => {
+		input = world.input();
+		output = generateSkeleton(input);
+		const graphs = skeletonGraphs(output);
+		curves = skeletonCurves(graphs.valleys, graphs.ridges);
+		terrain = skeletonTerrain(input);
+		prepared = prepareSkeleton(curves, { extent: world.extent, seed: input.seed, variation: 0.75 });
+	});
+
 	it('does not depend on the order valleys are taken in', () => {
 		const other = prepareSkeleton(reversed(curves), {
-			extent: BELT_EXTENT,
+			extent: world.extent,
 			seed: input.seed,
 			variation: 0.75
 		});
 		let carved = 0;
 		for (let k = 0; k < 4000; k++) {
-			const x = 8 + 8 * ((k * 0.618034) % 1);
-			const y = 35 + 6 * ((k * 0.7548777) % 1);
+			const [x, y] = world.place((k * 0.618034) % 1, (k * 0.7548777) % 1);
 			const a = elevation(prepared, x, y);
 			// To a micrometre: eased places sum their stretches in the order
 			// the index holds them, which rounds a little differently.
@@ -111,21 +180,20 @@ describe('mountain elevation from the skeleton', () => {
 		// differs by centimetres; a step keeps its height.
 		const steps: string[] = [];
 		let large = 0;
-		for (let line = 0; line < 10; line++) {
-			const y = BELT_EXTENT.minY + ((line + 0.5) / 10) * (BELT_EXTENT.maxY - BELT_EXTENT.minY);
-			const dx = 0.025 / (KM * Math.cos((y * Math.PI) / 180));
-			let prev = elevation(prepared, BELT_EXTENT.minX, y);
-			for (let x = BELT_EXTENT.minX + dx; x < BELT_EXTENT.maxX; x += dx) {
-				const e = elevation(prepared, x, y);
+		const step = 0.025;
+		for (const { at, length } of world.lines) {
+			let prev = elevation(prepared, ...at(0));
+			for (let km = step; km < length; km += step) {
+				const e = elevation(prepared, ...at(km));
 				if (Math.abs(e - prev) > 20) {
 					large++;
-					let a = x - dx;
-					let b = x;
+					let a = km - step;
+					let b = km;
 					let ea = prev;
 					let eb = e;
 					for (let k = 0; k < 15; k++) {
 						const m = (a + b) / 2;
-						const em = elevation(prepared, m, y);
+						const em = elevation(prepared, ...at(m));
 						if (Math.abs(em - ea) > Math.abs(eb - em)) {
 							b = m;
 							eb = em;
@@ -134,8 +202,9 @@ describe('mountain elevation from the skeleton', () => {
 							ea = em;
 						}
 					}
-					if (Math.abs(eb - ea) > 2)
-						steps.push(`${a.toFixed(5)}, ${y.toFixed(3)}: ${(eb - ea).toFixed(1)} m`);
+					if (Math.abs(eb - ea) > 2) {
+						steps.push(`${at(a).map((v) => v.toFixed(5))}: ${(eb - ea).toFixed(1)} m`);
+					}
 				}
 				prev = e;
 			}
@@ -178,6 +247,8 @@ describe('mountain elevation from the skeleton', () => {
 			const right: number[] = [];
 			for (let j = first + 1; j < last; j++) {
 				const y = lines.y[j]!;
+				// Offsets in longitude and latitude, which a pole is too near for.
+				if (Math.abs(y) > 80) continue;
 				const kx = KM * Math.cos((y * Math.PI) / 180);
 				const tx = (lines.x[j + 1]! - lines.x[j - 1]!) * kx;
 				const ty = (lines.y[j + 1]! - lines.y[j - 1]!) * KM;
@@ -188,7 +259,7 @@ describe('mountain elevation from the skeleton', () => {
 				left.push(elevation(prepared, lines.x[j]! + nx / kx, y + ny / KM));
 				right.push(elevation(prepared, lines.x[j]! - nx / kx, y - ny / KM));
 			}
-			correlations.push(correlation(detrend(left), detrend(right)));
+			if (left.length > 20) correlations.push(correlation(detrend(left), detrend(right)));
 		}
 		expect(correlations.length).toBeGreaterThan(10);
 		const mean = correlations.reduce((sum, r) => sum + r, 0) / correlations.length;
@@ -196,7 +267,11 @@ describe('mountain elevation from the skeleton', () => {
 	});
 
 	it('follows the plain spline through the anchors at variation 0', () => {
-		const plain = prepareSkeleton(curves, { extent: BELT_EXTENT, seed: input.seed, variation: 0 });
+		const plain = prepareSkeleton(curves, {
+			extent: world.extent,
+			seed: input.seed,
+			variation: 0
+		});
 		const bent = prepared;
 		for (const [skeleton, expectOnSpline] of [
 			[plain, true],
@@ -205,6 +280,13 @@ describe('mountain elevation from the skeleton', () => {
 			let off = 0;
 			let samples = 0;
 			const set = curves.valleys;
+			// On a planet the spline runs through the anchors' places in space.
+			const { space } = skeleton.valleys;
+			const anchorsAt = space ? inSpace(set) : [set.x, set.y];
+			const samplesAt = space
+				? [space.x, space.y, space.z]
+				: [skeleton.valleys.x, skeleton.valleys.y];
+			const near = space ? 1e-6 : 0;
 			for (let c = 0; c < 300; c++) {
 				const anchors = set.offsets[c + 1]! - set.offsets[c]!;
 				const first = skeleton.valleys.curveFirst[c]!;
@@ -215,8 +297,7 @@ describe('mountain elevation from the skeleton', () => {
 					const a = set.offsets[c]! + anchorSamples.length;
 					if (
 						a < set.offsets[c + 1]! &&
-						skeleton.valleys.x[j] === set.x[a] &&
-						skeleton.valleys.y[j] === set.y[a]
+						samplesAt.every((values, k) => Math.abs(values[j]! - anchorsAt[k]![a]!) <= near)
 					) {
 						anchorSamples.push(j);
 					}
@@ -228,12 +309,14 @@ describe('mountain elevation from the skeleton', () => {
 					const p = (k: number) => set.offsets[c]! + Math.max(0, Math.min(anchors - 1, k));
 					for (let k = 0; k < m; k++) {
 						const t = k / m;
-						const sx = catmullRom(set.x, p(i - 1), p(i), p(i + 1), p(i + 2), t);
-						const sy = catmullRom(set.y, p(i - 1), p(i), p(i + 1), p(i + 2), t);
+						const on = anchorsAt.map((values) =>
+							catmullRom(values, p(i - 1), p(i), p(i + 1), p(i + 2), t)
+						);
+						// Brought back to the ground, where it runs through space.
+						const scale = space ? RADIUS_KM / Math.hypot(...on) : 1;
 						samples++;
-						const dx = skeleton.valleys.x[from + k]! - sx;
-						const dy = skeleton.valleys.y[from + k]! - sy;
-						if (Math.hypot(dx, dy) > 1e-9) off++;
+						const off3 = samplesAt.map((values, d) => values[from + k]! - on[d]! * scale);
+						if (Math.hypot(...off3) > (space ? 1e-6 : 1e-9)) off++;
 					}
 				}
 			}
@@ -254,6 +337,15 @@ describe('mountain elevation from the skeleton', () => {
 		expect(valleyWidths(200).floor).toBeGreaterThan(valleyWidths(20).floor);
 	});
 });
+
+/** The anchors' places in space, a list for each direction. */
+function inSpace(set: { x: Float64Array; y: Float64Array }): Float64Array[] {
+	const out = [0, 1, 2].map(() => new Float64Array(set.x.length));
+	for (let a = 0; a < set.x.length; a++) {
+		placeOf(set.x[a]!, set.y[a]!, [0, 0, 0]).forEach((value, k) => (out[k]![a] = value));
+	}
+	return out;
+}
 
 function catmullRom(
 	values: Float64Array,

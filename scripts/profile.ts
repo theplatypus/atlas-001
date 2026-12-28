@@ -25,7 +25,8 @@ interface CpuProfile {
 	samples: number[];
 }
 
-const args = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+const argv = process.argv.slice(2);
+const args = argv.filter((a) => !a.startsWith('-'));
 const presetId = args[0] ?? 'planet';
 const out = resolve(args[1] ?? 'profiles');
 const preset = WORLD_PRESETS.find((p) => p.id === presetId);

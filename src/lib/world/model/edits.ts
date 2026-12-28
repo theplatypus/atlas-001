@@ -20,6 +20,12 @@ export interface WorldEditBase {
 	/** Artifact this edit applies to; used to decide when to replay it. */
 	target: ArtifactId;
 	createdAt: string;
+	/**
+	 * Set when a planet is upgraded to a grid on which what the edit names is
+	 * gone, or is another place of the same name. It stays in the log and is
+	 * never replayed.
+	 */
+	lost?: true;
 }
 
 export interface MoveControlPoint extends WorldEditBase {

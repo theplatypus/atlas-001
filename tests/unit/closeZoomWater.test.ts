@@ -1,3 +1,4 @@
+import { rasterSpec } from '../../src/lib/world/fields/grid.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createWorld } from '../../src/lib/world/model/world.js';
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
@@ -41,7 +42,7 @@ const place = async (options: Parameters<typeof createWorld>[0]): Promise<Place>
 		world,
 		snapshot,
 		detail: createWorldDetail(snapshot),
-		cell: (maxX - minX) / snapshot.height!.grid.width
+		cell: (maxX - minX) / rasterSpec(snapshot.height!.grid).width
 	};
 };
 
@@ -86,7 +87,7 @@ const onSkeleton = ({ snapshot }: Place, [x, y]: Position): boolean => {
 	const share = snapshot.skeleton?.share;
 	if (!share) return false;
 	const { data, grid } = share;
-	const { extent, width, height } = grid;
+	const { extent, width, height } = rasterSpec(grid);
 	const c = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * width);
 	const r = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * height);
 	for (let j = r - 2; j <= r + 2; j++) {
@@ -404,7 +405,7 @@ describe('valleys along the detailed rivers', () => {
 });
 
 const centres = function* ({ snapshot }: Place) {
-	const { width, height, extent } = snapshot.height!.grid;
+	const { width, height, extent } = rasterSpec(snapshot.height!.grid);
 	for (let r = 0; r < height; r++) {
 		for (let c = 0; c < width; c++) {
 			yield {
@@ -437,7 +438,7 @@ const trace = (
 /** A lake's cells: their bounds in degrees, and how many. */
 const cellsOf = ({ snapshot, cell }: Place, lake: DetailLake) => {
 	const { data, grid } = snapshot.lakes!.field;
-	const { width, extent } = grid;
+	const { width, extent } = rasterSpec(grid);
 	const box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, count: 0 };
 	data.forEach((v, i) => {
 		if (v !== lake.index + 1) return;
@@ -484,7 +485,7 @@ describe('detailed lakes', () => {
 			.find(({ n }) => n >= 6)!.l;
 		const { minX, maxX, minY, maxY } = cellsOf(continent, lake);
 		const { data, grid } = snapshot.lakes!.field;
-		const { width, extent } = grid;
+		const { width, extent } = rasterSpec(grid);
 		const box = {
 			minX: minX - 1.5 * cell,
 			maxX: maxX + 1.5 * cell,
@@ -531,7 +532,7 @@ describe('detailed lakes', () => {
 			// A window of 50 m steps over the shore north of its northernmost cell.
 			const { maxY } = cellsOf(continent, lake);
 			const { data, grid } = snapshot.lakes!.field;
-			const { width, extent } = grid;
+			const { width, extent } = rasterSpec(grid);
 			const row = Math.round((maxY - extent.minY) / cell) - 1;
 			const column = data.indexOf(lake.index + 1, row * width) - row * width;
 			const x = extent.minX + (column + 0.5) * cell;

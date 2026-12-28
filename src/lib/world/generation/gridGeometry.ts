@@ -1,5 +1,8 @@
+import { cubeSphereGrid, lonLatGrid } from '../fields/grid.js';
+import type { FieldGrid } from '../fields/grid.js';
+import { onCubeSphere, PLANET_AREA } from '../model/planetGrid.js';
 import type { ReadonlyWorld, WorldExtent } from '../model/types.js';
-import { extentHeight, extentWidth } from '../model/types.js';
+import { extentHeight, extentWidth, spansGlobe } from '../model/types.js';
 
 /** The height stage's default resolution: cells along the longer axis. */
 export const DEFAULT_GRID_RESOLUTION = 256;
@@ -12,6 +15,31 @@ export const DEFAULT_GRID_RESOLUTION = 256;
 export function gridResolution(world: ReadonlyWorld): number {
 	const resolution = Number(world.pipeline.stepParams.height?.resolution);
 	return Number.isFinite(resolution) && resolution > 0 ? resolution : DEFAULT_GRID_RESOLUTION;
+}
+
+/**
+ * The grid the land mask and the elevation are drawn on. A planet's faces have
+ * a quarter of the resolution to a side, which is then what goes round it.
+ */
+export function worldGrid(world: ReadonlyWorld): FieldGrid {
+	return gridFor(world.metadata.extent, gridResolution(world));
+}
+
+/** That grid, from the resolution alone. */
+export function gridFor(extent: WorldExtent, resolution: number): FieldGrid {
+	if (onCubeSphere(extent)) return cubeSphereGrid(Math.max(8, Math.round(resolution / 4)));
+	const { width, height } = fieldDimensions(extent, resolution);
+	return lonLatGrid(extent, width, height);
+}
+
+/**
+ * How far apart regions lie, in degrees: the yardstick of belts, volcanoes and
+ * bent borders. A planet's is what it was when its map stopped at 85 degrees,
+ * so they keep their size.
+ */
+export function regionSpacing(extent: WorldExtent, regions: number): number {
+	const area = spansGlobe(extent) ? PLANET_AREA : extentWidth(extent) * extentHeight(extent);
+	return Math.sqrt(area / Math.max(regions, 1));
 }
 
 /**

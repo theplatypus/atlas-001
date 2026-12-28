@@ -18,7 +18,12 @@ import {
 	runStale
 } from '../../src/lib/world/pipeline/pipeline.js';
 import { RngSource } from '../../src/lib/world/generation/rng.js';
-import { dartSpacing, sampleSpacedPoints } from '../../src/lib/world/generation/sampling.js';
+import {
+	dartSpacing,
+	sampleSpacedPoints,
+	withinLatitude
+} from '../../src/lib/world/generation/sampling.js';
+import { placeHotspots } from '../../src/lib/world/generation/steps/hotspots.js';
 import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
 
 async function generate(seed: string, count = 60) {
@@ -178,7 +183,9 @@ describe('the Poisson-disc sampler', () => {
 				let last = points[0]!;
 				const covers = (p: [number, number], x: number, y: number): boolean =>
 					distance(x, y, p[0], p[1]) <= limit;
-				for (let y = extent.minY + 0.5; y <= extent.maxY - 0.5; y += 0.25) {
+				const south = extent.minY <= -90 ? -90 : extent.minY + 0.5;
+				const north = extent.maxY >= 90 ? 90 : extent.maxY - 0.5;
+				for (let y = south; y <= north; y += 0.25) {
 					const row = Math.floor(y / limit);
 					const near = [-1, 0, 1].flatMap((d) => rows.get(row + d) ?? []);
 					for (let x = extent.minX + marginX; x <= extent.maxX - marginX; x += 0.25) {
@@ -210,6 +217,59 @@ describe('the Poisson-disc sampler', () => {
 	});
 });
 
+describe("a planet's latitude limit", () => {
+	const whole: WorldExtent = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
+	const upTo = (limit: number) => withinLatitude(whole, limit);
+
+	it('lets points reach the poles in their share', () => {
+		for (const seed of BENCH_SEEDS) {
+			const points = sample(seed, whole, 4000);
+			const cap = (1 - Math.sin((80 * Math.PI) / 180)) / 2;
+			for (const side of [1, -1]) {
+				const share = points.filter((p) => p[1] * side > 80).length / points.length;
+				expect(Math.abs(share / cap - 1), `${seed} ${side}`).toBeLessThan(0.3);
+			}
+		}
+	});
+
+	it.each(['poisson', 'dart'] as const)(
+		'of 85 gives the points of a planet that ends there (%s)',
+		async (sampler) => {
+			const pointsOf = async (extent: WorldExtent, limit: number) => {
+				const world = createWorld({ seed: 'bench-1', extent });
+				setStepParameter(world, 'controlPoints', 'sampler', sampler);
+				setStepParameter(world, 'controlPoints', 'latitudeLimit', limit);
+				await runStep(world, 'controlPoints');
+				return world.graphs.require(GRAPH_CONTROL_POINTS).export();
+			};
+			const saved = await pointsOf({ ...whole, minY: -85, maxY: 85 }, 90);
+			expect(await pointsOf(whole, 85)).toEqual(saved);
+			expect(await pointsOf(whole, 90)).not.toEqual(saved);
+		}
+	);
+
+	it('keeps the margin wherever it stops short of a pole', () => {
+		for (const limit of [30, 89]) {
+			const furthest = Math.max(...sample('margin', upTo(limit), 2000).map((p) => Math.abs(p[1])));
+			expect(furthest).toBeLessThanOrEqual(limit - 0.5);
+			expect(furthest).toBeGreaterThan(limit - 4);
+		}
+	});
+
+	it('means nothing on a bounded world', () => {
+		const { extent } = WORLD_PRESETS[0]!;
+		expect(withinLatitude(extent, 10)).toEqual(extent);
+	});
+
+	it('bounds the hotspots the generator places', () => {
+		const random = () => new RngSource('hotspots').forStep('hotspots');
+		const furthest = (limit: number) =>
+			Math.max(...placeHotspots(upTo(limit), 60, random(), () => true).map((p) => Math.abs(p[1])));
+		expect(furthest(40)).toBeLessThanOrEqual(40);
+		expect(furthest(90)).toBeGreaterThan(70);
+	});
+});
+
 describe('dart throwing', () => {
 	it('places the points it did before the Poisson-disc sampler', async () => {
 		const before = JSON.parse(
@@ -221,6 +281,8 @@ describe('dart throwing', () => {
 			const { extent } = WORLD_PRESETS.find((p) => p.id === preset)!;
 			const world = createWorld({ seed, extent });
 			setStepParameter(world, 'controlPoints', 'sampler', 'dart');
+			// Planets stopped there then.
+			setStepParameter(world, 'controlPoints', 'latitudeLimit', 85);
 			await runStep(world, 'controlPoints');
 			expect(world.graphs.require(GRAPH_CONTROL_POINTS).order, run).toBe(points);
 			expect(hashArtifact(world, 'controlPoints'), run).toBe(hash);

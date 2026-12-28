@@ -25,11 +25,9 @@ import {
 import { FLOW_CHANNEL } from '../flow/mfd.js';
 import { arcDistance, lonScale } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
-import { quantize, simplifyPolyline } from '../../geometry/simplify.js';
+import { quantize } from '../../geometry/simplify.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
-import type { SurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
-import { smoothstep } from '../noise.js';
 import { computeStrahlerOrders, validateRiverDag } from '../../graph/riverDag.js';
 import { landFromElevation, potentialWithLand, signedLand } from '../land.js';
 import {
@@ -42,17 +40,18 @@ import {
 import {
 	END_CLEARANCE,
 	joinStems,
-	lengthBetween,
 	lineBetween,
 	MEETING_DISTANCE,
 	meetsPlaced,
 	withoutLoops
 } from '../rivers/joinStems.js';
 import type { Stem } from '../rivers/joinStems.js';
-import { boundsOf, nearestOn, SegmentGrid } from '../rivers/segmentGrid.js';
+import { drawLines } from '../rivers/drawLines.js';
+import { flatGround, sphereGround } from '../rivers/ground.js';
+import type { Ground } from '../rivers/ground.js';
 import { splitStems } from '../rivers/splitStems.js';
 import type { Apex, StemCourse } from '../rivers/splitStems.js';
-import { asLonLat, cellName } from '../../fields/grid.js';
+import { cellName } from '../../fields/grid.js';
 import { ScalarField } from '../../fields/scalarField.js';
 import { burnValleys } from '../../skeleton/burn.js';
 import { skeletonCurves, valleySubset } from '../../skeleton/curves.js';
@@ -62,7 +61,7 @@ import {
 	valleyPlace,
 	valleyPlaces
 } from '../../skeleton/evaluate.js';
-import { KM_PER_DEGREE } from '../../fields/lonLatGrid.js';
+import { KM_PER_DEGREE, LonLatGrid } from '../../fields/lonLatGrid.js';
 import { DEFAULT_SKELETON_PARAMS } from '../../skeleton/types.js';
 import type { SkeletonParams } from '../../skeleton/types.js';
 import { runRows } from '../../parallel/rows.js';
@@ -72,19 +71,10 @@ const STEP_ID = 'rivers';
 
 export const RIVER_GEOMETRY_PREFIX = 'geo_rvs_';
 
-/** Metres in a degree of arc, to turn a fall over a length into a gradient. */
-const METRES_PER_DEGREE = 111_320;
-/**
- * The gradient at which a river wanders three quarters as much as on flat
- * ground: a fall of about two metres per kilometre, the edge of lowland.
- */
-const GENTLE_GRADIENT = 0.002;
-/** Wavelength of a meander, in grid cells. */
-const MEANDER_WAVELENGTH = 3.5;
 /** How far a river's cell path may be straightened before smoothing, in cells. */
 const STAIRCASE_TOLERANCE = 0.5;
-/** How much of the way to the nearest other river a meander may swing: two that keep to it never meet. */
-const MEANDER_ROOM = 0.4;
+/** The longest segment a line keeps on a planet, in grid cells: under two cells wide even at a face's corner. */
+const LONGEST_SEGMENT = 1.5;
 /** A reach that ends with less than this share of the most it carried is losing water. */
 const LOSING_SHARE = 0.85;
 /** A delta needs flat ground: its apex no higher than this, in metres. */
@@ -283,17 +273,22 @@ export const riversStep: GenerationStep<RiverParams> = {
 			};
 		}
 
-		const grid = asLonLat(direction.grid);
+		const { grid } = direction;
+		const raster = grid instanceof LonLatGrid ? grid : undefined;
 		const cells = grid.cellCount;
 		const extent = world.metadata.extent;
 		const spanX = extent.maxX - extent.minX;
-		const spanY = extent.maxY - extent.minY;
+		/** A world whose longitudes carry on round: lines run past its antimeridian. */
+		const wraps = !raster || raster.wrapX;
+		const ground = raster
+			? flatGround(wraps ? spanX : 0)
+			: sphereGround(LONGEST_SEGMENT * grid.cellSize);
 		const positionOf = (index: number): Position => grid.lonLatOf(index, [0, 0]);
 
 		// Convert the catchment area into a cell count for this particular grid.
 		// Cell area varies by latitude, so use the mean: a threshold that shifted
 		// with latitude would make rivers arbitrarily rarer towards the poles.
-		const meanCellArea = (spanX * spanY) / cells;
+		const meanCellArea = grid.squareDegrees / cells;
 		const threshold = Math.max(2, params.minCatchment / meanCellArea);
 		const water = discharge.data;
 		const spread = world.fields.get(FIELD_FLOW_DIFFUSE)?.data;
@@ -325,8 +320,10 @@ export const riversStep: GenerationStep<RiverParams> = {
 			data: landFromElevation(world, landMask.width, landMask.height)
 		});
 		for (let i = 0; i < cells; i++) {
-			const [x, y] = positionOf(i);
-			if (land.sample(x, y) < 0.5) continue;
+			if (raster) {
+				const [x, y] = positionOf(i);
+				if (land.sample(x, y) < 0.5) continue;
+			} else if (land.data[i]! < 0.5) continue;
 			isLand[i] = 1;
 			// None starts before its water has gathered into a channel: from there
 			// down it all runs to one neighbour, which is a channel too.
@@ -334,7 +331,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			if (water[i]! >= threshold && lakeAt(i) < 0) isRiver[i] = 1;
 		}
 		const { cellSize } = grid;
-		const finestCell = Math.min(grid.columnDegrees, grid.cellHeight);
+		const finestCell = raster ? Math.min(raster.columnDegrees, raster.cellHeight) : cellSize;
 		const meanderNoise = createSurfaceNoise(
 			rngFromString(`${context.seedNamespace}::meander`),
 			extent
@@ -370,8 +367,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 			const after = downstream[i]!;
 			if (after < 0 || !isRiver[after]) {
 				if (after < 0) {
-					kindOf.set(i, 'mouth');
-					intoOf.set(i, 'edge');
+					// A whole planet has no edge to leave it by.
+					kindOf.set(i, raster ? 'mouth' : 'sink');
+					if (raster) intoOf.set(i, 'edge');
 				} else if (lakeAt(after) >= 0) {
 					kindOf.set(i, 'mouth');
 					intoOf.set(i, 'lake');
@@ -419,99 +417,10 @@ export const riversStep: GenerationStep<RiverParams> = {
 			return id;
 		};
 
-		/** A reach's line from smooth to stored, with its gradient and size for the meanders. */
-		interface Draft {
-			key: string;
-			smooth: Position[];
-			drop: number;
-			length: number;
-			discharge: number;
-			/** For a reach drawn along a valley's channel: simplified this finely, not meandered. */
-			channelTolerance?: number;
-			/** No segment longer than a cell: where a river meets a valley's. */
-			fine: boolean;
-		}
-		/**
-		 * Lines from smooth to stored: meandered, simplified and rounded.
-		 * All at once, as each meander is held back by the rivers beside it.
-		 */
-		const drawLines = (drafts: Draft[]): Position[][] => {
-			/** How wide a degree of longitude counts, against one of latitude. */
-			const widthAt = params.meandersOnGround ? lonScale : () => 1;
-			const beside = new SegmentGrid(
-				cellSize,
-				boundsOf(drafts.map((draft) => draft.smooth)),
-				grid.wrapX ? spanX : 0
-			);
-			drafts.forEach((draft, k) => beside.add(k, draft.smooth));
-			return drafts.map((draft, k) => {
-				// Flow routing moves water one cell at a time in eight directions,
-				// so the path it finds runs dead straight wherever the ground does
-				// not turn it - which, for the smallest streams, is most of the way.
-				// Real channels wander. Gentle ground lets them wander most: the
-				// gradient here is metres of fall per metre of run.
-				const gradient = draft.length > 0 ? draft.drop / (draft.length * METRES_PER_DEGREE) : 0;
-				// Meanders scale with the channel: a big lowland river swings in wide
-				// loops, a brook barely bends. Sizing every stream alike drew each
-				// tiny one on a plain as the same bold zigzag.
-				const size = Math.min(
-					1,
-					Math.max(0.25, 0.25 + 0.25 * Math.log2(Math.max(1, draft.discharge / threshold)))
-				);
-				const wander =
-					size *
-					Math.max(0, params.meander) *
-					cellSize *
-					(0.5 + 0.5 / (1 + gradient / GENTLE_GRADIENT));
-				/**
-				 * How far (x, y) may swing, up to `most`: a share of the way to the
-				 * nearest other river. Both as `widthAt` measures them.
-				 */
-				const room = (x: number, y: number, most: number): number => {
-					let nearest = most / MEANDER_ROOM;
-					const scale = widthAt(y);
-					// As far to either side, in longitude, as up and down.
-					const aside = nearest / scale - nearest;
-					beside.near([x - aside, y], [x + aside, y], nearest, (s) => {
-						if (s.owner === k) return;
-						const t = nearestOn(x * scale, y, s.ax * scale, s.ay, s.bx * scale, s.by);
-						const gap = hypot((s.ax + (s.bx - s.ax) * t - x) * scale, s.ay + (s.by - s.ay) * t - y);
-						if (gap < nearest) nearest = gap;
-					});
-					return nearest * MEANDER_ROOM;
-				};
-				// Meandered after smoothing, not before: smoothing a wiggle a few
-				// cells long flattens it to a fraction of its size, and that is
-				// exactly the wiggle a small stream needs.
-				const course =
-					draft.channelTolerance === undefined
-						? meander(
-								draft.smooth,
-								wander,
-								cellSize * (0.6 + 0.4 * size),
-								meanderNoise,
-								draft.key,
-								room,
-								widthAt
-							)
-						: draft.smooth;
-				// Smoothed, then simplified: Chaikin on a path that runs
-				// straight through most cells leaves long runs of collinear
-				// points, which were 86% of the vertices and nearly all of
-				// the 24 MB a planet's rivers used to take.
-				const line = simplifyPolyline(
-					course,
-					false,
-					draft.channelTolerance ?? Math.max(0, params.simplify) * cellSize
-				);
-				return quantize(draft.fine ? subdivide(line, finestCell) : line);
-			});
-		};
-
 		const deltaThreshold =
 			params.deltaCatchment > 0 ? params.deltaCatchment / meanCellArea : Infinity;
 		const toPositions = (path: number[]): Position[] =>
-			unwrapPath(path.map(positionOf), grid.wrapX, spanX);
+			unwrapPath(path.map(positionOf), wraps, spanX);
 		// The coast as it is drawn: traced where the land potential crosses
 		// zero, which the blocky mask only approximates, and around the ground
 		// the height raised out of the sea.
@@ -527,7 +436,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			: undefined;
 		const sampleLand = (p: Position): number => {
 			let x = p[0];
-			if (grid.wrapX) x = ((((x - extent.minX) % spanX) + spanX) % spanX) + extent.minX;
+			if (wraps) x = ((((x - extent.minX) % spanX) + spanX) % spanX) + extent.minX;
 			if (x < extent.minX || x > extent.maxX || p[1] < extent.minY || p[1] > extent.maxY) return 0;
 			if (islandCoast) return islandCoast.sample(x, p[1]) > 0 ? 1 : 0;
 			return potential ? (potential.sample(x, p[1]) > 0 ? 1 : 0) : land.sample(x, p[1]);
@@ -548,7 +457,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			if (into !== 'sea') return here;
 			const sea = toPositions([index, downstream[index]!])[1]!;
 			for (let t = 0.1; t < 1.5; t += 0.1) {
-				const p: Position = [here[0] + (sea[0] - here[0]) * t, here[1] + (sea[1] - here[1]) * t];
+				const p = ground.between(here, sea, t);
 				if (sampleLand(p) < 0.5) return p;
 			}
 			return sea;
@@ -594,6 +503,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		/** Where the river's end at cell `end` is drawn, beside `last`, that cell's place on its line. */
 		const endBeside = (last: Position, end: number): Position => {
 			const [ex, ey] = endPoint(end);
+			if (!raster) return ground.nearest([ex, ey], last);
 			return [last[0] + (ex - positionOf(end)[0]), ey];
 		};
 		/**
@@ -795,7 +705,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const display = new Map<string, Position>();
 		/** A position moved by whole turns of the world to sit nearest `near`. */
 		const nearest = (p: Position, near: Position): Position => {
-			if (!grid.wrapX) return p;
+			if (!wraps) return p;
 			let x = p[0];
 			while (x - near[0] > spanX / 2) x -= spanX;
 			while (near[0] - x > spanX / 2) x += spanX;
@@ -829,7 +739,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 				const shifted = endBeside(end, tailCell);
 				if (shifted[0] !== end[0] || shifted[1] !== end[1]) points.push(shifted);
 			}
-			const { line, anchors } = smoothThroughNodes(
+			const { line, anchors } = ground.smoothThroughNodes(
 				points,
 				joints.map((j) => j + shift),
 				passes,
@@ -1160,8 +1070,8 @@ export const riversStep: GenerationStep<RiverParams> = {
 							const down = shifted(mine, from);
 							const on = shifted(theirs, down[down.length - 1]!);
 							return [
-								...meetEnds(down, from, down[down.length - 1]!, 0),
-								...meetEnds(on, down[down.length - 1]!, end, 0).slice(1)
+								...ground.meetEnds(down, from, down[down.length - 1]!, 0),
+								...ground.meetEnds(on, down[down.length - 1]!, end, 0).slice(1)
 							];
 						}
 					}
@@ -1170,8 +1080,8 @@ export const riversStep: GenerationStep<RiverParams> = {
 					const channel = valleyChannel(prepared, c, places[enters]!.along, stop.along);
 					if (channel.length < 2) return undefined;
 					const on = shifted(channel, after[enters]!);
-					const down = meetEnds(on, on[0]!, end, 0);
-					const bridge = meetEnds(after.slice(0, enters + 1), from, down[0]!, cellSize);
+					const down = ground.meetEnds(on, on[0]!, end, 0);
+					const bridge = ground.meetEnds(after.slice(0, enters + 1), from, down[0]!, cellSize);
 					return [...bridge.slice(0, -1), ...down];
 				};
 				// Each reach: along the channel while it is in its valley, its own
@@ -1182,8 +1092,8 @@ export const riversStep: GenerationStep<RiverParams> = {
 					const b = nodePosition(r.to);
 					const own = smoothed.get(r) ?? r.raw;
 					// Its own line, densely enough to tell where it enters and leaves.
-					const course = subdivide(
-						meetEnds(own, nearest(a, own[0]!), nearest(b, own[own.length - 1]!), cellSize),
+					const course = ground.subdivide(
+						ground.meetEnds(own, nearest(a, own[0]!), nearest(b, own[own.length - 1]!), cellSize),
 						cellSize / 4
 					);
 					const places = valleyPlaces(prepared, c, course);
@@ -1225,7 +1135,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 					let line: Position[] = channel.map(([x, y]) => [x + turn, y]);
 					// Onto its nodes where it starts or ends in the valley; its own
 					// line bent onto the channel where it enters or leaves.
-					line = meetEnds(
+					line = ground.meetEnds(
 						line,
 						first === 0 ? course[0]! : line[0]!,
 						last === course.length - 1 ? course[course.length - 1]! : line[line.length - 1]!,
@@ -1233,7 +1143,10 @@ export const riversStep: GenerationStep<RiverParams> = {
 					);
 					if (first > 0) {
 						const before = course.slice(0, first + 1);
-						line = [...meetEnds(before, before[0]!, line[0]!, cellSize).slice(0, -1), ...line];
+						line = [
+							...ground.meetEnds(before, before[0]!, line[0]!, cellSize).slice(0, -1),
+							...line
+						];
 					}
 					if (last < course.length - 1) {
 						const after = course.slice(last);
@@ -1242,12 +1155,9 @@ export const riversStep: GenerationStep<RiverParams> = {
 							? [...line, ...down.slice(1)]
 							: [
 									...line,
-									...meetEnds(
-										after,
-										line[line.length - 1]!,
-										after[after.length - 1]!,
-										cellSize
-									).slice(1)
+									...ground
+										.meetEnds(after, line[line.length - 1]!, after[after.length - 1]!, cellSize)
+										.slice(1)
 								];
 					}
 					let floor = Infinity;
@@ -1269,7 +1179,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 				const channel = channels.get(r);
 				let line = channel?.line ?? smoothed.get(r) ?? r.raw;
 				if (!channel && (moved.has(r.from) || moved.has(r.to))) {
-					line = meetEnds(
+					line = ground.meetEnds(
 						line,
 						nearest(nodePosition(r.from), line[0]!),
 						nearest(nodePosition(r.to), line[line.length - 1]!),
@@ -1291,11 +1201,20 @@ export const riversStep: GenerationStep<RiverParams> = {
 					channelTolerance: channel?.tolerance,
 					fine: channel !== undefined || valleyEnds.has(r.from) || valleyEnds.has(r.to)
 				};
-			})
+			}),
+			ground,
+			{
+				cellSize,
+				finestCell,
+				threshold,
+				meander: params.meander,
+				simplify: params.simplify,
+				noise: meanderNoise,
+				widthAt: params.meandersOnGround ? lonScale : () => 1
+			}
 		);
 
 		// --- each river ends where it first meets a bigger one ---
-		const span = grid.wrapX ? spanX : 0;
 		const lineOf = new Map(reaches.map((r, k) => [r, lines[k]!]));
 		const whole: Stem[] = [];
 		const courses: StemCourse[] = [];
@@ -1323,21 +1242,24 @@ export const riversStep: GenerationStep<RiverParams> = {
 			}
 			whole.push({
 				key: stem[0]!.from,
-				line,
-				marks,
+				...ground.overPole(line, marks, cellSize),
 				end: last.to,
 				routed: last.routed,
 				flow: last.inflow
 			});
 			courses.push(course);
 		}
-		const joined = joinStems(whole, cellSize, span, (line, end) =>
-			meetEnds(line, line[0]!, end, cellSize)
+		const joined = joinStems(whole, cellSize, ground, (line, end) =>
+			ground.meetEnds(line, line[0]!, end, cellSize)
 		);
 
+		const cellsRound = ([x, y]: Position): number[] => {
+			if (raster) return raster.cellsRound(x, y);
+			const i = grid.cellAt(x, y);
+			return Array.from({ length: 9 }, (_, d) => (d === 0 ? i : grid.neighbour(i, d)));
+		};
 		/** Whether a point lies on a delta lobe or beside one. */
-		const besideLobe = ([x, y]: Position): boolean =>
-			grid.cellsRound(x, y).some((i) => lobes![i]! > 0);
+		const besideLobe = (p: Position): boolean => cellsRound(p).some((i) => lobes![i]! > 0);
 
 		// --- deltas: branches off the channel as it is now drawn ---
 		const deltas = new Map<
@@ -1350,25 +1272,30 @@ export const riversStep: GenerationStep<RiverParams> = {
 			for (const { node, at } of stem.marks) {
 				const delta = deltaAt.get(node);
 				if (!delta) continue;
-				const channel = lineBetween(stem.line, at, stem.line.length - 1);
+				const channel = lineBetween(ground, stem.line, at, stem.line.length - 1);
+				// On a map of the ground round its apex.
+				const map = ground.localMap(channel[0]!);
 				const branches = deltaBranches(
-					delta.way,
-					channel,
+					[map.to(delta.way[0]), map.to(delta.way[1])],
+					channel.map(map.to),
 					water[delta.mouth]!,
 					deltaThreshold,
 					cellSize,
-					sampleLand,
+					(p) => sampleLand(map.from(p)),
 					delta.lobe,
 					rngFromString(`${context.seedNamespace}::delta::${node}`),
 					(branch) => {
 						const { line } = withoutLoops(
-							quantize(simplifyPolyline(branch, false, Math.max(0, params.simplify) * cellSize)),
+							ground,
+							quantize(
+								ground.simplify(branch.map(map.from), Math.max(0, params.simplify) * cellSize)
+							),
 							[]
 						);
 						// Not even near one, once it has left its channel.
 						const clear =
-							!meetsPlaced(joined.grid, line, 0, 1e-5) &&
-							!meetsPlaced(joined.grid, line, MEETING_DISTANCE * cellSize, cellSize / 2);
+							!meetsPlaced(ground, joined.grid, line, 0, 1e-5) &&
+							!meetsPlaced(ground, joined.grid, line, MEETING_DISTANCE * cellSize, cellSize / 2);
 						if (!clear) return undefined;
 						// A lobe's branches end on its own shore, not back on the old coast.
 						if (delta.lobe && !besideLobe(line[line.length - 1]!)) return undefined;
@@ -1392,7 +1319,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			deltas,
 			(k) => stems[k]![0]!.from,
 			cellSize,
-			span
+			ground
 		);
 		const graph = new Graph({ type: 'directed' });
 		for (const { id, x, y, elevation, accumulation, discharge } of split.nodes) {
@@ -1422,7 +1349,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			geometryChanges.push({
 				kind: 'setGeometry',
 				geometryId,
-				geometry: { type: 'LineString', coordinates: quantize(line) }
+				geometry: { type: 'LineString', coordinates: ground.stored(line) }
 			});
 			const { length, drop } = attributes;
 			const edge: RiverEdgeAttributes = {
@@ -1435,6 +1362,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 		const pieces = split.reaches.map((piece) => ({
 			...piece,
 			valley: valleyAlong(
+				ground,
 				joined.stems[piece.stem]!,
 				piece,
 				(n) => channels.get(stems[piece.stem]![n]!),
@@ -1449,7 +1377,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 			let most = 0;
 			for (const i of through) most = Math.max(most, water[i]!);
 			const id = valley?.valley;
-			store(from, to, fromValley.has(from) ? subdivide(line, finestCell) : line, {
+			store(from, to, fromValley.has(from) ? ground.subdivide(line, finestCell) : line, {
 				length,
 				cells,
 				drop: Math.max(0, upper.elevation - lower.elevation),
@@ -1488,7 +1416,7 @@ export const riversStep: GenerationStep<RiverParams> = {
 				for (let i = 1; i < line.length; i++) {
 					length += arcDistance(line[i - 1]![0], line[i - 1]![1], line[i]![0], line[i]![1]);
 				}
-				store(apex, id, fromValley.has(apex) ? subdivide(line, finestCell) : line, {
+				store(apex, id, fromValley.has(apex) ? ground.subdivide(line, finestCell) : line, {
 					length,
 					cells: deltaCells,
 					drop: Math.max(0, elevation),
@@ -1604,6 +1532,7 @@ function valleyReaches<R extends { cells: number[]; delta?: boolean }>(
  * than `slack` along a reach down another: it is then in neither all the way.
  */
 function valleyAlong(
+	{ lengthBetween }: Ground,
 	stem: { line: Position[]; marks: { at: number }[] },
 	piece: { start: number; end: number },
 	of: (reach: number) => { valley?: string } | undefined,
@@ -1622,49 +1551,6 @@ function valleyAlong(
 		(s) => s.channel && s.channel.valley !== channel?.valley && s.length > slack
 	);
 	return mixed ? undefined : channel;
-}
-
-/** A line with every segment longer than `most` split evenly into shorter ones. */
-function subdivide(line: Position[], most: number): Position[] {
-	const out: Position[] = line.length > 0 ? [line[0]!] : [];
-	for (let i = 1; i < line.length; i++) {
-		const a = line[i - 1]!;
-		const b = line[i]!;
-		const pieces = Math.ceil(hypot(b[0] - a[0], b[1] - a[1]) / (0.9 * most));
-		for (let k = 1; k < pieces; k++) {
-			out.push([a[0] + ((b[0] - a[0]) * k) / pieces, a[1] + ((b[1] - a[1]) * k) / pieces]);
-		}
-		out.push(b);
-	}
-	return out;
-}
-
-/**
- * A line moved to start at `a` and end at `b`: each end shifted all the way
- * there, the shift fading out along the line over four times its size, and
- * at least `reach`, but never past the middle.
- */
-function meetEnds(line: Position[], a: Position, b: Position, reach: number): Position[] {
-	if (line.length < 2) return [a, b];
-	const along = [0];
-	for (let i = 1; i < line.length; i++) {
-		along.push(along[i - 1]! + hypot(line[i]![0] - line[i - 1]![0], line[i]![1] - line[i - 1]![1]));
-	}
-	const total = along[along.length - 1]!;
-	const shift = (from: Position, to: Position) => {
-		const dx = to[0] - from[0];
-		const dy = to[1] - from[1];
-		return { dx, dy, length: Math.min(total / 2, Math.max(reach, 4 * hypot(dx, dy))) };
-	};
-	const head = shift(line[0]!, a);
-	const tail = shift(line[line.length - 1]!, b);
-	return line.map((p, i) => {
-		const s = along[i]!;
-		const fa = head.length > 0 ? Math.max(0, 1 - s / head.length) : i === 0 ? 1 : 0;
-		const fb =
-			tail.length > 0 ? Math.max(0, 1 - (total - s) / tail.length) : i === line.length - 1 ? 1 : 0;
-		return [p[0] + head.dx * fa + tail.dx * fb, p[1] + head.dy * fa + tail.dy * fb];
-	});
 }
 
 /**
@@ -1753,162 +1639,4 @@ function unwrapPath(positions: Position[], wraps: boolean, span: number): Positi
 		out.push([adjusted, y]);
 	}
 	return out;
-}
-
-/**
- * A river's cell path smoothed in one piece, with the places its nodes end
- * up on the smooth line.
- *
- * The cell path is a staircase of single-cell steps in eight directions;
- * smoothed as it is, every step shows as a corner. So it is first
- * straightened to within `tolerance`, between nodes, leaving only its real
- * turns, which Chaikin corner cutting then rounds. Cutting moves a node's
- * vertex off the line, but the midpoint of the two points cut either side of
- * it stays on it - and stays a midpoint through every later pass, since
- * Chaikin keeps each edge's midpoint. That point is inserted, and returned as
- * where the node now is.
- */
-function smoothThroughNodes(
-	points: Position[],
-	nodes: number[],
-	passes: number,
-	tolerance: number
-): { line: Position[]; anchors: number[] } {
-	const keys = [0, ...nodes, points.length - 1];
-	let line: Position[] = [points[0]!];
-	let anchors: number[] = [];
-	for (let k = 1; k < keys.length; k++) {
-		const piece = simplifyPolyline(points.slice(keys[k - 1]!, keys[k]! + 1), false, tolerance);
-		line.push(...piece.slice(1));
-		if (k < keys.length - 1) anchors.push(line.length - 1);
-	}
-	if (passes === 0 || line.length < 3) return { line, anchors };
-	// After the first pass vertex i sits between new points 2i and 2i + 1;
-	// after each further pass, edge e becomes edge 2e + 1.
-	line = chaikin(line, passes);
-	anchors = anchors.map((i) => {
-		let edge = 2 * i;
-		for (let pass = 1; pass < passes; pass++) edge = 2 * edge + 1;
-		return edge;
-	});
-	const out: Position[] = [];
-	const placed: number[] = [];
-	let next = 0;
-	for (let i = 0; i < line.length; i++) {
-		out.push(line[i]!);
-		if (anchors[next] === i) {
-			const a = line[i]!;
-			const b = line[i + 1]!;
-			out.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
-			placed.push(out.length - 1);
-			next += 1;
-		}
-	}
-	return { line: out, anchors: placed };
-}
-
-/** Chaikin corner cutting; endpoints are preserved so nodes stay put. */
-function chaikin(points: Position[], iterations: number): Position[] {
-	let result = points;
-	for (let pass = 0; pass < iterations && result.length > 2; pass++) {
-		const next: Position[] = [result[0]!];
-		for (let i = 0; i < result.length - 1; i++) {
-			const a = result[i]!;
-			const b = result[i + 1]!;
-			next.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
-			next.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
-		}
-		next.push(result[result.length - 1]!);
-		result = next;
-	}
-	return result;
-}
-
-/**
- * A river bent into meanders.
- *
- * The swing is a wave along the river's length rather than raw noise: noise
- * spends most of its time near zero, so a channel pushed by it barely moves,
- * where a wave swings fully every half wavelength. Noise instead varies the
- * wave - its height, its phase and, along the reach, how fast it advances -
- * so no two bends are alike and no stretch is a regular zigzag.
- *
- * Lengths are measured along the ground, `widthAt` telling how a degree of
- * longitude shrinks towards the poles: in plain degrees, bends of a river running east there
- * would be squeezed along it into spikes, and those of one running north
- * flattened.
- *
- * The line is first resampled every quarter of a cell, so each bend has the
- * points to be a curve. The swing fades to nothing within three quarters of a
- * cell of either end, so every reach still starts and ends exactly on its
- * node and joins its neighbours where it did. Each reach draws its own offsets,
- * so two streams running side by side do not swing in step, and `room` holds
- * each swing back where another river runs close by.
- */
-function meander(
-	points: Position[],
-	amplitude: number,
-	cellSize: number,
-	noise: SurfaceNoise,
-	key: string,
-	room: (x: number, y: number, most: number) => number,
-	widthAt: (latitude: number) => number
-): Position[] {
-	if (amplitude <= 0 || points.length < 2) return points;
-	const along = [0];
-	for (let i = 1; i < points.length; i++) {
-		const [ax, ay] = points[i - 1]!;
-		const [bx, by] = points[i]!;
-		along.push(along[i - 1]! + hypot((bx - ax) * widthAt((ay + by) / 2), by - ay));
-	}
-	const total = along[along.length - 1]!;
-	const spacing = cellSize / 4;
-	if (total < spacing * 3) return points;
-
-	// Evenly spaced points along the smoothed line.
-	const samples: Position[] = [];
-	for (let k = 0, segment = 1; k * spacing <= total; k++) {
-		const s = k * spacing;
-		while (segment < points.length - 1 && along[segment]! < s) segment += 1;
-		const a = points[segment - 1]!;
-		const b = points[segment]!;
-		const t = (s - along[segment - 1]!) / (along[segment]! - along[segment - 1]! || 1);
-		samples.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-	}
-	samples.push(points[points.length - 1]!);
-
-	const random = rngFromString(`meander::${key}`);
-	const wavelength = MEANDER_WAVELENGTH * cellSize * random.range(0.8, 1.25);
-	const phase = random.range(0, Math.PI * 2);
-	const ox = random.range(-1000, 1000) * cellSize;
-	const oy = random.range(-1000, 1000) * cellSize;
-	// Slow noise: it changes over several bends, not within one.
-	const slow = 1 / (wavelength * 3);
-	const taper = 0.75 * cellSize;
-	const last = samples.length - 1;
-	// The phase advances at a rate the slow noise speeds up and slows down,
-	// so bends come at uneven intervals instead of one regular wave.
-	let angle = phase;
-	const startX = samples[0]![0];
-	return samples.map((p, i) => {
-		const scale = widthAt(p[1]);
-		// Its place for the noise, as far from the start as on the ground.
-		const x = scale === 1 ? p[0] : startX + (p[0] - startX) * scale;
-		if (i > 0) {
-			angle +=
-				(2 * Math.PI * spacing) / (wavelength * (1 + 0.45 * noise.raw(x - ox, p[1] - oy, slow)));
-		}
-		if (i === 0 || i === last) return p;
-		const s = Math.min(i * spacing, total);
-		const fade = smoothstep(0, taper, Math.min(s, total - s));
-		const before = samples[i - 1]!;
-		const after = samples[i + 1]!;
-		const tx = (after[0] - before[0]) * scale;
-		const ty = after[1] - before[1];
-		const length = hypot(tx, ty) || 1;
-		const height = amplitude * (0.55 + 0.45 * noise.raw(x + ox, p[1] + oy, slow));
-		const swing = height * fade * Math.sin(angle + 0.9 * noise.raw(x + oy, p[1] + ox, slow));
-		const push = Math.sign(swing) * room(p[0], p[1], Math.abs(swing));
-		return [p[0] - ((ty / length) * push) / scale, p[1] + (tx / length) * push];
-	});
 }

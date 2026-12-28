@@ -4,11 +4,13 @@ import {
 	FIELD_MOISTURE,
 	FIELD_PRECLIMATE_RUNOFF
 } from '../../src/lib/world/model/types.js';
+import type { Position } from '../../src/lib/world/geometry/geometry.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { createWorld, WORLD_PRESETS } from '../../src/lib/world/model/world.js';
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import { skeletonInput } from '../../src/lib/world/generation/steps/skeleton.js';
-import { boxBlur } from '../../src/lib/world/skeleton/blur.js';
+import { gridOf } from '../../src/lib/world/fields/grid.js';
+import { boxBlurOn } from '../../src/lib/world/generation/gridKernels.js';
 import { OUTSIDE } from '../../src/lib/world/skeleton/domain.js';
 import { buildSkeleton, generateSkeleton } from '../../src/lib/world/skeleton/generate.js';
 import type { SkeletonBuild } from '../../src/lib/world/skeleton/generate.js';
@@ -43,7 +45,8 @@ describe('the preliminary climate', () => {
 	it('runs on a quarter of the height grid', async () => {
 		const input = await presetInput('region');
 		const { runoff } = generateSkeleton(input);
-		expect([runoff!.width, runoff!.height]).toEqual([64, 43]);
+		const { columns, rows } = gridOf(runoff!.grid);
+		expect([columns, rows]).toEqual([64, 43]);
 		expect(runoff!.data.every((r) => r >= 0)).toBe(true);
 	});
 
@@ -62,11 +65,11 @@ describe('the preliminary climate', () => {
 		expect({ ...output, computeMs: 0 }).toEqual({ ...generateSkeleton(without), computeMs: 0 });
 	});
 
-	describe('on a continent', () => {
+	describe.each(['continent', 'planet'])('on a %s', (preset) => {
 		let world: World;
 		let build: SkeletonBuild;
 		beforeAll(async () => {
-			const extent = WORLD_PRESETS.find((p) => p.id === 'continent')!.extent;
+			const extent = WORLD_PRESETS.find((p) => p.id === preset)!.extent;
 			world = createWorld({ seed: 'bench-1', extent });
 			await runStale(world);
 			const params = world.pipeline.stepParams.skeleton as SkeletonParams;
@@ -74,21 +77,19 @@ describe('the preliminary climate', () => {
 		});
 
 		it('is close to the final climate away from the ranges', () => {
-			const { extent } = world.metadata;
-			const { width, height, mask } = build.prepared;
+			const { mask } = build.prepared;
 			const { cls, grid } = build.domain;
-			const at = preclimateSampler(build.preclimate!, extent);
+			const at = preclimateSampler(build.preclimate!);
 			const ground = world.fields.require(FIELD_HEIGHT).data;
 			const rain = world.fields.require(FIELD_MOISTURE).data;
 			const mountains = Float32Array.from(cls, (c) => (c === OUTSIDE ? 0 : 1));
-			const near = boxBlur(mountains, grid.panels()[0], 3);
+			const near = boxBlurOn(grid, mountains, 3);
 			const ratios: number[] = [];
 			const here = nowhere();
-			for (let i = 0; i < width * height; i++) {
+			const place: Position = [0, 0];
+			for (let i = 0; i < grid.cellCount; i++) {
 				if (mask[i]! < 0.5 || near[i]! > 1e-6 || ground[i]! >= 500) continue;
-				const x = extent.minX + (((i % width) + 0.5) / width) * (extent.maxX - extent.minX);
-				const y =
-					extent.minY + ((Math.floor(i / width) + 0.5) / height) * (extent.maxY - extent.minY);
+				const [x, y] = grid.lonLatOf(i, place);
 				ratios.push(at.at(x, y, here).rainfall / rain[i]!);
 			}
 			expect(ratios.length).toBeGreaterThan(5000);
@@ -97,7 +98,7 @@ describe('the preliminary climate', () => {
 		});
 
 		it("has a snowline like the Earth's between 40 and 50 degrees", () => {
-			const at = preclimateSampler(build.preclimate!, world.metadata.extent);
+			const at = preclimateSampler(build.preclimate!);
 			const { valleys } = build.extracted;
 			const here = nowhere();
 			const heights: number[] = [];
@@ -113,7 +114,9 @@ describe('the preliminary climate', () => {
 
 		it('gives its runoff to the height stage', () => {
 			const field = world.fields.require(FIELD_PRECLIMATE_RUNOFF);
-			expect([field.width, field.height]).toEqual([128, 85]);
+			const { columns, rows } = build.domain.grid;
+			expect(field.width).toBe(columns / 4);
+			expect(field.height).toBe(Math.round(rows / 4));
 			expect(field.data).toEqual(build.preclimate!.runoff);
 		});
 	});
@@ -192,7 +195,7 @@ describe('rain-driven erosion', () => {
 		};
 		const wet = buildSkeleton(wall(1));
 		const even = buildSkeleton(wall(0));
-		const water = preclimateSampler(wet.preclimate!, wall(1).extent);
+		const water = preclimateSampler(wet.preclimate!);
 		expect(water.runoff(11, 46)).toBeGreaterThan(2 * water.runoff(13.5, 46));
 		const a = depths(wet);
 		const b = depths(even);

@@ -3,12 +3,13 @@
  * levels 1 to 9 on 300 plains points of a region and a planet, the reference
  * the "leaves plains exactly as they were" test compares close-zoom detail
  * with. Plains are land the detail gives no mountain weight. Re-record only
- * when the stored elevation changes on purpose, never for a detail change.
+ * when the stored elevation changes on purpose, never for a detail change, and
+ * only the entry it changed.
  *
- *   npx vite-node --config scripts/vite.bench.config.ts scripts/record-plains-detail.ts
+ *   npx vite-node --config scripts/vite.bench.config.ts scripts/record-plains-detail.ts <entry>
  */
-import { writeFileSync } from 'node:fs';
-import { createWorld, setStepParameter, WORLD_PRESETS } from '../src/lib/world/model/world.js';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { plainsWorlds } from '../tests/unit/helpers/plainsWorlds.js';
 import { runStale } from '../src/lib/world/pipeline/pipeline.js';
 import {
 	createWorldDetail,
@@ -20,21 +21,16 @@ import {
 const POINTS = 300;
 const LEVELS = 9;
 
-const worlds = {
-	region: createWorld({ seed: 'zoom-detail' }),
-	planet: createWorld({
-		seed: 'erosion-noise-planet',
-		extent: WORLD_PRESETS.find((p) => p.id === 'planet')!.extent
-	})
-};
+const FIXTURE = 'tests/unit/fixtures/plainsDetail.json';
 
-const out: Record<string, { points: [number, number][]; levels: number[][] }> = {};
-for (const [name, world] of Object.entries(worlds)) {
-	// As the test builds them: control points thrown as darts, and no hotspot
-	// or old-range heights.
-	setStepParameter(world, 'controlPoints', 'sampler', 'dart');
-	setStepParameter(world, 'height', 'hotspotRelief', 0);
-	setStepParameter(world, 'height', 'ancientRelief', 0);
+const out = JSON.parse(readFileSync(FIXTURE, 'utf8')) as Record<
+	string,
+	{ points: [number, number][]; levels: number[][] }
+>;
+const wanted = Object.entries(plainsWorlds()).filter(([name]) => process.argv.includes(name));
+if (wanted.length === 0)
+	throw new Error(`Name an entry: ${Object.keys(plainsWorlds()).join(', ')}`);
+for (const [name, world] of wanted) {
 	await runStale(world);
 	const snap = snapshotForDetail(world);
 	const detail = createWorldDetail(snap);
@@ -55,4 +51,4 @@ for (const [name, world] of Object.entries(worlds)) {
 	out[name] = { points, levels };
 	console.log(`${name}: ${points.length} plains points`);
 }
-writeFileSync('tests/unit/fixtures/plainsDetail.json', JSON.stringify(out) + '\n');
+writeFileSync(FIXTURE, JSON.stringify(out) + '\n');

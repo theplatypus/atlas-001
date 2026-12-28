@@ -4,6 +4,8 @@ import {
 	prevailingWind
 } from '../../src/lib/world/generation/climate/computeClimate.js';
 import type { ClimateInput, ClimateParams } from '../../src/lib/world/generation/climate/types.js';
+import { convert, rasterOver } from '../../src/lib/world/fields/adapters.js';
+import { CubeSphereGrid } from '../../src/lib/world/fields/cubeSphere.js';
 import { asLonLat } from '../../src/lib/world/fields/grid.js';
 import { landFromElevation } from '../../src/lib/world/generation/land.js';
 import { climateStep } from '../../src/lib/world/generation/steps/climate.js';
@@ -64,25 +66,32 @@ describe('air that keeps its water', () => {
 			if (preset === 'planet') world.pipeline.stepParams.height!.resolution = 512;
 			await runStale(world);
 			const height = world.fields.require(FIELD_HEIGHT);
-			const { width, height: gridHeight } = height;
+			// The wind walks a planet's parallels on a raster, over ground read from the cube-sphere.
+			const own = height.grid;
+			const grid = own instanceof CubeSphereGrid ? rasterOver(own) : asLonLat(own);
+			const { columns: width, rows: gridHeight, cellWidth } = grid;
+			const ground = height.data as Float32Array;
+			const land = landFromElevation(world, height.width, height.height);
 			const { budget, moisture, lakes } = computeClimate({
 				seed: 'budget',
-				grid: height.grid.spec,
-				height: height.data as Float32Array,
-				landMask: landFromElevation(world, width, gridHeight),
+				grid: grid.spec,
+				height: own === grid ? ground : convert(ground, own, grid, 'smooth'),
+				landMask: own === grid ? land : convert(land, own, grid, 'nearest'),
 				params: { ...PARAMS, moistureMixing: 0 },
 				sites: new Float64Array(0),
 				drainage: {
 					direction: world.fields.require(FIELD_FLOW_DIRECTION).data as Float32Array,
 					filled: world.fields.require(FIELD_FILLED_HEIGHT).data as Float32Array,
-					params: waterStep.defaultParams
+					params: waterStep.defaultParams,
+					...(own.spec.kind === 'cube'
+						? { ground: { grid: own.spec, height: ground, landMask: land } }
+						: {})
 				}
 			});
 			expect(
 				lakes!.some((wet) => wet === 1),
 				'has lakes'
 			).toBe(true);
-			const { cellWidth } = asLonLat(height.grid);
 			for (let row = 0; row < gridHeight; row++) {
 				// The rain as it is on the map, not as the walk counted it.
 				let fallen = 0;

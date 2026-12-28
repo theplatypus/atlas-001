@@ -13,22 +13,27 @@ import {
 	GRAPH_PLATE_BOUNDARIES,
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
-	extentHeight,
-	extentWidth
+	extentWidth,
+	spansGlobe
 } from '../../model/types.js';
 import type { ReadonlyWorld } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
 import { regionsOnSphere } from './regions.js';
 import type { RegionAttributes } from './regions.js';
 import { regionOrder } from '../regionRaster.js';
-import { chamferNearest } from '../distanceField.js';
-import { asLonLat, onePanel } from '../../fields/grid.js';
-import { gaussianBlur } from '../vector/smooth.js';
+import { regionSpacing } from '../gridGeometry.js';
+import { blurOn, nearestOn } from '../gridKernels.js';
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
+import { asLonLat } from '../../fields/grid.js';
+import type { LonLatGrid } from '../../fields/lonLatGrid.js';
+import { cross, dot, normalized, unitVector } from '../../geometry/sphericalVoronoi.js';
+import type { Vector } from '../../geometry/sphericalVoronoi.js';
+import { setField } from '../../pipeline/patch.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { smoothstep } from '../noise.js';
 import { acrossBoundary, Lattice } from '../lattice.js';
 import type { Rng } from '../rng.js';
-import { arc, plateVelocity, round } from './plates.js';
+import { arc, plateVelocity, plateVelocityAt, round } from './plates.js';
 import type { PlateAttributes } from './plates.js';
 import { hypot } from '../../geometry/hypot.js';
 
@@ -174,7 +179,8 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 					attributes[a]!,
 					attributes[b]!,
 					plates[plateOf[a]!]!,
-					plates[plateOf[b]!]!
+					plates[plateOf[b]!]!,
+					onSphere
 				);
 				pairs.set(key, motion);
 			}
@@ -182,8 +188,9 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		};
 
 		// --- uplift field ---
-		const grid = asLonLat(cellsField.grid);
-		const { columns: width, rows: height, cellCount: cells, wrapX } = grid;
+		const { grid } = cellsField;
+		const { cellCount: cells } = grid;
+		const onSphere = grid instanceof CubeSphereGrid;
 		const regionCells = cellsField.data;
 		const plateAt = new Int32Array(cells);
 		for (let i = 0; i < cells; i++) {
@@ -194,10 +201,9 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		// remembers which region is across, so the belt spreading from it knows
 		// what it is a belt of.
 		const across = acrossBoundary(grid, plateAt).map((j) => (j < 0 ? -1 : regionCells[j]!));
-		const panel = onePanel(grid);
-		const { distance, source } = chamferNearest((i) => across[i]! >= 0, panel);
+		const { distance, source } = nearestOn(grid, (i) => across[i]! >= 0);
 
-		const spacing = Math.sqrt((extentWidth(extent) * extentHeight(extent)) / order.length);
+		const spacing = regionSpacing(extent, order.length);
 		const belt = Math.max(params.beltWidth, 0.05) * spacing;
 		// Ranges are not the same height all along: some stretches rise to
 		// massifs, others sag to passes.
@@ -227,10 +233,13 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 			shearRaw[i] = motion.shear;
 			seeds.push(i);
 		}
-		const sigma = Math.max(1, (0.5 * spacing) / grid.cellHeight);
-		const weight = gaussianBlur(seedMask, panel, sigma, seeds);
-		const closingAt = gaussianBlur(closingRaw, panel, sigma, seeds);
-		const shearAt = gaussianBlur(shearRaw, panel, sigma, seeds);
+		const sigma = Math.max(
+			1,
+			(0.5 * spacing) / (onSphere ? grid.cellSize : asLonLat(grid).cellHeight)
+		);
+		const weight = blurOn(grid, seedMask, sigma, seeds);
+		const closingAt = blurOn(grid, closingRaw, sigma, seeds);
+		const shearAt = blurOn(grid, shearRaw, sigma, seeds);
 		for (const i of seeds) {
 			const w = weight[i]!;
 			closingAt[i] = w > 1e-6 ? closingAt[i]! / w : 0;
@@ -241,11 +250,12 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 		// Where arc volcanoes may stand: behind ocean-ocean boundaries, on the
 		// plate that does not sink, where the uplift raises the arc.
 		const arcAxis: ArcAxisCell[] = [];
-		for (let row = 0; row < height; row++) {
-			const y = grid.latitude(row);
-			const axisTolerance = 0.6 * Math.max(grid.cellWidth[row]!, grid.cellHeight);
-			for (let col = 0; col < width; col++) {
-				const i = row * width + col;
+		const place: Position = [0, 0];
+		const at: [number, number, number] = [0, 0, 0];
+		for (let row = 0; row < grid.rows; row++) {
+			const axisTolerance = 0.6 * (onSphere ? grid.cellSize : tallestCell(asLonLat(grid), row));
+			for (let col = 0; col < grid.columns; col++) {
+				const i = row * grid.columns + col;
 				const s = source[i]!;
 				const p = plateAt[i]!;
 				if (s < 0 || p < 0) continue;
@@ -280,11 +290,18 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 					belt
 				);
 				if (shape === 0) continue;
-				const x = grid.longitude(col);
-				uplift[i] = shape * (0.6 + 0.4 * along.fbm(x, y, alongParams));
+				let massif: number;
+				if (onSphere) {
+					grid.directionOf(i, at);
+					massif = along.fbmAt(at[0], at[1], at[2], alongParams);
+				} else {
+					grid.lonLatOf(i, place);
+					massif = along.fbm(place[0], place[1], alongParams);
+				}
+				uplift[i] = shape * (0.6 + 0.4 * massif);
 			}
 		}
-		const smoothed = gaussianBlur(uplift, panel, UPLIFT_SMOOTHING);
+		const smoothed = blurOn(grid, uplift, UPLIFT_SMOOTHING);
 		const lattice = new Lattice(grid);
 		const coneRadius = Math.max(ARC_CONE_RADIUS * spacing, ARC_CONE_MIN_CELLS * grid.cellSize);
 		const arcVolcanoes = placeArcVolcanoes(
@@ -328,7 +345,7 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 				world,
 				attributes[first]!,
 				attributes[second]!,
-				wrapX ? extentWidth(extent) : 0
+				spansGlobe(extent) ? extentWidth(extent) : 0
 			);
 			// Neighbours in the triangulation whose shared edge falls outside the
 			// world, or which meet at a single corner, share no border on the map.
@@ -398,8 +415,8 @@ export const tectonicsStep: GenerationStep<TectonicsParams> = {
 			],
 			geometryChanges,
 			fieldChanges: [
-				{ kind: 'setField', fieldId: FIELD_TECTONICS, width, height, extent, data: smoothed },
-				{ kind: 'setField', fieldId: FIELD_ARC_RELIEF, width, height, extent, data: arcRelief }
+				setField(FIELD_TECTONICS, grid, extent, smoothed),
+				setField(FIELD_ARC_RELIEF, grid, extent, arcRelief)
 			],
 			counts: { boundaries: graph.order, arcVolcanoes: arcVolcanoes.length },
 			notes: [
@@ -428,6 +445,7 @@ export function placeArcVolcanoes(
 	coneRadius: number,
 	random: Rng
 ): { cell: number; position: Position; height: number }[] {
+	const reachesPoles = lattice.grid instanceof CubeSphereGrid;
 	const order = axis.slice();
 	for (let k = order.length - 1; k > 0; k--) {
 		const j = random.int(k + 1);
@@ -450,10 +468,12 @@ export function placeArcVolcanoes(
 		const [bx, by] = bucketOf(position[0], position[1]);
 		// A degree of longitude shrinks towards the poles: look as many
 		// buckets east and west as the gap spans there.
-		const span = Math.min(
-			Math.ceil(1 / Math.max(Math.cos((position[1] * Math.PI) / 180), 0.02)),
-			Math.floor(columns / 2)
-		);
+		const half = Math.floor(columns / 2);
+		// Within reach of a pole, a volcano over it can be at any longitude.
+		const overPole = reachesPoles && Math.abs(position[1]) + reach >= 90;
+		const span = overPole
+			? half
+			: Math.min(Math.ceil(1 / Math.max(Math.cos((position[1] * Math.PI) / 180), 0.02)), half);
 		let clear = true;
 		for (let dy = -1; dy <= 1 && clear; dy++) {
 			for (let dx = -span; dx <= span && clear; dx++) {
@@ -526,8 +546,51 @@ function relativeMotion(
 	a: RegionAttributes,
 	b: RegionAttributes,
 	plateA: PlateAttributes,
-	plateB: PlateAttributes
+	plateB: PlateAttributes,
+	onSphere: boolean
 ): PairMotion {
+	const { closing, shear, total } = onSphere
+		? motionAcross(a.site, b.site, plateA, plateB)
+		: motionOnMap(a, b, plateA, plateB);
+	const kind: BoundaryKind =
+		closing > HEAD_ON * total
+			? 'convergent'
+			: closing < -HEAD_ON * total
+				? 'divergent'
+				: 'transform';
+	return { kind, closing, shear };
+}
+
+/** The motion halfway between two sites, worked out where there is no east or north: near a pole too. */
+export function motionAcross(
+	siteA: Position,
+	siteB: Position,
+	plateA: PlateAttributes,
+	plateB: PlateAttributes
+): { closing: number; shear: number; total: number } {
+	const from = unitVector(...siteA);
+	const to = unitVector(...siteB);
+	const middle = normalized([from[0] + to[0], from[1] + to[1], from[2] + to[2]]);
+	// The line between two places of the sphere is square to the middle between them.
+	const across = normalized([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+	const va = plateVelocityAt(plateA, middle);
+	const vb = plateVelocityAt(plateB, middle);
+	const relative: Vector = [va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]];
+	const closing = dot(relative, across);
+	return {
+		closing,
+		shear: Math.abs(dot(relative, cross(middle, across))),
+		total: Math.sqrt(dot(relative, relative))
+	};
+}
+
+/** The same in longitude and latitude, as bounded worlds have it. */
+function motionOnMap(
+	a: RegionAttributes,
+	b: RegionAttributes,
+	plateA: PlateAttributes,
+	plateB: PlateAttributes
+): { closing: number; shear: number; total: number } {
 	const [ax, ay] = a.site ?? a.centroid;
 	const [bx, by] = b.site ?? b.centroid;
 	let dLon = bx - ax;
@@ -546,14 +609,11 @@ function relativeMotion(
 	const ry = vay - vby;
 	const closing = rx * nx + ry * ny;
 	const shear = Math.abs(rx * ny - ry * nx);
-	const total = hypot(rx, ry);
-	const kind: BoundaryKind =
-		closing > HEAD_ON * total
-			? 'convergent'
-			: closing < -HEAD_ON * total
-				? 'divergent'
-				: 'transform';
-	return { kind, closing, shear };
+	return { closing, shear, total: hypot(rx, ry) };
+}
+
+function tallestCell(grid: LonLatGrid, row: number): number {
+	return Math.max(grid.cellWidth[row]!, grid.cellHeight);
 }
 
 /** The border two regions share, as drawn (see `sharedRuns`). */

@@ -12,9 +12,10 @@ import {
 import type { WorldExtent } from '../../model/types.js';
 import type { Position } from '../../geometry/geometry.js';
 import type { Rng } from '../rng.js';
-import { asLonLat } from '../../fields/grid.js';
 import { arc } from './plates.js';
 import { Lattice } from '../lattice.js';
+import { withinLatitude } from '../sampling.js';
+import { latitudeLimitOf } from './controlPoints.js';
 
 const STEP_ID = 'hotspots';
 /**
@@ -86,8 +87,8 @@ export const hotspotsStep: GenerationStep<HotspotsParams> = {
 				counts: { hotspots: 0 }
 			};
 		}
-		const { extent } = world.metadata;
-		const lattice = new Lattice(asLonLat(cellsField.grid));
+		const extent = withinLatitude(world.metadata.extent, latitudeLimitOf(world));
+		const lattice = new Lattice(cellsField.grid);
 		const positions = placeHotspots(
 			extent,
 			Math.max(0, Math.round(params.count)),

@@ -1,6 +1,13 @@
+import { SIDES } from '../../src/lib/world/fields/directions.js';
+import { LonLatGrid } from '../../src/lib/world/fields/lonLatGrid.js';
 import { describe, expect, it } from 'vitest';
-import { createWorld } from '../../src/lib/world/model/world.js';
-import { GLOBE_EXTENT } from '../../src/lib/world/model/world.js';
+import {
+	createWorld,
+	customExtent,
+	GLOBE_EXTENT,
+	WORLD_PRESETS
+} from '../../src/lib/world/model/world.js';
+import { gridFor } from '../../src/lib/world/generation/gridGeometry.js';
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	FIELD_FLOW_ACCUMULATION,
@@ -47,6 +54,44 @@ async function buildPlanet(seed = 'planet'): Promise<World> {
 	await runStale(world);
 	return world;
 }
+
+describe('the grid of a world', () => {
+	it('reaches both poles of a planet, with nearly equal cells', async () => {
+		const world = await buildPlanet();
+		expect(world.metadata.extent).toEqual({ minX: -180, minY: -90, maxX: 180, maxY: 90 });
+		for (const id of world.fields.ids()) {
+			const field = world.fields.require(id);
+			const { spec } = field.grid;
+			// The first climate, which the skeleton keeps, is coarser by a whole number.
+			expect(spec, id).toEqual({ kind: 'cube', size: expect.any(Number) });
+			expect((RESOLUTION / 4) % (spec as { size: number }).size, id).toBe(0);
+			for (const pole of [-90, 90]) expect(Number.isFinite(field.sample(0, pole)), id).toBe(true);
+		}
+		expect(world.fields.require('height').grid.spec).toEqual({
+			kind: 'cube',
+			size: RESOLUTION / 4
+		});
+		// At the resolution the preset asks for.
+		const { extent } = WORLD_PRESETS.find((p) => p.id === 'planet')!;
+		const planet = createWorld({ seed: 'grid', extent });
+		const grid = gridFor(extent, planet.pipeline.stepParams.height!.resolution as number);
+		expect(grid.cellCount).toBe(6 * 384 * 384);
+		const areas = Array.from({ length: grid.cellCount }, (_, i) => grid.areaKm2(i));
+		const most = areas.reduce((a, b) => Math.max(a, b));
+		const least = areas.reduce((a, b) => Math.min(a, b));
+		expect(most / least).toBeLessThanOrEqual(1.42);
+	});
+
+	it('is a raster of its extent for a bounded world', () => {
+		const custom = customExtent({ width: 359, height: 170, centerLon: 0, centerLat: 0 });
+		const bounded = WORLD_PRESETS.filter((p) => p.id !== 'planet').map((p) => p.extent);
+		for (const extent of [...bounded, custom]) {
+			const grid = gridFor(extent, 256);
+			expect(grid).toBeInstanceOf(LonLatGrid);
+			expect((grid as LonLatGrid).extent).toEqual(extent);
+		}
+	});
+});
 
 describe('geographic helpers', () => {
 	it('recognises a world that wraps', () => {
@@ -185,7 +230,7 @@ describe('planet generation', () => {
 	it('keeps the height field continuous across the antimeridian', async () => {
 		const world = await buildPlanet();
 		const height = world.fields.require(FIELD_HEIGHT);
-		const width = height.width;
+		const { grid } = height;
 
 		// Compared as distributions rather than cell by cell: a coastline is a
 		// genuine cliff wherever it falls, so a single step across the seam says
@@ -193,12 +238,16 @@ describe('planet generation', () => {
 		// up as steps far outside the range the field produces everywhere else.
 		const interior: number[] = [];
 		const seam: number[] = [];
-		for (let row = 0; row < height.height; row++) {
-			seam.push(Math.abs(height.get(row, 0) - height.get(row, width - 1)));
-			for (let col = 1; col < width; col++) {
-				interior.push(Math.abs(height.get(row, col) - height.get(row, col - 1)));
+		const longitude = (i: number): number => grid.lonLatOf(i, [0, 0])[0];
+		for (let i = 0; i < grid.cellCount; i++) {
+			for (const d of SIDES) {
+				const j = grid.neighbour(i, d);
+				if (j < i) continue;
+				const over = Math.abs(longitude(i) - longitude(j)) > 180;
+				(over ? seam : interior).push(Math.abs(height.data[i]! - height.data[j]!));
 			}
 		}
+		expect(seam.length).toBeGreaterThan(30);
 		const percentile = (values: number[], p: number): number => {
 			const sorted = values.slice().sort((a, b) => a - b);
 			return sorted[Math.floor(p * (sorted.length - 1))]!;
@@ -212,21 +261,22 @@ describe('planet generation', () => {
 		const world = await buildPlanet();
 		const accumulation = world.fields.require(FIELD_FLOW_ACCUMULATION);
 		const mask = world.fields.require(FIELD_LAND_MASK);
-		const width = accumulation.width;
+		const { grid } = accumulation;
 		// Land on the seam must carry flow from beyond it, not start fresh there.
 		let seamLand = 0;
 		let seamFlow = 0;
-		for (let row = 0; row < accumulation.height; row++) {
-			for (const col of [0, width - 1]) {
-				const x = accumulation.extent.minX + ((col + 0.5) / width) * 360;
-				const y =
-					accumulation.extent.minY +
-					((row + 0.5) / accumulation.height) *
-						(accumulation.extent.maxY - accumulation.extent.minY);
-				if (mask.sample(x, y) < 0.5) continue;
-				seamLand += 1;
-				if (accumulation.get(row, col) > 1) seamFlow += 1;
-			}
+		const at: [number, number] = [0, 0];
+		for (let i = 0; i < grid.cellCount; i++) {
+			const [x, y] = grid.lonLatOf(i, at);
+			const column = i % grid.columns;
+			const onSeam =
+				grid instanceof LonLatGrid
+					? column === 0 || column === grid.columns - 1
+					: (180 - Math.abs(x)) * Math.cos((y * Math.PI) / 180) < grid.cellSize;
+			if (!onSeam) continue;
+			if (mask.sample(x, y) < 0.5) continue;
+			seamLand += 1;
+			if (accumulation.data[i]! > 1) seamFlow += 1;
 		}
 		expect(seamLand).toBeGreaterThan(0);
 		expect(seamFlow / seamLand).toBeGreaterThan(0.2);

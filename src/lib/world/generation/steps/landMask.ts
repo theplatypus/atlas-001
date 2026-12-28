@@ -9,17 +9,26 @@ import {
 	GRAPH_REGIONS
 } from '../../model/types.js';
 import type { World, WorldExtent } from '../../model/types.js';
-import { extentHeight, extentWidth } from '../../model/types.js';
-import { asLonLat, gridOf, lonLatGrid, onePanel } from '../../fields/grid.js';
+import { extentHeight, extentWidth, spansGlobe } from '../../model/types.js';
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
+import { asLonLat, gridOf } from '../../fields/grid.js';
 import type { GridSpec } from '../../fields/grid.js';
+import type { LonLatGrid } from '../../fields/lonLatGrid.js';
+import { GLOBE_EXTENT } from '../../model/planetGrid.js';
+import { setField } from '../../pipeline/patch.js';
 import type { RegionAttributes } from './regions.js';
 import { edgeSink, edgeWidth } from '../closedEdges.js';
 import { smoothstep, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import type { SurfaceNoise } from '../surfaceNoise.js';
-import { fieldDimensions, gridResolution, usableOctaves } from '../gridGeometry.js';
-import { gaussianBlur } from '../vector/smooth.js';
-import { rasterizeRegions, regionOrder, warpedSourceRows } from '../regionRaster.js';
+import { regionSpacing, usableOctaves, worldGrid } from '../gridGeometry.js';
+import { blurOn } from '../gridKernels.js';
+import {
+	rasterizeRegions,
+	regionOrder,
+	warpedSourceRows,
+	warpedSourcesOnSphere
+} from '../regionRaster.js';
 import { rngFromString } from '../rng.js';
 import { onePass, runRows } from '../../parallel/rows.js';
 import {
@@ -96,6 +105,8 @@ export interface LandMaskParams extends Record<string, unknown> {
 export interface ContinentSampler {
 	/** Continental elevation proxy in [0, 1]; compare against sea level. */
 	(x: number, y: number): number;
+	/** The same at a direction from a planet's middle. */
+	at(x: number, y: number, z: number): number;
 }
 
 /**
@@ -119,18 +130,22 @@ export function createContinentSampler(
 	// applies to a bounded region.
 	const bounded = !noise.spherical;
 
-	return (x: number, y: number): number => {
-		const raw = noise.fbm(x, y, {
-			octaves: params.octaves,
-			frequency,
-			persistence: params.persistence,
-			lacunarity: params.lacunarity
-		});
-		// A planet has no edges to sink, but the bias still has to go
-		// somewhere: without it the field's midpoint sits above sea level and
-		// three quarters of the globe is land. Spread evenly, it leaves about
-		// a third, close to Earth's.
-		if (!bounded) return Math.max(0, toUnit(raw) - params.continentBias * PLANET_BIAS);
+	const fbm = {
+		octaves: params.octaves,
+		frequency,
+		persistence: params.persistence,
+		lacunarity: params.lacunarity
+	};
+	// A planet has no edges to sink, but the bias still has to go
+	// somewhere: without it the field's midpoint sits above sea level and
+	// three quarters of the globe is land. Spread evenly, it leaves about
+	// a third, close to Earth's.
+	const onPlanet = (raw: number): number =>
+		Math.max(0, toUnit(raw) - params.continentBias * PLANET_BIAS);
+
+	const sample = (x: number, y: number): number => {
+		const raw = noise.fbm(x, y, fbm);
+		if (!bounded) return onPlanet(raw);
 		const u = (x - centerX) / halfWidth;
 		const v = (y - centerY) / halfHeight;
 		// Normalized elliptical radius: 0 at the centre, 1 at the corners.
@@ -138,6 +153,9 @@ export function createContinentSampler(
 		const edge = smoothstep(0.3, 1, radius);
 		return Math.max(0, toUnit(raw) - params.continentBias * edge);
 	};
+	return Object.assign(sample, {
+		at: (x: number, y: number, z: number) => onPlanet(noise.fbmAt(x, y, z, fbm))
+	});
 }
 
 /**
@@ -301,9 +319,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 
 		const extent = world.metadata.extent;
 		// Octaves finer than the raster can hold would only add aliasing.
-		const resolution = gridResolution(world);
-		const maskDims = fieldDimensions(extent, resolution);
-		const grid = lonLatGrid(extent, maskDims.width, maskDims.height);
+		const grid = worldGrid(world);
 		const { cellSize, columns, rows, cellCount: cells } = grid;
 		const octaves = usableOctaves(params.octaves, params.noiseScale, params.lacunarity, cellSize);
 		const sample = createContinentSampler(
@@ -322,7 +338,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		// have run off the map ends one region short of it instead, on a coast
 		// bent and roughened like any other - rather than on the straight cut
 		// of the frame.
-		const closed = params.closedEdges === true && !grid.wrapX;
+		const closed = params.closedEdges === true && !spansGlobe(extent);
 		const onEdge = closed ? edgeRegions(owner, columns, rows, order) : new Set<string>();
 
 		// --- region classification ---
@@ -365,9 +381,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		// Whether each cell's region is land, smoothed below so the coast
 		// rounds the corners of the cells it follows.
 		const roughness = Math.max(0, params.coastRoughness);
-		const spacing = Math.sqrt(
-			(extentWidth(extent) * extentHeight(extent)) / Math.max(regions.order, 1)
-		);
+		const spacing = regionSpacing(extent, regions.order);
 
 		// The noise of every cell: the continent's, the border warp's and the
 		// coast detail's, by bands of rows on the row pool if there is one.
@@ -377,6 +391,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			continentSeed: context.rng.namespaceFor(STEP_ID),
 			warpXSeed: context.rng.namespaceFor(`${STEP_ID}::warpX`),
 			warpYSeed: context.rng.namespaceFor(`${STEP_ID}::warpY`),
+			warpZSeed: context.rng.namespaceFor(`${STEP_ID}::warpZ`),
 			detailSeed: context.rng.namespaceFor(`${STEP_ID}::coast`),
 			warpReach: roughness * BORDER_WARP * spacing,
 			spacing
@@ -437,7 +452,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 			const cut = drawCuts(candidates, order, amount, context.rng);
 			if (cut.length > 0) {
 				const cuts = cutsFor(cut, landmassOf);
-				const distance = straitDistance(raster, cuts, grid.columnDegrees, grid.cellHeight);
+				const distance = straitDistance(raster, cuts);
 				const halfWidth = straitReach(params.straitWidth ?? 0, cellSize);
 				openStraits(regionLand, raster, cuts, distance, halfWidth);
 				strait = { cuts, distance, halfWidth };
@@ -450,7 +465,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 				});
 			}
 		}
-		const shaped = gaussianBlur(regionLand, onePanel(grid), REGION_SMOOTHING);
+		const shaped = blurOn(grid, regionLand, REGION_SMOOTHING);
 
 		// Detail at a few cells' scale, so the coast has capes and bays of its
 		// own instead of being only the outline of the regions.
@@ -465,7 +480,7 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 				? edgeWidth(extent, regions.order)
 				: 0;
 		for (let i = 0; i < cells; i++) {
-			const sunk = edgeReach > 0 ? edgeSink(grid, i, edgeReach) : 0;
+			const sunk = edgeReach > 0 ? edgeSink(asLonLat(grid), i, edgeReach) : 0;
 			const value =
 				influence * (shaped[i]! - 0.5) +
 				((1 - influence) * (0.5 * relief[i]!)) / Math.max(reach, 1e-9) +
@@ -500,30 +515,9 @@ export const landMaskStep: GenerationStep<LandMaskParams> = {
 		return {
 			graphChanges,
 			fieldChanges: [
-				{
-					kind: 'setField',
-					fieldId: FIELD_LAND_MASK,
-					width: columns,
-					height: rows,
-					extent,
-					data
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_REGION_CELLS,
-					width: columns,
-					height: rows,
-					extent,
-					data: regionCells
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_LAND_POTENTIAL,
-					width: columns,
-					height: rows,
-					extent,
-					data: potential
-				}
+				setField(FIELD_LAND_MASK, grid, extent, data),
+				setField(FIELD_REGION_CELLS, grid, extent, regionCells),
+				setField(FIELD_LAND_POTENTIAL, grid, extent, potential)
 			],
 			counts:
 				amount > 0
@@ -543,6 +537,8 @@ export interface LandMaskRowsShared {
 	continentSeed: string;
 	warpXSeed: string;
 	warpYSeed: string;
+	/** A place on a planet is moved in three directions, and brought back to the ground. */
+	warpZSeed: string;
 	detailSeed: string;
 	/** How far borders are bent, and the spacing of regions, in world units. */
 	warpReach: number;
@@ -560,22 +556,24 @@ export function landMaskRows(
 	to: number,
 	memo: Map<string, unknown>
 ): Record<string, Float32Array | Float64Array | Int32Array> {
-	const grid = asLonLat(gridOf(shared.grid));
-	const { extent, columns } = grid;
+	const grid = gridOf(shared.grid);
+	const { columns } = grid;
 	const { params } = shared;
+	const onSphere = grid instanceof CubeSphereGrid;
+	const extent = onSphere ? GLOBE_EXTENT : asLonLat(grid).extent;
 	let noise = memo.get('noise') as
-		| { sample: ContinentSampler; warpX: SurfaceNoise; warpY: SurfaceNoise; detail: SurfaceNoise }
+		| {
+				sample: ContinentSampler;
+				warp: [SurfaceNoise, SurfaceNoise, SurfaceNoise];
+				detail: SurfaceNoise;
+		  }
 		| undefined;
 	if (!noise) {
+		const from = (seed: string) => createSurfaceNoise(rngFromString(seed), extent);
 		noise = {
-			sample: createContinentSampler(
-				createSurfaceNoise(rngFromString(shared.continentSeed), extent),
-				extent,
-				params
-			),
-			warpX: createSurfaceNoise(rngFromString(shared.warpXSeed), extent),
-			warpY: createSurfaceNoise(rngFromString(shared.warpYSeed), extent),
-			detail: createSurfaceNoise(rngFromString(shared.detailSeed), extent)
+			sample: createContinentSampler(from(shared.continentSeed), extent, params),
+			warp: [from(shared.warpXSeed), from(shared.warpYSeed), from(shared.warpZSeed)],
+			detail: from(shared.detailSeed)
 		};
 		memo.set('noise', noise);
 	}
@@ -588,28 +586,31 @@ export function landMaskRows(
 		persistence: 0.5,
 		lacunarity: 2
 	};
+	const at: [number, number, number] = [0, 0, 0];
 	for (let row = from; row < to; row++) {
-		const y = grid.latitude(row);
+		const y = onSphere ? 0 : asLonLat(grid).latitude(row);
 		let most = 0;
 		for (let col = 0; col < columns; col++) {
 			const o = (row - from) * columns + col;
-			const x = grid.longitude(col);
-			const above = noise.sample(x, y) - params.seaLevel;
+			let above: number;
+			if (onSphere) {
+				grid.directionOf(row * columns + col, at);
+				above = noise.sample.at(at[0], at[1], at[2]) - params.seaLevel;
+				detail[o] = noise.detail.fbmAt(at[0], at[1], at[2], detailParams);
+			} else {
+				const x = (grid as LonLatGrid).longitude(col);
+				above = noise.sample(x, y) - params.seaLevel;
+				detail[o] = noise.detail.fbm(x, y, detailParams);
+			}
 			relief[o] = above;
 			most = Math.max(most, Math.abs(above));
-			detail[o] = noise.detail.fbm(x, y, detailParams);
 		}
 		reach[row - from] = most;
 	}
-	const sources = warpedSourceRows(
-		grid,
-		shared.warpReach,
-		shared.spacing,
-		noise.warpX,
-		noise.warpY,
-		from,
-		to
-	);
+	const { warpReach, spacing } = shared;
+	const sources = onSphere
+		? warpedSourcesOnSphere(grid, warpReach, spacing, noise.warp, from, to)
+		: warpedSourceRows(asLonLat(grid), warpReach, spacing, noise.warp[0], noise.warp[1], from, to);
 	return { relief, reach, sources, detail };
 }
 
@@ -669,7 +670,7 @@ export function keepContinentalIslandsApart(world: World): void {
 	});
 	if (groups === 0) return;
 
-	const grid = asLonLat(regionCells.grid);
+	const { grid } = regionCells;
 	const raster = { cells: Int32Array.from(regionCells.data), grid };
 	const landmassOf = landmasses(countEdges(raster, land), land);
 	// A group whose regions were all made sea since has nothing left to keep
@@ -689,7 +690,7 @@ export function keepContinentalIslandsApart(world: World): void {
 		potential.data,
 		raster,
 		cuts,
-		straitDistance(raster, cuts, grid.columnDegrees, grid.cellHeight),
+		straitDistance(raster, cuts),
 		halfWidth,
 		grid.cellSize
 	);

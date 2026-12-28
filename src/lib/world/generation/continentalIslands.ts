@@ -9,9 +9,11 @@
  * field before the blur, and runs the separation pass on the thresholded mask.
  */
 import { SIDES } from '../fields/directions.js';
-import { onePanel } from '../fields/grid.js';
+import { CubeSphereGrid } from '../fields/cubeSphere.js';
+import { asLonLat, onePanel } from '../fields/grid.js';
 import type { FieldGrid } from '../fields/grid.js';
 import { chamferDistance } from './distanceField.js';
+import { distanceOn } from './gridKernels.js';
 
 /** The most regions a continental island is made of. */
 export const MAX_GROUP_REGIONS = 3;
@@ -69,6 +71,15 @@ export function countEdges(raster: RegionRaster, land: ArrayLike<boolean>): Edge
 			else shared[b]!.set(a, (shared[b]!.get(a) ?? 0) + 1);
 		}
 	};
+	if (grid instanceof CubeSphereGrid) {
+		// Rows turn from face to face, so each edge is counted from its first cell.
+		for (let i = 0; i < grid.cellCount; i++)
+			for (const d of SIDES) {
+				const j = grid.neighbour(i, d);
+				if (j > i) pair(cells[i]!, cells[j]!);
+			}
+		return { regionCount, shared, boundary, sea };
+	}
 	// Each edge once: with the next cell along the row, then the next row's.
 	for (let i = 0; i < grid.cellCount; i++) {
 		const here = cells[i]!;
@@ -317,15 +328,11 @@ function restOf(cuts: IslandCuts, region: number, group: number): boolean {
 
 /**
  * Distance, in world units, from the border between each cut group and the
- * rest of its landmass: the cells on either side of it, as 4-neighbours. Cells
- * count as `cellWidth` wide at every latitude.
+ * rest of its landmass: the cells on either side of it, as 4-neighbours. On a
+ * raster cells count as wide at every latitude; on a cube-sphere it is the
+ * distance over the ground.
  */
-export function straitDistance(
-	raster: RegionRaster,
-	cuts: IslandCuts,
-	cellWidth: number,
-	cellHeight: number
-): Float32Array {
+export function straitDistance(raster: RegionRaster, cuts: IslandCuts): Float32Array {
 	const { cells, grid } = raster;
 	const seed = new Uint8Array(grid.cellCount);
 	for (let i = 0; i < seed.length; i++) {
@@ -344,7 +351,10 @@ export function straitDistance(
 			if (group >= 0 || otherGroup >= 0) seed[i] = 1;
 		}
 	}
-	return chamferDistance((i) => seed[i] === 1, { ...onePanel(grid), cellWidth, cellHeight });
+	const isSeed = (i: number) => seed[i] === 1;
+	if (grid instanceof CubeSphereGrid) return distanceOn(grid, isSeed);
+	const { columnDegrees: cellWidth, cellHeight } = asLonLat(grid);
+	return chamferDistance(isSeed, { ...onePanel(grid), cellWidth, cellHeight });
 }
 
 /**

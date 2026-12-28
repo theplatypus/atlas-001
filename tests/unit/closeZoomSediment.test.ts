@@ -1,3 +1,4 @@
+import { rasterSpec } from '../../src/lib/world/fields/grid.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createWorld, setStepParameter, WORLD_PRESETS } from '../../src/lib/world/model/world.js';
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
@@ -29,7 +30,7 @@ const place = async (deposition?: number): Promise<Place> => {
 	if (deposition !== undefined) setStepParameter(world, 'height', 'deposition', deposition);
 	await runStale(world);
 	const snapshot = snapshotForDetail(world);
-	const cell = (extent.maxX - extent.minX) / snapshot.height!.grid.width;
+	const cell = (extent.maxX - extent.minX) / rasterSpec(snapshot.height!.grid).width;
 	const { curves, seed, variation, target, base } = snapshot.skeleton!;
 	const prepared = prepareSkeleton(curves, { extent, seed, variation });
 	const floor = { blend: 1, bed: 0, channel: 0 };
@@ -67,7 +68,7 @@ const clear = ({ valleys, detail, channel }: Place, x: number, y: number): boole
 function* cellsWith(thickness: number) {
 	const { sediment, height } = filled.snapshot;
 	const { data, grid } = sediment!;
-	const { width, height: rows, extent } = grid;
+	const { width, height: rows, extent } = rasterSpec(grid);
 	for (let k = 0; k < data.length; k++) {
 		const i = (k * 7919) % data.length;
 		if (!(data[i]! >= thickness) || !(height!.data[i]! > 5)) continue;
@@ -169,7 +170,7 @@ describe('sediment at close zoom', () => {
 			skeleton: { ...rest.skeleton!, finishingErosion: false }
 		});
 		const { data, grid } = sediment!;
-		const { width, height, extent } = grid;
+		const { width, height, extent } = rasterSpec(grid);
 		let checked = 0;
 		for (let k = 0; k < data.length && checked < 1000; k++) {
 			const i = (k * 7919) % data.length;

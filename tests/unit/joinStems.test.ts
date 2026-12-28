@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Position } from '../../src/lib/world/geometry/geometry.js';
+import { flatGround } from '../../src/lib/world/generation/rivers/ground.js';
 import { joinStems } from '../../src/lib/world/generation/rivers/joinStems.js';
 import type { Stem } from '../../src/lib/world/generation/rivers/joinStems.js';
 import { splitStems } from '../../src/lib/world/generation/rivers/splitStems.js';
@@ -33,7 +34,7 @@ function network(rivers: River[], span = 0) {
 		routed,
 		flow
 	}));
-	const joined = joinStems(stems, 1, span, (line, end) => [...line.slice(0, -1), end]);
+	const joined = joinStems(stems, 1, flatGround(span), (line, end) => [...line.slice(0, -1), end]);
 	const water: number[] = [];
 	const height: number[] = [];
 	const courses: StemCourse[] = rivers.map((river) => {
@@ -55,7 +56,7 @@ function network(rivers: River[], span = 0) {
 		new Map(),
 		(k) => stems[k]!.key,
 		1,
-		span
+		flatGround(span)
 	);
 	const nodes = new Map(split.nodes.map((n) => [n.id, n]));
 	const reaches = split.reaches.map((r) => ({ id: `${r.from}>${r.to}`, ...r }));

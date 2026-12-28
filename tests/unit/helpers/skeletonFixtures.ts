@@ -1,3 +1,4 @@
+import { cubeSphereGrid } from '../../../src/lib/world/fields/grid.js';
 import { climateStep } from '../../../src/lib/world/generation/steps/climate.js';
 import type { ClimateParams } from '../../../src/lib/world/generation/climate/types.js';
 import { heightStep } from '../../../src/lib/world/generation/steps/height.js';
@@ -78,14 +79,53 @@ export function beltInput(options: BeltOptions = {}): SkeletonInput {
 	};
 }
 
+/** The meridian a planet's belt runs up, over the pole and down the far side of. */
+export const PLANET_BELT_LONGITUDE = 40;
+const PLANET_EXTENT: WorldExtent = { minX: -180, minY: -90, maxX: 180, maxY: 90 };
+
+/**
+ * A planet on the cube-sphere, all land, with one belt along a great circle:
+ * from 20 degrees south up a meridian beside the edge between two faces, over
+ * the north pole, and down to 60 degrees on the other side.
+ */
+export function planetBeltInput(options: BeltOptions = {}): SkeletonInput {
+	const resolution = 512;
+	const grid = cubeSphereGrid(resolution / 4);
+	const tectonics = new Float32Array(grid.cellCount);
+	const lambda = (PLANET_BELT_LONGITUDE * Math.PI) / 180;
+	const degrees = 180 / Math.PI;
+	for (let i = 0; i < tectonics.length; i++) {
+		const [x, y, z] = grid.directionOf(i, [0, 0, 0]);
+		const beside = Math.asin(y * Math.cos(lambda) - x * Math.sin(lambda)) * degrees;
+		const along = Math.atan2(z, x * Math.cos(lambda) + y * Math.sin(lambda)) * degrees;
+		if (along < -20 || along > 120) continue;
+		tectonics[i] =
+			(options.uplift ?? 0.6) * Math.exp(-((beside / (options.halfWidth ?? 1.6)) ** 2));
+	}
+	const { columns, rows } = grid;
+	const input = beltInput({ ...options, extent: PLANET_EXTENT });
+	return {
+		...input,
+		landMask: new Float32Array(grid.cellCount).fill(1),
+		landMaskWidth: columns,
+		landMaskHeight: rows,
+		tectonics,
+		tectonicsWidth: columns,
+		tectonicsHeight: rows,
+		heightParams: { ...input.heightParams, resolution }
+	};
+}
+
 /**
  * Shares of valley length, for the valleys of the given orders, lying within
- * 30 degrees of the belt's direction (east-west) and of its normal.
+ * 30 degrees of the belt's direction and of its normal. Without `across`,
+ * the belt runs east-west; a planet's runs north and south.
  */
 export function directionShares(
 	valleys: SkeletonValleys,
 	keep: (order: number) => boolean,
-	inBelt: (y: number) => boolean = (y) => Math.abs(y - BELT_LATITUDE) < 1.5
+	inBelt: (y: number, x: number) => boolean = (y) => Math.abs(y - BELT_LATITUDE) < 1.5,
+	northward = false
 ): { along: number; across: number; length: number } {
 	let along = 0;
 	let across = 0;
@@ -93,11 +133,11 @@ export function directionShares(
 	for (let a = 0; a < valleys.count; a++) {
 		const d = valleys.down[a]!;
 		if (d < 0 || !keep(valleys.order[a]!)) continue;
-		if (!inBelt((valleys.y[a]! + valleys.y[d]!) / 2)) continue;
+		if (!inBelt((valleys.y[a]! + valleys.y[d]!) / 2, valleys.x[a]!)) continue;
 		const [dx, dy] = offsetKm(valleys.x[d]!, valleys.y[d]!, valleys.x[a]!, valleys.y[a]!);
 		const l = Math.hypot(dx, dy);
 		if (l === 0) continue;
-		const c = Math.abs(dx) / l;
+		const c = Math.abs(northward ? dy : dx) / l;
 		if (c >= Math.cos(Math.PI / 6)) along += l;
 		if (c <= 0.5) across += l;
 		length += l;

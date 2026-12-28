@@ -1,6 +1,7 @@
 import { burnValleys } from '../../skeleton/burn.js';
 import { skeletonCurves } from '../../skeleton/curves.js';
 import type { GenerationStep } from '../../pipeline/step.js';
+import { setField } from '../../pipeline/patch.js';
 import type { WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_FLOW_ACCUMULATION,
@@ -15,7 +16,6 @@ import {
 	FIELD_FLOW_DIRECTION,
 	FIELD_HEIGHT
 } from '../../model/types.js';
-import { asLonLat } from '../../fields/grid.js';
 import { getFlowGenerator } from '../flow/generator.js';
 import type { FlowParams } from '../flow/types.js';
 import { hashString } from '../rng.js';
@@ -125,7 +125,7 @@ export const flowStep: GenerationStep<FlowParams> = {
 		const ridges = world.graphs.get(GRAPH_SKELETON_RIDGES);
 		const burned =
 			valleys && ridges && valleys.order > 0
-				? burnValleys(skeletonCurves(valleys, ridges), asLonLat(height.grid))
+				? burnValleys(skeletonCurves(valleys, ridges), height.grid)
 				: undefined;
 		const generator = getFlowGenerator();
 		const output = await generator.generate({
@@ -138,42 +138,16 @@ export const flowStep: GenerationStep<FlowParams> = {
 			...(burned ? { burn: burned.bed, route: burned.route } : {})
 		});
 
-		const extent = world.metadata.extent;
+		const { extent } = world.metadata;
+		const store = (fieldId: string, data: Float32Array) =>
+			setField(fieldId, height.grid, extent, data);
 		return {
 			fieldChanges: [
-				{
-					kind: 'setField',
-					fieldId: FIELD_FLOW_DIRECTION,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.direction
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_FLOW_ACCUMULATION,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.accumulation
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_FILLED_HEIGHT,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.filled
-				},
+				store(FIELD_FLOW_DIRECTION, output.direction),
+				store(FIELD_FLOW_ACCUMULATION, output.accumulation),
+				store(FIELD_FILLED_HEIGHT, output.filled),
 				output.diffuse
-					? {
-							kind: 'setField',
-							fieldId: FIELD_FLOW_DIFFUSE,
-							width: output.width,
-							height: output.height,
-							extent,
-							data: output.diffuse
-						}
+					? store(FIELD_FLOW_DIFFUSE, output.diffuse)
 					: { kind: 'removeField', fieldId: FIELD_FLOW_DIFFUSE }
 			],
 			counts: {

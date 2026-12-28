@@ -18,6 +18,8 @@ import { pointInRing, ringBounds } from '../geometry/geometry.js';
 import { quantize } from '../geometry/simplify.js';
 import type { RegionId } from './ids.js';
 import { isRidgeAnchorId, isValleyAnchorId } from './ids.js';
+import { CubeSphereGrid } from '../fields/cubeSphere.js';
+import { cellsInRing } from '../generation/regionRaster.js';
 import { plateMotion } from '../generation/steps/plates.js';
 import { keepContinentalIslandsApart } from '../generation/steps/landMask.js';
 import type { PlateAttributes } from '../generation/steps/plates.js';
@@ -39,11 +41,15 @@ function stampLandMask(world: World, regionId: RegionId, land: boolean): void {
 
 	const ring = (geometry as PolygonGeometry).coordinates[0];
 	if (!ring || ring.length < 4) return;
+	const value = land ? 1 : 0;
+	if (mask.grid instanceof CubeSphereGrid) {
+		cellsInRing(mask.grid, ring as Position[], (i) => (mask.data[i] = value));
+		return;
+	}
 	const bounds = ringBounds(ring as Position[]);
 	const { minX, minY, maxX, maxY } = mask.extent;
 	const spanX = maxX - minX || 1;
 	const spanY = maxY - minY || 1;
-	const value = land ? 1 : 0;
 
 	// Only scan the rows and columns the polygon can reach.
 	const colStart = Math.max(0, Math.floor(((bounds.minX - minX) / spanX) * mask.width) - 1);
@@ -70,6 +76,7 @@ function stampLandMask(world: World, regionId: RegionId, land: boolean): void {
  * is a normal outcome for a replayed edit, not an error.
  */
 export function applyEditToWorld(world: World, edit: WorldEdit): boolean {
+	if (edit.lost) return false;
 	switch (edit.kind) {
 		case 'addControlPoint': {
 			const graph = world.graphs.get(GRAPH_CONTROL_POINTS);

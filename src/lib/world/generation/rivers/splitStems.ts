@@ -1,8 +1,8 @@
 import type { Position } from '../../geometry/geometry.js';
 import { arcDistance } from '../../model/types.js';
-import { lengthBetween, lineBetween, pointAt } from './joinStems.js';
+import type { Ground } from './ground.js';
+import { lineBetween } from './joinStems.js';
 import type { JoinedStems, Stem } from './joinStems.js';
-import { hypot } from '../../geometry/hypot.js';
 
 /** The cells a stem's water runs through, as flow routing found them. */
 export interface StemCourse {
@@ -76,7 +76,7 @@ export function splitStems(
 	/** The node a stem starts from. */
 	sourceOf: (stem: number) => string,
 	cell: number,
-	span: number
+	ground: Ground
 ): { nodes: SplitNode[]; reaches: SplitReach[]; apexes: Map<number, { id: string; at: number }> } {
 	interface Cut {
 		at: number;
@@ -85,6 +85,7 @@ export function splitStems(
 		step: number;
 		id: string;
 	}
+	const { lengthBetween, pointAt } = ground;
 	const { stems: placed, order } = joined;
 	/** The stem routing had run through each node. */
 	const stemOf = new Map<string, number>();
@@ -127,9 +128,7 @@ export function splitStems(
 		let best = from;
 		let least = Infinity;
 		for (let i = from; i <= to; i++) {
-			let dx = path[i]![0] - point[0];
-			if (span > 0) dx -= span * Math.round(dx / span);
-			const d = hypot(dx, path[i]![1] - point[1]);
+			const d = ground.apart(path[i]!, point);
 			if (d < least) {
 				least = d;
 				best = i;
@@ -269,7 +268,7 @@ export function splitStems(
 			[start, a]: [number, number],
 			[end, b]: [number, number]
 		): void => {
-			const drawn = lineBetween(line, start, end);
+			const drawn = lineBetween(ground, line, start, end);
 			let length = 0;
 			let count = 0;
 			for (let i = a; i <= b; i++) {

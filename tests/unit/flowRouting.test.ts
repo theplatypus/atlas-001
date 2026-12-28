@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createWorld, setStepParameter, WORLD_PRESETS } from '../../src/lib/world/model/world.js';
-import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
+import { orderedSteps, runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
 import {
 	FIELD_FILLED_HEIGHT,
 	FIELD_FLOW_ACCUMULATION,
@@ -22,7 +22,7 @@ import {
 import { burnValleys } from '../../src/lib/world/skeleton/burn.js';
 import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
 import type { FlowInput } from '../../src/lib/world/generation/flow/types.js';
-import { asLonLat, lonLatGrid } from '../../src/lib/world/fields/grid.js';
+import { lonLatGrid } from '../../src/lib/world/fields/grid.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
 import { computeFlow as referenceFlow } from './fixtures/computeFlowReference.js';
 
@@ -114,13 +114,17 @@ describe('water split among lower neighbours', () => {
 
 describe.each([
 	['region', 'bench-1'],
-	['continent', 'bench-1']
+	['continent', 'bench-1'],
+	['planet', 'bench-1']
 ])('diffuse flow (%s %s)', (preset, seed) => {
 	const generated = async (diffuseFlow: number): Promise<World> => {
 		const extent = WORLD_PRESETS.find((p) => p.id === preset)!.extent;
 		const world = createWorld({ seed, extent });
 		setStepParameter(world, 'flow', 'diffuseFlow', diffuseFlow);
-		await runStale(world);
+		for (const step of orderedSteps()) {
+			await runStep(world, step.id);
+			if (step.id === 'flow') break;
+		}
 		return world;
 	};
 	let spread: World;
@@ -146,18 +150,18 @@ describe.each([
 	});
 
 	it('spreads only from open ground with no channel, and keeps channels to one way', () => {
-		const { extent, grid } = spread.fields.require(FIELD_HEIGHT);
+		const { grid } = spread.fields.require(FIELD_HEIGHT);
 		const elevation = data(spread, FIELD_HEIGHT) as Float32Array;
 		const filled = data(spread, FIELD_FILLED_HEIGHT);
 		const accumulation = data(spread, FIELD_FLOW_ACCUMULATION);
 		const direction = data(spread, FIELD_FLOW_DIRECTION);
 		const diffuse = data(spread, FIELD_FLOW_DIFFUSE);
-		const channel = channelCells(extent, elevation.length, 0.3);
+		const channel = channelCells(grid, 0.3);
 		const curves = skeletonCurves(
 			spread.graphs.require(GRAPH_SKELETON_VALLEYS),
 			spread.graphs.require(GRAPH_SKELETON_RIDGES)
 		);
-		const { bed } = burnValleys(curves, asLonLat(grid));
+		const { bed } = burnValleys(curves, grid);
 		let spreading = 0;
 		for (let i = 0; i < elevation.length; i++) {
 			if (elevation[i]! <= 0) {

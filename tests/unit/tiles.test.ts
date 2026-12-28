@@ -1,3 +1,4 @@
+import { rasterSpec } from '../../src/lib/world/fields/grid.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createWorld } from '../../src/lib/world/model/world.js';
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
@@ -164,7 +165,7 @@ const plain = { contourInterval: 0, indexEvery: 4 };
 const lakeShores = (of: World, d: WorldDetail): Position[] => {
 	const { field } = storedLakes(of)!;
 	const { data, grid } = field;
-	const { extent, width, height } = grid;
+	const { extent, width, height } = rasterSpec(grid);
 	const cellX = (extent.maxX - extent.minX) / width;
 	const out: Position[] = [];
 	data.forEach((v, i) => {
@@ -309,7 +310,7 @@ describe('water in tiles', () => {
 
 	it('draws no contour across a lake, at level 6 and at far zoom', () => {
 		const lakes = storedLakes(icy)!;
-		const { extent, width, height } = lakes.field.grid;
+		const { extent, width, height } = rasterSpec(lakes.field.grid);
 		const centre = (i: number): Position => [
 			extent.minX + (((i % width) + 0.5) / width) * (extent.maxX - extent.minX),
 			extent.minY + ((Math.floor(i / width) + 0.5) / height) * (extent.maxY - extent.minY)
@@ -652,12 +653,12 @@ describe('relief tiles', () => {
 	it('cover the cold one of two equal summits in snow and leave the warm one rock', () => {
 		const snapshot = snapshotForDetail(world);
 		const field = snapshot.height!;
-		const { minX, maxX } = field.grid.extent;
+		const { minX, maxX } = rasterSpec(field.grid).extent;
 		const middle = (minX + maxX) / 2;
 		// A high flat plateau, all land; its summer temperature cold in the west, mild in the east.
-		const summer = new Float32Array(field.grid.width * field.grid.height).map((_, i) =>
-			i % field.grid.width < field.grid.width / 2 ? -8 : 5
-		);
+		const summer = new Float32Array(
+			rasterSpec(field.grid).width * rasterSpec(field.grid).height
+		).map((_, i) => (i % rasterSpec(field.grid).width < rasterSpec(field.grid).width / 2 ? -8 : 5));
 		const plateau = createWorldDetail({
 			...snapshot,
 			height: { ...field, data: field.data.map(() => 3000) },
@@ -667,7 +668,7 @@ describe('relief tiles', () => {
 		});
 		const z = 4;
 		const colourAt = (lon: number) => {
-			const lat = (field.grid.extent.minY + field.grid.extent.maxY) / 2;
+			const lat = (rasterSpec(field.grid).extent.minY + rasterSpec(field.grid).extent.maxY) / 2;
 			const { x, y } = tileOf(lon, lat, z);
 			const pixels = buildReliefPixels(plateau, z, x, y, true);
 			const lattice = { z, x, y, size };

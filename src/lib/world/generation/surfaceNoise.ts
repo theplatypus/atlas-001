@@ -39,6 +39,21 @@ export interface SurfaceNoise {
 	fbm(x: number, y: number, params: FbmParams): number;
 	/** Ridged multifractal, normalized to roughly [0, 1]. */
 	ridged(x: number, y: number, params: FbmParams): number;
+	/**
+	 * The same, at a direction from the middle of a planet: a unit vector,
+	 * such as a cube-sphere gives for its cells. No place on a flat patch has one.
+	 */
+	rawAt(x: number, y: number, z: number, frequency: number): number;
+	rawSumAt(
+		x: number,
+		y: number,
+		z: number,
+		frequencies: Float64Array,
+		weights: Float64Array
+	): number;
+	rawEachAt(x: number, y: number, z: number, frequencies: Float64Array, out: Float64Array): void;
+	fbmAt(x: number, y: number, z: number, params: FbmParams): number;
+	ridgedAt(x: number, y: number, z: number, params: FbmParams): number;
 	/** True when sampling on a sphere rather than a plane. */
 	readonly spherical: boolean;
 }
@@ -67,7 +82,12 @@ export function createSurfaceNoise(rng: Rng, extent: WorldExtent): SurfaceNoise 
 				}
 			},
 			fbm: (x, y, params) => accumulate(params, (f) => noise(x * f, y * f)),
-			ridged: (x, y, params) => accumulateRidged(params, (f) => noise(x * f, y * f))
+			ridged: (x, y, params) => accumulateRidged(params, (f) => noise(x * f, y * f)),
+			rawAt: onlyOnSphere,
+			rawSumAt: onlyOnSphere,
+			rawEachAt: onlyOnSphere,
+			fbmAt: onlyOnSphere,
+			ridgedAt: onlyOnSphere
 		};
 	}
 
@@ -84,41 +104,85 @@ export function createSurfaceNoise(rng: Rng, extent: WorldExtent): SurfaceNoise 
 		point.z = DEGREE_RADIUS * Math.sin(phi);
 	};
 
+	const place = (x: number, y: number, z: number): void => {
+		point.x = DEGREE_RADIUS * x;
+		point.y = DEGREE_RADIUS * y;
+		point.z = DEGREE_RADIUS * z;
+	};
+	const raw = (frequency: number): number =>
+		noise(point.x * frequency, point.y * frequency, point.z * frequency);
+	const rawSum = (frequencies: Float64Array, weights: Float64Array): number => {
+		const { x: px, y: py, z: pz } = point;
+		let sum = 0;
+		for (let k = 0; k < frequencies.length; k++) {
+			const f = frequencies[k]!;
+			sum += weights[k]! * noise(px * f, py * f, pz * f);
+		}
+		return sum;
+	};
+	const rawEach = (frequencies: Float64Array, out: Float64Array): void => {
+		const { x: px, y: py, z: pz } = point;
+		for (let k = 0; k < frequencies.length; k++) {
+			const f = frequencies[k]!;
+			out[k] = noise(px * f, py * f, pz * f);
+		}
+	};
+	const fbm = (params: FbmParams): number => {
+		const { x: px, y: py, z: pz } = point;
+		return accumulate(params, (f) => noise(px * f, py * f, pz * f));
+	};
+	const ridged = (params: FbmParams): number => {
+		const { x: px, y: py, z: pz } = point;
+		return accumulateRidged(params, (f) => noise(px * f, py * f, pz * f));
+	};
+
 	return {
 		spherical: true,
 		raw: (x, y, frequency) => {
 			project(x, y);
-			return noise(point.x * frequency, point.y * frequency, point.z * frequency);
+			return raw(frequency);
 		},
 		rawSum: (x, y, frequencies, weights) => {
 			project(x, y);
-			const { x: px, y: py, z: pz } = point;
-			let sum = 0;
-			for (let k = 0; k < frequencies.length; k++) {
-				const f = frequencies[k]!;
-				sum += weights[k]! * noise(px * f, py * f, pz * f);
-			}
-			return sum;
+			return rawSum(frequencies, weights);
 		},
 		rawEach: (x, y, frequencies, out) => {
 			project(x, y);
-			const { x: px, y: py, z: pz } = point;
-			for (let k = 0; k < frequencies.length; k++) {
-				const f = frequencies[k]!;
-				out[k] = noise(px * f, py * f, pz * f);
-			}
+			rawEach(frequencies, out);
 		},
 		fbm: (x, y, params) => {
 			project(x, y);
-			const { x: px, y: py, z: pz } = point;
-			return accumulate(params, (f) => noise(px * f, py * f, pz * f));
+			return fbm(params);
 		},
 		ridged: (x, y, params) => {
 			project(x, y);
-			const { x: px, y: py, z: pz } = point;
-			return accumulateRidged(params, (f) => noise(px * f, py * f, pz * f));
+			return ridged(params);
+		},
+		rawAt: (x, y, z, frequency) => {
+			place(x, y, z);
+			return raw(frequency);
+		},
+		rawSumAt: (x, y, z, frequencies, weights) => {
+			place(x, y, z);
+			return rawSum(frequencies, weights);
+		},
+		rawEachAt: (x, y, z, frequencies, out) => {
+			place(x, y, z);
+			rawEach(frequencies, out);
+		},
+		fbmAt: (x, y, z, params) => {
+			place(x, y, z);
+			return fbm(params);
+		},
+		ridgedAt: (x, y, z, params) => {
+			place(x, y, z);
+			return ridged(params);
 		}
 	};
+}
+
+function onlyOnSphere(): never {
+	throw new Error('A flat world has no directions to read noise at');
 }
 
 function accumulate(params: FbmParams, sample: (frequency: number) => number): number {

@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 
 /**
- * Takes the spherical-regions screenshots against a build of this checkout,
+ * Takes the planet screenshots against a build of this checkout,
  * never of a server that happens to be running:
  *
  *   SHOTS=after npx playwright test -c scripts/planet-screenshots.config.ts

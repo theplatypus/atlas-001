@@ -1,5 +1,16 @@
+import { FieldStore } from '../fields/fieldStore.js';
+import { GeometryStore } from '../geometry/geometryStore.js';
+import { GraphStore } from '../graph/graphStore.js';
+import type { WorldEditKind } from '../model/edits.js';
+import { GLOBE_EXTENT, onCubeSphere } from '../model/planetGrid.js';
 import type { World } from '../model/types.js';
-import { ARTIFACT_SKELETON } from '../model/types.js';
+import {
+	ARTIFACT_CONTROL_POINTS,
+	ARTIFACT_SKELETON,
+	clampInsideExtent,
+	GRAPH_CONTROL_POINTS,
+	spansGlobe
+} from '../model/types.js';
 import { invalidateDownstream } from '../pipeline/pipeline.js';
 
 const SKELETON_STEP = 'skeleton';
@@ -19,9 +30,6 @@ export const BEFORE_PHYSICAL_PROCESSES: Readonly<
 	flow: { diffuseFlow: 0, channelArea: 0.3 }
 };
 
-/** How a planet saved before regions could be built on the sphere regenerates. */
-export const BEFORE_SPHERICAL_REGIONS = { regions: { diagram: 'mercator' } } as const;
-
 /** How rivers bent in a world saved before their bends were measured along the ground. */
 export const BEFORE_GROUND_MEANDERS = { rivers: { meandersOnGround: false } } as const;
 
@@ -30,20 +38,19 @@ export const BEFORE_GROUND_MEANDERS = { rivers: { meandersOnGround: false } } as
  * regenerates as it was made rather than with the defaults of parameters,
  * stages and counters that came after it. Every reader calls it, whichever
  * format the world was saved in.
+ *
+ * Returns whether it was a planet saved before planets reached their poles,
+ * which is upgraded instead: see `reachPoles`.
  */
-export function migrateLoaded(world: World): void {
+export function migrateLoaded(world: World): boolean {
 	const { metadata, pipeline } = world;
 	// Control points were thrown as darts before the Poisson-disc sampler: they
 	// stay where they are when they regenerate, and edits still find them.
 	const pointParams = pipeline?.stepParams?.controlPoints;
 	if (pointParams) pointParams.sampler ??= 'dart';
-	// A planet's regions were built on the flat map before the sphere, and
-	// their ground counted there: both stay as they were.
 	if (pipeline?.stepParams) {
-		pipeline.stepParams.regions = {
-			...BEFORE_SPHERICAL_REGIONS.regions,
-			...(pipeline.stepParams.regions ?? {})
-		};
+		// What a planet's regions were cut on, while the flat map was a choice.
+		delete pipeline.stepParams.regions?.diagram;
 		// Rivers bent in degrees, more sharply towards the poles: they still do.
 		pipeline.stepParams.rivers = {
 			...BEFORE_GROUND_MEANDERS.rivers,
@@ -110,5 +117,50 @@ export function migrateLoaded(world: World): void {
 			producedBy: SKELETON_STEP
 		};
 		invalidateDownstream(world, ARTIFACT_SKELETON);
+	}
+	// The extent tells, and not the fields, since a recipe has none.
+	const { extent } = metadata;
+	if (!spansGlobe(extent) || onCubeSphere(extent)) return false;
+	reachPoles(world);
+	return true;
+}
+
+/** Edits that name a cell of the grid the world was made on. */
+const NAMING_CELLS: ReadonlySet<WorldEditKind> = new Set([
+	'moveRiverNode',
+	'moveSkeletonAnchor',
+	'removeValley'
+]);
+
+/**
+ * Widens a planet that stopped short of its poles, in place. Its control
+ * points stay as they are, whether kept or made again, and with them the names
+ * of its regions and plates; everything after them is to be made again.
+ */
+function reachPoles(world: World): void {
+	const { metadata, pipeline } = world;
+	const { extent } = metadata;
+	for (const edit of world.edits) {
+		// A name of the old grid can be another place's on the new one.
+		if (NAMING_CELLS.has(edit.kind)) edit.lost = true;
+		// What was put beyond the old limit was held at it, and stays there.
+		if ('x' in edit && !edit.lost) [edit.x, edit.y] = clampInsideExtent(extent, edit.x, edit.y);
+	}
+	pipeline.stepParams.controlPoints = {
+		...(pipeline.stepParams.controlPoints ?? {}),
+		latitudeLimit: Math.max(-extent.minY, extent.maxY)
+	};
+	metadata.extent = { ...GLOBE_EXTENT };
+
+	const points = world.graphs.get(GRAPH_CONTROL_POINTS);
+	world.graphs = new GraphStore();
+	if (points) world.graphs.set(GRAPH_CONTROL_POINTS, points);
+	world.fields = new FieldStore();
+	world.geometries = new GeometryStore();
+	for (const artifact of Object.values(pipeline.artifacts)) {
+		if (artifact.id === ARTIFACT_CONTROL_POINTS) continue;
+		artifact.state = 'missing';
+		delete artifact.error;
+		if (artifact.producedBy) delete pipeline.provenance[artifact.producedBy];
 	}
 }

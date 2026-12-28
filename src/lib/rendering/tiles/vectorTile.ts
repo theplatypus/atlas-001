@@ -9,14 +9,15 @@ import { simplifyPolyline } from '$world/geometry/simplify.js';
 import {
 	clipLine,
 	clipRing,
-	latticeLat,
-	latticeLon,
+	latticePosition,
 	tileBounds,
 	tilePointToLonLat,
 	tileTouchesWorld,
 	wound
 } from './tileGrid.js';
 import type { TileLattice } from './tileGrid.js';
+import { capSlope } from '../poles/capPlane.js';
+import type { Pole } from '../poles/capPlane.js';
 import { splitByAspect } from '../aspect.js';
 import { biomeColor, LAKE_COLORS } from '../geojson.js';
 import {
@@ -76,6 +77,46 @@ export function buildVectorTile(
 	options: VectorTileOptions
 ): VectorTile {
 	const lattice: TileLattice = { z, x, y, size: VECTOR_TILE_SAMPLES };
+	const layers = traceLattice(detail, lattice, detail.levelForZoom(z), options);
+
+	const encoded: Record<string, GeoJSONVTTile> = {};
+	for (const [name, features] of Object.entries(layers)) {
+		encoded[name] = geoJSONToTile({ type: 'FeatureCollection', features }, z, x, y, {
+			extent: EXTENT,
+			buffer: 64,
+			tolerance: 0.5,
+			wrap: true,
+			clip: true
+		});
+	}
+	return { layers, pbf: fromGeojsonVt(encoded, { version: 2, extent: EXTENT }) };
+}
+
+/**
+ * A pole's cap as a tile of its own, `size` lattice steps across the cap's
+ * plane: the same layers, in lattice steps from its corner.
+ */
+export function buildCapShapes(
+	detail: WorldDetail,
+	pole: Pole,
+	size: number,
+	level: number,
+	options: VectorTileOptions
+): Record<string, Feature[]> {
+	return traceLattice(detail, { z: 0, x: 0, y: 0, size, pole }, level, options);
+}
+
+/**
+ * The shapes on a lattice, as GeoJSON: in longitude and latitude, or in steps
+ * of the lattice when it lies over a pole.
+ */
+function traceLattice(
+	detail: WorldDetail,
+	lattice: TileLattice,
+	level: number,
+	options: VectorTileOptions
+): Record<string, Feature[]> {
+	const { size, pole } = lattice;
 	const layers: Record<string, Feature[]> = {
 		land: [],
 		water: [],
@@ -87,8 +128,7 @@ export function buildVectorTile(
 		regions: []
 	};
 	if (tileTouchesWorld(lattice, detail.extent)) {
-		const level = detail.levelForZoom(z);
-		const n = VECTOR_TILE_SAMPLES + 3;
+		const n = size + 3;
 		const potential = new Float32Array(n * n);
 		const elevation = options.contourInterval > 0 ? new Float32Array(n * n) : undefined;
 		// Contours are generalised, as on any contour map: their relief is
@@ -97,12 +137,13 @@ export function buildVectorTile(
 		// The rivers that can reach the samples are gathered once for all of them.
 		const [west, north] = tilePointToLonLat(lattice, -1, -1);
 		const [east, south] = tilePointToLonLat(lattice, n - 2, n - 2);
-		const bounds = { minX: west, maxX: east, minY: south, maxY: north };
+		const bounds = pole
+			? tileBounds(lattice)
+			: { minX: west, maxX: east, minY: south, maxY: north };
 		const area = detail.within(bounds);
 		for (let j = 0; j < n; j++) {
-			const lat = latticeLat(lattice, y * VECTOR_TILE_SAMPLES + j - 1);
 			for (let i = 0; i < n; i++) {
-				const lon = latticeLon(lattice, x * VECTOR_TILE_SAMPLES + i - 1);
+				const [lon, lat] = tilePointToLonLat(lattice, i - 1, j - 1);
 				potential[j * n + i] = detail.potential(lon, lat, level);
 				if (elevation) elevation[j * n + i] = area.elevation(lon, lat, level, contourLevel);
 			}
@@ -127,7 +168,7 @@ export function buildVectorTile(
 		// Simplified here rather than while tracing, keeping every vertex on the
 		// tile's edge: those are computed from samples the neighbouring tile
 		// shares, and dropping one in either tile would open a seam.
-		const edge = VECTOR_TILE_SAMPLES;
+		const edge = size;
 		// Rings are simplified as open lines from their repeated first point,
 		// which stays put.
 		const simplify = (points: Position[]) =>
@@ -138,9 +179,12 @@ export function buildVectorTile(
 				);
 			});
 		const toLonLat = (points: Position[], simplified = false) =>
-			(simplified ? points : simplify(points)).map(([px, py]) =>
-				tilePointToLonLat(lattice, px, py)
+			(simplified ? points : simplify(points)).map(([px, py]): Position =>
+				pole ? [px, py] : tilePointToLonLat(lattice, px, py)
 			);
+		/** A line of places, as the layers give places. */
+		const placed = (line: Position[]) =>
+			pole ? line.map((p) => latticePosition(lattice, p)) : line;
 		const clipPolygon = (rings: Position[][]): Position[][] | undefined => {
 			const out: Position[][] = [];
 			for (const [k, ring] of rings.entries()) {
@@ -204,7 +248,7 @@ export function buildVectorTile(
 		if (ice) areas(ice, 'seaIce', { kind: 'ice', color: biomeColor('seaIce') });
 		for (const { river, line } of rivers) {
 			const { id, order, intermittent } = detail.rivers[river]!;
-			for (const part of planet ? [line] : clipLine(line, detail.extent)) {
+			for (const part of planet ? [placed(line)] : clipLine(line, detail.extent)) {
 				layers.rivers!.push({
 					type: 'Feature',
 					properties: { edgeId: id, order, intermittent },
@@ -233,8 +277,10 @@ export function buildVectorTile(
 			const slope = (px: number, py: number): [number, number] => {
 				const u = px + 1;
 				const v = py + 1;
-				// Rows run south, so north is up the grid.
-				return [at(u + 0.5, v) - at(u - 0.5, v), at(u, v - 0.5) - at(u, v + 0.5)];
+				const along = at(u + 0.5, v) - at(u - 0.5, v);
+				const up = at(u, v - 0.5) - at(u, v + 0.5);
+				// Rows run south, so north is up the grid, but over a pole.
+				return pole ? capSlope(pole, px / size, py / size, along, -up) : [along, up];
 			};
 			for (const level of levels) {
 				const properties = {
@@ -283,23 +329,12 @@ export function buildVectorTile(
 				layers.regions!.push({
 					type: 'Feature',
 					properties: { ...(options.regionProps[id] ?? {}), regionId: id },
-					geometry: { type: 'Polygon', coordinates: [wound(ring, true)] }
+					geometry: { type: 'Polygon', coordinates: [wound(placed(ring), true)] }
 				});
 			}
 		}
 	}
-
-	const encoded: Record<string, GeoJSONVTTile> = {};
-	for (const [name, features] of Object.entries(layers)) {
-		encoded[name] = geoJSONToTile({ type: 'FeatureCollection', features }, z, x, y, {
-			extent: EXTENT,
-			buffer: 64,
-			tolerance: 0.5,
-			wrap: true,
-			clip: true
-		});
-	}
-	return { layers, pbf: fromGeojsonVt(encoded, { version: 2, extent: EXTENT }) };
+	return layers;
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { Position } from '$world/geometry/geometry.js';
 import type { Bounds, DetailLake, WorldDetail } from '$world/detail/index.js';
-import { latticeLat, latticeLon, tilePointToLonLat } from './tileGrid.js';
+import { latticePlace, latticePosition, tilePointToLonLat } from './tileGrid.js';
 import type { TileLattice } from './tileGrid.js';
 
 /**
@@ -29,10 +29,8 @@ export interface TileSamples {
 	potential: Float32Array;
 }
 
-const sampleLonLat = ({ lattice }: TileSamples, i: number, j: number): Position => [
-	latticeLon(lattice, lattice.x * lattice.size + i - 1),
-	latticeLat(lattice, lattice.y * lattice.size + j - 1)
-];
+const sampleLonLat = ({ lattice }: TileSamples, i: number, j: number): Position =>
+	tilePointToLonLat(lattice, i - 1, j - 1);
 
 export interface TileLake {
 	lake: DetailLake;
@@ -184,7 +182,6 @@ export function tileRivers(
 ): { river: number; line: Position[] }[] {
 	const { lattice, n, level } = samples;
 	const { size } = lattice;
-	const scale = size * 2 ** lattice.z;
 	const out: { river: number; line: Position[] }[] = [];
 	for (const river of detail.riversIn(bounds)) {
 		const line = detail.riverLine(river, level, bounds);
@@ -193,10 +190,7 @@ export function tileRivers(
 			out.push({ river, line });
 			continue;
 		}
-		const [lon, lat] = line.at(-1)!;
-		const column = ((lon + 180) / 360) * scale;
-		const r = (lat * Math.PI) / 180;
-		const row = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * scale;
+		const [column, row] = latticePosition(lattice, line.at(-1)!);
 		const shore = nearestShore(detail, samples, column, row);
 		if (shore) {
 			const { point, cell } = shore;
@@ -205,7 +199,7 @@ export function tileRivers(
 			if (i >= 0 && j >= 0 && i < n - 1 && j < n - 1) exact[j * n + i] = 1;
 			out.push({
 				river,
-				line: [...line.slice(0, -1), [latticeLon(lattice, point[0]), latticeLat(lattice, point[1])]]
+				line: [...line.slice(0, -1), latticePlace(lattice, point[0], point[1])]
 			});
 		} else {
 			out.push({ river, line });
@@ -232,7 +226,7 @@ function nearestShore(
 		const key = `${c},${r}`;
 		let v = known.get(key);
 		if (v === undefined) {
-			v = Math.fround(detail.potential(latticeLon(lattice, c), latticeLat(lattice, r), level));
+			v = Math.fround(detail.potential(...latticePlace(lattice, c, r), level));
 			known.set(key, v);
 		}
 		return v;

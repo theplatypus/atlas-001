@@ -30,17 +30,27 @@ interface Bounds {
 
 const RAD = Math.PI / 180;
 
+/** The part of a planet no further than `limit` degrees from the equator; a bounded world whole. */
+export function withinLatitude(extent: WorldExtent, limit: number): WorldExtent {
+	if (!spansGlobe(extent)) return extent;
+	return {
+		...extent,
+		minY: Math.max(extent.minY, -limit),
+		maxY: Math.min(extent.maxY, limit)
+	};
+}
+
 /** Well-spread points, at least a minimum spacing apart, in the order they were placed. */
 export function sampleSpacedPoints(rng: Rng, options: SampleOptions): [number, number][] {
 	const { extent, count, margin } = options;
 	const wraps = spansGlobe(extent);
-	// A planet has no left or right edge to keep away from.
+	// A planet has no left or right edge to keep away from, nor any at a pole.
 	const marginX = wraps ? 0 : margin;
 	const bounds: Bounds = {
 		minX: extent.minX + marginX,
-		minY: extent.minY + margin,
+		minY: extent.minY + (wraps && extent.minY <= -90 ? 0 : margin),
 		maxX: extent.maxX - marginX,
-		maxY: extent.maxY - margin,
+		maxY: extent.maxY - (wraps && extent.maxY >= 90 ? 0 : margin),
 		wraps
 	};
 	if (count <= 0 || bounds.maxX <= bounds.minX || bounds.maxY <= bounds.minY) return [];

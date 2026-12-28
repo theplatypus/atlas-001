@@ -1,6 +1,8 @@
 import type { Position } from '../../geometry/geometry.js';
-import { lengthBetween, pointAt } from './joinStems.js';
+import { flatGround } from './ground.js';
 import { hypot } from '../../geometry/hypot.js';
+
+const { lengthBetween, pointAt } = flatGround(0);
 
 /** How fast a branch leaves its channel: sideways, per unit of length down it. */
 export const BRANCH_SPREADS = [0.5, 0.35, 0.7, 0.25];
@@ -17,7 +19,8 @@ const PEEL_CELLS = 1.5;
  * A delta's side branch: the channel as drawn, pushed sideways, more and
  * more with distance from the apex, until it reaches the sea. It follows the
  * channel's bends, so it never cuts across it. None if it finds no sea within
- * `reach` times the channel's length.
+ * `reach` times the channel's length. Worked out on a flat map: of the world,
+ * or of the ground round the delta.
  *
  * @param channel the river's own line, from the apex to its mouth
  * @param spread how fast it leaves the channel, positive to its left

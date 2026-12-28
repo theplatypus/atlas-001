@@ -430,6 +430,7 @@ test('close up, rivers, lakes and sea ice are drawn from tiles', async ({ page }
 		'lake-fill',
 		'lake-line',
 		'sea-ice',
+		'sea-ice-edge',
 		'biome-ice'
 	];
 	const ranges = await page.evaluate((ids) => {

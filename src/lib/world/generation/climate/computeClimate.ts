@@ -2,8 +2,10 @@ import { siteFinder, siteNetOf } from '../../geometry/sphericalVoronoi.js';
 import type { SiteNet } from '../../geometry/sphericalVoronoi.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { rngFromString } from '../rng.js';
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
 import { asLonLat, gridOf } from '../../fields/grid.js';
 import type { FieldGrid } from '../../fields/grid.js';
+import type { LonLatGrid } from '../../fields/lonLatGrid.js';
 import { runoff } from '../water/computeWater.js';
 import { circulationFactor, localLapseRate, moistureSupply } from './circulation.js';
 import { latitudeTemperature } from './insolation.js';
@@ -15,6 +17,7 @@ import {
 } from './seasons.js';
 import { potentialEvaporation, seasonalEvaporation } from './evaporation.js';
 import { estimateLakes } from './lakes.js';
+import { climateOnSphere } from './onSphere.js';
 import type { ClimateBudget, ClimateInput, ClimateOutput } from './types.js';
 import { runInline } from '../../parallel/rows.js';
 import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
@@ -87,9 +90,11 @@ export function computeClimate(input: ClimateInput): ClimateOutput {
  * latitudes, between the two passes, needs every row at once.
  */
 export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
+	const whole = gridOf(input.grid);
+	if (whole instanceof CubeSphereGrid) return yield* climateOnSphere(whole, input);
 	const started = Date.now();
 	const { params } = input;
-	const grid = asLonLat(gridOf(input.grid));
+	const grid = asLonLat(whole);
 	const { columns: width, rows: height } = grid;
 	const cells = width * height;
 
@@ -103,6 +108,9 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 	};
 	const continentality = air.continentality as Float32Array;
 	const airMoisture = air.moisture as Float32Array;
+	const mixed = mixedRows(grid, input.landMask);
+	evenRows(width, airMoisture, mixed);
+	evenRows(width, continentality, mixed, input.landMask);
 	let moisture = airMoisture;
 	const supply = air.supply as Float64Array;
 	const seaLevelTemperature = latitudeTemperature(params);
@@ -160,11 +168,13 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 		if (input.drainage) {
 			// Lakes are foreseen from the rain there would be without them.
 			const rain = (yield walk(lakes)).moisture as Float32Array;
+			evenRows(width, rain, mixed);
 			blurRows(rain, width, height, mixing);
 			lakes = estimateLakes(input, input.drainage, rain, evaporation);
 		}
 		const water = yield walk(lakes);
 		moisture = water.moisture as Float32Array;
+		evenRows(width, moisture, mixed);
 		blurRows(moisture, width, height, mixing);
 		budget = {
 			entered: water.entered as Float64Array,
@@ -254,6 +264,55 @@ export function* climateSteps(input: ClimateInput): RowSteps<ClimateOutput> {
 	};
 }
 
+/** How near a pole the wind has no meaningful east, in degrees. */
+const POLE_REACH = 2;
+
+/** Whether a grid's rows go round a planet, from pole to pole. */
+function goesRound({ wrapX, extent }: LonLatGrid): boolean {
+	return wrapX && extent.minY <= -90 && extent.maxY >= 90;
+}
+
+/**
+ * A planet's rows where what the wind carries is the same all along: those
+ * about its poles, under 1,400 km round, and those that never leave land,
+ * where the wind has no coast to come from and any start would show.
+ */
+function mixedRows(grid: LonLatGrid, land: Float32Array): number[] {
+	const out: number[] = [];
+	if (!goesRound(grid)) return out;
+	const { columns, rows } = grid;
+	for (let row = 0; row < rows; row++) {
+		const isMixed =
+			Math.abs(grid.latitude(row)) >= 90 - POLE_REACH ||
+			land.subarray(row * columns, (row + 1) * columns).every((value) => value >= 0.5);
+		if (isMixed) out.push(row);
+	}
+	return out;
+}
+
+/**
+ * Gives every cell of some rows the row's mean, or with `land` every land
+ * cell the mean of the row's land.
+ */
+function evenRows(
+	columns: number,
+	values: Float32Array,
+	rows: readonly number[],
+	land?: Float32Array
+): void {
+	for (const row of rows) {
+		let sum = 0;
+		let count = 0;
+		for (let i = row * columns, end = i + columns; i < end; i++) {
+			if (land && land[i]! < 0.5) continue;
+			sum += values[i]!;
+			count++;
+		}
+		for (let i = row * columns, end = i + columns; i < end; i++)
+			if (!land || land[i]! >= 0.5) values[i] = sum / count;
+	}
+}
+
 /**
  * Rows `from` to `to - 1` of the sea-level temperature and of the wind's
  * walk along each row: the rainfall before eddies mix it across latitudes,
@@ -309,6 +368,7 @@ export function climateAir(
 	// Two passes on a wrapped world so an air mass that circles the globe
 	// arrives with the moisture it actually had, not a cold start.
 	const passes = grid.wrapX ? 2 : 1;
+	const round = goesRound(grid);
 	for (let row = from; row < to; row++) {
 		const latitude = grid.latitude(row);
 		const direction = prevailingWind(latitude);
@@ -322,19 +382,25 @@ export function climateAir(
 
 		// Distance covered by one step along this row, in degrees of arc.
 		const stepDegrees = grid.cellWidth[row]!;
+		// About a pole the wind goes round in a small circle: however far it has
+		// blown, it is no further from the sea it left than across the circle.
+		const farthest = round ? 2 * (90 - Math.abs(latitude)) : Infinity;
 
+		// Highest ground the air has crossed since it was last over water.
+		// Only climbing *above* that wrings out more moisture: once an air
+		// mass has been lifted over a range and dried, the next peak of the
+		// same height takes nothing more from it. Without this, every bump in
+		// the terrain dries the air a little and a continent's interior ends
+		// up at zero rainfall however gentle the coefficients are.
+		let crest = 0;
+		// Degrees of arc since the air was last over water. The same walk that
+		// dries the air also measures how far it is from the sea, which is
+		// what decides how hard the seasons bite here.
+		let landRun = 0;
 		for (let pass = 0; pass < passes; pass++) {
-			// Highest ground the air has crossed since it was last over water.
-			// Only climbing *above* that wrings out more moisture: once an air
-			// mass has been lifted over a range and dried, the next peak of the
-			// same height takes nothing more from it. Without this, every bump in
-			// the terrain dries the air a little and a continent's interior ends
-			// up at zero rainfall however gentle the coefficients are.
-			let crest = 0;
-			// Degrees of arc since the air was last over water. The same walk that
-			// dries the air also measures how far it is from the sea, which is
-			// what decides how hard the seasons bite here.
-			let landRun = 0;
+			// Round a planet the air comes back to where it started as it is, on
+			// land that lies there too.
+			if (!round) crest = landRun = 0;
 			for (let step = 0; step < width; step++) {
 				const col = grid.column(start + direction * step);
 				if (col < 0) break;
@@ -355,7 +421,7 @@ export function climateAir(
 				} else {
 					landRun += stepDegrees;
 					continentality[i - offset] =
-						1 - Math.exp(-landRun / Math.max(params.maritimeReach, 1e-6));
+						1 - Math.exp(-Math.min(landRun, farthest) / Math.max(params.maritimeReach, 1e-6));
 					const liftKm = Math.max(0, elevation - crest) / 1000;
 					crest = Math.max(crest, elevation);
 					// Rain rate, not rain per cell: an intensity at a place, which
@@ -429,6 +495,7 @@ export function climateWater(shared: ClimateWaterShared, from: number, to: numbe
 	const climbDegrees = CLIMB_DEGREES * params.orographicDrying;
 	const recycling = Math.min(1, Math.max(0, params.recycling ?? 0));
 	const passes = grid.wrapX ? 2 : 1;
+	const round = goesRound(grid);
 	for (let row = from; row < to; row++) {
 		const latitude = grid.latitude(row);
 		const direction = prevailingWind(latitude);
@@ -438,12 +505,13 @@ export function climateWater(shared: ClimateWaterShared, from: number, to: numbe
 		const uptake = 1 - Math.exp(-params.evaporationPerDegree * stepDegrees);
 		const depth = overturning ** MOIST_LAYER_EXPONENT;
 		let carried = 0.5;
+		let crest = 0;
 		for (let pass = 0; pass < passes; pass++) {
 			// Only the last lap counts: a planet's first one finds what the air comes round with.
 			const came = carried;
 			let gained = 0;
 			let fallen = 0;
-			let crest = 0;
+			if (!round) crest = 0;
 			for (let step = 0; step < width; step++) {
 				const col = grid.column(start + direction * step);
 				if (col < 0) break;

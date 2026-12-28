@@ -1,7 +1,10 @@
 /// <reference lib="webworker" />
 import { createWorldDetail } from '$world/detail/index.js';
 import type { DetailSnapshot, WorldDetail } from '$world/detail/index.js';
-import { buildVectorTile } from './vectorTile.js';
+import { buildCapGround } from '../poles/capGround.js';
+import type { CapGround } from '../poles/capGround.js';
+import type { Pole } from '../poles/capPlane.js';
+import { buildCapShapes, buildVectorTile } from './vectorTile.js';
 import { colourRelief, RELIEF_TILE_SIZE, tileElevation } from './reliefTile.js';
 import type { ElevationGrid } from './reliefTile.js';
 import { buildDemPixels } from './demTile.js';
@@ -25,9 +28,32 @@ export type TileRequest =
 			y: number;
 			contourInterval: number;
 			shade: boolean;
-	  };
+	  }
+	| ({ type: 'capGround'; id: number; version: number } & CapGroundRequest)
+	| ({ type: 'capShapes'; id: number; version: number } & CapShapesRequest);
+
+/** What the ground of a pole's cap is drawn from: see `buildCapGround`. */
+export interface CapGroundRequest {
+	pole: Pole;
+	size: number;
+	level: number;
+	/** The zoom of the relief tiles beside it. */
+	z: number;
+	shade: boolean;
+}
+
+/** What the shapes of a pole's cap are traced from: see `buildCapShapes`. */
+export interface CapShapesRequest {
+	pole: Pole;
+	size: number;
+	level: number;
+	contourInterval: number;
+}
+
+export type CapShapes = ReturnType<typeof buildCapShapes>;
 
 export type TileResponse = { id: number; data: ArrayBuffer | null; ms: number };
+export type CapResponse = { id: number; cap: CapGround | CapShapes | null };
 
 /** Tiles kept, most recently used last. */
 const CACHE_SIZE = 300;
@@ -69,6 +95,24 @@ scope.onmessage = async (event: MessageEvent<TileRequest>) => {
 		regionProps = message.regionProps;
 		cache.clear();
 		grids.clear();
+		return;
+	}
+	if (message.type !== 'tile') {
+		if (!detail || message.version !== version) {
+			scope.postMessage({ id: message.id, cap: null } satisfies CapResponse);
+		} else if (message.type === 'capGround') {
+			const { pole, size, level, z, shade } = message;
+			const cap = buildCapGround(detail, pole, size, level, z, shade);
+			scope.postMessage({ id: message.id, cap } satisfies CapResponse, [
+				cap.pixels.buffer,
+				cap.heights.buffer
+			]);
+		} else {
+			const { pole, size, level, contourInterval } = message;
+			const options = { contourInterval, indexEvery: 4, regionProps };
+			const cap = buildCapShapes(detail, pole, size, level, options);
+			scope.postMessage({ id: message.id, cap } satisfies CapResponse);
+		}
 		return;
 	}
 	const { id, kind, z, x, y, contourInterval, shade } = message;

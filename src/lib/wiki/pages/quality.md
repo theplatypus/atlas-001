@@ -23,7 +23,7 @@ What a grid cannot show, it does not merely lose. The [Nyquist–Shannon samplin
 
 Two settings decide how much detail the generator computes, and so how long it takes.
 
-**The grid.** Nearly everything is computed on one grid of cells: the **Land mask**, the **Elevation**, **Flow routing**, **Climate**, **Lakes & discharge**, **Rivers** and **Biomes** all work on it. Its size is the [Grid resolution](#height.resolution): the number of cells along the longer side of the world, the other side following the world's proportions so cells come out about square in degrees. The **Land mask** runs before the **Elevation** but reads the resolution from it, so changing it regenerates almost the whole world.
+**The grid.** Nearly everything is computed on one grid of cells: the **Land mask**, the **Elevation**, **Flow routing**, **Climate**, **Lakes & discharge**, **Rivers** and **Biomes** all work on it. Its size is the [Grid resolution](#height.resolution): the number of cells along the longer side of the world, the other side following the world's proportions so cells come out about square in degrees. A planet has no such sides. Its cells lie on a cube blown up to a sphere, six square faces whose edges are each a quarter of the resolution, so four faces in a row go once round the equator. Cells are then nearly the same size everywhere, the poles included. The **Land mask** runs before the **Elevation** but reads the resolution from it, so changing it regenerates almost the whole world.
 
 A new world sets the resolution from its size, so that cells are always about 0.23° across, some 26 km north to south: 256 cells for a region, 512 for a continent, 1,536 for a planet, which is also the most a new world is given. The cost of most stages grows with the number of cells, and that grows with the square of the resolution: doubling it means four times the cells.
 
@@ -36,14 +36,14 @@ The grid also limits the noise. Each octave of the terrain and continent noise i
 **Shortcuts.**
 
 - One resolution serves every field. The climate and the biomes do not need cells as fine as the terrain does, but they get the same grid.
-- Cells are equal in degrees, so on a planet they narrow towards the poles: at 60° a cell is half as wide on the ground as at the equator. Stages that measure distance correct for it, but the detail per kilometre is not even.
+- Cells are not quite equal. On a planet the largest, in the middle of a face, covers 1.4 times the ground of the smallest, at a corner. On a region or a continent cells are equal in degrees, so they narrow away from the equator: at 60° a cell is half as wide on the ground. Stages that measure distance correct for both, but the detail per kilometre is not even.
 - A world generated at another resolution is not the same world with more detail. The large shapes mostly come from the same noise, but coasts, rivers and valleys are worked out again on the new grid and differ in their details.
 
 ## Parameters
 
 ### height.resolution
 
-The number of cells along the longer side of the world, for the land mask and the elevation alike; the other side follows the world's proportions. Higher values give finer coasts and terrain and more precise river courses, at a cost that grows with the square of the value, in time, in memory and in the size of a saved world. A new world picks it from its size so cells are about the same across region, continent and planet. Several settings are measured in cells and scale with it, among them the simplifications on [Map drawing](#topic:drawing), [Biome shape smoothing](#biomeMap.smoothing) and [Meander](#rivers.meander); others are deliberately independent of it, such as [Min catchment](#rivers.minCatchment) and [Strait width](#landMask.straitWidth).
+The number of cells along the longer side of the world, for the land mask and the elevation alike; the other side follows the world's proportions. On a planet it is the number of cells once round the equator. Higher values give finer coasts and terrain and more precise river courses, at a cost that grows with the square of the value, in time, in memory and in the size of a saved world. A new world picks it from its size so cells are about the same across region, continent and planet. Several settings are measured in cells and scale with it, among them the simplifications on [Map drawing](#topic:drawing), [Biome shape smoothing](#biomeMap.smoothing) and [Meander](#rivers.meander); others are deliberately independent of it, such as [Min catchment](#rivers.minCatchment) and [Strait width](#landMask.straitWidth).
 
 ### skeleton.pointBudget
 

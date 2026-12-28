@@ -1,7 +1,9 @@
 import type { Position } from '../../geometry/geometry.js';
 import { COORDINATE_DECIMALS, quantize } from '../../geometry/simplify.js';
-import { boundsOf, nearestOn, SegmentGrid } from './segmentGrid.js';
 import { hypot } from '../../geometry/hypot.js';
+import type { Ground } from './ground.js';
+import { segmentsMeet } from './segmentGrid.js';
+import type { SegmentIndex } from './segmentGrid.js';
 
 /** A line this close to a bigger river's, in cells, has met it. */
 export const MEETING_DISTANCE = 0.01;
@@ -61,7 +63,7 @@ export interface JoinedStems {
 	/** The order stems were placed in: every stem after the one it ends on. */
 	order: number[];
 	/** Every line as placed, by stem. */
-	grid: SegmentGrid;
+	grid: SegmentIndex;
 }
 
 /** The place where a line first meets a placed one. */
@@ -76,153 +78,37 @@ interface Contact {
 	point: Position;
 }
 
-const distance = (a: Position, b: Position): number => hypot(a[0] - b[0], a[1] - b[1]);
-
-/** The place `at` along a line. */
-export function pointAt(line: Position[], at: number): Position {
-	const i = Math.min(line.length - 1, Math.floor(at));
-	const a = line[i]!;
-	const b = line[i + 1];
-	const t = at - i;
-	return b && t > 0 ? [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t] : a;
-}
-
-/** The length of a line between two places on it. */
-export function lengthBetween(line: Position[], from: number, to: number): number {
-	let length = 0;
-	let last = pointAt(line, from);
-	for (let i = Math.floor(from) + 1; i < to; i++) {
-		length += distance(last, line[i]!);
-		last = line[i]!;
-	}
-	return length + distance(last, pointAt(line, to));
-}
-
-/**
- * Where segment a-b meets segment c-d, as shares of each: at `a`, if that is
- * already within `pad`, or where they cross, or else where an end of one
- * comes within `pad` of the other.
- */
-function segmentsMeet(
-	a: Position,
-	b: Position,
-	cx: number,
-	cy: number,
-	dx: number,
-	dy: number,
-	pad: number
-): [number, number] | undefined {
-	// Boxes apart: most pairs.
-	if (
-		Math.min(a[0], b[0]) - pad > Math.max(cx, dx) ||
-		Math.max(a[0], b[0]) + pad < Math.min(cx, dx)
-	)
-		return undefined;
-	if (
-		Math.min(a[1], b[1]) - pad > Math.max(cy, dy) ||
-		Math.max(a[1], b[1]) + pad < Math.min(cy, dy)
-	)
-		return undefined;
-	const ux = b[0] - a[0];
-	const uy = b[1] - a[1];
-	const vx = dx - cx;
-	const vy = dy - cy;
-	const across = ux * vy - uy * vx;
-	if (Math.abs(across) > 1e-18) {
-		const t = ((cx - a[0]) * vy - (cy - a[1]) * vx) / across;
-		const u = ((cx - a[0]) * uy - (cy - a[1]) * ux) / across;
-		if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
-			// All but side by side, they may cross only at the far end.
-			const beside = nearestOn(a[0], a[1], cx, cy, dx, dy);
-			const gap = hypot(a[0] - cx - vx * beside, a[1] - cy - vy * beside);
-			return gap <= pad ? [0, beside] : [t, u];
-		}
-	}
-	let best: [number, number] | undefined;
-	const near = (t: number, u: number): void => {
-		const gap = hypot(a[0] + ux * t - cx - vx * u, a[1] + uy * t - cy - vy * u);
-		if (gap <= pad && (!best || t < best[0])) best = [t, u];
-	};
-	near(0, nearestOn(a[0], a[1], cx, cy, dx, dy));
-	near(1, nearestOn(b[0], b[1], cx, cy, dx, dy));
-	near(nearestOn(cx, cy, a[0], a[1], b[0], b[1]), 0);
-	near(nearestOn(dx, dy, a[0], a[1], b[0], b[1]), 1);
-	return best;
-}
-
-/** How many segments of a line share a box. */
-const RUN = 16;
-
-/** The box round each run of a line's segments, segment `i` being the one that ends at point `i`. */
-function runBoxes(line: Position[]): Float64Array {
-	const boxes = new Float64Array(4 * (Math.floor((line.length - 1) / RUN) + 1));
-	for (let k = 0; k < boxes.length; k += 4) {
-		boxes[k] = boxes[k + 1] = Infinity;
-		boxes[k + 2] = boxes[k + 3] = -Infinity;
-	}
-	for (let i = 1; i < line.length; i++) {
-		const k = 4 * Math.floor(i / RUN);
-		for (const [x, y] of [line[i - 1]!, line[i]!]) {
-			boxes[k] = Math.min(boxes[k]!, x);
-			boxes[k + 1] = Math.min(boxes[k + 1]!, y);
-			boxes[k + 2] = Math.max(boxes[k + 2]!, x);
-			boxes[k + 3] = Math.max(boxes[k + 3]!, y);
-		}
-	}
-	return boxes;
-}
-
 /** Cuts every loop out of a line, from where it first meets itself to the last place it does. */
 export function withoutLoops(
+	ground: Ground,
 	line: Position[],
 	marks: StemMark[]
 ): { line: Position[]; marks: StemMark[] } {
-	let boxes = runBoxes(line);
+	let meeting = ground.ownMeetings(line, SAME);
 	for (let i = 1; i < line.length - 2; i++) {
-		const a = line[i - 1]!;
-		const b = line[i]!;
-		const minX = Math.min(a[0], b[0]) - SAME;
-		const maxX = Math.max(a[0], b[0]) + SAME;
-		const minY = Math.min(a[1], b[1]) - SAME;
-		const maxY = Math.max(a[1], b[1]) + SAME;
-		for (let j = line.length - 1; j > i + 1; j--) {
-			// A whole run of segments out of reach at once.
-			const run = 4 * Math.floor(j / RUN);
-			if (
-				boxes[run]! > maxX ||
-				boxes[run + 1]! > maxY ||
-				boxes[run + 2]! < minX ||
-				boxes[run + 3]! < minY
-			) {
-				j -= j % RUN;
-				continue;
-			}
-			const c = line[j - 1]!;
-			const d = line[j]!;
-			const meets = segmentsMeet(a, b, c[0], c[1], d[0], d[1], SAME);
-			if (!meets) continue;
-			const [t, u] = meets;
-			const [point] = quantize([[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]]);
-			// Points i to j - 1 give way to the one place; nodes between move to it.
-			const from = i - 1 + t;
-			const to = j - 1 + u;
-			line = [...line.slice(0, i), point!, ...line.slice(j)];
-			marks = marks.map((mark) => {
-				if (mark.at <= from) return mark;
-				if (mark.at <= to) return { ...mark, at: i };
-				// Past the loop, on what is left of segment j or beyond it.
-				const share = u < 1 ? (mark.at - to) / (1 - u) : 0;
-				return { ...mark, at: mark.at < j ? i + share : mark.at - (j - i - 1) };
-			});
-			boxes = runBoxes(line);
-			break;
-		}
+		const meets = meeting(i);
+		if (!meets) continue;
+		const [j, t, u] = meets;
+		const [point] = quantize([ground.between(line[i - 1]!, line[i]!, t)]);
+		// Points i to j - 1 give way to the one place; nodes between move to it.
+		const from = i - 1 + t;
+		const to = j - 1 + u;
+		line = [...line.slice(0, i), point!, ...line.slice(j)];
+		marks = marks.map((mark) => {
+			if (mark.at <= from) return mark;
+			if (mark.at <= to) return { ...mark, at: i };
+			// Past the loop, on what is left of segment j or beyond it.
+			const share = u < 1 ? (mark.at - to) / (1 - u) : 0;
+			return { ...mark, at: mark.at < j ? i + share : mark.at - (j - i - 1) };
+		});
+		meeting = ground.ownMeetings(line, SAME);
 	}
 	return { line, marks };
 }
 
 /** Drops every point within a few roundings of the one before: a hook that small only trips a river ending there. */
 function withoutHooks(
+	{ distance }: Ground,
 	line: Position[],
 	marks: StemMark[]
 ): { line: Position[]; marks: StemMark[] } {
@@ -263,18 +149,22 @@ function withoutHooks(
  * one leaves - are not joined.
  *
  * @param cell the size of a grid cell, in world units
- * @param span the width of a world that wraps round, 0 for one that does not
+ * @param ground how the world's lines are measured
  * @param bend moves the end of a line to a place, when its confluence moved
  */
 export function joinStems(
 	stems: Stem[],
 	cell: number,
-	span: number,
+	ground: Ground,
 	bend: (line: Position[], end: Position) => Position[]
 ): JoinedStems {
 	const pad = MEETING_DISTANCE * cell;
 	const share = SHARED_CONFLUENCE * cell;
-	const grid = new SegmentGrid(cell, boundsOf(stems.map((stem) => stem.line)), span);
+	const { distance, lengthBetween, nearest, pointAt } = ground;
+	const grid = ground.segments(
+		cell,
+		stems.map((stem) => stem.line)
+	);
 	const placed: JoinedStem[] = stems.map(({ line, marks }) => ({ line, marks, confluences: [] }));
 	const order: number[] = [];
 	const done = new Uint8Array(stems.length);
@@ -283,9 +173,6 @@ export function joinStems(
 	stems.forEach((stem, k) => {
 		for (const { node, at } of stem.marks) nodeOn.set(node, { stem: k, at });
 	});
-
-	const nearest = (p: Position, near: Position): Position =>
-		span > 0 ? [p[0] + span * Math.round((near[0] - p[0]) / span), p[1]] : p;
 
 	/** Where a line, from its segment `start` on, first comes within `within` of a placed one. */
 	const firstContact = (
@@ -299,14 +186,17 @@ export function joinStems(
 			const b = line[i]!;
 			let best: Contact | undefined;
 			let least = Infinity;
-			grid.near(a, b, within, (s) => {
-				const meets = segmentsMeet(a, b, s.ax, s.ay, s.bx, s.by, within);
+			grid.near(a, b, within, (s, p, q) => {
+				const meets = segmentsMeet(p, q, s.ax, s.ay, s.bx, s.by, within);
 				if (!meets || (best && meets[0] > best.t)) return;
 				const [t, u] = meets;
-				const point: Position = [s.ax + (s.bx - s.ax) * u, s.ay + (s.by - s.ay) * u];
+				const point = grid.placeOn(s, u);
 				if (ignore(point, s.owner)) return;
 				const at = s.index - 1 + u;
-				const gap = distance(point, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+				const gap = hypot(
+					s.ax + (s.bx - s.ax) * u - (p[0] + (q[0] - p[0]) * t),
+					s.ay + (s.by - s.ay) * u - (p[1] + (q[1] - p[1]) * t)
+				);
 				// Of several met at one place, the nearest; else the first in order,
 				// never whichever the grid happened to give first.
 				if (best && t === best.t) {
@@ -336,7 +226,7 @@ export function joinStems(
 			if (lengthBetween(line, at, below) <= share) {
 				out[n] = {
 					node,
-					at: below === last ? placeBefore(line, last, END_CLEARANCE * cell) : below
+					at: below === last ? placeBefore(ground, line, last, END_CLEARANCE * cell) : below
 				};
 			}
 			below = out[n]!.at;
@@ -359,11 +249,11 @@ export function joinStems(
 			const end = nearest(pointAt(placed[joins.stem]!.line, joins.at), line[line.length - 1]!);
 			if (distance(end, line[line.length - 1]!) > SAME) line = bend(line, end);
 		}
-		({ line, marks: own.marks } = withoutHooks(line, own.marks));
-		({ line, marks: own.marks } = withoutLoops(line, own.marks));
+		({ line, marks: own.marks } = withoutHooks(ground, line, own.marks));
+		({ line, marks: own.marks } = withoutLoops(ground, line, own.marks));
 		own.marks = spaced(
 			line,
-			own.marks.map(({ node, at }) => ({ node, at: snapped(line, at) }))
+			own.marks.map(({ node, at }) => ({ node, at: snapped(ground, line, at) }))
 		);
 
 		const start = line[0]!;
@@ -411,7 +301,7 @@ export function joinStems(
 
 		const target = other.line;
 		const last = target.length - 1;
-		const at = snapped(target, contact.at);
+		const at = snapped(ground, target, contact.at);
 		// Confluences just by, the nearest first.
 		const by = other.confluences
 			.map((c) => ({
@@ -442,14 +332,14 @@ export function joinStems(
 		};
 		if (last > 1 && lengthBetween(target, at, last) <= share) {
 			// Off the other's own end, or a sliver of it would be left below.
-			const off = placeBefore(target, last, END_CLEARANCE * cell);
+			const off = placeBefore(ground, target, last, END_CLEARANCE * cell);
 			by.push({ at: off, gap: lengthBetween(target, off, at) });
 		}
 		for (const c of by) {
 			const to = nearest(quantize([pointAt(target, c.at)])[0]!, contact.point);
 			// Off the last stretch, so it turns to the confluence from a little way
 			// out, and off the other river, which it may reach on its far side.
-			let from = placeBefore(line, reached, pad);
+			let from = placeBefore(ground, line, reached, pad);
 			while (from > 0 && distance(pointAt(line, from), to) < share) from = Math.ceil(from) - 1;
 			const candidate = cut(to, from);
 			if (candidate.length < 2) continue;
@@ -472,13 +362,13 @@ export function joinStems(
 				: undefined;
 		if (!sooner) return finish(k, candidate, reached, owner, at);
 		const there = placed[sooner.owner]!.line;
-		const [to] = quantize([pointAt(there, snapped(there, sooner.at))]);
+		const [to] = quantize([pointAt(there, snapped(ground, there, sooner.at))]);
 		finish(
 			k,
 			[...candidate.slice(0, -1), nearest(to!, sooner.point)],
 			reached,
 			sooner.owner,
-			snapped(there, sooner.at)
+			snapped(ground, there, sooner.at)
 		);
 	};
 
@@ -518,7 +408,8 @@ export function joinStems(
 
 /** Whether a line comes within `pad` of a placed one, `near` of its start left out. */
 export function meetsPlaced(
-	grid: SegmentGrid,
+	{ between, distance }: Ground,
+	grid: SegmentIndex,
 	line: Position[],
 	pad: number,
 	near: number
@@ -527,11 +418,9 @@ export function meetsPlaced(
 	for (let i = 1; i < line.length && !meets; i++) {
 		const a = line[i - 1]!;
 		const b = line[i]!;
-		grid.near(a, b, pad, (s) => {
-			const at = segmentsMeet(a, b, s.ax, s.ay, s.bx, s.by, pad);
-			if (!at) return;
-			const p: Position = [a[0] + (b[0] - a[0]) * at[0], a[1] + (b[1] - a[1]) * at[0]];
-			if (distance(p, line[0]!) > near) meets = true;
+		grid.near(a, b, pad, (s, p, q) => {
+			const at = segmentsMeet(p, q, s.ax, s.ay, s.bx, s.by, pad);
+			if (at && distance(between(a, b, at[0]), line[0]!) > near) meets = true;
 		});
 	}
 	return meets;
@@ -541,17 +430,22 @@ export function meetsPlaced(
  * A place on a line, or the point of the line it all but lies on: rounded
  * apart, the two would put a hook in it.
  */
-function snapped(line: Position[], at: number): number {
+function snapped({ distance, pointAt }: Ground, line: Position[], at: number): number {
 	const point = Math.round(at);
 	return distance(pointAt(line, at), line[point]!) <= 3 * ROUNDING ? point : at;
 }
 
 /** The place `length` up a line from another place on it, or its start. */
-function placeBefore(line: Position[], at: number, length: number): number {
-	return snapped(line, rawPlaceBefore(line, at, length));
+function placeBefore(ground: Ground, line: Position[], at: number, length: number): number {
+	return snapped(ground, line, rawPlaceBefore(ground, line, at, length));
 }
 
-function rawPlaceBefore(line: Position[], at: number, length: number): number {
+function rawPlaceBefore(
+	{ lengthBetween }: Ground,
+	line: Position[],
+	at: number,
+	length: number
+): number {
 	for (let i = Math.ceil(at) - 1; i >= 0; i--) {
 		const upper = lengthBetween(line, i, Math.min(at, i + 1));
 		if (upper >= length) return Math.min(at, i + 1) - (length / upper) * (Math.min(at, i + 1) - i);
@@ -561,7 +455,12 @@ function rawPlaceBefore(line: Position[], at: number, length: number): number {
 }
 
 /** The part of a line between two places on it, both included. */
-export function lineBetween(line: Position[], from: number, to: number): Position[] {
+export function lineBetween(
+	{ pointAt }: Ground,
+	line: Position[],
+	from: number,
+	to: number
+): Position[] {
 	const out = [pointAt(line, from)];
 	for (let i = Math.floor(from) + 1; i < to; i++) out.push(line[i]!);
 	out.push(pointAt(line, to));

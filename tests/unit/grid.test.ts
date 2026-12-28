@@ -139,6 +139,8 @@ describe('grids from their specs', () => {
 	});
 
 	it('are refused when their kind is not known', () => {
-		expect(() => gridOf({ ...spec, kind: 'cube' } as unknown as GridSpec)).toThrow(/"cube"/);
+		expect(() => gridOf({ ...spec, kind: 'hexagons' } as unknown as GridSpec)).toThrow(
+			/"hexagons"/
+		);
 	});
 });

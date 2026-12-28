@@ -16,7 +16,8 @@ import {
 } from '../../model/types.js';
 import { BIOMES, classifyBiome, classifyBiomeIndex } from '../../biome/biomes.js';
 import type { BiomeId } from '../../biome/biomes.js';
-import { asLonLat } from '../../fields/grid.js';
+import { LonLatGrid } from '../../fields/lonLatGrid.js';
+import { setField } from '../../pipeline/patch.js';
 import { rasterizeRegions, regionOrder } from '../regionRaster.js';
 import { landFromElevation } from '../land.js';
 
@@ -126,23 +127,23 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		// The land biome covering most of each region, counted over the land
 		// cells inside its polygon, weighted by the ground each covers. From
 		// the polygons, so it is the biome of the region as drawn.
-		const grid = asLonLat(temperature.grid);
+		const { grid } = temperature;
 		const owner = rasterizeRegions(world, regions, grid);
 		const indexOf = new Map(regionOrder(regions).map((id, index) => [id, index]));
 		const landShares = new Map<number, Float64Array>();
-		for (let row = 0; row < height; row++) {
-			const area = Math.cos((grid.latitude(row) * Math.PI) / 180);
-			for (let col = 0; col < width; col++) {
-				const i = row * width + col;
-				const region = owner[i]!;
-				if (region < 0 || mask[i]! < 0.5) continue;
-				let shares = landShares.get(region);
-				if (!shares) {
-					shares = new Float64Array(BIOMES.length);
-					landShares.set(region, shares);
-				}
-				shares[data[i]!] = shares[data[i]!]! + area;
+		const raster = grid instanceof LonLatGrid ? grid : undefined;
+		for (let i = 0; i < data.length; i++) {
+			const region = owner[i]!;
+			if (region < 0 || mask[i]! < 0.5) continue;
+			let shares = landShares.get(region);
+			if (!shares) {
+				shares = new Float64Array(BIOMES.length);
+				landShares.set(region, shares);
 			}
+			const area = raster
+				? Math.cos((raster.latitude((i / width) | 0) * Math.PI) / 180)
+				: grid.areaKm2(i);
+			shares[data[i]!] = shares[data[i]!]! + area;
 		}
 		const dominant = new Map<number, number>();
 		for (const [region, shares] of landShares) {
@@ -196,16 +197,7 @@ export const biomesStep: GenerationStep<BiomeParams> = {
 		counts.distinct = regionTally.size;
 
 		return {
-			fieldChanges: [
-				{
-					kind: 'setField',
-					fieldId: FIELD_BIOME,
-					width,
-					height,
-					extent: world.metadata.extent,
-					data
-				}
-			],
+			fieldChanges: [setField(FIELD_BIOME, grid, world.metadata.extent, data)],
 			graphChanges,
 			counts,
 			notes: [`${tally.size} biomes on the map, ${regionTally.size} across the regions`]

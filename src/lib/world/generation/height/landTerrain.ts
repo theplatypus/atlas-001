@@ -1,14 +1,18 @@
 import { clamp, mix, smoothstep, terrace, toUnit } from '../noise.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import type { SurfaceNoise } from '../surfaceNoise.js';
-import { fieldDimensions, usableOctaves } from '../gridGeometry.js';
+import { fieldDimensions, gridFor, usableOctaves } from '../gridGeometry.js';
 import { rngFromString } from '../rng.js';
 import type { HeightParams } from './types.js';
 import type { WorldExtent } from '../../model/types.js';
-import { signedCoastDistance } from '../distanceField.js';
-import { lonLatGrid, onePanel } from '../../fields/grid.js';
-import type { LonLatGrid } from '../../fields/lonLatGrid.js';
+import { onCubeSphere } from '../../model/planetGrid.js';
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
+import { gridOfShape, lonLatGrid } from '../../fields/grid.js';
+import type { FieldGrid } from '../../fields/grid.js';
+import { signedCoastOn } from '../gridKernels.js';
 import { resampleBilinear, resampleNearest } from '../resample.js';
+
+const RADIANS = Math.PI / 180;
 
 /** Uplift at which a belt reaches the highest peaks: about what the hardest collisions make. */
 export const FULL_UPLIFT = 0.6;
@@ -81,15 +85,14 @@ export interface Terrain {
 	readonly islandBand: number;
 	/** The most the drowned relief adds, m: at a peak's top, at the shore. */
 	readonly islandHeight: number;
-	readonly basinNoise: SurfaceNoise;
 	/**
 	 * The most mountains can add at a point, without noise: what `land`
 	 * would add with the crests at their highest and the coast far away.
 	 * Cheap, and never below what `land` adds, so ground it calls low is low.
 	 */
 	mountainBound(tectonic: number, hot: number, suture: number): number;
-	/** The warped sample position, for channels that use it. */
-	warp(x: number, y: number, out: [number, number]): [number, number];
+	/** How high the sea floor's basins and swells stand at a place, 0 to 1. */
+	basin(x: number, y: number): number;
 	/**
 	 * The land elevation at a point `distance` world units inland, before
 	 * erosion, from the uplift and intra-plate values there (absent: 0). The
@@ -154,6 +157,9 @@ export function createTerrain(
 	const microNoise = channel('micro');
 	const warpX = channel('warpX');
 	const warpY = channel('warpY');
+	// On a cube-sphere a place is moved along the ground by a vector, with no
+	// east and north to turn about at the poles.
+	const warpZ = onCubeSphere(extent) ? channel('warpZ') : undefined;
 	const frequency = 1 / Math.max(params.noiseScale, 1e-6);
 	// Octaves finer than two cells cannot be represented by this grid: they add
 	// aliasing rather than detail, and cost a noise evaluation per cell to do it.
@@ -212,14 +218,44 @@ export function createTerrain(
 	const warpFrequency = 1 / Math.max(params.warpScale, 1e-6);
 	const warpStrength = Math.max(0, params.warpStrength);
 
-	const warp = (x: number, y: number, out: [number, number]): [number, number] => {
-		// Warping the sample position, not the output, keeps the field
-		// continuous while breaking up the isotropic look of raw fBm.
-		out[0] = warpStrength ? x + warpStrength * warpX.raw(x, y, warpFrequency) : x;
-		out[1] = warpStrength ? y + warpStrength * warpY.raw(x, y, warpFrequency) : y;
-		return out;
+	/** Where `moveTo` last went: a longitude and latitude, or a direction on a cube-sphere. */
+	let wx = 0;
+	let wy = 0;
+	let wz = 0;
+	// Warping the sample position, not the output, keeps the field continuous
+	// while breaking up the isotropic look of raw fBm.
+	const moveTo = (x: number, y: number): void => {
+		if (!warpZ) {
+			wx = warpStrength ? x + warpStrength * warpX.raw(x, y, warpFrequency) : x;
+			wy = warpStrength ? y + warpStrength * warpY.raw(x, y, warpFrequency) : y;
+			return;
+		}
+		const lambda = x * RADIANS;
+		const across = Math.cos(y * RADIANS);
+		const px = across * Math.cos(lambda);
+		const py = across * Math.sin(lambda);
+		const pz = Math.sin(y * RADIANS);
+		wx = px;
+		wy = py;
+		wz = pz;
+		if (!warpStrength) return;
+		const reach = warpStrength * RADIANS;
+		const dx = reach * warpX.rawAt(px, py, pz, warpFrequency);
+		const dy = reach * warpY.rawAt(px, py, pz, warpFrequency);
+		const dz = reach * warpZ.rawAt(px, py, pz, warpFrequency);
+		const up = 1 - (dx * px + dy * py + dz * pz);
+		const mx = dx + up * px;
+		const my = dy + up * py;
+		const mz = dz + up * pz;
+		const length = Math.sqrt(mx * mx + my * my + mz * mz);
+		wx = mx / length;
+		wy = my / length;
+		wz = mz / length;
 	};
-	const warped: [number, number] = [0, 0];
+	const fbm = (noise: SurfaceNoise, settings: FbmSettings): number =>
+		warpZ ? noise.fbmAt(wx, wy, wz, settings) : noise.fbm(wx, wy, settings);
+	const ridged = (noise: SurfaceNoise, settings: FbmSettings): number =>
+		warpZ ? noise.ridgedAt(wx, wy, wz, settings) : noise.ridged(wx, wy, settings);
 
 	return {
 		params,
@@ -235,8 +271,10 @@ export function createTerrain(
 		coastalAmount,
 		islandBand,
 		islandHeight,
-		basinNoise,
-		warp,
+		basin(x, y) {
+			moveTo(x, y);
+			return toUnit(fbm(basinNoise, fbmParams));
+		},
 		mountainBound(tectonic, hot, suture) {
 			let bound = 0;
 			if (intraplateOn) bound += rangeShare * (hotspotHeight * hot + ancientHeight * suture);
@@ -258,8 +296,8 @@ export function createTerrain(
 			return microRelief * (1 - 0.7 * province) * shore * rise;
 		},
 		provinceAt(x, y, tectonic) {
-			const [wx, wy] = warp(x, y, warped);
-			return provinceOf(wx, wy, Math.max(tectonic, 0));
+			moveTo(x, y);
+			return provinceOf(Math.max(tectonic, 0));
 		},
 		drownedReach(offshore) {
 			if (coastalAmount <= 0 || offshore >= islandBand) return 0;
@@ -270,7 +308,7 @@ export function createTerrain(
 		drowned(x, y, province, offshore) {
 			const reach = this.drownedReach(offshore);
 			if (reach <= 0) return 0;
-			const [wx, wy] = warp(x, y, warped);
+			moveTo(x, y);
 			// The relief as on land, with no coastal ramp, terracing,
 			// micro-relief or mountains: only its peaks emerge. Its amplitude
 			// is left whole, unlike on land, where a calm province keeps little
@@ -278,8 +316,8 @@ export function createTerrain(
 			// threshold, and how fine the detail is through the persistence.
 			const roughness = mix(1 - params.reliefVariation, 1, province);
 			drownedParams.persistence = params.persistence * roughness;
-			const rolling = toUnit(reliefNoise.fbm(wx, wy, drownedParams));
-			const crests = crestNoise.ridged(wx, wy, drownedParams);
+			const rolling = toUnit(fbm(reliefNoise, drownedParams));
+			const crests = ridged(crestNoise, drownedParams);
 			const relief = mix(rolling, crests, params.ridgeWeight * province);
 			const threshold = 1 - mix(0.55, 1, coastalAmount) * mix(PEAK_CALM, PEAK_ROUGH, province);
 			const peak = Math.max(0, (relief - threshold) / (1 - threshold));
@@ -287,8 +325,8 @@ export function createTerrain(
 		}
 	};
 
-	/** The province from the warped position and the uplift raised there. */
-	function provinceOf(wx: number, wy: number, raised: number): number {
+	/** The province where `moveTo` went, from the uplift raised there. */
+	function provinceOf(raised: number): number {
 		// Raw fBm clusters around its midpoint, so a straight mask would make
 		// every province mildly average and none of them genuinely calm.
 		// Stretching the middle of the range apart gives distinct provinces.
@@ -296,7 +334,7 @@ export function createTerrain(
 		// With plates, the noise decides less and the boundaries more: a
 		// belt of uplift is rough ground whatever the noise says, and away
 		// from belts the noise provinces are damped towards plains.
-		const noiseProvince = smoothstep(0.32, 0.68, toUnit(provinceNoise.fbm(wx, wy, provinceParams)));
+		const noiseProvince = smoothstep(0.32, 0.68, toUnit(fbm(provinceNoise, provinceParams)));
 		return Math.max(
 			noiseProvince * (1 - 0.4 * tectonicWeight),
 			tectonicWeight * smoothstep(0, 0.6, raised)
@@ -313,9 +351,9 @@ export function createTerrain(
 		out: LandSample,
 		withMicro: boolean
 	): LandSample {
-		const [wx, wy] = warp(x, y, warped);
+		moveTo(x, y);
 		const raised = Math.max(tectonic, 0);
-		const province = provinceOf(wx, wy, raised);
+		const province = provinceOf(raised);
 		// A calm province keeps little of the relief amplitude.
 		const roughness = mix(1 - params.reliefVariation, 1, province);
 		// Mountainous coasts rise quickly, plains coasts run inland flat.
@@ -331,8 +369,8 @@ export function createTerrain(
 		// persistence in calm provinces removes the fine detail itself,
 		// which is what leaves genuinely flat ground behind.
 		const localParams = { ...fbmParams, persistence: params.persistence * roughness };
-		const rolling = toUnit(reliefNoise.fbm(wx, wy, localParams));
-		const crests = crestNoise.ridged(wx, wy, localParams);
+		const rolling = toUnit(fbm(reliefNoise, localParams));
+		const crests = ridged(crestNoise, localParams);
 		// Ridges only form where the province is rough.
 		const relief = mix(rolling, crests, params.ridgeWeight * province) * roughness;
 
@@ -416,7 +454,7 @@ export interface TerrainGridInput {
 export interface TerrainGrid {
 	width: number;
 	height: number;
-	grid: LonLatGrid;
+	grid: FieldGrid;
 	/** The larger side of a cell, in world units. */
 	cellSize: number;
 	/** The land mask on this grid, nearest-sampled: 1 for land. */
@@ -440,19 +478,17 @@ export interface TerrainGrid {
  */
 export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 	const { extent, params } = input;
-	const dims = fieldDimensions(extent, params.resolution);
-	const width = dims.width;
-	const height = dims.height;
-
 	// The land mask is resampled to the terrain resolution before the distance
 	// transform so the coastline is measured at the resolution we render at.
-	const grid = lonLatGrid(extent, width, height);
-	const mask = resampleNearest(
-		input.landMask,
-		lonLatGrid(extent, input.landMaskWidth, input.landMaskHeight),
-		grid
-	);
-	const coast = signedCoastDistance(mask, onePanel(grid));
+	const maskGrid = gridOfShape(extent, input.landMaskWidth, input.landMaskHeight);
+	const dims = fieldDimensions(extent, params.resolution);
+	const grid =
+		maskGrid instanceof CubeSphereGrid
+			? gridFor(extent, params.resolution)
+			: lonLatGrid(extent, dims.width, dims.height);
+	const { columns: width, rows: height } = grid;
+	const mask = resampleNearest(input.landMask, maskGrid, grid);
+	const coast = signedCoastOn(grid, mask);
 
 	const { cellSize } = grid;
 	// Tectonic uplift, read bilinearly: it is on the land mask's grid, which
@@ -461,13 +497,13 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 		input.tectonics && input.tectonicsWidth && input.tectonicsHeight
 			? resampleBilinear(
 					input.tectonics,
-					lonLatGrid(extent, input.tectonicsWidth, input.tectonicsHeight),
+					gridOfShape(extent, input.tectonicsWidth, input.tectonicsHeight),
 					grid
 				)
 			: undefined;
 	const intraplateGrid =
 		input.hotspotRelief && input.sutureRelief && input.intraplateWidth && input.intraplateHeight
-			? lonLatGrid(extent, input.intraplateWidth, input.intraplateHeight)
+			? gridOfShape(extent, input.intraplateWidth, input.intraplateHeight)
 			: undefined;
 	const terrain = createTerrain(
 		input.seed,
@@ -495,7 +531,7 @@ export function prepareTerrainGrid(input: TerrainGridInput): TerrainGrid {
 		terrain.rangeShare > 0
 			? resampleBilinear(
 					input.arcRelief,
-					lonLatGrid(extent, input.tectonicsWidth, input.tectonicsHeight),
+					gridOfShape(extent, input.tectonicsWidth, input.tectonicsHeight),
 					grid
 				)
 			: undefined;

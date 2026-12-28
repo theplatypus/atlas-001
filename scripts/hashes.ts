@@ -5,7 +5,7 @@
 //   npm run hashes -- --diff a.json     compare with an earlier run
 //   npm run hashes -- --threads 6       with the row kernels on 6 threads
 //   npm run hashes -- --contents        per field, graph and geometry set, not per artifact
-//   npm run hashes -- --saved           as a world saved before them: processes off, regions on the flat map
+//   npm run hashes -- --saved           as a world saved before the physical processes
 //
 // An optimisation that must leave the output unchanged is checked by
 // running this before and after it: every stage's hashes must match.
@@ -16,8 +16,7 @@ import { contentHashes } from '../src/lib/world/bench/contentHashes.js';
 import { createWorld, WORLD_PRESETS } from '../src/lib/world/model/world.js';
 import {
 	BEFORE_GROUND_MEANDERS,
-	BEFORE_PHYSICAL_PROCESSES,
-	BEFORE_SPHERICAL_REGIONS
+	BEFORE_PHYSICAL_PROCESSES
 } from '../src/lib/world/serialization/migrate.js';
 import { runStale } from '../src/lib/world/pipeline/pipeline.js';
 import { installNodeRowPool, threadsOption } from './nodeRowPool.js';
@@ -49,7 +48,6 @@ for (const presetId of presets) {
 		if (saved)
 			for (const [step, values] of Object.entries({
 				...BEFORE_PHYSICAL_PROCESSES,
-				...BEFORE_SPHERICAL_REGIONS,
 				...BEFORE_GROUND_MEANDERS
 			}))
 				Object.assign(world.pipeline.stepParams[step]!, values);

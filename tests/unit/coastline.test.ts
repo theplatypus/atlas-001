@@ -24,7 +24,8 @@ import type {
 	MultiLineStringGeometry,
 	PolygonGeometry
 } from '../../src/lib/world/geometry/geometry.js';
-import { ringSignedArea } from '../../src/lib/world/geometry/geometry.js';
+import { ringSignedArea, ringSphericalArea } from '../../src/lib/world/geometry/geometry.js';
+import { CubeSphereGrid } from '../../src/lib/world/fields/cubeSphere.js';
 import { landFromElevation } from '../../src/lib/world/generation/land.js';
 import type { CoastlineNodeAttributes } from '../../src/lib/world/generation/steps/coastline.js';
 import { DEFAULT_CONTOURS, traceContours } from '../../src/lib/rendering/contours.js';
@@ -68,6 +69,7 @@ function agreement(world: World): number {
 	const height = world.fields.get(FIELD_LAND_MASK)!;
 	const mask = landFromElevation(world, height.width, height.height);
 	const { extent } = world.metadata;
+	if (height.grid instanceof CubeSphereGrid) return agreementOnSphere(world, height.grid, mask);
 	const edges = landPolygons(world).flatMap((polygon) =>
 		polygon.coordinates.flatMap((ring) => ring.slice(1).map((b, i) => [ring[i]!, b] as const))
 	);
@@ -93,6 +95,39 @@ function agreement(world: World): number {
 		}
 	}
 	return right / (height.width * height.height);
+}
+
+/**
+ * The same for a planet on the cube-sphere, whose cells lie in no rows of
+ * latitude and whose polygons run on past the antimeridian: a cell is on land
+ * if, looked at a whole turn to either side too, some polygon holds it once.
+ */
+function agreementOnSphere(world: World, grid: CubeSphereGrid, mask: Float32Array): number {
+	const BANDS = 1440;
+	const bandOf = (y: number) => Math.min(BANDS - 1, Math.floor(((y + 90) / 180) * BANDS));
+	const bands: [number, number, number, number][][] = Array.from({ length: BANDS }, () => []);
+	for (const polygon of landPolygons(world)) {
+		for (const ring of polygon.coordinates) {
+			for (let i = 1; i < ring.length; i++) {
+				const [ax, ay] = ring[i - 1]!;
+				const [bx, by] = ring[i]!;
+				for (let b = bandOf(Math.min(ay, by)); b <= bandOf(Math.max(ay, by)); b++)
+					bands[b]!.push([ax, ay, bx, by]);
+			}
+		}
+	}
+	let right = 0;
+	for (let i = 0; i < grid.cellCount; i++) {
+		const [x, y] = grid.lonLatOf(i, [0, 0]);
+		const past = [0, 0, 0];
+		for (const [ax, ay, bx, by] of bands[bandOf(y)]!) {
+			if (ay > y === by > y) continue;
+			const at = ax + ((y - ay) / (by - ay)) * (bx - ax);
+			for (let k = 0; k < 3; k++) if (at > x + 360 * (k - 1)) past[k]!++;
+		}
+		if (past.some((n) => n % 2 === 1) === mask[i]! >= 0.5) right++;
+	}
+	return right / grid.cellCount;
 }
 
 describe('coastline stage', () => {
@@ -176,42 +211,79 @@ describe('coastline stage', () => {
 		});
 	});
 
-	it('joins the pieces of a landmass split by the antimeridian', async () => {
-		// Pinned as it was before the Poisson-disc sampler: on some planets a
-		// piece only just reaches the seam, with nothing across from it.
-		const world = await generate('coast', GLOBE_EXTENT, undefined, 'dart');
+	it('tiles a planet, its poles included', async () => {
+		// This one has land over its north pole and sea over the other.
+		const world = await generate('coast', GLOBE_EXTENT);
+		expect(agreement(world)).toBeGreaterThan(0.995);
 		const graph = world.graphs.get(GRAPH_COASTLINE)!;
-		const { extent } = world.metadata;
-		graph.forEachEdge((_edge, attributes, source, target) => {
-			expect(attributes.kind).toBe('seam');
-			const touches = (id: string, x: number) =>
-				(
-					world.geometries.get(
-						(graph.getNodeAttributes(id) as CoastlineNodeAttributes).geometryId
-					) as PolygonGeometry
-				).coordinates[0]!.some(([px]) => px === x);
-			expect(
-				(touches(source, extent.minX) && touches(target, extent.maxX)) ||
-					(touches(source, extent.maxX) && touches(target, extent.minX))
-			).toBe(true);
+		const bodies = graph.mapNodes((id) => {
+			const a = graph.getNodeAttributes(id) as CoastlineNodeAttributes;
+			const { coordinates } = world.geometries.get(a.geometryId) as PolygonGeometry;
+			const shore = a.shoreGeometryId
+				? (world.geometries.get(a.shoreGeometryId) as MultiLineStringGeometry).coordinates
+				: [];
+			return { id, kind: a.kind, rings: coordinates, shore };
 		});
-		// This world has continents that cross the antimeridian, so the check
-		// above is not vacuous - and every piece reaching only the west seam
-		// has a partner on the east.
-		expect(graph.size).toBeGreaterThan(0);
-		let westPieces = 0;
-		graph.forEachNode((id, raw) => {
-			const ring = (
-				world.geometries.get((raw as CoastlineNodeAttributes).geometryId) as PolygonGeometry
-			).coordinates[0]!;
-			const reachesWest = ring.some(([x]) => x === extent.minX);
-			const reachesEast = ring.some(([x]) => x === extent.maxX);
-			if (reachesWest && !reachesEast) {
-				westPieces += 1;
-				expect(graph.degree(id), id).toBeGreaterThan(0);
+		let area = 0;
+		for (const { rings } of bodies) {
+			const [outer, ...holes] = rings;
+			area += ringSphericalArea(outer!);
+			for (const hole of holes) area -= ringSphericalArea(hole);
+		}
+		const sphere = 4 * Math.PI * (180 / Math.PI) ** 2;
+		expect(Math.abs(area / sphere - 1)).toBeLessThan(0.001);
+
+		// One polygon to each pole, closed along the pole's latitude.
+		for (const [pole, kind] of [
+			[90, 'land'],
+			[-90, 'water']
+		] as const) {
+			const over = bodies.filter(({ rings }) => rings[0]!.some(([, y]) => y === pole));
+			expect(over.map((body) => body.kind)).toEqual([kind]);
+			const along = over[0]!.rings[0]!.filter(([, y]) => y === pole).map(([x]) => x);
+			expect(Math.max(...along) - Math.min(...along)).toBeCloseTo(360, 4);
+		}
+		// The shore of the land is one line round the pole, and no more of it.
+		const { shore, rings } = bodies.find((b) => b.rings[0]!.some(([, y]) => y === 90))!;
+		const round = shore.filter((line) => Math.abs(line.at(-1)![0] - line[0]![0]) > 180);
+		expect(round).toHaveLength(1);
+		expect(Math.abs(round[0]!.at(-1)![0] - round[0]![0]![0])).toBeCloseTo(360, 4);
+		expect(round[0]!.at(-1)![1]).toBeCloseTo(round[0]![0]![1], 4);
+		expect(Math.max(...shore.flat().map(([, y]) => y))).toBeLessThan(90);
+		for (const line of shore) {
+			for (let i = 1; i < line.length; i++) {
+				const [[ax, ay], [bx, by]] = [line[i - 1]!, line[i]!];
+				// Straight north for a few cells, at most.
+				if (Math.abs(ax - bx) < 1e-9) expect(Math.abs(ay - by)).toBeLessThan(1.5);
 			}
-		});
-		expect(westPieces).toBeGreaterThan(0);
+		}
+		// Within the map, but for what crosses the antimeridian.
+		expect(rings.flat().every(([, y]) => Math.abs(y) <= 90)).toBe(true);
+		// A lake in a landmass that does may lie past it altogether.
+		for (const [outer] of bodies.map((body) => body.rings)) {
+			const xs = outer!.map(([x]) => x);
+			expect(Math.min(...xs)).toBeLessThan(180);
+			expect(Math.max(...xs)).toBeGreaterThan(-180);
+		}
+	});
+
+	it('draws land over the antimeridian whole', async () => {
+		const world = await generate('coast', GLOBE_EXTENT);
+		const graph = world.graphs.get(GRAPH_COASTLINE)!;
+		expect(graph.size).toBe(0);
+		const over = landPolygons(world).filter(({ coordinates: [outer] }) =>
+			outer!.some(([x]) => Math.abs(x) > 180)
+		);
+		expect(over.length).toBeGreaterThan(0);
+		for (const { coordinates } of over) {
+			for (const ring of coordinates) {
+				for (let i = 1; i < ring.length; i++) {
+					const [[ax, ay], [bx, by]] = [ring[i - 1]!, ring[i]!];
+					if (Math.abs(ay) > 85 || Math.abs(by) > 85) continue;
+					expect(Math.abs(bx - ax) * Math.cos((ay * Math.PI) / 180)).toBeLessThan(3);
+				}
+			}
+		}
 	});
 
 	it('redraws the coast when the land is edited', async () => {
@@ -321,13 +393,43 @@ describe('contour lines', () => {
 		}
 	});
 
+	it('draws whole lines across the edges of faces', async () => {
+		const world = await generate('contours', GLOBE_EXTENT);
+		const field = world.fields.get(FIELD_HEIGHT)!;
+		const grid = field.grid as CubeSphereGrid;
+		const faceAt = ([x, y]: [number, number]) =>
+			Math.floor(grid.cellAt(((x + 540) % 360) - 180, y) / (grid.size * grid.size));
+		const whole = traceContours(field, DEFAULT_CONTOURS)
+			.features.filter((f) => f.properties.label === true)
+			.flatMap((f) => (f.geometry as MultiLineStringGeometry).coordinates as [number, number][][]);
+		let across = 0;
+		for (const line of whole) {
+			// A planet has no edge for a line to end at, so each closes on itself.
+			const [first, last] = [line[0]!, line.at(-1)!];
+			expect(Math.abs((last[0] - first[0]) % 360)).toBeCloseTo(0, 4);
+			expect(last[1]).toBeCloseTo(first[1], 4);
+			for (let i = 1; i < line.length; i++) {
+				expect(line[i]).not.toEqual(line[i - 1]);
+				if (faceAt(line[i]!) !== faceAt(line[i - 1]!)) across++;
+			}
+		}
+		expect(across).toBeGreaterThan(20);
+	});
+
 	it('keeps every line inside the world', async () => {
 		const world = await generate('contours', GLOBE_EXTENT);
 		const { extent } = world.metadata;
 		for (const a of [...levels(world, 'elevation'), ...levels(world, 'depth')]) {
-			for (const [x, y] of a.coordinates.flat()) {
-				expect(x).toBeGreaterThanOrEqual(extent.minX);
-				expect(x).toBeLessThanOrEqual(extent.maxX);
+			for (const line of a.coordinates) {
+				// One that crosses the antimeridian runs on past it, in one piece.
+				// These are stretches of lines, so one may lie past it altogether.
+				expect(Math.max(...line.map(([x]) => Math.abs(x)))).toBeLessThanOrEqual(360);
+				for (let i = 1; i < line.length; i++) {
+					expect(line[i]).not.toEqual(line[i - 1]);
+					expect(Math.abs(line[i]![0] - line[i - 1]![0])).toBeLessThanOrEqual(180);
+				}
+			}
+			for (const [, y] of a.coordinates.flat()) {
 				expect(y).toBeGreaterThanOrEqual(extent.minY);
 				expect(y).toBeLessThanOrEqual(extent.maxY);
 			}

@@ -28,9 +28,9 @@ import { biomeById, biomeByIndex } from '$world/biome/biomes.js';
 import { plateVelocity } from '$world/generation/steps/plates.js';
 import type { PlateAttributes } from '$world/generation/steps/plates.js';
 import type { BiomeId } from '$world/biome/biomes.js';
-import { asLonLat } from '$world/fields/grid.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
 import type { WorldDetail } from '$world/detail/index.js';
+import { LonLatGrid } from '$world/fields/lonLatGrid.js';
 import type { LakeAttributes } from '$world/generation/steps/water.js';
 import type { LakeKind } from '$world/generation/water/computeWater.js';
 import { REFERENCE_RUNOFF } from '$world/generation/water/computeWater.js';
@@ -150,8 +150,8 @@ export function describePlace(
 	}
 	const shownRegion = shown?.detail.regionAt(lon, lat, shown.level);
 
-	// Region rings run continuously across the antimeridian, so on a planet the
-	// point is also tried a world to either side.
+	// Rings run continuously across the antimeridian, so on a planet the point
+	// is also tried a world to either side.
 	const candidates: Position[] = [
 		[lon, lat],
 		[lon + 360, lat],
@@ -222,13 +222,15 @@ export function describePlace(
 		if (discharge && !details.water.lake) {
 			// Discharge counts cells of reference runoff; a cell here is this
 			// much ground, so the flow is that runoff over that ground.
-			const { columnDegrees, cellHeight } = asLonLat(discharge.grid);
+			const { grid } = discharge;
 			const cellKm2 =
-				columnDegrees *
-				cellHeight *
-				Math.cos((lat * Math.PI) / 180) *
-				KM_PER_DEGREE *
-				KM_PER_DEGREE;
+				grid instanceof LonLatGrid
+					? grid.columnDegrees *
+						grid.cellHeight *
+						Math.cos((lat * Math.PI) / 180) *
+						KM_PER_DEGREE *
+						KM_PER_DEGREE
+					: grid.areaKm2(grid.cellAt(lon, lat));
 			const cells = discharge.sampleNearest(lon, lat);
 			const flow = (cells * (REFERENCE_RUNOFF / 1000) * cellKm2 * 1e6) / SECONDS_PER_YEAR;
 			if (flow > 0) details.water.flow = flow;
@@ -241,8 +243,9 @@ export function describePlace(
 		const polygon = world.geometries.get(a.geometryId) as PolygonGeometry | undefined;
 		if (!polygon) return;
 		const [outer, ...holes] = polygon.coordinates;
-		if (!outer || !pointInRing(outer, lon, lat)) return;
-		if (holes.some((hole) => pointInRing(hole, lon, lat))) return;
+		if (!outer) return;
+		const own = candidates.find(([x, y]) => pointInRing(outer, x, y));
+		if (!own || holes.some((hole) => pointInRing(hole, ...own))) return;
 		details.body = { id, kind: a.kind, areaKm2: a.area * KM_PER_DEGREE * KM_PER_DEGREE };
 	});
 	// A landmass or water body is stored at the stored scale: where the

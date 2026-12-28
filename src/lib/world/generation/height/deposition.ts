@@ -1,9 +1,8 @@
 import { burnValleys } from '../../skeleton/burn.js';
 import type { SkeletonCurves } from '../../skeleton/curves.js';
 import { sampleGrid } from '../../skeleton/domain.js';
-import { lonLatGrid } from '../../fields/grid.js';
-import { KM_PER_DEGREE } from '../../fields/lonLatGrid.js';
-import type { LonLatGrid } from '../../fields/lonLatGrid.js';
+import type { FieldGrid } from '../../fields/grid.js';
+import { KM_PER_DEGREE, LonLatGrid } from '../../fields/lonLatGrid.js';
 import type { Position } from '../../geometry/geometry.js';
 import { followRoute, priorityFlood, steepestDescent } from '../flow/computeFlow.js';
 import type { RoutingGrid } from '../flow/computeFlow.js';
@@ -39,7 +38,7 @@ const LEAST_WATER = 0.02;
 export const LOBE_TOP = 3;
 /** Deepest sea floor a lobe is built on, m: about the edge of a shelf. */
 export const LOBE_DEPTH = 120;
-/** How far a lobe reaches from its outlet, in cells. */
+/** How far a lobe reaches from its outlet, in cells: on the ground, on a planet. */
 export const LOBE_REACH = 6;
 /**
  * What of the load reaching the sea it takes to raise a lobe's ground by the
@@ -55,7 +54,7 @@ const SPREAD_RATE = 0.5;
 const LOBE_CELLS = 2;
 
 export interface DepositionInput {
-	grid: LonLatGrid;
+	grid: FieldGrid;
 	/** The stored elevation, m. */
 	elevation: Float32Array;
 	/** The land mask, 1 for land: lobes grow off its coast alone. */
@@ -67,7 +66,7 @@ export interface DepositionInput {
 	/** The valleys sediment runs down in the mountains. */
 	curves: SkeletonCurves;
 	/** Runoff of the climate before the relief, mm a year, on a grid of its own. */
-	runoff?: { data: Float32Array; width: number; height: number };
+	runoff?: { data: Float32Array; grid: FieldGrid };
 	/** "Deposition", 0 to 3. */
 	deposition: number;
 }
@@ -218,19 +217,21 @@ export function deposit(input: DepositionInput): DepositionOutput {
 	const cells = grid.cellCount;
 	const routing = routeSediment(input);
 	const { landMask, receiver, order, reached, direction, burned } = routing;
-	const areaOf = (i: number): number => grid.sedimentAreaKm2(i);
+	const areaOf =
+		grid instanceof LonLatGrid
+			? (i: number): number => grid.sedimentAreaKm2(i)
+			: (i: number): number => grid.areaKm2(i);
 
 	const supply = new Float64Array(cells);
 	const water = new Float64Array(cells);
 	const delivery = Math.max(0, input.deposition) * DELIVERY;
 	const { runoff } = input;
-	const runoffGrid = runoff && lonLatGrid(grid.extent, runoff.width, runoff.height);
 	const place: Position = [0, 0];
 	for (let i = 0; i < cells; i++) {
 		if (landMask[i]! < 0.5) continue;
 		grid.lonLatOf(i, place);
 		const wet = runoff
-			? sampleGrid(runoff.data, runoffGrid!, place[0], place[1]) / REFERENCE_RUNOFF
+			? sampleGrid(runoff.data, runoff.grid, place[0], place[1]) / REFERENCE_RUNOFF
 			: 1;
 		water[i] = areaOf(i) * Math.max(LEAST_WATER, wet);
 		supply[i] = delivery * Math.max(0, target[i]! - elevation[i]!) * areaOf(i);

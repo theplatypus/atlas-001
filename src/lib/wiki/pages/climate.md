@@ -41,7 +41,7 @@ The **Climate** stage turns the elevation into fields on the map grid: annual me
 
 **Rain.**
 
-1. Air is walked along each row of the map with the prevailing wind: westward below 30°, eastward between 30° and 60°, westward beyond.
+1. Air is walked along each parallel with the prevailing wind: westward below 30°, eastward between 30° and 60°, westward beyond. Right at the poles, where east and west mean nothing, all directions are averaged.
 2. Over water it loads moisture towards what air at that temperature can hold.
 3. Over land it rains a share of what it carries at every step, more where the ground climbs. It loses moisture as it goes, and much more when it climbs above any ridge it has already crossed.
 4. A rain multiplier for the latitude, from the three-cell overturning, makes the wet and dry belts.

@@ -8,6 +8,7 @@ import type { StepId } from './ids.js';
 import type { World, WorldExtent } from './types.js';
 import type { WorldEdit, WorldEditDraft } from './edits.js';
 import { applyEditToWorld } from './applyEdit.js';
+import { GLOBE_EXTENT, PLANET_AREA } from './planetGrid.js';
 import { digestString } from '../generation/rng.js';
 import { extentArea, extentHeight, extentWidth } from './types.js';
 
@@ -21,8 +22,7 @@ import { extentArea, extentHeight, extentWidth } from './types.js';
  */
 export const DEFAULT_EXTENT: WorldExtent = { minX: -30, minY: 10, maxX: 30, maxY: 50 };
 
-/** A whole planet: the full sphere, minus the last few degrees Mercator cannot show. */
-export const GLOBE_EXTENT: WorldExtent = { minX: -180, minY: -85, maxX: 180, maxY: 85 };
+export { GLOBE_EXTENT };
 
 /** Ready-made world sizes offered in the editor. */
 export const WORLD_PRESETS: { id: string; label: string; extent: WorldExtent }[] = [
@@ -32,7 +32,11 @@ export const WORLD_PRESETS: { id: string; label: string; extent: WorldExtent }[]
 		label: 'Continent (120 x 80)',
 		extent: { minX: -60, minY: -10, maxX: 60, maxY: 70 }
 	},
-	{ id: 'planet', label: 'Planet (whole globe)', extent: GLOBE_EXTENT }
+	{
+		id: 'planet',
+		label: 'Planet (whole globe)',
+		extent: GLOBE_EXTENT
+	}
 ];
 
 /** A world's footprint as a person describes it: its size and where it sits. */
@@ -159,7 +163,7 @@ export function defaultContinentScaleFor(extent: WorldExtent): number {
  * Grows sub-linearly with area between the two.
  */
 export function defaultPlateCountFor(extent: WorldExtent): number {
-	const share = extentArea(extent) / extentArea(GLOBE_EXTENT);
+	const share = extentArea(extent) / PLANET_AREA;
 	return Math.max(3, Math.min(20, Math.round(15 * Math.pow(Math.min(share, 1), 0.3))));
 }
 
@@ -169,7 +173,7 @@ export function defaultPlateCountFor(extent: WorldExtent): number {
  * so a small world still has one or two.
  */
 export function defaultHotspotCountFor(extent: WorldExtent): number {
-	const share = extentArea(extent) / extentArea(GLOBE_EXTENT);
+	const share = extentArea(extent) / PLANET_AREA;
 	return Math.max(1, Math.min(24, Math.round(18 * Math.pow(Math.min(share, 1), 0.6))));
 }
 

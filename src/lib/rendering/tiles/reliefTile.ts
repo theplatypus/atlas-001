@@ -123,22 +123,42 @@ export function colourRelief(
 				dzdx = (elevation[j * w + i + 1]! - elevation[j * w + i - 1]!) / east;
 				dzdy = (elevation[(j - 1) * w + i]! - elevation[(j + 1) * w + i]!) / north;
 			}
-			// The warmest month only matters high up, where snow and rock begin.
-			const warmest = e > 1200 ? detail.warmestMonth(lon, lat, e) : 0;
-			let [r, g, b] = reliefColour(e, warmest, Math.hypot(dzdx, dzdy));
-			if (shade && e > 0 && !underwater) {
-				const s = shadeRelief(dzdx, dzdy, z);
-				r *= s;
-				g *= s;
-				b *= s;
-			}
-			pixels[k] = r;
-			pixels[k + 1] = g;
-			pixels[k + 2] = b;
-			pixels[k + 3] = 255;
+			paintGround(detail, lon, lat, e, dzdx, dzdy, shade && !underwater, z, pixels, k);
 		}
 	}
 	return pixels;
+}
+
+/**
+ * Writes the relief map's colour for the ground at a place, as RGBA into
+ * `pixels` from `k`: `e` metres high, on a slope of so many metres per metre
+ * east and north, shaded for the zoom `z` of the relief tiles.
+ */
+export function paintGround(
+	detail: WorldDetail,
+	lon: number,
+	lat: number,
+	e: number,
+	dzdx: number,
+	dzdy: number,
+	shade: boolean,
+	z: number,
+	pixels: Uint8ClampedArray,
+	k: number
+): void {
+	// The warmest month only matters high up, where snow and rock begin.
+	const warmest = e > 1200 ? detail.warmestMonth(lon, lat, e) : 0;
+	let [r, g, b] = reliefColour(e, warmest, Math.hypot(dzdx, dzdy));
+	if (shade && e > 0) {
+		const s = shadeRelief(dzdx, dzdy, z);
+		r *= s;
+		g *= s;
+		b *= s;
+	}
+	pixels[k] = r;
+	pixels[k + 1] = g;
+	pixels[k + 2] = b;
+	pixels[k + 3] = 255;
 }
 
 /** Pixels of the relief map over an area: its elevation grid, coloured. */

@@ -1,9 +1,11 @@
+import { convert } from '../../fields/adapters.js';
+import { gridOf } from '../../fields/grid.js';
 import { computeWater } from '../water/computeWater.js';
 import type { ClimateDrainage, ClimateInput } from './types.js';
 
 /**
  * Which cells stand under open water, given a first rainfall: 1 in a lake,
- * 0 elsewhere.
+ * 0 elsewhere, on the climate's own grid.
  *
  * The climate runs before the water stage, which reads it, so it cannot be
  * told where the lakes are. It works them out by the water stage's own rule,
@@ -20,19 +22,25 @@ export function estimateLakes(
 	rainfall: Float32Array,
 	evaporation: Float32Array
 ): Uint8Array {
+	// The water runs on the ground's own grid, where the climate has another.
+	const own = gridOf(input.grid);
+	const { ground } = drainage;
+	const { grid, height, landMask } = ground ?? input;
+	const on = gridOf(grid);
+	const read = (values: Float32Array) => (ground ? convert(values, own, on, 'smooth') : values);
 	const { lake, lakes } = computeWater({
-		grid: input.grid,
+		grid,
 		direction: drainage.direction,
-		elevation: input.height,
+		elevation: height,
 		filled: drainage.filled,
-		landMask: input.landMask,
-		precipitation: rainfall,
-		evaporation,
+		landMask,
+		precipitation: read(rainfall),
+		evaporation: read(evaporation),
 		params: drainage.params
 	});
 	const wet = new Uint8Array(lake.length);
 	for (let i = 0; i < lake.length; i++) {
 		if (lake[i]! >= 0 && lakes[lake[i]!]!.kind !== 'playa') wet[i] = 1;
 	}
-	return wet;
+	return ground ? Uint8Array.from(convert(wet, on, own, 'nearest')) : wet;
 }

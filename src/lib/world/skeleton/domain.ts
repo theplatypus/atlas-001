@@ -1,9 +1,8 @@
-import { boxBlur } from './blur.js';
+import { boxBlurOn } from '../generation/gridKernels.js';
 import { smoothstep } from '../generation/noise.js';
 import type { TerrainGrid } from '../generation/height/landTerrain.js';
-import { newLocated, onePanel, readBetween } from '../fields/grid.js';
+import { newLocated, readBetween } from '../fields/grid.js';
 import type { FieldGrid } from '../fields/grid.js';
-import type { LonLatGrid } from '../fields/lonLatGrid.js';
 
 /** Ground mountains could raise by more than this many metres is mountainous: the domain's core. */
 export const DOMAIN_THRESHOLD = 400;
@@ -25,7 +24,7 @@ export const INSIDE = 2;
  * margin, plus a ring of outlets around it.
  */
 export interface SkeletonDomain {
-	grid: LonLatGrid;
+	grid: FieldGrid;
 	/** What mountains could add at most, metres. */
 	bound: Float32Array;
 	/** How mountainous, 0 to 1: the density of points follows it. */
@@ -58,10 +57,9 @@ export function computeDomain(prepared: TerrainGrid): SkeletonDomain {
 	const cls = new Uint8Array(cells);
 	if (coreCells > 0) {
 		const core = new Float32Array(cells);
-		const panel = onePanel(grid);
 		for (let i = 0; i < cells; i++) if (bound[i]! > DOMAIN_THRESHOLD) core[i] = 1;
-		const inside = boxBlur(core, panel, MARGIN_CELLS);
-		const ring = boxBlur(core, panel, MARGIN_CELLS + RING_CELLS);
+		const inside = boxBlurOn(grid, core, MARGIN_CELLS);
+		const ring = boxBlurOn(grid, core, MARGIN_CELLS + RING_CELLS);
 		for (let i = 0; i < cells; i++) {
 			cls[i] = inside[i]! > 1e-6 ? INSIDE : ring[i]! > 1e-6 ? RING : OUTSIDE;
 		}

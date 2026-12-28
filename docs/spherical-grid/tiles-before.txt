@@ -1,0 +1,18 @@
+# run 1, load before: { 3.53 19.30 49.05 }
+dem tiles: 188, median 0.3 ms, max 234.8 ms
+relief tiles: 185, median 204.1 ms, max 1748.1 ms
+vector tiles: 56, median 68.1 ms, max 107.1 ms
+  1 passed (46.7s)
+
+# run 2, load before: { 4.43 14.74 43.05 }
+dem tiles: 188, median 0.4 ms, max 252.3 ms
+relief tiles: 189, median 214.2 ms, max 1902.7 ms
+vector tiles: 56, median 75.9 ms, max 122.5 ms
+  1 passed (52.5s)
+
+# run 3, load before: { 5.18 8.27 28.04 }
+dem tiles: 188, median 0.7 ms, max 430.9 ms
+relief tiles: 190, median 256.4 ms, max 2931.5 ms
+vector tiles: 56, median 100.5 ms, max 171.2 ms
+  1 passed (2.6m)
+

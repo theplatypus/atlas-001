@@ -1,7 +1,9 @@
 import type Graph from 'graphology';
 import type { SerializedGraph } from 'graphology-types';
 import type { ArtifactId, GeometryId, GraphId } from '../model/ids.js';
+import type { FieldGrid, GridSpec } from '../fields/grid.js';
 import type { Geometry } from '../geometry/geometry.js';
+import type { WorldExtent } from '../model/types.js';
 
 /**
  * Generation results are expressed as declarative patches.
@@ -33,8 +35,10 @@ export type FieldPatch =
 			fieldId: string;
 			width: number;
 			height: number;
-			extent: import('../model/types.js').WorldExtent;
+			extent: WorldExtent;
 			data: Float32Array;
+			/** The grid it lies on: a longitude-latitude raster over its extent unless told otherwise. */
+			grid?: GridSpec;
 	  }
 	| { kind: 'removeField'; fieldId: string };
 
@@ -51,3 +55,14 @@ export interface WorldPatch {
 }
 
 export const EMPTY_PATCH: WorldPatch = {};
+
+/** The patch that stores what a stage worked out over a whole grid. */
+export function setField(
+	fieldId: string,
+	grid: FieldGrid,
+	extent: WorldExtent,
+	data: Float32Array
+): FieldPatch {
+	const { columns: width, rows: height, spec } = grid;
+	return { kind: 'setField', fieldId, width, height, extent, data, grid: spec };
+}

@@ -10,10 +10,17 @@
  * the fixed borders and the drainage they cut short. Valley floors and
  * block borders are held. Erosion only ever lowers the ground: what is
  * kept is how much it wore away.
+ *
+ * On a planet's cube-sphere each block lies on a plane of its own, touching
+ * the ground at its middle, so its cells are as square and as wide at the
+ * poles as anywhere. Blocks stand in rows of latitude, as many round each
+ * as leave no gap: their mean asks for no more than that.
  */
 import { finishingSource } from './evaluate.js';
 import type { FinishingCell, PreparedSkeleton } from './evaluate.js';
 import { hashInts } from './hash.js';
+import { onMap, placeOf, planeAt, RADIUS_KM, underPlane } from './space.js';
+import type { Place, Plane } from './space.js';
 
 /** Off, finishing erosion adds nothing. */
 export const FINISHING_EROSION = true;
@@ -64,12 +71,38 @@ function rowFrame(prepared: PreparedSkeleton, row: number): { step: number; arou
 	return { step, around };
 }
 
+const RADIANS = Math.PI / 180;
+/** A cube-sphere's rows of blocks: this many from the equator to each pole, no farther apart than a core. */
+const SPHERE_ROWS = Math.ceil((90 * KM_PER_DEGREE) / (EROSION_CORE * EROSION_CELL_KM));
+/** The height of a row, radians. */
+const SPHERE_ROW = Math.PI / 2 / SPHERE_ROWS;
+/** How far from its middle a block's corners lie, radians. */
+const SPHERE_CORNER = ((SIZE / 2) * Math.SQRT2 * EROSION_CELL_KM) / RADIUS_KM;
+
+/** The middle of a cube-sphere's row of blocks, radians, and how many stand round it. */
+function sphereRow(row: number): { latitude: number; around: number } {
+	// At its edge nearer the equator, where the row is longest.
+	const edge = (row >= 0 ? row : -row - 1) * SPHERE_ROW;
+	return {
+		latitude: (row + 0.5) * SPHERE_ROW,
+		around: Math.ceil((2 * Math.PI * Math.cos(edge)) / SPHERE_ROW)
+	};
+}
+
+/** The plane block (column, row) of a cube-sphere lies on. */
+function blockPlane(column: number, row: number): Plane {
+	const { latitude, around } = sphereRow(row);
+	const [x, y, z] = placeOf(((column + 0.5) / around) * 360, latitude / RADIANS, [0, 0, 0]);
+	return planeAt({ x: Float64Array.of(x), y: Float64Array.of(y), z: Float64Array.of(z) }, 0);
+}
+
 /** The key of block (column, row). */
 const keyOf = (column: number, row: number) => (row + 32768) * 65536 + (column + 32768);
 
 /**
  * The block at (column, row), built on first use. Its cell (i, j) lies at
- * lattice node (column · CORE − MARGIN + i, row · CORE − MARGIN + j).
+ * lattice node (column · CORE − MARGIN + i, row · CORE − MARGIN + j). On a
+ * cube-sphere, cell (SIZE / 2, SIZE / 2) is the block's middle.
  */
 function blockAt(prepared: PreparedSkeleton, column: number, row: number): Block {
 	let cache = caches.get(prepared);
@@ -92,8 +125,10 @@ function blockAt(prepared: PreparedSkeleton, column: number, row: number): Block
 
 /** Builds block (column, row): the skeleton's ground, then the lab's passes over it. */
 export function buildBlock(prepared: PreparedSkeleton, column: number, row: number): Block {
+	const plane = prepared.valleys.space && blockPlane(column, row);
 	const { step } = rowFrame(prepared, row);
 	const { extent } = prepared;
+	const place: Place = [0, 0, 0];
 	const terrain = prepared.terrain!;
 	const land = new Float64Array(2);
 	const cell: FinishingCell = { elevation: 0, blend: 1, uplift: 0 };
@@ -104,10 +139,13 @@ export function buildBlock(prepared: PreparedSkeleton, column: number, row: numb
 	const x0 = extent.minX + (column * EROSION_CORE - EROSION_MARGIN) * step;
 	const y0 = (row * EROSION_CORE - EROSION_MARGIN) * CELL_LAT;
 	for (let j = 0; j < SIZE; j++) {
-		const y = y0 + j * CELL_LAT;
+		let y = y0 + j * CELL_LAT;
 		for (let i = 0; i < SIZE; i++) {
 			let x = x0 + i * step;
-			if (prepared.globe) x = extent.minX + ((((x - extent.minX) % 360) + 360) % 360);
+			if (plane) {
+				const east = (i - SIZE / 2) * CELL_LAT;
+				[x, y] = onMap(...underPlane(plane, east, (j - SIZE / 2) * CELL_LAT, place));
+			} else if (prepared.globe) x = extent.minX + ((((x - extent.minX) % 360) + 360) % 360);
 			terrain(x, y, land);
 			const target = land[0]!;
 			const base = land[1]!;
@@ -179,6 +217,7 @@ function readBlock(block: Block, a: number, b: number): number {
  */
 export function finishingErosion(prepared: PreparedSkeleton, x: number, y: number): number {
 	if (!FINISHING_EROSION || !prepared.terrain) return 0;
+	if (prepared.valleys.space) return erosionOnSphere(prepared, x, y);
 	const v = y / CELL_LAT;
 	const row0 = Math.floor(v / EROSION_CORE);
 	let sum = 0;
@@ -200,6 +239,47 @@ export function finishingErosion(prepared: PreparedSkeleton, x: number, y: numbe
 			const block = blockAt(prepared, id, row);
 			const weight = wRow * wColumn;
 			sum += weight * readBlock(block, uColumn + EROSION_MARGIN, uRow + EROSION_MARGIN);
+			weights += weight;
+		}
+	}
+	return weights > 0 ? sum / weights : 0;
+}
+
+/** The same on a cube-sphere. */
+function erosionOnSphere(prepared: PreparedSkeleton, x: number, y: number): number {
+	const latitude = y * RADIANS;
+	const sinY = Math.sin(latitude);
+	const cosY = Math.cos(latitude);
+	const perRadian = RADIUS_KM / EROSION_CELL_KM;
+	const row0 = Math.floor(latitude / SPHERE_ROW);
+	let sum = 0;
+	let weights = 0;
+	for (
+		let row = Math.max(-SPHERE_ROWS, row0 - 1);
+		row <= Math.min(SPHERE_ROWS - 1, row0 + 1);
+		row++
+	) {
+		const { latitude: middle, around } = sphereRow(row);
+		// The blocks of the row whose corners may lie as far as this.
+		const left = Math.sin(SPHERE_CORNER / 2) ** 2 - Math.sin((latitude - middle) / 2) ** 2;
+		if (left <= 0) continue;
+		const sinRow = Math.sin(middle);
+		const cosRow = Math.cos(middle);
+		const share = Math.sqrt(left / Math.max(1e-12, cosY * cosRow));
+		const at = (x / 360) * around - 0.5;
+		const reach = share >= 1 ? around / 2 : (Math.asin(share) / Math.PI) * around;
+		const first = Math.ceil(at - reach);
+		const last = Math.min(first + around - 1, Math.floor(at + reach));
+		for (let column = first; column <= last; column++) {
+			const turn = ((at - column) / around) * 2 * Math.PI;
+			const across = cosY * Math.cos(turn);
+			if (sinY * sinRow + across * cosRow <= 0) continue;
+			const a = cosY * Math.sin(turn) * perRadian + SIZE / 2;
+			const b = (sinY * cosRow - across * sinRow) * perRadian + SIZE / 2;
+			const weight = weightAt(a - EROSION_MARGIN) * weightAt(b - EROSION_MARGIN);
+			if (weight <= 0) continue;
+			const block = blockAt(prepared, ((column % around) + around) % around, row);
+			sum += weight * readBlock(block, a, b);
 			weights += weight;
 		}
 	}

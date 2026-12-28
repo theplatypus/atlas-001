@@ -2,6 +2,10 @@ import { hashFrom, hashPrefix } from './hash.js';
 import { INSIDE, OUTSIDE, RING, sampleGrid } from './domain.js';
 import type { SkeletonDomain } from './domain.js';
 import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
+import type { LonLatGrid } from '../fields/lonLatGrid.js';
+import { CubeSphereGrid, FACE_FRAMES } from '../fields/cubeSphere.js';
+import { asLonLat, newLocated, readBetween } from '../fields/grid.js';
+import { lonLatOf } from '../geometry/sphericalVoronoi.js';
 
 /** No skeleton is finer than this many km between points. */
 export const MIN_SPACING_KM = 4.5;
@@ -21,6 +25,10 @@ const JITTER = 0.8;
  * the density at its centre asks for level `l` there; the point's place in
  * the cell is hashed from the seed and the cell alone. So a point's id and
  * position depend on nothing but the density where it is.
+ *
+ * On a cube-sphere each face has a lattice of its own at every level, laid as
+ * its cells are, whose cells hold `(spacing · 2^l)²` of ground on average.
+ * The faces are stacked: `j` runs on from one to the next.
  */
 export interface LatticePoints {
 	count: number;
@@ -28,6 +36,8 @@ export interface LatticePoints {
 	y: Float64Array;
 	/** Level, i, j per point. */
 	cell: Int32Array;
+	/** On a cube-sphere, the unit vector of each point, three numbers each. */
+	directions?: Float64Array;
 	/** The point's share of the ground, km²: its lattice cell's area. */
 	areaKm2: Float64Array;
 	/** The local spacing, km. */
@@ -49,7 +59,9 @@ export interface LatticeSpacing {
 
 /** The coarsest level at a finest spacing: about two height cells at the domain's edge. */
 function maxLevelFor(domain: SkeletonDomain, spacingKm: number): number {
-	const cellKm = domain.grid.cellHeight * KM_PER_DEGREE;
+	const { grid } = domain;
+	const cellKm =
+		(grid instanceof CubeSphereGrid ? grid.cellSize : asLonLat(grid).cellHeight) * KM_PER_DEGREE;
 	return Math.max(0, Math.min(MAX_LEVELS, Math.round(Math.log2((2 * cellKm) / spacingKm))));
 }
 
@@ -73,15 +85,11 @@ export function chooseSpacing(domain: SkeletonDomain, budget: number): LatticeSp
 		const known = sums.get(maxLevel);
 		if (known !== undefined) return known;
 		let sum = 0;
-		for (let row = 0; row < grid.rows; row++) {
-			const from = row * grid.columns;
-			const area = grid.areaKm2(from);
-			for (let i = from; i < from + grid.columns; i++) {
-				const c = cls[i]!;
-				if (c === OUTSIDE) continue;
-				const level = c === RING ? maxLevel : levelFor(weight[i]!, maxLevel);
-				sum += area / (1 << (2 * level));
-			}
+		for (let i = 0; i < grid.cellCount; i++) {
+			const c = cls[i]!;
+			if (c === OUTSIDE) continue;
+			const level = c === RING ? maxLevel : levelFor(weight[i]!, maxLevel);
+			sum += grid.areaKm2(i) / (1 << (2 * level));
 		}
 		sums.set(maxLevel, sum);
 		return sum;
@@ -128,6 +136,85 @@ function levelBounds(domain: SkeletonDomain, maxLevel: number): [Uint8Array, Uin
 	return [finest, coarsest];
 }
 
+/** Points being gathered: columns that grow together. */
+class Gathered {
+	count = 0;
+	#capacity: number;
+	#x: Float64Array;
+	#y: Float64Array;
+	#cell: Int32Array;
+	#areaKm2: Float64Array;
+	#spacingKm: Float64Array;
+	#ring: Uint8Array;
+	#weight: Float32Array;
+
+	/** With room for about the points expected. */
+	constructor(estimate: number) {
+		const capacity = (this.#capacity = Math.ceil(estimate * 1.2) + 1024);
+		this.#x = new Float64Array(capacity);
+		this.#y = new Float64Array(capacity);
+		this.#cell = new Int32Array(3 * capacity);
+		this.#areaKm2 = new Float64Array(capacity);
+		this.#spacingKm = new Float64Array(capacity);
+		this.#ring = new Uint8Array(capacity);
+		this.#weight = new Float32Array(capacity);
+	}
+
+	add(
+		x: number,
+		y: number,
+		level: number,
+		i: number,
+		j: number,
+		areaKm2: number,
+		spacingKm: number,
+		ring: boolean,
+		weight: number
+	): void {
+		if (this.count === this.#capacity) this.#grow();
+		const at = this.count++;
+		this.#x[at] = x;
+		this.#y[at] = y;
+		this.#cell[3 * at] = level;
+		this.#cell[3 * at + 1] = i;
+		this.#cell[3 * at + 2] = j;
+		this.#areaKm2[at] = areaKm2;
+		this.#spacingKm[at] = spacingKm;
+		this.#ring[at] = ring ? 1 : 0;
+		this.#weight[at] = weight;
+	}
+
+	#grow(): void {
+		const wider = <T extends Float64Array | Float32Array | Int32Array | Uint8Array>(from: T): T => {
+			const to = new (from.constructor as new (length: number) => T)(from.length * 2);
+			to.set(from);
+			return to;
+		};
+		this.#capacity *= 2;
+		this.#x = wider(this.#x);
+		this.#y = wider(this.#y);
+		this.#cell = wider(this.#cell);
+		this.#areaKm2 = wider(this.#areaKm2);
+		this.#spacingKm = wider(this.#spacingKm);
+		this.#ring = wider(this.#ring);
+		this.#weight = wider(this.#weight);
+	}
+
+	points(): LatticePoints {
+		const { count } = this;
+		return {
+			count,
+			x: this.#x.slice(0, count),
+			y: this.#y.slice(0, count),
+			cell: this.#cell.slice(0, 3 * count),
+			areaKm2: this.#areaKm2.slice(0, count),
+			spacingKm: this.#spacingKm.slice(0, count),
+			ring: this.#ring.slice(0, count),
+			weight: this.#weight.slice(0, count)
+		};
+	}
+}
+
 /** The points of the lattice the domain asks for. */
 export function latticePoints(
 	domain: SkeletonDomain,
@@ -135,36 +222,101 @@ export function latticePoints(
 	spacing: LatticeSpacing
 ): LatticePoints {
 	const { grid } = domain;
+	return grid instanceof CubeSphereGrid
+		? pointsOnFaces(domain, grid, seedWord, spacing)
+		: pointsInBands(domain, asLonLat(grid), seedWord, spacing);
+}
+
+/** A cube-sphere's: the lattice cells centred in each cell of the grid, face by face. */
+function pointsOnFaces(
+	domain: SkeletonDomain,
+	grid: CubeSphereGrid,
+	seedWord: number,
+	spacing: LatticeSpacing
+): LatticePoints {
+	const { size } = grid;
+	const { cls, weight: weights } = domain;
+	const gathered = new Gathered(spacing.estimate);
+	const directions: number[] = [];
+	const [finest, coarsest] = levelBounds(domain, spacing.maxLevel);
+	const located = newLocated();
+	const quarter = Math.PI / 4;
+	const radiusKm = KM_PER_DEGREE * (180 / Math.PI);
+	/** The side of a face in km, were it flat. */
+	const sideKm = Math.sqrt((4 * Math.PI) / 6) * radiusKm;
+	for (let level = 0; level <= spacing.maxLevel; level++) {
+		const across = Math.max(1, Math.round(sideKm / (spacing.spacingKm * 2 ** level)));
+		const tangentAt = (cells: number): number => Math.tan((cells / across) * 2 * quarter - quarter);
+		const centres = Float64Array.from({ length: across }, (_, k) => tangentAt(k + 0.5));
+		/** The first lattice line whose middle lies in each line of the grid, or past it. */
+		const firsts = Int32Array.from({ length: size + 1 }, (_, line) =>
+			Math.ceil((line * across) / size - 0.5)
+		);
+		/** What a cell in the middle of a face holds, km². */
+		const middleArea = ((2 * quarter * radiusKm) / across) ** 2;
+		for (let index = 0; index < grid.cellCount; index++) {
+			const c = cls[index]!;
+			if (c === OUTSIDE || level < finest[index]! || level > coarsest[index]!) continue;
+			const line = (index / size) | 0;
+			const face = (line / size) | 0;
+			const row = line - face * size;
+			const col = index - line * size;
+			const [nx, ny, nz, ux, uy, uz, vx, vy, vz] = FACE_FRAMES[face]!;
+			for (let r = firsts[row]!; r < firsts[row + 1]!; r++) {
+				const b = centres[r]!;
+				for (let i = firsts[col]!; i < firsts[col + 1]!; i++) {
+					const a = centres[i]!;
+					let weight = 0;
+					if (c !== RING) {
+						grid.locateDirection(
+							nx + a * ux + b * vx,
+							ny + a * uy + b * vy,
+							nz + a * uz + b * vz,
+							located
+						);
+						weight = readBetween(weights, located);
+						if (levelFor(weight, spacing.maxLevel) !== level) continue;
+					}
+					const j = face * across + r;
+					const prefix = hashPrefix(seedWord, level, i, j);
+					const u = tangentAt(i + 0.5 + JITTER * (hashFrom(prefix, 1) - 0.5));
+					const v = tangentAt(r + 0.5 + JITTER * (hashFrom(prefix, 2) - 0.5));
+					const length = Math.sqrt(1 + u * u + v * v);
+					const x = (nx + u * ux + v * vx) / length;
+					const y = (ny + u * uy + v * vy) / length;
+					const z = (nz + u * uz + v * vz) / length;
+					directions.push(x, y, z);
+					const [longitude, latitude] = lonLatOf([x, y, z]);
+					const steep = 1 + a * a + b * b;
+					const areaKm2 = (middleArea * (1 + a * a) * (1 + b * b)) / (steep * Math.sqrt(steep));
+					gathered.add(
+						longitude >= 180 ? longitude - 360 : longitude,
+						latitude,
+						level,
+						i,
+						j,
+						areaKm2,
+						Math.sqrt(areaKm2),
+						c !== INSIDE,
+						weight
+					);
+				}
+			}
+		}
+	}
+	return { ...gathered.points(), directions: Float64Array.from(directions) };
+}
+
+/** A raster's: bands of latitude. */
+function pointsInBands(
+	domain: SkeletonDomain,
+	grid: LonLatGrid,
+	seedWord: number,
+	spacing: LatticeSpacing
+): LatticePoints {
 	const { extent, columns, rows } = grid;
 	const spacingDeg = spacing.spacingKm / KM_PER_DEGREE;
-	// Room for about the points expected, grown if there are more.
-	let capacity = Math.ceil(spacing.estimate * 1.2) + 1024;
-	let xs = new Float64Array(capacity);
-	let ys = new Float64Array(capacity);
-	let cells = new Int32Array(3 * capacity);
-	let areas = new Float64Array(capacity);
-	let spacings = new Float64Array(capacity);
-	let rings = new Uint8Array(capacity);
-	let weights = new Float32Array(capacity);
-	let count = 0;
-	const grow = (): void => {
-		const wider = <T extends { set(from: T): void }>(
-			from: T & { length: number },
-			Type: new (length: number) => T
-		): T => {
-			const to = new Type(from.length * 2);
-			to.set(from);
-			return to;
-		};
-		capacity *= 2;
-		xs = wider(xs, Float64Array);
-		ys = wider(ys, Float64Array);
-		cells = wider(cells, Int32Array);
-		areas = wider(areas, Float64Array);
-		spacings = wider(spacings, Float64Array);
-		rings = wider(rings, Uint8Array);
-		weights = wider(weights, Float32Array);
-	};
+	const gathered = new Gathered(spacing.estimate);
 
 	// Where each row of the height grid is in or round the domain: runs of
 	// longitude, as pairs of their west and east edges.
@@ -235,29 +387,10 @@ export function latticePoints(
 					} else if (x < extent.minX || x > extent.maxX || y < extent.minY || y > extent.maxY) {
 						continue;
 					}
-					if (count === capacity) grow();
-					xs[count] = x;
-					ys[count] = y;
-					cells[3 * count] = level;
-					cells[3 * count + 1] = i;
-					cells[3 * count + 2] = j;
-					areas[count] = sizeKm * sizeKm;
-					spacings[count] = sizeKm;
-					rings[count] = c === INSIDE ? 0 : 1;
-					weights[count] = weight;
-					count++;
+					gathered.add(x, y, level, i, j, sizeKm * sizeKm, sizeKm, c !== INSIDE, weight);
 				}
 			}
 		}
 	}
-	return {
-		count,
-		x: xs.slice(0, count),
-		y: ys.slice(0, count),
-		cell: cells.slice(0, 3 * count),
-		areaKm2: areas.slice(0, count),
-		spacingKm: spacings.slice(0, count),
-		ring: rings.slice(0, count),
-		weight: weights.slice(0, count)
-	};
+	return gathered.points();
 }

@@ -19,8 +19,6 @@ import {
 	ARTIFACT_HOTSPOTS,
 	ARTIFACT_INTRAPLATE,
 	ARTIFACT_PLATES,
-	extentHeight,
-	extentWidth,
 	FIELD_HOTSPOT_RELIEF,
 	FIELD_LAND_MASK,
 	FIELD_REGION_CELLS,
@@ -29,12 +27,13 @@ import {
 	GRAPH_HOTSPOTS,
 	GRAPH_HOTSPOT_TRACKS,
 	GRAPH_PLATES,
-	GRAPH_REGIONS,
-	spansGlobe
+	GRAPH_REGIONS
 } from '../../src/lib/world/model/types.js';
 import type { World, WorldExtent } from '../../src/lib/world/model/types.js';
 import type { MultiLineStringGeometry, Position } from '../../src/lib/world/geometry/geometry.js';
 import type { RegionAttributes } from '../../src/lib/world/generation/steps/regions.js';
+import { regionSpacing } from '../../src/lib/world/generation/gridGeometry.js';
+import { Lattice } from '../../src/lib/world/generation/lattice.js';
 import { regionOrder } from '../../src/lib/world/generation/regionRaster.js';
 import { resampleNearest } from '../../src/lib/world/generation/resample.js';
 import {
@@ -127,27 +126,15 @@ function lattice(world: World) {
 	const plateOfRegion = order.map(
 		(id) => (regions.getNodeAttributes(id) as unknown as RegionAttributes).plate!
 	);
-	const cellAt = (lon: number, lat: number): number => {
-		let x = lon;
-		if (spansGlobe(extent)) {
-			const w = extentWidth(extent);
-			x = ((((lon - extent.minX) % w) + w) % w) + extent.minX;
-		}
-		const col = Math.floor(((x - extent.minX) / extentWidth(extent)) * cells.width);
-		const row = Math.floor(((lat - extent.minY) / extentHeight(extent)) * cells.height);
-		if (col < 0 || col >= cells.width || row < 0 || row >= cells.height) return -1;
-		return row * cells.width + col;
-	};
-	const centre = (i: number): Position => [
-		extent.minX + (((i % cells.width) + 0.5) / cells.width) * extentWidth(extent),
-		extent.minY + ((Math.floor(i / cells.width) + 0.5) / cells.height) * extentHeight(extent)
-	];
+	const places = new Lattice(cells.grid);
+	const cellAt = (lon: number, lat: number): number => places.cellAt(lon, lat);
+	const centre = (i: number): Position => places.centre(i);
 	const plateAt = (lon: number, lat: number): string | undefined => {
 		const i = cellAt(lon, lat);
 		const r = i >= 0 ? cells.data[i]! : -1;
 		return r >= 0 ? plateOfRegion[r] : undefined;
 	};
-	const spacing = Math.sqrt((extentWidth(extent) * extentHeight(extent)) / order.length);
+	const spacing = regionSpacing(extent, order.length);
 	const land = (() => {
 		const mask = world.fields.get(FIELD_LAND_MASK)!;
 		return resampleNearest(mask.data, mask.grid, cells.grid);

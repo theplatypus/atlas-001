@@ -1,3 +1,4 @@
+import { rasterSpec } from '../../../src/lib/world/fields/grid.js';
 import { gridGeometry } from './gridReference.js';
 import type { FlowInput, FlowOutput } from '../../../src/lib/world/generation/flow/types.js';
 
@@ -26,10 +27,10 @@ const DIRECTION_COL = [0, -1, 0, 1, -1, 1, -1, 0, 1];
  */
 export function computeFlow(input: FlowInput): FlowOutput {
 	const started = Date.now();
-	const { width, height } = input.grid;
+	const { width, height, extent } = rasterSpec(input.grid);
 	const cells = width * height;
 	const { params } = input;
-	const { wrapX, cellWidth, cellHeight } = gridGeometry(input.grid.extent, width, height);
+	const { wrapX, cellWidth, cellHeight } = gridGeometry(extent, width, height);
 
 	/**
 	 * Length of a D8 step taken from a given row, in world units.

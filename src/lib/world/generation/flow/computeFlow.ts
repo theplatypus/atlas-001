@@ -1,3 +1,4 @@
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
 import { atWorldEdge, gridOf } from '../../fields/grid.js';
 import type { FieldGrid } from '../../fields/grid.js';
 import type { FlowInput, FlowOutput } from './types.js';
@@ -72,7 +73,7 @@ export function computeFlow(input: FlowInput): FlowOutput {
 					input.height,
 					input.burn,
 					spread,
-					channelCells(input.extent, cells, params.channelArea ?? 0)
+					channelCells(grid, params.channelArea ?? 0)
 				)
 			: {
 					accumulation: accumulate(routing, direction, order, reached, filled),
@@ -232,6 +233,9 @@ export function strandedCells(order: Int32Array, reached: number, filled: Float3
  * cells leave the heap in is non-decreasing filled elevation, which doubles
  * as the accumulation order.
  *
+ * A planet's grid has no border, so there only the sea is an outlet, or the
+ * lowest cell where there is no sea.
+ *
  * With `landOnly`, only ocean cells touching land are outlets, and the open
  * sea is left out of the heap and the order altogether: what land drains to
  * is the same, for a fraction of the work on a world that is mostly sea.
@@ -262,6 +266,15 @@ export function priorityFlood(
 		} else {
 			filled[i] = Infinity;
 		}
+	}
+
+	// All of a planet drains somewhere: with no sea, to its lowest cell.
+	if (heap.size === 0 && grid instanceof CubeSphereGrid) {
+		let lowest = 0;
+		for (let i = 1; i < cells; i++) if (elevation[i]! < elevation[lowest]!) lowest = i;
+		filled[lowest] = elevation[lowest]!;
+		visited[lowest] = 1;
+		heap.push(lowest, filled[lowest]!);
 	}
 
 	while (heap.size > 0) {

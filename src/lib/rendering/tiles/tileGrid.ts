@@ -1,6 +1,8 @@
 import type { Position } from '$world/geometry/geometry.js';
 import type { WorldExtent } from '$world/model/types.js';
 import { spansGlobe } from '$world/model/types.js';
+import { capBounds, fromCapPlane, toCapPlane } from '../poles/capPlane.js';
+import type { Pole } from '../poles/capPlane.js';
 
 /**
  * Positions on a map tile, in the Web Mercator tiling MapLibre requests.
@@ -16,6 +18,8 @@ export interface TileLattice {
 	y: number;
 	/** Lattice steps across one tile. */
 	size: number;
+	/** Set for the lattice laid over a pole's cap instead: one tile, on the cap's plane. */
+	pole?: Pole;
 }
 
 const DEG = 180 / Math.PI;
@@ -31,16 +35,34 @@ export function latticeLat(lattice: TileLattice, row: number): number {
 	return Math.atan(Math.sinh(n)) * DEG;
 }
 
+/** The place at a column and row of the lattice, counted from its corner. */
+export function latticePlace(lattice: TileLattice, column: number, row: number): Position {
+	if (lattice.pole) return fromCapPlane(lattice.pole, column / lattice.size, row / lattice.size);
+	return [latticeLon(lattice, column), latticeLat(lattice, row)];
+}
+
+/** The column and row of the lattice a place lies at. */
+export function latticePosition(lattice: TileLattice, [lon, lat]: Position): Position {
+	if (lattice.pole) {
+		const [u, v] = toCapPlane(lattice.pole, lon, lat);
+		return [u * lattice.size, v * lattice.size];
+	}
+	const scale = lattice.size * 2 ** lattice.z;
+	const r = (lat * Math.PI) / 180;
+	return [
+		((lon + 180) / 360) * scale,
+		((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * scale
+	];
+}
+
 /** A point given in lattice steps from the tile's corner, as longitude and latitude. */
 export function tilePointToLonLat(lattice: TileLattice, px: number, py: number): Position {
-	return [
-		latticeLon(lattice, lattice.x * lattice.size + px),
-		latticeLat(lattice, lattice.y * lattice.size + py)
-	];
+	return latticePlace(lattice, lattice.x * lattice.size + px, lattice.y * lattice.size + py);
 }
 
 /** The tile's longitude/latitude bounds. */
 export function tileBounds(lattice: TileLattice): WorldExtent {
+	if (lattice.pole) return capBounds(lattice.pole);
 	const [minX, maxY] = tilePointToLonLat(lattice, 0, 0);
 	const [maxX, minY] = tilePointToLonLat(lattice, lattice.size, lattice.size);
 	return { minX, minY, maxX, maxY };

@@ -10,6 +10,8 @@ import {
 	GRAPH_RIVERS
 } from '../../src/lib/world/model/types.js';
 import type { World } from '../../src/lib/world/model/types.js';
+import { CubeSphereGrid } from '../../src/lib/world/fields/cubeSphere.js';
+import type { FieldGrid } from '../../src/lib/world/fields/grid.js';
 import { ringSignedArea } from '../../src/lib/world/geometry/geometry.js';
 import type { Geometry, Position } from '../../src/lib/world/geometry/geometry.js';
 import type { ReliefAttributes } from '../../src/lib/world/generation/steps/relief.js';
@@ -40,8 +42,10 @@ function rings(geometry: Geometry): Position[][] {
  * Which cell centres of a grid fall inside a shape, by even-odd scanline.
  * Shapes here never overlap themselves, so even-odd is membership.
  */
-function inside(world: World, geometry: Geometry, width: number, height: number): Uint8Array {
+function inside(world: World, geometry: Geometry, grid: FieldGrid): Uint8Array {
+	if (grid instanceof CubeSphereGrid) return insideOnSphere(geometry, grid);
 	const { extent } = world.metadata;
+	const { columns: width, rows: height } = grid;
 	const edges = rings(geometry).flatMap((ring) =>
 		ring.slice(1).map((b, i) => [ring[i]!, b] as const)
 	);
@@ -62,6 +66,34 @@ function inside(world: World, geometry: Geometry, width: number, height: number)
 				next += 1;
 			}
 			out[r * width + c] = within ? 1 : 0;
+		}
+	}
+	return out;
+}
+
+/** The same on a planet, whose cells do not lie in rows, and whose shapes may run on past 180 degrees. */
+function insideOnSphere(geometry: Geometry, grid: CubeSphereGrid): Uint8Array {
+	/** The edges at each tenth of a degree of latitude. */
+	const bands: [Position, Position][][] = Array.from({ length: 1801 }, () => []);
+	const band = (y: number) => Math.floor((y + 90) * 10);
+	for (const ring of rings(geometry)) {
+		for (let k = 1; k < ring.length; k++) {
+			const [a, b] = [ring[k - 1]!, ring[k]!];
+			for (let n = band(Math.min(a[1], b[1])); n <= band(Math.max(a[1], b[1])); n++)
+				bands[n]!.push([a, b]);
+		}
+	}
+	const out = new Uint8Array(grid.cellCount);
+	const place: Position = [0, 0];
+	for (let i = 0; i < out.length; i++) {
+		const [lon, y] = grid.lonLatOf(i, place);
+		for (const x of [lon, lon - 360, lon + 360]) {
+			let within = false;
+			for (const [a, b] of bands[band(y)]!) {
+				if (a[1] > y === b[1] > y) continue;
+				if (a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]) < x) within = !within;
+			}
+			if (within) out[i] = 1;
 		}
 	}
 	return out;
@@ -93,12 +125,7 @@ describe('relief', () => {
 		const world = await generate('relief', [['relief', 'simplify', 0]]);
 		const height = world.fields.get(FIELD_HEIGHT)!;
 		for (const a of world.graphs.get(GRAPH_RELIEF)!.mapNodes((_id, x) => x as ReliefAttributes)) {
-			const within = inside(
-				world,
-				world.geometries.get(a.geometryId)!,
-				height.width,
-				height.height
-			);
+			const within = inside(world, world.geometries.get(a.geometryId)!, height.grid);
 			for (let i = 0; i < within.length; i++) {
 				// Stored coordinates are rounded to about a metre, which can carry
 				// the outline across a cell centre only when that cell sits within
@@ -118,12 +145,7 @@ describe('biome map', () => {
 		world.graphs.get(GRAPH_BIOME_MAP)!.forEachNode((_id, raw) => {
 			const a = raw as BiomeShapeAttributes;
 			if (a.kind !== kind) return;
-			const within = inside(
-				world,
-				world.geometries.get(a.geometryId)!,
-				biomes.width,
-				biomes.height
-			);
+			const within = inside(world, world.geometries.get(a.geometryId)!, biomes.grid);
 			for (let i = 0; i < within.length; i++) {
 				if (!within[i]) continue;
 				count[i] = count[i]! + 1;

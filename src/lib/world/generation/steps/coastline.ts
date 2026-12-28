@@ -13,8 +13,10 @@ import { ringSphericalArea } from '../../geometry/geometry.js';
 import type { Position } from '../../geometry/geometry.js';
 import { quantize } from '../../geometry/simplify.js';
 import type { ScalarField } from '../../fields/scalarField.js';
-import { asLonLat } from '../../fields/grid.js';
-import { traceAreas } from '../vector/contour.js';
+import { cellName } from '../../fields/grid.js';
+import type { FieldGrid } from '../../fields/grid.js';
+import { LonLatGrid } from '../../fields/lonLatGrid.js';
+import { traceAreasOn } from '../vector/traceOn.js';
 import { signedLand } from '../land.js';
 
 const STEP_ID = 'coastline';
@@ -72,8 +74,9 @@ export const AGREEMENT_MARGIN = 1e-6;
  * exactly.
  *
  * Landmasses become graph nodes, ready for the human world to name and settle.
- * A landmass that crosses the antimeridian is split there, as GeoJSON asks, and
- * the pieces are joined by a `seam` edge so it is still one place.
+ * On a raster, a landmass that crosses the antimeridian is split there, as
+ * GeoJSON asks, and the pieces are joined by a `seam` edge so it is still one
+ * place. On a cube-sphere it is one polygon, its longitudes running on.
  */
 export const coastlineStep: GenerationStep<CoastlineParams> = {
 	id: STEP_ID,
@@ -121,9 +124,7 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 		}
 
 		const extent = world.metadata.extent;
-		const grid = asLonLat(landMask.grid);
-		const { columns: width, rows } = grid;
-		const [panel] = grid.panels();
+		const { grid } = landMask;
 		const signed = signedLand(world);
 		const tolerance = Math.max(0, params.simplify) * grid.cellSize;
 		// Water is traced from the same values with the sign turned over, which
@@ -135,12 +136,12 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 			{
 				kind: 'land' as const,
 				prefix: 'lm',
-				polygons: traceAreas({ ...panel, values: signed }, 0, tolerance)
+				polygons: traceAreasOn(grid, signed, 0, tolerance)
 			},
 			{
 				kind: 'water' as const,
 				prefix: 'wb',
-				polygons: traceAreas({ ...panel, values: negated }, 0, tolerance)
+				polygons: traceAreasOn(grid, negated, 0, tolerance)
 			}
 		];
 
@@ -156,14 +157,9 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 				// Named after the cell holding its southernmost point, which moves
 				// only if that stretch of coast does. A point on the world's far
 				// edge lies past the last cell, and a second name there says so.
-				const col = Math.floor(
-					((polygon.anchor[0] - extent.minX) / (extent.maxX - extent.minX)) * width
-				);
-				const row = Math.floor(
-					((polygon.anchor[1] - extent.minY) / (extent.maxY - extent.minY)) * rows
-				);
-				let id = `${prefix}_r${Math.min(row, rows - 1)}c${Math.min(col, width - 1)}`;
-				for (let n = 2; taken.has(id); n++) id = `${prefix}_r${row}c${col}_${n}`;
+				const [name, again] = anchorNames(grid, polygon.anchor);
+				let id = `${prefix}_${name}`;
+				for (let n = 2; taken.has(id); n++) id = `${prefix}_${again}_${n}`;
 				taken.add(id);
 
 				const geometryId = `${COASTLINE_GEOMETRY_PREFIX}${kind}/${id}`;
@@ -196,6 +192,7 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 				graph.addNode(id, attributes);
 				vertices += attributes.vertices;
 
+				if (!(grid instanceof LonLatGrid)) continue;
 				seamLatitudes.set(id, {
 					kind,
 					west: new Set(outer!.filter(([x]) => x === extent.minX).map(([, y]) => y)),
@@ -231,6 +228,18 @@ export const coastlineStep: GenerationStep<CoastlineParams> = {
 		};
 	}
 };
+
+/** What a body is named after its anchor, and what it is if that name is taken. */
+function anchorNames(grid: FieldGrid, [x, y]: Position): [string, string] {
+	if (!(grid instanceof LonLatGrid)) {
+		const name = cellName(grid, grid.cellAt(x, y));
+		return [name, name];
+	}
+	const { extent, columns, rows } = grid;
+	const col = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * columns);
+	const row = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * rows);
+	return [`r${Math.min(row, rows - 1)}c${Math.min(col, columns - 1)}`, `r${row}c${col}`];
+}
 
 /**
  * The field the coast is traced from: positive on land, negative at sea, its

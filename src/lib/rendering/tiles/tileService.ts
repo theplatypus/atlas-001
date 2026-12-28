@@ -2,7 +2,16 @@ import * as maplibregl from 'maplibre-gl';
 import type { World } from '$world/model/types.js';
 import { createWorldDetail, snapshotForDetail } from '$world/detail/index.js';
 import type { DetailSnapshot, WorldDetail } from '$world/detail/index.js';
-import type { TileKind, TileRequest, TileResponse } from './tile.worker.js';
+import type { CapGround } from '../poles/capGround.js';
+import type {
+	CapGroundRequest,
+	CapResponse,
+	CapShapes,
+	CapShapesRequest,
+	TileKind,
+	TileRequest,
+	TileResponse
+} from './tile.worker.js';
 import { tileSignature } from './tileSignature.js';
 
 export const TILE_PROTOCOL = 'wb';
@@ -27,6 +36,7 @@ const MAX_TILE_WORKERS = 4;
 export class TileService {
 	#workers: Worker[];
 	#pending = new Map<number, (response: TileResponse) => void>();
+	#pendingCaps = new Map<number, (cap: CapResponse['cap']) => void>();
 	#nextId = 0;
 	#signature = '';
 	#snapshot: DetailSnapshot | undefined;
@@ -42,7 +52,13 @@ export class TileService {
 		const count = Math.max(1, Math.min(MAX_TILE_WORKERS, cores - 2));
 		this.#workers = Array.from({ length: count }, () => {
 			const worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
-			worker.onmessage = (event: MessageEvent<TileResponse>) => {
+			worker.onmessage = (event: MessageEvent<TileResponse | CapResponse>) => {
+				if ('cap' in event.data) {
+					const answer = this.#pendingCaps.get(event.data.id);
+					this.#pendingCaps.delete(event.data.id);
+					answer?.(event.data.cap);
+					return;
+				}
 				const resolve = this.#pending.get(event.data.id);
 				this.#pending.delete(event.data.id);
 				resolve?.(event.data);
@@ -102,6 +118,29 @@ export class TileService {
 	 */
 	lightUrl(): string {
 		return `${this.demUrl()}?light=1`;
+	}
+
+	/** The ground of a pole's cap; nothing when the world has changed meanwhile. */
+	capGround(request: CapGroundRequest): Promise<CapGround | null> {
+		return this.#askCap('capGround', request) as Promise<CapGround | null>;
+	}
+
+	/** The detailed shapes of a pole's cap; nothing when the world has changed meanwhile. */
+	capShapes(request: CapShapesRequest): Promise<CapShapes | null> {
+		return this.#askCap('capShapes', request) as Promise<CapShapes | null>;
+	}
+
+	#askCap<T extends 'capGround' | 'capShapes'>(
+		type: T,
+		request: T extends 'capGround' ? CapGroundRequest : CapShapesRequest
+	): Promise<CapResponse['cap']> {
+		const id = this.#nextId++;
+		// Each pole has a worker of its own, where there is more than one.
+		const worker = this.#workers[request.pole > 0 ? 0 : this.#workers.length - 1]!;
+		return new Promise((resolve) => {
+			this.#pendingCaps.set(id, resolve);
+			worker.postMessage({ type, id, version: this.version, ...request } as TileRequest);
+		});
 	}
 
 	async #load(url: string): Promise<{ data: ArrayBuffer }> {
@@ -165,6 +204,7 @@ export class TileService {
 		maplibregl.removeProtocol(TILE_PROTOCOL);
 		for (const worker of this.#workers) worker.terminate();
 		this.#pending.clear();
+		this.#pendingCaps.clear();
 	}
 }
 

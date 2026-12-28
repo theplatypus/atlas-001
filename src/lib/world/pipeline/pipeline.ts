@@ -112,6 +112,8 @@ export interface StepRunResult {
 	durationMs: number;
 	counts: Record<string, number>;
 	replayedEdits: number;
+	/** Edits of its artifacts that no longer find what they name. */
+	lostEdits: number;
 }
 
 /**
@@ -192,8 +194,11 @@ export async function runStep(
 		// Manual edits are replayed on top of freshly generated artifacts so
 		// hand-authored changes survive a regeneration.
 		let replayedEdits = 0;
+		let lostEdits = 0;
 		for (const output of step.outputs) {
-			replayedEdits += replayEditsFor(world, output);
+			const { applied, lost } = replayEditsFor(world, output);
+			replayedEdits += applied;
+			lostEdits += lost.length;
 		}
 
 		const durationMs = performance.now() - started;
@@ -215,7 +220,7 @@ export async function runStep(
 			counts,
 			notes: patch.notes ?? []
 		};
-		return { stepId, durationMs, counts, replayedEdits };
+		return { stepId, durationMs, counts, replayedEdits, lostEdits };
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		for (const output of step.outputs) setState(world, output, 'error', message);

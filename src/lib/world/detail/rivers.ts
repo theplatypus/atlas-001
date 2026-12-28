@@ -3,7 +3,19 @@ import type { WorldExtent } from '../model/types.js';
 import { spansGlobe } from '../model/types.js';
 import { createNoise2D } from '../generation/noise.js';
 import { hashString, rngFromString } from '../generation/rng.js';
+import type { Point, Vector } from '../generation/rivers/lines.js';
 import type { DetailRiver } from './snapshot.js';
+import {
+	from as difference,
+	inSpace,
+	length,
+	onMap,
+	placeAt,
+	segmentDistanceSq,
+	SegmentsInSpace,
+	unit
+} from './surface.js';
+import type { Surface } from './surface.js';
 
 /** Samples per wavelength of the finest meanders, as along a detailed border. */
 const SAMPLES_PER_WAVE = 6;
@@ -49,6 +61,8 @@ export type RiverWater = 'sea' | number;
 export interface Stretch {
 	x: Float64Array;
 	y: Float64Array;
+	/** The same points as places in space, three numbers each: on a planet's own grid. */
+	space?: Float64Array;
 	/** For each block: its first and last point, and how far its points lie from their chord. */
 	blocks: { from: Int32Array; to: Int32Array; radius: Float64Array }[];
 }
@@ -56,6 +70,8 @@ export interface Stretch {
 export interface RiverOptions {
 	seed: string;
 	extent: WorldExtent;
+	/** Whether lines are detailed in space: on a planet's own grid. */
+	space?: boolean;
 	/** Stored cell, degrees. */
 	cell: number;
 	/** Half-width in degrees of a valley of a stream order. */
@@ -76,6 +92,8 @@ export interface RiverOptions {
 		box: { minX: number; minY: number; maxX: number; maxY: number },
 		level: number
 	) => boolean;
+	/** The same for all places within a cell of one: asked in space, where a box says little. */
+	mayBeWaterNear?: (water: RiverWater, x: number, y: number, level: number) => boolean;
 }
 
 export interface RiverLines {
@@ -108,10 +126,10 @@ interface Bounds {
 interface Prepared {
 	/** Distance along the stored line at each vertex. */
 	along: Float64Array;
-	/** For each segment, the smoothing curve's tangents at its two ends: [ax, ay, bx, by]. */
+	/** For each segment, the smoothing curve's tangents at its two ends: [ax, ay, bx, by], or six numbers in space. */
 	tangents: Float64Array;
 	/** Unit normals at each vertex. */
-	normals: Position[];
+	normals: Point[];
 	/** Room at evenly spaced places along each segment, `rooms[i]` of them from vertex i to i + 1. */
 	rooms: Float64Array[];
 	bound: number;
@@ -151,47 +169,49 @@ export function createRiverLines(
 	options: RiverOptions
 ): RiverLines {
 	const { extent, cell } = options;
-	const planet = spansGlobe(extent);
-	const turn = planet ? extent.maxX - extent.minX : 0;
+	const surface = options.space ? inSpace : onMap(extent);
 	const noise = createNoise2D(rngFromString(`${options.seed}::detail::river`));
 	const stray = (order: number) =>
 		Math.min(VALLEY_SHARE * options.halfWidth(order), MAX_STRAY_CELLS * cell);
-	/** A longitude moved by whole turns of the world to sit nearest another. */
-	const nearest = (x: number, to: number) => (planet ? x + Math.round((to - x) / turn) * turn : x);
+	/** A reach's stored points, on the surface its detail is worked out on. */
+	const placesOf = (r: number): Point[] => surface.places(rivers[r]!.points);
 
-	const neighbours = linkReaches(rivers, nearest);
-	let index: SegmentIndex | undefined;
+	const neighbours = linkReaches(rivers, surface);
+	let index: SegmentIndex | SpaceIndex | undefined;
 	const prepared: (Prepared | undefined)[] = [];
 
 	const prepare = (r: number): Prepared => {
 		const done = prepared[r];
 		if (done) return done;
 		const river = rivers[r]!;
-		const { points } = river;
+		const points = placesOf(r);
 		const n = points.length;
 		const along = lengthsAlong(points);
 		// The stem's own vertex past each end, or the end's mirror image.
-		const mirrored = (end: Position, inner: Position): Position => [
-			2 * end[0] - inner[0],
-			2 * end[1] - inner[1]
-		];
+		const mirrored = (end: Point, inner: Point): Point =>
+			end.map((v, c) => 2 * v - inner[c]!) as Point;
 		const { previous, next } = neighbours[r]!;
 		const before =
 			previous >= 0
-				? vertexNear(rivers[previous]!.points, -2, points[0]!, nearest)
+				? vertexNear(placesOf(previous), -2, points[0]!, surface)
 				: mirrored(points[0]!, points[1]!);
 		const after =
 			next >= 0
-				? vertexNear(rivers[next]!.points, 1, points[n - 1]!, nearest)
+				? vertexNear(placesOf(next), 1, points[n - 1]!, surface)
 				: mirrored(points[n - 1]!, points[n - 2]!);
 		const tangents = curveTangents(points, before, after);
-		index ??= new SegmentIndex(rivers, (ROOM_SHARE ** -1 * MAX_STRAY_CELLS + 0.05) * cell, extent);
+		if (!index) {
+			const size = (ROOM_SHARE ** -1 * MAX_STRAY_CELLS + 0.05) * cell;
+			index = surface.inSpace
+				? new SpaceIndex(rivers, size)
+				: new SegmentIndex(rivers, size, extent);
+		}
 		const reach = index.size;
 		const total = along[n - 1]!;
 		/** Distance from a place on this reach, `s` along it, to other water, up to `reach`. */
-		const roomAt = (x: number, y: number, s: number): number => {
+		const roomAt = (at: Point, s: number): number => {
 			let best = reach;
-			index!.around(x, y, (river, segment, distance) => {
+			index!.around(at, (river, segment, distance) => {
 				if (distance >= best) return;
 				if (river === r) {
 					// Its own bends are no other water, unless it folds back.
@@ -216,21 +236,21 @@ export function createRiverLines(
 		};
 		const rooms: Float64Array[] = [];
 		for (let i = 0; i < n - 1; i++) {
-			const [ax, ay] = points[i]!;
-			const [bx, by] = points[i + 1]!;
-			const length = along[i + 1]! - along[i]!;
-			const steps = Math.max(1, Math.ceil(length / (ROOM_STEP_CELLS * cell)));
+			const a = points[i]!;
+			const b = points[i + 1]!;
+			const span = along[i + 1]! - along[i]!;
+			const steps = Math.max(1, Math.ceil(span / (ROOM_STEP_CELLS * cell)));
 			const room = new Float64Array(steps + 1);
 			for (let k = 0; k <= steps; k++) {
 				const t = k / steps;
-				room[k] = roomAt(ax + (bx - ax) * t, ay + (by - ay) * t, along[i]! + length * t);
+				room[k] = roomAt(between(a, b, t), along[i]! + span * t);
 			}
 			rooms.push(room);
 		}
 		return (prepared[r] = {
 			along,
 			tangents,
-			normals: vertexNormals(points),
+			normals: vertexNormals(points, surface),
 			rooms,
 			bound: stray(river.order),
 			offset: (hashString(river.id)[0] % 100_000) * 0.731
@@ -244,25 +264,26 @@ export function createRiverLines(
 	};
 
 	/** The point of reach `r` at `s` along its stored line, on segment `i`, at a level from 1. */
-	const pointAt = (r: number, p: Prepared, i: number, s: number, level: number): Position => {
-		const { points, valley } = rivers[r]!;
+	const pointAt = (r: number, p: Prepared, i: number, s: number, level: number): Point => {
+		const { points: stored, valley } = rivers[r]!;
+		const points = placesOf(r);
 		const { along, tangents, normals, rooms } = p;
 		const a = points[i]!;
 		const b = points[i + 1]!;
 		const start = along[i]!;
-		const length = along[i + 1]! - start;
-		const t = length > 0 ? Math.min(1, Math.max(0, (s - start) / length)) : 0;
-		const x = a[0] + (b[0] - a[0]) * t;
-		const y = a[1] + (b[1] - a[1]) * t;
+		const span = along[i + 1]! - start;
+		const t = span > 0 ? Math.min(1, Math.max(0, (s - start) / span)) : 0;
+		const line = between(a, b, t);
+		const [x, y] = surface.position(line, stored[i]![0]);
 		const kept = valley ? ease(options.channel?.(x, y) ?? 0) : (options.share?.(x, y) ?? 0);
 		const free = 1 - Math.min(1, Math.max(0, kept));
-		if (free <= 0) return [x, y];
+		if (free <= 0) return line;
 		const room = rooms[i]!;
 		const at = t * (room.length - 1);
 		const k0 = Math.min(room.length - 2, Math.floor(at));
 		const space = room[k0]! + (room[k0 + 1]! - room[k0]!) * (at - k0);
 		const bound = Math.min(p.bound, ROOM_SHARE * space);
-		if (bound <= 0) return [x, y];
+		if (bound <= 0) return line;
 
 		// The smooth curve through the stored vertices, less the stored line.
 		const t2 = t * t;
@@ -270,8 +291,16 @@ export function createRiverLines(
 		const h1 = t3 - 2 * t2 + t;
 		const h2 = t3 - t2;
 		const h3 = 3 * t2 - 2 * t3;
-		let dx = a[0] + (b[0] - a[0]) * h3 + h1 * tangents[4 * i]! + h2 * tangents[4 * i + 2]! - x;
-		let dy = a[1] + (b[1] - a[1]) * h3 + h1 * tangents[4 * i + 1]! + h2 * tangents[4 * i + 3]! - y;
+		const dims = a.length;
+		const first = 2 * dims * i;
+		const off = a.map(
+			(v, c) =>
+				v +
+				(b[c]! - v) * h3 +
+				h1 * tangents[first + c]! +
+				h2 * tangents[first + dims + c]! -
+				line[c]!
+		) as Point;
 
 		// Its meanders, across it, dying out towards both nodes.
 		const total = along[along.length - 1]!;
@@ -287,16 +316,14 @@ export function createRiverLines(
 			push *= grown;
 			const na = normals[i]!;
 			const nb = normals[i + 1]!;
-			const nx = na[0] + (nb[0] - na[0]) * t;
-			const ny = na[1] + (nb[1] - na[1]) * t;
-			const size = Math.hypot(nx, ny) || 1;
-			dx += (nx / size) * push;
-			dy += (ny / size) * push;
+			const n = between(na, nb, t);
+			const size = length(n) || 1;
+			for (let c = 0; c < dims; c++) off[c]! += (n[c]! / size) * push;
 		}
 		// Held within the bound without a corner where it is met.
-		const far = Math.hypot(dx, dy);
+		const far = length(off);
 		const held = far > 0 ? (free * bound * Math.tanh(far / bound)) / far : 0;
-		return [x + dx * held, y + dy * held];
+		return line.map((v, c) => v + off[c]! * held) as Point;
 	};
 
 	/** Lattice step along rivers at a level. */
@@ -317,50 +344,52 @@ export function createRiverLines(
 		let stretch = kept.stretches.get(key);
 		if (stretch) return stretch;
 		const { points, distributary } = rivers[r]!;
-		const xs: number[] = [points[i]![0]];
-		const ys: number[] = [points[i]![1]];
-		if (distributary) {
+		const line: Position[] = [points[i]!];
+		// A pole is one place with every longitude: a line over it stays as stored there.
+		const overPole = (k: number) => surface.inSpace && Math.abs(points[k]![1]) > 90 - 1e-9;
+		if (distributary || (overPole(i) && overPole(i + 1))) {
 			// A delta's branches stay as stored.
-			xs.push(points[i + 1]![0]);
-			ys.push(points[i + 1]![1]);
+			line.push(points[i + 1]!);
 		} else {
 			const p = prepare(r);
-			const put = (at: Position, k: number) => {
-				xs[k] = at[0];
-				ys[k] = at[1];
+			const put = (at: Point, k: number, near = line[k - 1]![0]) => {
+				line[k] = surface.position(at, near);
 			};
 			const from = p.along[i]!;
 			const to = p.along[i + 1]!;
 			// Each vertex from the segment before it, so both get the same point.
-			if (i > 0) put(pointAt(r, p, i - 1, from, level), 0);
+			if (i > 0 && !overPole(i)) put(pointAt(r, p, i - 1, from, level), 0, points[i]![0]);
 			// Lattice points of the whole reach, but none so close to a stored
 			// vertex that the short step between them could turn sharply.
 			const spacing = spacingAt(level);
 			for (let m = Math.floor(from / spacing) + 1; m * spacing < to; m++) {
 				const s = m * spacing;
 				if (s - from < spacing / 4 || to - s < spacing / 4) continue;
-				put(pointAt(r, p, i, s, level), xs.length);
+				put(pointAt(r, p, i, s, level), line.length);
 			}
-			put(i + 1 < points.length - 1 ? pointAt(r, p, i, to, level) : points[i + 1]!, xs.length);
+			if (i + 1 < points.length - 1 && !overPole(i + 1))
+				put(pointAt(r, p, i, to, level), line.length, points[i + 1]![0]);
+			else line.push(points[i + 1]!);
 		}
-		stretch = stretchOf(Float64Array.from(xs), Float64Array.from(ys));
+		stretch = stretchOf(line, surface);
 		if (kept.points > CACHE_POINTS) {
 			kept.stretches.clear();
 			kept.points = 0;
 		}
 		kept.stretches.set(key, stretch);
-		kept.points += xs.length;
+		kept.points += line.length;
 		return stretch;
 	};
 
 	/** The direction a reach leaves its last (or, backwards, its first) node in. */
-	const heading = (r: number, end: 'head' | 'tail'): Position => {
-		const { points } = rivers[r]!;
+	const heading = (r: number, end: 'head' | 'tail'): Point => {
+		const points = placesOf(r);
 		const n = points.length;
 		const from = end === 'tail' ? points[n - 2]! : points[1]!;
 		const to = end === 'tail' ? points[n - 1]! : points[0]!;
-		const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
-		return [(to[0] - from[0]) / length, (to[1] - from[1]) / length];
+		const way = difference(from, to);
+		const size = length(way) || 1;
+		return way.map((v) => v / size) as Point;
 	};
 
 	/** The water a reach's end meets, its own or that of a reach the water covers whole. */
@@ -409,18 +438,19 @@ export function createRiverLines(
 	): End | undefined => {
 		const { points } = rivers[r]!;
 		const node = end === 'tail' ? points[points.length - 1]! : points[0]!;
-		const [hx, hy] = heading(r, end);
+		const start = placesOf(r)[end === 'tail' ? points.length - 1 : 0]!;
+		const ahead = heading(r, end);
+		const aside = surface.left(ahead, start);
 		const step = Math.min(cell / 64, spacingAt(level));
 		// Straight on; failing that - a river that reaches the shore at a
 		// slant - turned aside as little as it takes.
 		for (const angle of [0, 30, -30, 60, -60, 90, -90]) {
 			const c = Math.cos((angle * Math.PI) / 180);
 			const s = Math.sin((angle * Math.PI) / 180);
-			const ux = hx * c - hy * s;
-			const uy = hx * s + hy * c;
+			const way = ahead.map((v, k) => v * c + aside[k]! * s);
 			let last = node;
 			for (let d = step; d <= cell; d += step) {
-				const p: Position = [node[0] + ux * d, node[1] + uy * d];
+				const p = surface.position(start.map((v, k) => v + way[k]! * d) as Point, last[0]);
 				if (options.inWater!(water, p[0], p[1], level)) {
 					return {
 						segment: end === 'tail' ? points.length - 1 : -1,
@@ -456,8 +486,17 @@ export function createRiverLines(
 				maxY: Math.max(a[1], b[1]) + grow
 			};
 		};
-		const possible = (water: RiverWater, i: number) =>
-			!options.mayBeWater || options.mayBeWater(water, box(i), level);
+		const possible = (water: RiverWater, i: number): boolean => {
+			if (!surface.inSpace) return !options.mayBeWater || options.mayBeWater(water, box(i), level);
+			if (!options.mayBeWaterNear) return true;
+			const [a, b] = [placesOf(r)[i]!, placesOf(r)[i + 1]!];
+			const pieces = Math.max(1, Math.ceil(length(difference(a, b)) / cell));
+			for (let k = 0; k <= pieces; k++) {
+				const [x, y] = surface.position(between(a, b, k / pieces), points[i]![0]);
+				if (options.mayBeWaterNear(water, x, y, level)) return true;
+			}
+			return false;
+		};
 
 		const source = waterOf(r, 'head', level);
 		if (source !== undefined) {
@@ -525,7 +564,7 @@ export function createRiverLines(
 			if (!end || end.segment !== i) return undefined;
 			const node = i === -1 ? points[0]! : points[segments]!;
 			const [a, b] = i === -1 ? [end.at, node] : [node, end.at];
-			return stretchOf(Float64Array.of(a[0], b[0]), Float64Array.of(a[1], b[1]));
+			return stretchOf([a, b], surface);
 		}
 		if (head && i < head.segment) return undefined;
 		if (tail && i > tail.segment) return undefined;
@@ -534,17 +573,11 @@ export function createRiverLines(
 		// A stretch with an end of the line on it, cut there.
 		const from = head?.segment === i ? head.index : 0;
 		const to = tail?.segment === i ? tail.index : full.x.length;
-		const x = Array.from(full.x.subarray(from, to));
-		const y = Array.from(full.y.subarray(from, to));
-		if (head?.segment === i) {
-			x.unshift(head.at[0]);
-			y.unshift(head.at[1]);
-		}
-		if (tail?.segment === i) {
-			x.push(tail.at[0]);
-			y.push(tail.at[1]);
-		}
-		return x.length > 1 ? stretchOf(Float64Array.from(x), Float64Array.from(y)) : undefined;
+		const line: Position[] = [];
+		for (let k = from; k < to; k++) line.push([full.x[k]!, full.y[k]!]);
+		if (head?.segment === i) line.unshift(head.at);
+		if (tail?.segment === i) line.push(tail.at);
+		return line.length > 1 ? stretchOf(line, surface) : undefined;
 	};
 	/** Cut stretches are asked for again and again by the valleys: kept too. */
 	const cuts: Map<string, Stretch | undefined>[] = [];
@@ -569,14 +602,15 @@ export function createRiverLines(
 		line(r, level, near) {
 			const { points, order } = rivers[r]!;
 			if (level <= 0) return points;
-			const grow = stray(order);
 			const wanted = (i: number): boolean => {
 				if (!near) return true;
 				const a = points[i]!;
 				const b = points[i + 1]!;
+				const grow = stray(order);
+				const wide = surface.inSpace ? acrossAt(grow, a, b, near) : grow;
 				return (
-					Math.max(a[0], b[0]) >= near.minX - grow &&
-					Math.min(a[0], b[0]) <= near.maxX + grow &&
+					Math.max(a[0], b[0]) >= near.minX - wide &&
+					Math.min(a[0], b[0]) <= near.maxX + wide &&
 					Math.max(a[1], b[1]) >= near.minY - grow &&
 					Math.min(a[1], b[1]) <= near.maxY + grow
 				);
@@ -616,10 +650,9 @@ export function stretchDistanceSq(
 	scale: number,
 	limit: number
 ): number {
-	const { x, y, blocks } = stretch;
+	const { x, y } = stretch;
 	const qx = px * scale;
-	let best = limit;
-	const chord = (i: number, j: number): number => {
+	return nearestOf(stretch, limit, (i, j) => {
 		const ax = x[i]! * scale;
 		const ay = y[i]!;
 		const dx = x[j]! * scale - ax;
@@ -632,7 +665,40 @@ export function stretchDistanceSq(
 		const ox = ex - t * dx;
 		const oy = ey - t * dy;
 		return ox * ox + oy * oy;
-	};
+	});
+}
+
+/** The same in space, from a place on a planet. */
+export function stretchDistanceInSpaceSq(
+	stretch: Stretch,
+	x: number,
+	y: number,
+	z: number,
+	limit: number
+): number {
+	const at = stretch.space!;
+	return nearestOf(stretch, limit, (i, j) =>
+		segmentDistanceSq(
+			x,
+			y,
+			z,
+			at[3 * i]!,
+			at[3 * i + 1]!,
+			at[3 * i + 2]!,
+			at[3 * j]!,
+			at[3 * j + 1]!,
+			at[3 * j + 2]!
+		)
+	);
+}
+
+/** The least squared distance to a stretch under `limit`, given that to the chord between two of its points. */
+function nearestOf(
+	{ x, blocks }: Stretch,
+	limit: number,
+	chord: (i: number, j: number) => number
+): number {
+	let best = limit;
 	const visit = (tier: number, first: number, last: number): void => {
 		if (tier < 0) {
 			for (let k = first; k < last; k++) {
@@ -671,7 +737,14 @@ export function stretchDistanceSq(
 }
 
 /** Points as a stretch: its blocks of 16 segments, blocks of 16 of those, and so on. */
-function stretchOf(x: Float64Array, y: Float64Array): Stretch {
+function stretchOf(line: Position[], surface: Surface): Stretch {
+	const x = Float64Array.from(line, (p) => p[0]);
+	const y = Float64Array.from(line, (p) => p[1]);
+	let space: Float64Array | undefined;
+	if (surface.inSpace) {
+		space = new Float64Array(3 * line.length);
+		for (let i = 0; i < line.length; i++) space.set(placeAt(x[i]!, y[i]!), 3 * i);
+	}
 	const segments = x.length - 1;
 	const blocks: Stretch['blocks'] = [];
 	for (let span = BLOCK; span < segments || (span === BLOCK && segments > 4); span *= BLOCK) {
@@ -684,6 +757,10 @@ function stretchOf(x: Float64Array, y: Float64Array): Stretch {
 			const j = Math.min(segments, i + span);
 			from[b] = i;
 			to[b] = j;
+			if (space) {
+				radius[b] = bulge(space, i, j);
+				continue;
+			}
 			const dx = x[j]! - x[i]!;
 			const dy = y[j]! - y[i]!;
 			const length = dx * dx + dy * dy;
@@ -698,7 +775,50 @@ function stretchOf(x: Float64Array, y: Float64Array): Stretch {
 		}
 		blocks.push({ from, to, radius });
 	}
-	return { x, y, blocks };
+	return { x, y, ...(space ? { space } : {}), blocks };
+}
+
+/** How far the points between two of a line in space lie from the chord between those. */
+function bulge(at: Float64Array, i: number, j: number): number {
+	const [a, b] = [3 * i, 3 * j];
+	let most = 0;
+	for (let k = 3 * (i + 1); k < b; k += 3) {
+		most = Math.max(
+			most,
+			segmentDistanceSq(
+				at[k]!,
+				at[k + 1]!,
+				at[k + 2]!,
+				at[a]!,
+				at[a + 1]!,
+				at[a + 2]!,
+				at[b]!,
+				at[b + 1]!,
+				at[b + 2]!
+			)
+		);
+	}
+	return Math.sqrt(most);
+}
+
+/** The point `t` of the way from one to another. */
+function between(a: Point, b: Point, t: number): Point {
+	const x = a[0] + (b[0] - a[0]) * t;
+	const y = a[1] + (b[1] - a[1]) * t;
+	return a.length === 2 ? [x, y] : [x, y, a[2] + ((b as Vector)[2] - a[2]) * t];
+}
+
+/**
+ * How many degrees of longitude a distance spans at most beside a segment on
+ * a planet, near a box: everywhere, right by a pole.
+ */
+function acrossAt(distance: number, a: Position, b: Position, near: Bounds): number {
+	const lat = Math.min(
+		Math.max(Math.abs(a[1]), Math.abs(b[1])),
+		Math.max(Math.abs(near.minY), Math.abs(near.maxY)) + distance
+	);
+	// The shortest way between two places also swings out past both their longitudes' parallels.
+	return distance / Math.max(1e-6, Math.cos((Math.min(90, lat + distance) * Math.PI) / 180));
 }
 
 /** Each reach's neighbours on its stem, and the reach it flows into; -1 for none. */
@@ -713,10 +833,7 @@ interface Links {
  * goes on as the biggest flowing out - of the highest order, and of equals
  * the one that bends least.
  */
-function linkReaches(
-	rivers: readonly DetailRiver[],
-	nearest: (x: number, to: number) => number
-): Links[] {
+function linkReaches(rivers: readonly DetailRiver[], surface: Surface): Links[] {
 	const links: Links[] = rivers.map(() => ({ previous: -1, next: -1, outflow: -1 }));
 	const into = new Map<string, number[]>();
 	const from = new Map<string, number[]>();
@@ -726,16 +843,13 @@ function linkReaches(
 	});
 	/** How straight `a` runs on into `b`, 1 for straight on. */
 	const straight = (a: number, b: number): number => {
-		const p = rivers[a]!.points;
-		const q = rivers[b]!.points;
+		const p = surface.places(rivers[a]!.points);
+		const q = surface.places(rivers[b]!.points);
 		const node = p[p.length - 1]!;
-		const before = p[p.length - 2]!;
-		const after = vertexNear(q, 1, node, nearest);
-		const ux = node[0] - before[0];
-		const uy = node[1] - before[1];
-		const vx = after[0] - node[0];
-		const vy = after[1] - node[1];
-		return (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1);
+		const u = difference(p[p.length - 2]!, node);
+		const v = difference(node, vertexNear(q, 1, node, surface));
+		const dot = u[0] * v[0] + u[1] * v[1] + (u.length === 3 ? u[2] * (v as Vector)[2] : 0);
+		return dot / (length(u) * length(v) || 1);
 	};
 	for (const [node, outflows] of from) {
 		const inflows = into.get(node);
@@ -760,24 +874,16 @@ function linkReaches(
 	return links;
 }
 
-/** Vertex `k` of a line (from its end when negative), moved by whole turns nearest `to`. */
-function vertexNear(
-	points: Position[],
-	k: number,
-	to: Position,
-	nearest: (x: number, to: number) => number
-): Position {
-	const [x, y] = points[k < 0 ? points.length + k : k]!;
-	return [nearest(x, to[0]), y];
+/** Vertex `k` of a line (from its end when negative), as near as it comes to `to`. */
+function vertexNear(points: Point[], k: number, to: Point, surface: Surface): Point {
+	return surface.beside(points[k < 0 ? points.length + k : k]!, to);
 }
 
 /** Distance along a line at each of its vertices. */
-function lengthsAlong(points: Position[]): Float64Array {
+function lengthsAlong(points: Point[]): Float64Array {
 	const along = new Float64Array(points.length);
 	for (let i = 1; i < points.length; i++) {
-		along[i] =
-			along[i - 1]! +
-			Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1]);
+		along[i] = along[i - 1]! + length(difference(points[i - 1]!, points[i]!));
 	}
 	return along;
 }
@@ -790,40 +896,38 @@ const gapBetween = (s: number, from: number, to: number) => Math.max(0, from - s
  * of each segment and scaled to it: spaced by the square root of the
  * distance between vertices, it neither loops nor overshoots at short ones.
  */
-function curveTangents(points: Position[], before: Position, after: Position): Float64Array {
+function curveTangents(points: Point[], before: Point, after: Point): Float64Array {
 	const all = [before, ...points, after];
-	const step = (i: number) =>
-		Math.max(1e-6, Math.sqrt(Math.hypot(all[i + 1]![0] - all[i]![0], all[i + 1]![1] - all[i]![1])));
-	const out = new Float64Array(4 * (points.length - 1));
+	const step = (i: number) => Math.max(1e-6, Math.sqrt(length(difference(all[i]!, all[i + 1]!))));
+	const dims = before.length;
+	const out = new Float64Array(2 * dims * (points.length - 1));
 	for (let i = 0; i < points.length - 1; i++) {
 		const d0 = step(i);
 		const d1 = step(i + 1);
 		const d2 = step(i + 2);
-		for (const c of [0, 1] as const) {
-			const p0 = all[i]![c];
-			const p1 = all[i + 1]![c];
-			const p2 = all[i + 2]![c];
-			const p3 = all[i + 3]![c];
-			out[4 * i + c] = p2 - p1 + d1 * ((p1 - p0) / d0 - (p2 - p0) / (d0 + d1));
-			out[4 * i + 2 + c] = p2 - p1 + d1 * ((p3 - p2) / d2 - (p3 - p1) / (d1 + d2));
+		for (let c = 0; c < dims; c++) {
+			const p0 = all[i]![c]!;
+			const p1 = all[i + 1]![c]!;
+			const p2 = all[i + 2]![c]!;
+			const p3 = all[i + 3]![c]!;
+			out[2 * dims * i + c] = p2 - p1 + d1 * ((p1 - p0) / d0 - (p2 - p0) / (d0 + d1));
+			out[2 * dims * i + dims + c] = p2 - p1 + d1 * ((p3 - p2) / d2 - (p3 - p1) / (d1 + d2));
 		}
 	}
 	return out;
 }
 
 /** Unit normals at each vertex of a line, averaged from the segments meeting there. */
-function vertexNormals(line: Position[]): Position[] {
-	const segment = (i: number): Position => {
-		const dx = line[i + 1]![0] - line[i]![0];
-		const dy = line[i + 1]![1] - line[i]![1];
-		const n = Math.hypot(dx, dy) || 1;
-		return [-dy / n, dx / n];
+function vertexNormals(line: Point[], surface: Surface): Point[] {
+	const segment = (i: number): Point => {
+		const way = difference(line[i]!, line[i + 1]!);
+		const n = length(way) || 1;
+		return surface.left(way.map((v) => v / n) as Point, line[i]!);
 	};
 	return line.map((_p, i) => {
 		const a = i > 0 ? segment(i - 1) : segment(i);
 		const b = i < line.length - 1 ? segment(i) : a;
-		const n = Math.hypot(a[0] + b[0], a[1] + b[1]);
-		return n > 1e-9 ? [(a[0] + b[0]) / n, (a[1] + b[1]) / n] : a;
+		return unit(a.map((v, c) => v + b[c]!) as Point, a);
 	});
 }
 
@@ -888,11 +992,7 @@ class SegmentIndex {
 	}
 
 	/** Visits every segment within a bucket of a place, some twice, with its distance in degrees. */
-	around(
-		x: number,
-		y: number,
-		visit: (river: number, segment: number, distance: number) => void
-	): void {
+	around([x, y]: Point, visit: (river: number, segment: number, distance: number) => void): void {
 		const c0 = this.#cell(x - this.extent.minX);
 		const r0 = this.#cell(y - this.extent.minY);
 		for (let row = r0 - 1; row <= r0 + 1; row++) {
@@ -915,5 +1015,41 @@ class SegmentIndex {
 				}
 			}
 		}
+	}
+}
+
+/** The same for the rivers of a planet, in space. */
+class SpaceIndex {
+	readonly size: number;
+	readonly #segments: SegmentsInSpace;
+	readonly #along: Float64Array[] = [];
+	readonly #rivers: number[] = [];
+	readonly #numbers: number[] = [];
+
+	constructor(
+		private rivers: readonly DetailRiver[],
+		size: number
+	) {
+		this.size = size;
+		this.#segments = new SegmentsInSpace(size);
+		rivers.forEach(({ points }, r) => {
+			const at = inSpace.places(points) as Vector[];
+			for (let i = 0; i < at.length - 1; i++) {
+				this.#segments.add(at[i]!, at[i + 1]!);
+				this.#rivers.push(r);
+				this.#numbers.push(i);
+			}
+		});
+	}
+
+	along(river: number): Float64Array {
+		return (this.#along[river] ??= lengthsAlong(inSpace.places(this.rivers[river]!.points)));
+	}
+
+	around(at: Point, visit: (river: number, segment: number, distance: number) => void): void {
+		const [x, y, z] = at as Vector;
+		this.#segments.near(x, y, z, (k) =>
+			visit(this.#rivers[k]!, this.#numbers[k]!, this.#segments.distance(k, x, y, z))
+		);
 	}
 }

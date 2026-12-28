@@ -1,6 +1,9 @@
 import type { DetailField } from './snapshot.js';
-import { newLocated, readBetween } from '../fields/grid.js';
+import type { CubeSphereGrid } from '../fields/cubeSphere.js';
+import { gridOf, newLocated, rasterSpec, readBetween } from '../fields/grid.js';
 import { locateHeld, newStencil, stencilAt } from '../fields/lonLatGrid.js';
+import { directionAt, sampleOnCube } from './onCube.js';
+import type { Weights } from './onCube.js';
 
 /**
  * Catmull-Rom bicubic sampling of a cell-centre field.
@@ -8,7 +11,7 @@ import { locateHeld, newStencil, stencilAt } from '../fields/lonLatGrid.js';
  * Passes exactly through every sample, so at a cell centre it returns the
  * stored value, and is continuous with a continuous slope in between - what
  * lets close-zoom detail start from the stored world without a visible step.
- * Columns wrap on a planet; elsewhere edges are clamped.
+ * A planet has no edges; elsewhere they are clamped.
  */
 export function sampleBicubic(field: DetailField, x: number, y: number): number {
 	return sample4x4(field, x, y, catmullRom);
@@ -16,7 +19,12 @@ export function sampleBicubic(field: DetailField, x: number, y: number): number 
 
 /** Bilinear sampling of a cell-centre field, for slowly varying helper fields. */
 export function sampleBilinear(field: DetailField, x: number, y: number): number {
-	return readBetween(field.data, locateHeld(field.grid, x, y, at));
+	if (field.grid.kind === 'cube') {
+		const [dx, dy, dz] = directionAt(x, y);
+		const grid = gridOf(field.grid) as CubeSphereGrid;
+		return readBetween(field.data, grid.locateDirection(dx, dy, dz, at));
+	}
+	return readBetween(field.data, locateHeld(rasterSpec(field.grid), x, y, at));
 }
 
 /**
@@ -40,7 +48,8 @@ export function sampleBSplines(
 	y: number,
 	out: Float64Array
 ): void {
-	const { columns, rows, tx, ty } = stencilAt(fields[0]!.grid, x, y, around);
+	if (fields[0]!.grid.kind === 'cube') return sampleOnCube(fields, x, y, bSpline, out);
+	const { columns, rows, tx, ty } = stencilAt(rasterSpec(fields[0]!.grid), x, y, around);
 	bSpline(tx, wx);
 	bSpline(ty, wy);
 	for (let f = 0; f < fields.length; f++) {
@@ -55,9 +64,6 @@ export function sampleBSplines(
 		out[f] = sum;
 	}
 }
-
-/** Writes the weights of the four samples around a point a fraction t past the second. */
-type Weights = (t: number, out: Float64Array) => void;
 
 /** Catmull-Rom: passes through the samples. */
 const catmullRom: Weights = (t, out) => {
@@ -85,11 +91,19 @@ const wx = new Float64Array(4);
 const wy = new Float64Array(4);
 const around = newStencil();
 const at = newLocated();
+const one = new Float64Array(1);
+/** Reused to hand over a single field. */
+const alone: DetailField[] = [];
 
 /** A weighted 4x4 neighbourhood of cell-centre samples; columns wrap on a planet. */
 function sample4x4(field: DetailField, x: number, y: number, weights: Weights): number {
+	if (field.grid.kind === 'cube') {
+		alone[0] = field;
+		sampleOnCube(alone, x, y, weights, one);
+		return one[0]!;
+	}
 	const { data } = field;
-	const { columns, rows, tx, ty } = stencilAt(field.grid, x, y, around);
+	const { columns, rows, tx, ty } = stencilAt(rasterSpec(field.grid), x, y, around);
 	weights(tx, wx);
 	weights(ty, wy);
 	let sum = 0;

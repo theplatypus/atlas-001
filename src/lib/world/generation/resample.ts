@@ -1,9 +1,12 @@
+import { convert } from '../fields/adapters.js';
+import { CubeSphereGrid } from '../fields/cubeSphere.js';
 import { asLonLat, newLocated } from '../fields/grid.js';
 import type { FieldGrid } from '../fields/grid.js';
 
 /** Nearest-neighbour resample of a field onto another grid over the same extent. */
 export function resampleNearest(data: Float32Array, from: FieldGrid, to: FieldGrid): Float32Array {
 	if (from.columns === to.columns && from.rows === to.rows) return data;
+	if (to instanceof CubeSphereGrid) return convert(data, from, to, 'nearest');
 	const { columns, rows } = asLonLat(to);
 	const out = new Float32Array(to.cellCount);
 	for (let row = 0; row < rows; row++) {
@@ -21,6 +24,7 @@ export function resampleNearest(data: Float32Array, from: FieldGrid, to: FieldGr
  */
 export function resampleBilinear(data: Float32Array, from: FieldGrid, to: FieldGrid): Float32Array {
 	if (from.columns === to.columns && from.rows === to.rows) return data;
+	if (to instanceof CubeSphereGrid) return convert(data, from, to, 'smooth');
 	const source = asLonLat(from);
 	const { columns, rows } = asLonLat(to);
 	const at = newLocated();

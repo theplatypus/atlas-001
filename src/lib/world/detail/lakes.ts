@@ -1,8 +1,12 @@
 import type { WorldExtent } from '../model/types.js';
+import { CubeSphereGrid } from '../fields/cubeSphere.js';
 import { asLonLat, gridOf } from '../fields/grid.js';
+import { LonLatGrid } from '../fields/lonLatGrid.js';
+import type { Position } from '../geometry/geometry.js';
 import { createSurfaceNoise } from '../generation/surfaceNoise.js';
 import { rngFromString } from '../generation/rng.js';
 import { sampleBicubic } from './bicubic.js';
+import { cellOn, spotOn } from './onCube.js';
 import type { DetailLake, DetailLakes } from './snapshot.js';
 
 /**
@@ -61,23 +65,23 @@ export function createLakes(
 	if (!lakes || lakes.list.length === 0) return undefined;
 	const { field, list } = lakes;
 	const { data } = field;
-	const grid = asLonLat(gridOf(field.grid));
-	const { columns: width, rows: height, columnDegrees: cellX, cellHeight: cellY } = grid;
+	const grid = gridOf(field.grid);
 	const byIndex = new Map(list.map((lake) => [lake.index, lake]));
 	// 1 in a lake, -1 outside; and the cells within reach of one.
 	const inside = { ...field, data: new Float32Array(grid.cellCount).fill(-1) };
 	const reached = new Uint8Array(grid.cellCount);
-	for (let r = 0; r < height; r++) {
-		for (let c = 0; c < width; c++) {
-			if (!(data[r * width + c]! > 0)) continue;
-			inside.data[r * width + c] = 1;
-			for (let j = Math.max(0, r - REACH); j <= Math.min(height - 1, r + REACH); j++) {
-				for (let i = c - REACH; i <= c + REACH; i++) {
-					const at = grid.column(i);
-					if (at >= 0) reached[j * width + at] = 1;
-				}
-			}
+	const reachFrom = (i: number, steps: number): void => {
+		reached[i] = 1;
+		if (steps === 0) return;
+		for (let d = 1; d <= 8; d++) {
+			const j = grid.neighbour(i, d);
+			if (j >= 0) reachFrom(j, steps - 1);
 		}
+	};
+	for (let i = 0; i < data.length; i++) {
+		if (!(data[i]! > 0)) continue;
+		inside.data[i] = 1;
+		reachFrom(i, REACH);
 	}
 	const noise = createSurfaceNoise(rngFromString(`${seed}::lakes::shore`), extent);
 	const base = 1 / (SHORE_WAVELENGTH_CELLS * grid.cellSize);
@@ -96,10 +100,8 @@ export function createLakes(
 		return made;
 	};
 
-	const contains = (x: number, y: number) =>
-		(grid.wrapX || (x >= extent.minX && x <= extent.maxX)) && y >= extent.minY && y <= extent.maxY;
-	const close = (x: number, y: number): boolean =>
-		contains(x, y) && reached[grid.cellAtByCells(x, y)] === 1;
+	const cells = grid instanceof CubeSphereGrid ? cellsOnCube(grid) : cellsOnMap(asLonLat(grid));
+	const close = (x: number, y: number): boolean => reached[cells.at(x, y)] === 1;
 
 	const potential = (x: number, y: number, level: number): number => {
 		if (!close(x, y)) return -1;
@@ -114,18 +116,16 @@ export function createLakes(
 	const search = (x: number, y: number, reach: number): typeof found => {
 		found.lake = undefined;
 		found.metres = Infinity;
-		const u = (x - extent.minX) / cellX;
-		const v = (y - extent.minY) / cellY;
-		const metresX = cellX * METRES_PER_DEGREE * Math.cos((y * Math.PI) / 180);
-		const metresY = cellY * METRES_PER_DEGREE;
+		cells.from(x, y);
+		const { u, v, metresX, metresY } = cells;
 		const c0 = Math.floor(u);
 		const r0 = Math.floor(v);
 		let nearest = Infinity;
-		for (let r = Math.max(0, r0 - reach); r <= Math.min(height - 1, r0 + reach); r++) {
+		for (let r = r0 - reach; r <= r0 + reach; r++) {
 			for (let c = c0 - reach; c <= c0 + reach; c++) {
-				const i = grid.column(c);
+				const i = cells.cell(c, r);
 				if (i < 0) continue;
-				const id = data[r * width + i]!;
+				const id = data[i]!;
 				if (!(id > 0)) continue;
 				const toCentre = Math.hypot(u - c - 0.5, v - r - 0.5);
 				if (toCentre < nearest) {
@@ -139,9 +139,6 @@ export function createLakes(
 		}
 		return found;
 	};
-
-	const cellMetres = (y: number) =>
-		Math.min(cellX * Math.cos((y * Math.PI) / 180), cellY) * METRES_PER_DEGREE;
 
 	return {
 		potential,
@@ -157,7 +154,7 @@ export function createLakes(
 			}
 			const { lake, metres } = search(x, y, REACH);
 			if (!lake) return elevation;
-			const size = cellMetres(y);
+			const size = Math.min(cells.metresX, cells.metresY);
 			// The least the shore can be away: by the potential, close to it, and
 			// by the stored cells, further out where the potential levels off.
 			const away = Math.max(
@@ -167,5 +164,62 @@ export function createLakes(
 			const bank = lake.level + 1 - BANK_GRADE * Math.max(0, away - BANK_METRES);
 			return Math.max(elevation, bank);
 		}
+	};
+}
+
+/** The cells round a place: by column and row, in a frame `from` sets there. */
+interface CellsAround {
+	/** The cell a place is in, or -1. */
+	at(x: number, y: number): number;
+	/** Sets the frame of a place: its columns and rows, and how large a cell is there. */
+	from(x: number, y: number): void;
+	u: number;
+	v: number;
+	metresX: number;
+	metresY: number;
+	/** The cell at a column and row of that frame, or -1. */
+	cell(column: number, row: number): number;
+}
+
+function cellsOnMap(grid: LonLatGrid): CellsAround {
+	const { extent, columns, rows, columnDegrees: cellX, cellHeight: cellY } = grid;
+	const contains = (x: number, y: number) =>
+		(grid.wrapX || (x >= extent.minX && x <= extent.maxX)) && y >= extent.minY && y <= extent.maxY;
+	return {
+		at: (x, y) => (contains(x, y) ? grid.cellAtByCells(x, y) : -1),
+		from(x, y) {
+			this.u = (x - extent.minX) / cellX;
+			this.v = (y - extent.minY) / cellY;
+			this.metresX = cellX * METRES_PER_DEGREE * Math.cos((y * Math.PI) / 180);
+		},
+		u: 0,
+		v: 0,
+		metresX: 0,
+		metresY: cellY * METRES_PER_DEGREE,
+		cell(column, row) {
+			if (row < 0 || row >= rows) return -1;
+			const c = grid.column(column);
+			return c < 0 ? -1 : row * columns + c;
+		}
+	};
+}
+
+/** In the frame of the face a place lies on, which runs on into the next one's cells. */
+function cellsOnCube(grid: CubeSphereGrid): CellsAround {
+	const widths: Position = [0, 0];
+	let face = 0;
+	return {
+		at: (x, y) => cellOn(grid, x, y),
+		from(x, y) {
+			[face, this.u, this.v] = spotOn(grid, x, y);
+			grid.cellWidths(this.u, this.v, widths);
+			this.metresX = widths[0] * METRES_PER_DEGREE;
+			this.metresY = widths[1] * METRES_PER_DEGREE;
+		},
+		u: 0,
+		v: 0,
+		metresX: 0,
+		metresY: 0,
+		cell: (column, row) => grid.cellBeside(face, column, row)
 	};
 }

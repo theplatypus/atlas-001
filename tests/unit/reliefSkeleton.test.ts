@@ -13,7 +13,10 @@ import {
 	RING
 } from '../../src/lib/world/skeleton/domain.js';
 import { chooseSpacing, latticePoints } from '../../src/lib/world/skeleton/points.js';
-import { offsetKm } from '../../src/lib/world/skeleton/graph.js';
+import { groundKm, offsetKm } from '../../src/lib/world/skeleton/graph.js';
+import { placeOf } from '../../src/lib/world/skeleton/space.js';
+import { cross, dot, lonLatOf } from '../../src/lib/world/geometry/sphericalVoronoi.js';
+import type { Vector } from '../../src/lib/world/geometry/sphericalVoronoi.js';
 import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
 import { iceBalance } from '../../src/lib/world/skeleton/massBalance.js';
 import { preclimateSampler } from '../../src/lib/world/skeleton/preclimate.js';
@@ -28,11 +31,32 @@ import {
 	BELT_LATITUDE,
 	beltInput,
 	directionShares,
+	PLANET_BELT_LONGITUDE,
+	planetBeltInput,
 	presetInput
 } from './helpers/skeletonFixtures.js';
 
 const cellKey = (cell: Int32Array, i: number): string =>
 	`${cell[3 * i]}_${cell[3 * i + 1]}_${cell[3 * i + 2]}`;
+
+/** The belt of a bounded world, and one that crosses a planet's faces and its pole. */
+const BELTS = [
+	{
+		name: 'a bounded world',
+		make: beltInput,
+		/** How far a place is from the belt's middle line, degrees. */
+		beside: (_x: number, y: number) => Math.abs(y - BELT_LATITUDE)
+	},
+	{
+		name: 'a planet',
+		make: planetBeltInput,
+		beside: (x: number, y: number) => {
+			const turn = ((x - PLANET_BELT_LONGITUDE) * Math.PI) / 180;
+			const aside = Math.cos((y * Math.PI) / 180) * Math.abs(Math.sin(turn));
+			return (Math.asin(aside) * 180) / Math.PI;
+		}
+	}
+];
 
 const topOrder = (valleys: SkeletonValleys): number => {
 	let top = 0;
@@ -139,9 +163,9 @@ describe('skeleton graph', () => {
 	});
 });
 
-describe('stream power on the skeleton graph', () => {
+describe.each(BELTS)('stream power on the skeleton graph of $name', ({ name, make }) => {
 	it('drains every point to an outlet', () => {
-		const { drainage, graph } = buildSkeleton(beltInput());
+		const { drainage, graph } = buildSkeleton(make());
 		const n = graph!.count;
 		let stranded = 0;
 		for (let i = 0; i < n; i++) {
@@ -157,29 +181,38 @@ describe('stream power on the skeleton graph', () => {
 	});
 
 	it('gives the same skeleton twice', () => {
-		const a = generateSkeleton(beltInput());
-		const b = generateSkeleton(beltInput());
+		const a = generateSkeleton(make());
+		const b = generateSkeleton(make());
 		expect(Array.from(b.valleys.cell)).toEqual(Array.from(a.valleys.cell));
 		expect(Array.from(b.valleys.z)).toEqual(Array.from(a.valleys.z));
 		expect(Array.from(b.ridges.cells)).toEqual(Array.from(a.ridges.cells));
 	});
 
 	it('runs the long valleys along the belt and the tributaries across it', () => {
-		const free = generateSkeleton(beltInput({ params: { strikeAlignment: 0 } }));
-		const aligned = generateSkeleton(beltInput({ params: { strikeAlignment: 0.5 } }));
-		const longFree = directionShares(free.valleys, (o) => o >= topOrder(free.valleys) - 1);
-		const longAligned = directionShares(aligned.valleys, (o) => o >= topOrder(aligned.valleys) - 1);
+		const free = generateSkeleton(make({ params: { strikeAlignment: 0 } }));
+		const aligned = generateSkeleton(make({ params: { strikeAlignment: 0.5 } }));
+		const shares = (valleys: SkeletonValleys, keep: (order: number) => boolean) =>
+			name === 'a planet'
+				? directionShares(
+						valleys,
+						keep,
+						(y, x) => y > -10 && y < 75 && Math.abs(x - PLANET_BELT_LONGITUDE) < 1.5,
+						true
+					)
+				: directionShares(valleys, keep);
+		const longFree = shares(free.valleys, (o) => o >= topOrder(free.valleys) - 1);
+		const longAligned = shares(aligned.valleys, (o) => o >= topOrder(aligned.valleys) - 1);
 		// Without alignment the trunks have no preference for the belt.
 		expect(longFree.along).toBeLessThan(0.4);
 		expect(longAligned.along).toBeGreaterThan(longFree.along + 0.2);
-		const tributaries = directionShares(aligned.valleys, (o) => o === 1);
+		const tributaries = shares(aligned.valleys, (o) => o === 1);
 		expect(tributaries.across).toBeGreaterThan(tributaries.along);
 	});
 });
 
-describe('skeleton elevations', () => {
+describe.each(BELTS)('skeleton elevations of $name', ({ make, beside }) => {
 	it('puts the highest crest at the strongest uplift, under the ceiling', () => {
-		const input = beltInput();
+		const input = make();
 		const build = buildSkeleton(input);
 		const { ridges } = build.extracted;
 		let top = -1;
@@ -190,12 +223,12 @@ describe('skeleton elevations', () => {
 		}
 		expect(ridges.z[top]!).toBeLessThanOrEqual(input.heightParams.maxElevation);
 		expect(ridges.z[top]!).toBeGreaterThanOrEqual(0.9 * highestTarget);
-		expect(Math.abs(ridges.y[top]! - BELT_LATITUDE)).toBeLessThan(1.6);
+		expect(beside(ridges.x[top]!, ridges.y[top]!)).toBeLessThan(1.6);
 	});
 
 	it('cuts deeper valleys with more erosion, keeping the crests', () => {
 		const depths = (erosion: number): { depth: number; crest: number } => {
-			const build = buildSkeleton(beltInput({ params: { erosion, glaciation: 0 } }));
+			const build = buildSkeleton(make({ params: { erosion, glaciation: 0 } }));
 			const cut: number[] = [];
 			const valleys = build.extracted.valleys;
 			let crest = 0;
@@ -216,7 +249,7 @@ describe('skeleton elevations', () => {
 	});
 
 	it('cuts nothing at erosion 0', () => {
-		const build = buildSkeleton(beltInput({ params: { erosion: 0, glaciation: 0 } }));
+		const build = buildSkeleton(make({ params: { erosion: 0, glaciation: 0 } }));
 		for (let i = 0; i < build.points!.count; i++) {
 			if (build.drainage!.outlet[i]) continue;
 			expect(build.z![i]).toBe(build.fields!.target[i]);
@@ -224,12 +257,12 @@ describe('skeleton elevations', () => {
 	});
 });
 
-describe('the valley tree and the ridges', () => {
+describe.each(BELTS)('the valley tree and the ridges of $name', ({ make, beside }) => {
 	let output: SkeletonOutput;
 	let build: SkeletonBuild;
 	beforeAll(() => {
-		build = buildSkeleton(beltInput({ params: { glaciation: 0 } }));
-		output = generateSkeleton(beltInput({ params: { glaciation: 0 } }));
+		build = buildSkeleton(make({ params: { glaciation: 0 } }));
+		output = generateSkeleton(make({ params: { glaciation: 0 } }));
 	});
 
 	it('leads every valley to an outlet', () => {
@@ -275,9 +308,8 @@ describe('the valley tree and the ridges', () => {
 		let compared = 0;
 		for (let r = 0; r < ridges.count; r++) {
 			for (let a = 0; a < valleys.count; a++) {
-				if (Math.abs(valleys.y[a]! - ridges.y[r]!) > 0.2) continue;
-				const [dx, dy] = offsetKm(ridges.x[r]!, ridges.y[r]!, valleys.x[a]!, valleys.y[a]!);
-				if (Math.hypot(dx, dy) > reach) continue;
+				if (Math.abs(valleys.y[a]! - ridges.y[r]!) * 111.32 > reach) continue;
+				if (groundKm(ridges.x[r]!, ridges.y[r]!, valleys.x[a]!, valleys.y[a]!) > reach) continue;
 				expect(ridges.z[r]!).toBeGreaterThan(valleys.z[a]!);
 				compared++;
 			}
@@ -291,9 +323,8 @@ describe('the valley tree and the ridges', () => {
 			let best = -1;
 			let bestD = Infinity;
 			for (let a = 0; a < valleys.count; a++) {
-				if (valleys.outlet[a] || Math.abs(valleys.y[a]! - y) > 0.3) continue;
-				const [dx, dy] = offsetKm(x, y, valleys.x[a]!, valleys.y[a]!);
-				const d = dx * dx + dy * dy;
+				if (valleys.outlet[a] || Math.abs(valleys.y[a]! - y) > 1) continue;
+				const d = groundKm(x, y, valleys.x[a]!, valleys.y[a]!);
 				if (d < bestD) {
 					bestD = d;
 					best = a;
@@ -306,17 +337,21 @@ describe('the valley tree and the ridges', () => {
 		for (let l = 0; l < ridges.links.length; l += 2) {
 			const p = ridges.links[l]!;
 			const q = ridges.links[l + 1]!;
-			const mx = (ridges.x[p]! + ridges.x[q]!) / 2;
-			const my = (ridges.y[p]! + ridges.y[q]!) / 2;
-			const [dx, dy] = offsetKm(ridges.x[p]!, ridges.y[p]!, ridges.x[q]!, ridges.y[q]!);
-			const length = Math.hypot(dx, dy);
+			const from = placeOf(ridges.x[p]!, ridges.y[p]!, [0, 0, 0]);
+			const to = placeOf(ridges.x[q]!, ridges.y[q]!, [0, 0, 0]);
+			const middle: Vector = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2];
+			const square = cross(middle, [to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+			const length = Math.sqrt(dot(square, square));
 			if (length === 0) continue;
 			// A step either side, square to the ridge.
-			const step = output.spacingKm / 111.32;
-			const nx = (-dy / length) * step;
-			const ny = (dx / length) * step;
-			const left = nearest(mx + nx, my + ny);
-			const right = nearest(mx - nx, my - ny);
+			const beside = (km: number): [number, number] =>
+				lonLatOf([
+					middle[0] + (square[0] / length) * km,
+					middle[1] + (square[1] / length) * km,
+					middle[2] + (square[2] / length) * km
+				]);
+			const left = nearest(...beside(output.spacingKm));
+			const right = nearest(...beside(-output.spacingKm));
 			if (left < 0 || right < 0) continue;
 			total++;
 			if (valleys.stem[left] !== valleys.stem[right]) different++;
@@ -328,7 +363,7 @@ describe('the valley tree and the ridges', () => {
 	it('stores only valleys and ridges on mountain ground', () => {
 		expect(build.extracted.valleys.count).toBe(output.valleys.count);
 		for (let a = 0; a < output.ridges.count; a++) {
-			expect(Math.abs(output.ridges.y[a]! - BELT_LATITUDE)).toBeLessThan(5);
+			expect(beside(output.ridges.x[a]!, output.ridges.y[a]!)).toBeLessThan(5);
 		}
 	});
 });
@@ -484,7 +519,7 @@ describe.each(['latitude', 'climate'] as const)(
 		it('turns valleys ice runs through into lower troughs, all those above the snowline', () => {
 			const iced = generateSkeleton(north(1));
 			const bare = generateSkeleton(north(0));
-			const climate = preclimateSampler(buildSkeleton(north(0)).preclimate!, north(0).extent);
+			const climate = preclimateSampler(buildSkeleton(north(0)).preclimate!);
 			const here = { mean: 0, warmest: 0, coldest: 0, lapse: 0, rainfall: 0 };
 			const aboveSnowline = (x: number, y: number, z: number): boolean =>
 				snowline === 'latitude'

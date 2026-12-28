@@ -10,7 +10,7 @@ import { COORDINATE_DECIMALS } from './simplify.js';
  * the surface: nothing changes at the antimeridian or near a pole.
  */
 
-type Vector = readonly [number, number, number];
+export type Vector = readonly [number, number, number];
 
 const RADIANS = Math.PI / 180;
 
@@ -35,15 +35,15 @@ export function unitVectors(sites: Float64Array): Float64Array {
 	return vectors;
 }
 
-const dot = (a: Vector, b: Vector): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const dot = (a: Vector, b: Vector): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
-const cross = (a: Vector, b: Vector): Vector => [
+export const cross = (a: Vector, b: Vector): Vector => [
 	a[1] * b[2] - a[2] * b[1],
 	a[2] * b[0] - a[0] * b[2],
 	a[0] * b[1] - a[1] * b[0]
 ];
 
-function normalized([x, y, z]: Vector): Vector {
+export function normalized([x, y, z]: Vector): Vector {
 	const length = Math.sqrt(x * x + y * y + z * z);
 	return [x / length, y / length, z / length];
 }
@@ -100,38 +100,9 @@ const SAME_SITE = 1e-9;
  */
 export function sphericalDelaunay(sites: Float64Array): SphericalDiagram | undefined {
 	const count = sites.length / 3;
-	const kept = distinctSites(sites);
-	if (kept.length < 4) return undefined;
+	const triangles = sphericalTriangles(sites);
+	if (!triangles) return undefined;
 	const at = (i: number): Vector => [sites[3 * i]!, sites[3 * i + 1]!, sites[3 * i + 2]!];
-
-	const pole = at(kept[0]!);
-	const u = normalized(cross(Math.abs(pole[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], pole));
-	const v = cross(pole, u);
-	const flat = new Float64Array(2 * (kept.length - 1));
-	for (let k = 1; k < kept.length; k++) {
-		const q = at(kept[k]!);
-		// The distance squared rather than 1 less the cosine, which loses all
-		// its digits for a site close to the pole.
-		const gap: Vector = [q[0] - pole[0], q[1] - pole[1], q[2] - pole[2]];
-		const scale = 2 / dot(gap, gap);
-		flat[2 * k - 2] = dot(q, u) * scale;
-		flat[2 * k - 1] = dot(q, v) * scale;
-	}
-	// Set, though not in its types, where all the points are on one line.
-	const planar = new Delaunay(flat) as Delaunay<number> & { collinear?: Int32Array };
-	if (planar.collinear || planar.hull.length < 3) return undefined;
-
-	const { hull } = planar;
-	const triangles = new Int32Array(planar.triangles.length + 3 * hull.length);
-	planar.triangles.forEach((p, k) => (triangles[k] = kept[p + 1]!));
-	for (let k = 0; k < hull.length; k++) {
-		// Wound the other way from the hull, or their centres land on the far
-		// side of the sphere.
-		const o = planar.triangles.length + 3 * k;
-		triangles[o] = kept[hull[(k + 1) % hull.length]! + 1]!;
-		triangles[o + 1] = kept[hull[k]! + 1]!;
-		triangles[o + 2] = kept[0]!;
-	}
 
 	const centres = new Float64Array(triangles.length);
 	for (let t = 0; t < triangles.length; t += 3) {
@@ -173,11 +144,78 @@ export function sphericalDelaunay(sites: Float64Array): SphericalDiagram | undef
 	return { sites, starts, neighbours, triangles, centres, corners };
 }
 
+/**
+ * The triangles alone, as `SphericalDiagram` lists them: enough to know which
+ * sites are neighbours, for sites too many to work their cells out.
+ */
+export function sphericalTriangles(sites: Float64Array): Int32Array | undefined {
+	const kept = distinctSites(sites);
+	if (kept.length < 4) return undefined;
+	const at = (i: number): Vector => [sites[3 * i]!, sites[3 * i + 1]!, sites[3 * i + 2]!];
+
+	const pole = at(kept[0]!);
+	const u = normalized(cross(Math.abs(pole[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], pole));
+	const v = cross(pole, u);
+	const flat = new Float64Array(2 * (kept.length - 1));
+	const [px, py, pz] = pole;
+	const [ux, uy, uz] = u;
+	const [vx, vy, vz] = v;
+	for (let k = 1; k < kept.length; k++) {
+		const i = 3 * kept[k]!;
+		const [x, y, z] = [sites[i]!, sites[i + 1]!, sites[i + 2]!];
+		// The distance squared rather than 1 less the cosine, which loses all
+		// its digits for a site close to the pole.
+		const [gx, gy, gz] = [x - px, y - py, z - pz];
+		const scale = 2 / (gx * gx + gy * gy + gz * gz);
+		flat[2 * k - 2] = (x * ux + y * uy + z * uz) * scale;
+		flat[2 * k - 1] = (x * vx + y * vy + z * vz) * scale;
+	}
+	// Set, though not in its types, where all the points are on one line.
+	const planar = new Delaunay(flat) as Delaunay<number> & { collinear?: Int32Array };
+	if (planar.collinear || planar.hull.length < 3) return undefined;
+
+	const { hull } = planar;
+	const triangles = new Int32Array(planar.triangles.length + 3 * hull.length);
+	for (let k = 0; k < planar.triangles.length; k++) triangles[k] = kept[planar.triangles[k]! + 1]!;
+	for (let k = 0; k < hull.length; k++) {
+		// Wound the other way from the hull, or their centres land on the far
+		// side of the sphere.
+		const o = planar.triangles.length + 3 * k;
+		triangles[o] = kept[hull[(k + 1) % hull.length]! + 1]!;
+		triangles[o + 1] = kept[hull[k]! + 1]!;
+		triangles[o + 2] = kept[0]!;
+	}
+	return triangles;
+}
+
+/**
+ * The sites from the lowest to the highest. On a sphere heights are spread
+ * evenly, so they are dealt into as many slices and hardly need sorting there.
+ */
+function byHeight(sites: Float64Array): Int32Array {
+	const count = sites.length / 3;
+	const slice = (i: number): number =>
+		Math.min(count - 1, Math.max(0, Math.floor(((sites[3 * i + 2]! + 1) / 2) * count)));
+	const starts = new Int32Array(count + 1);
+	for (let i = 0; i < count; i++) starts[slice(i) + 1]!++;
+	for (let k = 0; k < count; k++) starts[k + 1]! += starts[k]!;
+	const order = new Int32Array(count);
+	for (let i = 0; i < count; i++) order[starts[slice(i)]!++] = i;
+	for (let k = 1; k < count; k++) {
+		const i = order[k]!;
+		const own = sites[3 * i + 2]!;
+		let to = k;
+		for (; to > 0 && sites[3 * order[to - 1]! + 2]! > own; to--) order[to] = order[to - 1]!;
+		order[to] = i;
+	}
+	return order;
+}
+
 /** Indexes of the sites, less any that coincides with an earlier one. */
 function distinctSites(sites: Float64Array): number[] {
 	const count = sites.length / 3;
 	const height = (i: number): number => sites[3 * i + 2]!;
-	const order = Array.from({ length: count }, (_, i) => i).sort((a, b) => height(a) - height(b));
+	const order = byHeight(sites);
 	const dropped = new Uint8Array(count);
 	for (let k = 0; k < count; k++) {
 		const i = order[k]!;

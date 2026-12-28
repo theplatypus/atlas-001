@@ -2,12 +2,14 @@ import type { RowSteps } from '../parallel/rows.js';
 import { climateSteps } from '../generation/climate/computeClimate.js';
 import { localLapseRate } from '../generation/climate/circulation.js';
 import type { ClimateParams } from '../generation/climate/types.js';
-import { lonLatGrid, newLocated } from '../fields/grid.js';
-import type { LonLatGrid } from '../fields/lonLatGrid.js';
+import { CubeSphereGrid } from '../fields/cubeSphere.js';
+import { asLonLat, cubeSphereGrid, lonLatGrid, newLocated, readBetween } from '../fields/grid.js';
+import type { FieldGrid, Located } from '../fields/grid.js';
+import { LonLatGrid } from '../fields/lonLatGrid.js';
 import type { LandSample, TerrainGrid } from '../generation/height/landTerrain.js';
 import { runoff } from '../generation/water/computeWater.js';
-import type { WorldExtent } from '../model/types.js';
-import { INSIDE, sampleGrid } from './domain.js';
+import type { Position } from '../geometry/geometry.js';
+import { INSIDE } from './domain.js';
 import type { SkeletonDomain } from './domain.js';
 
 /** Height cells along each side of a preliminary climate cell. */
@@ -24,8 +26,7 @@ export const MEAN_SHARE = 0.7;
  * shaped by it, since the climate stage only runs once they stand.
  */
 export interface Preclimate {
-	width: number;
-	height: number;
+	grid: FieldGrid;
 	/** Annual mean at sea level, and how far the warmest and coldest months stand from it. */
 	seaLevel: Float32Array;
 	warmest: Float32Array;
@@ -50,17 +51,17 @@ export interface PreclimateSample {
 function preliminaryGround(
 	prepared: TerrainGrid,
 	domain: SkeletonDomain,
-	grid: LonLatGrid
+	grid: FieldGrid
 ): { ground: Float32Array; land: Float32Array } {
 	const { columns: width, rows: height } = grid;
 	const { terrain } = prepared;
+	const place: Position = [0, 0];
 	const ground = new Float32Array(grid.cellCount);
 	const land = new Float32Array(grid.cellCount);
 	const sample: LandSample = { value: 0, mountain: 0 };
 	for (let row = 0; row < height; row++) {
 		const r0 = Math.floor((row * prepared.height) / height);
 		const r1 = Math.max(r0 + 1, Math.floor(((row + 1) * prepared.height) / height));
-		const y = grid.latitude(row);
 		for (let col = 0; col < width; col++) {
 			const c0 = Math.floor((col * prepared.width) / width);
 			const c1 = Math.max(c0 + 1, Math.floor(((col + 1) * prepared.width) / width));
@@ -84,9 +85,10 @@ function preliminaryGround(
 			}
 			if (2 * count < (r1 - r0) * (c1 - c0)) continue;
 			const i = row * width + col;
+			grid.lonLatOf(i, place);
 			terrain.land(
-				grid.longitude(col),
-				y,
+				place[0],
+				place[1],
 				Math.max(0, coast / count),
 				tectonic / count,
 				hot / count,
@@ -103,6 +105,21 @@ function preliminaryGround(
 	return { ground, land };
 }
 
+/**
+ * A grid of cells `COARSENING` to a side. On a cube-sphere they are whole
+ * blocks of the faces' cells, or about that where a face has no whole number.
+ */
+function coarser(grid: FieldGrid): FieldGrid {
+	if (grid instanceof CubeSphereGrid) {
+		return cubeSphereGrid(Math.max(2, Math.round(grid.size / COARSENING)));
+	}
+	return lonLatGrid(
+		asLonLat(grid).extent,
+		Math.max(1, Math.round(grid.columns / COARSENING)),
+		Math.max(1, Math.round(grid.rows / COARSENING))
+	);
+}
+
 /** Works the preliminary climate out from the ground as it stands before its valleys. */
 export function* preclimateSteps(
 	prepared: TerrainGrid,
@@ -110,9 +127,7 @@ export function* preclimateSteps(
 	seed: string,
 	params: ClimateParams
 ): RowSteps<Preclimate> {
-	const width = Math.max(1, Math.round(prepared.width / COARSENING));
-	const height = Math.max(1, Math.round(prepared.height / COARSENING));
-	const grid = lonLatGrid(domain.grid.extent, width, height);
+	const grid = coarser(domain.grid);
 	const cells = grid.cellCount;
 	const { ground, land } = preliminaryGround(prepared, domain, grid);
 	const climate = yield* climateSteps({
@@ -137,8 +152,7 @@ export function* preclimateSteps(
 		water[i] = runoff(climate.moisture[i]!, climate.evaporation[i]!);
 	}
 	return {
-		width,
-		height,
+		grid,
 		seaLevel: air.temperature,
 		warmest,
 		coldest,
@@ -149,20 +163,18 @@ export function* preclimateSteps(
 }
 
 /** Reads the preliminary climate at any point, between its cells. */
-export function preclimateSampler(
-	climate: Preclimate,
-	extent: WorldExtent
-): {
+export function preclimateSampler(climate: Preclimate): {
 	at(x: number, y: number, out: PreclimateSample): PreclimateSample;
 	runoff(x: number, y: number): number;
 } {
-	const { width, height, seaLevel, warmest, coldest, lapse, rainfall } = climate;
-	const grid = lonLatGrid(extent, width, height);
+	const { grid, seaLevel, warmest, coldest, lapse, rainfall } = climate;
 	const place = newLocated();
+	const locate = (x: number, y: number): Located =>
+		grid instanceof LonLatGrid ? grid.locateScaled(x, y, place) : grid.locate(x, y, 'wrap', place);
 	return {
 		at(x, y, out) {
-			// As `sampleGrid`, with the four cells worked out once for every field.
-			const { a, b, c, d, tx, ty } = grid.locateScaled(x, y, place);
+			// The four cells are worked out once for every field.
+			const { a, b, c, d, tx, ty } = locate(x, y);
 			const wa = (1 - tx) * (1 - ty);
 			const wb = tx * (1 - ty);
 			const wc = (1 - tx) * ty;
@@ -176,6 +188,6 @@ export function preclimateSampler(
 			out.rainfall = read(rainfall);
 			return out;
 		},
-		runoff: (x, y) => sampleGrid(climate.runoff, grid, x, y)
+		runoff: (x, y) => readBetween(climate.runoff, grid.locate(x, y, 'wrap', place))
 	};
 }

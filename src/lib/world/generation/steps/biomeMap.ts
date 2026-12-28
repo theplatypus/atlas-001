@@ -14,10 +14,13 @@ import {
 import { BIOMES, BIOME_INDEX } from '../../biome/biomes.js';
 import type { BiomeId } from '../../biome/biomes.js';
 import { quantize } from '../../geometry/simplify.js';
-import { asLonLat, onePanel } from '../../fields/grid.js';
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
 import type { GridSpec } from '../../fields/grid.js';
+import { LonLatGrid } from '../../fields/lonLatGrid.js';
+import { blurOn } from '../gridKernels.js';
 import { resampleNearest } from '../resample.js';
 import { traceAreas } from '../vector/contour.js';
+import { traceAreasOnSphere } from '../vector/meshContour.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { signedLand } from '../land.js';
 
@@ -120,14 +123,12 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 			};
 		}
 
-		const { width, height } = biomes;
-		const cells = width * height;
-		const grid = asLonLat(biomes.grid);
-		const { wrapX } = grid;
+		const { grid, width, height } = biomes;
+		const cells = grid.cellCount;
 		const coastOnMask = signedLand(world);
 		const coast = resampleNearest(coastOnMask, landMask.grid, biomes.grid);
 		const sigma = Math.max(0, params.smoothing);
-		const blur = (values: Float32Array) => gaussianBlur(values, onePanel(grid), sigma);
+		const blur = (values: Float32Array) => blurOn(grid, values, sigma);
 		const tolerance = Math.max(0, params.simplify) * grid.cellSize;
 		/**
 		 * Traces where a field is positive, over just the rows and columns that
@@ -137,7 +138,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		 * so no shape can reach the crop's edge; columns are only cropped when
 		 * the shape does not run round the world, so the seam is never cut.
 		 */
-		const traceCropped = (field: Float32Array) => {
+		const traceCropped = (grid: LonLatGrid, field: Float32Array) => {
 			let top = height;
 			let bottom = -1;
 			const columns = new Uint8Array(width);
@@ -153,7 +154,7 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 			if (bottom < 0) return [];
 			let left = 0;
 			let right = width - 1;
-			if (!wrapX || columns.includes(0)) {
+			if (!grid.wrapX || columns.includes(0)) {
 				// The narrowest window holding every occupied column, going round
 				// the world if that is shorter on a planet.
 				left = columns.indexOf(1);
@@ -173,6 +174,13 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 				values.set(field.subarray(from, from + window.width), r * window.width);
 			}
 			return traceAreas({ ...window, values }, 0, tolerance);
+		};
+
+		/** The same on a cube-sphere, over the cells that hold any of it. */
+		const traceAmong = (grid: CubeSphereGrid, field: Float32Array) => {
+			const inside: number[] = [];
+			for (let i = 0; i < cells; i++) if (field[i]! > 0) inside.push(i);
+			return traceAreasOnSphere(grid, field, 0, tolerance, inside);
 		};
 
 		const land = new Float32Array(cells);
@@ -195,6 +203,18 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		const reachRows = Math.max(1, Math.ceil(sigma * 2.5)) + 1;
 		const scores = landBiomes.map((id) => {
 			const index = BIOME_INDEX[id];
+			if (!(grid instanceof LonLatGrid)) {
+				const { data } = biomes;
+				const member = new Float32Array(cells);
+				for (let i = 0; i < cells; i++) if (data[i] === index && land[i]) member[i] = 1;
+				const spread = blur(member);
+				for (let i = 0; i < cells; i++) {
+					if (spread[i] === 0) continue;
+					const support = landSupport[i]!;
+					spread[i] = support > MIN_SUPPORT ? spread[i]! / support : 0;
+				}
+				return { r0: 0, r1: height - 1, spread };
+			}
 			let top = height;
 			let bottom = -1;
 			for (let i = 0; i < cells; i++) {
@@ -247,7 +267,10 @@ export const biomeMapStep: GenerationStep<BiomeMapParams> = {
 		const geometryChanges: GeometryPatch[] = [removeAll];
 		let vertices = 0;
 		const add = (biome: BiomeId, kind: 'land' | 'ice', field: Float32Array) => {
-			const polygons = traceCropped(field);
+			const polygons =
+				grid instanceof CubeSphereGrid
+					? traceAmong(grid, field)
+					: traceCropped(grid as LonLatGrid, field);
 			if (polygons.length === 0) return;
 			const geometryId = `${BIOME_MAP_GEOMETRY_PREFIX}${biome}`;
 			const coordinates = polygons.map((polygon) => polygon.rings.map(quantize));
@@ -357,7 +380,7 @@ export function seaIceCover(
 	const coast = resampleNearest(signedLand(world), landMask.grid, biomes.grid);
 	const land = Float32Array.from(coast, (v) => (v > 0 ? 1 : 0));
 	const cover = coverOf(biomes.data, land, (values) =>
-		gaussianBlur(values, onePanel(biomes.grid), Math.max(0, smoothing))
+		blurOn(biomes.grid, values, Math.max(0, smoothing))
 	);
 	if (!cover) return undefined;
 	const data = Float32Array.from(cover.values);

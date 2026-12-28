@@ -28,7 +28,7 @@ import type { ControlPointAttributes } from '$world/generation/steps/controlPoin
 import type { RiverEdgeAttributes, RiverNodeAttributes } from '$world/generation/steps/rivers.js';
 import type { LakeAttributes } from '$world/generation/steps/water.js';
 import type { LakeKind } from '$world/generation/water/computeWater.js';
-import type { Geometry } from '$world/geometry/geometry.js';
+import type { Geometry, Position } from '$world/geometry/geometry.js';
 import { hashString } from '$world/generation/rng.js';
 
 /**
@@ -547,19 +547,56 @@ export function biomeColor(id: Parameters<typeof biomeById>[0]): string {
 	return hex(biomeById(id).color);
 }
 
-/** Biome shapes, one feature per biome, carrying its colour and whether it is land or sea ice. */
 /**
  * Just the sea ice from the biome map, for drawing over any other view: it is
  * the one biome that says something the relief or a climate field does not.
+ * Its area and its edge are told apart by `part`.
  */
 export function seaIceToGeoJSON(world: World): FeatureCollection {
-	const all = biomeMapToGeoJSON(world);
-	return {
-		type: 'FeatureCollection',
-		features: all.features.filter((f) => f.properties?.kind === 'ice')
-	};
+	const features: Feature[] = [];
+	for (const feature of biomeMapToGeoJSON(world).features) {
+		const { id, geometry, properties } = feature;
+		if (properties.kind !== 'ice' || geometry.type !== 'MultiPolygon') continue;
+		features.push({ ...feature, properties: { ...properties, part: 'area' } });
+		features.push({
+			type: 'Feature',
+			id: `${id}/edge`,
+			geometry: { type: 'MultiLineString', coordinates: geometry.coordinates.flatMap(edgesOf) },
+			properties: { ...properties, part: 'edge' }
+		});
+	}
+	return { type: 'FeatureCollection', features };
 }
 
+/**
+ * The lines round an area. One that runs right round the world is stored cut
+ * open along a way to the pole or to its other border: the ring goes along the
+ * way twice, up and down, and that is no edge.
+ */
+function edgesOf(rings: readonly Position[][]): Position[][] {
+	const nameOf = ([lon, lat]: Position): string =>
+		Math.abs(lat) >= 90
+			? `${lat}`
+			: `${Math.round((((lon % 360) + 360) % 360) * 1e5) % 36e6},${lat}`;
+	const between = (a: Position, b: Position): string => [nameOf(a), nameOf(b)].sort().join(' ');
+	const times = new Map<string, number>();
+	const eachStep = (visit: (ring: Position[], i: number, name: string) => void): void => {
+		for (const ring of rings)
+			for (let i = 1; i < ring.length; i++) visit(ring, i, between(ring[i - 1]!, ring[i]!));
+	};
+	eachStep((_ring, _i, name) => times.set(name, (times.get(name) ?? 0) + 1));
+	const lines: Position[][] = [];
+	eachStep((ring, i, name) => {
+		const [from, to] = [ring[i - 1]!, ring[i]!];
+		if (times.get(name)! > 1 || (Math.abs(from[1]) >= 90 && Math.abs(to[1]) >= 90)) return;
+		const line = lines[lines.length - 1];
+		if (i > 1 && line && line[line.length - 1] === from) line.push(to);
+		else lines.push([from, to]);
+	});
+	return lines;
+}
+
+/** Biome shapes, one feature per biome, carrying its colour and whether it is land or sea ice. */
 export function biomeMapToGeoJSON(world: World): FeatureCollection {
 	const graph = world.graphs.get(GRAPH_BIOME_MAP);
 	if (!graph) return emptyCollection();

@@ -96,7 +96,7 @@ function* buildSkeletonSteps(input: SkeletonInput): RowSteps<SkeletonBuild> {
 					input.climateParams
 				)
 			: undefined;
-	const sampler = preclimate && preclimateSampler(preclimate, input.extent);
+	const sampler = preclimate && preclimateSampler(preclimate);
 	if (domain.coreCells === 0) {
 		return {
 			prepared,
@@ -220,8 +220,7 @@ export function* skeletonSteps(input: SkeletonInput): RowSteps<SkeletonOutput> {
 			? {
 					runoff: {
 						data: build.preclimate.runoff,
-						width: build.preclimate.width,
-						height: build.preclimate.height
+						grid: build.preclimate.grid.spec
 					}
 				}
 			: {}),

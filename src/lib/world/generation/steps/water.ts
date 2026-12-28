@@ -1,9 +1,12 @@
 import Graph from 'graphology';
-import { asLonLat, cellName } from '../../fields/grid.js';
+import { cellName } from '../../fields/grid.js';
+import type { FieldGrid } from '../../fields/grid.js';
 import type { Position } from '../../geometry/geometry.js';
-import type { LonLatGrid } from '../../fields/lonLatGrid.js';
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
+import { KM_PER_DEGREE, LonLatGrid } from '../../fields/lonLatGrid.js';
 import type { ScalarField } from '../../fields/scalarField.js';
 import type { GenerationStep } from '../../pipeline/step.js';
+import { setField } from '../../pipeline/patch.js';
 import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_FLOW_ACCUMULATION,
@@ -26,6 +29,8 @@ import {
 import { quantize } from '../../geometry/simplify.js';
 import { resampleBilinear } from '../resample.js';
 import { traceAreas } from '../vector/contour.js';
+import type { TracedPolygon } from '../vector/contour.js';
+import { traceAreasOnSphere } from '../vector/meshContour.js';
 import { gaussianBlur } from '../vector/smooth.js';
 import { computeWater } from '../water/computeWater.js';
 import type { LakeKind, WaterParams } from '../water/computeWater.js';
@@ -144,7 +149,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 
 		const { width, height } = direction;
 		const extent = world.metadata.extent;
-		const grid = asLonLat(direction.grid);
+		const { grid } = direction;
 		const spread = world.fields.get(FIELD_FLOW_DIFFUSE);
 		const onGrid = (field: ScalarField) =>
 			resampleBilinear(field.data as Float32Array, field.grid, grid);
@@ -164,6 +169,9 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 		});
 
 		const place: Position = [0, 0];
+		const centre = (i: number): Position =>
+			grid instanceof LonLatGrid ? grid.lonLatByCells(i, place) : grid.lonLatOf(i, place);
+		const outline = outliner(grid);
 		const graph = new Graph({ type: 'undirected' });
 		const geometryChanges: GeometryPatch[] = [removeAll];
 		const lakeField = new Float32Array(width * height);
@@ -179,7 +187,7 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			const cells = members[index]!;
 			const lakeId = `lk_${cellName(grid, lake.key)}`;
 			const geometryId = `${LAKE_GEOMETRY_PREFIX}${lakeId}`;
-			const polygons = outline(cells, grid);
+			const polygons = outline(cells);
 			if (polygons.length === 0) return;
 			geometryChanges.push({
 				kind: 'setGeometry',
@@ -188,13 +196,15 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 			});
 			let area = 0;
 			for (const i of cells) {
-				const latitude = grid.lonLatByCells(i, place)[1];
-				area += grid.columnDegrees * grid.cellHeight * Math.cos((latitude * Math.PI) / 180);
+				if (grid instanceof LonLatGrid) {
+					const latitude = centre(i)[1];
+					area += grid.columnDegrees * grid.cellHeight * Math.cos((latitude * Math.PI) / 180);
+				} else area += grid.areaKm2(i) / KM_PER_DEGREE ** 2;
 			}
 			// A lake that drains is placed at its outlet; a closed one at its
 			// deepest cell, which is where its rivers end up.
 			const anchor = lake.outflow > 0 ? lake.key : cells[0]!;
-			const [x, y] = grid.lonLatByCells(anchor, place);
+			const [x, y] = centre(anchor);
 			const attributes: LakeAttributes = {
 				kind: lake.kind,
 				index,
@@ -214,15 +224,8 @@ export const waterStep: GenerationStep<WaterStepParams> = {
 
 		return {
 			fieldChanges: [
-				{
-					kind: 'setField',
-					fieldId: FIELD_DISCHARGE,
-					width,
-					height,
-					extent,
-					data: output.discharge
-				},
-				{ kind: 'setField', fieldId: FIELD_LAKES, width, height, extent, data: lakeField }
+				setField(FIELD_DISCHARGE, grid, extent, output.discharge),
+				setField(FIELD_LAKES, grid, extent, lakeField)
 			],
 			graphChanges: [{ kind: 'replaceGraph', graphId: GRAPH_LAKES, graph: graph.export() }],
 			geometryChanges,
@@ -251,12 +254,92 @@ function evaporationOf(temperature: Float32Array, field?: Float32Array): Float64
 	return out;
 }
 
+type Outline = [number, number][][][];
+
+const stored = (polygons: TracedPolygon[]): Outline =>
+	polygons.map((polygon) => polygon.rings.map(quantize)) as Outline;
+
+/** Draws the cells of a lake as smooth polygons. */
+function outliner(grid: FieldGrid): (cells: number[]) => Outline {
+	if (grid instanceof LonLatGrid) return (cells) => outlineInWindow(cells, grid);
+	if (grid instanceof CubeSphereGrid) return outlinerOnCube(grid);
+	throw new Error(`No way to outline lakes on a "${grid.spec.kind}" grid`);
+}
+
+/**
+ * On a cube-sphere there is no window to blur: a lake may lie on two or three
+ * faces. The cells near it are weighed one by one instead, by how far from
+ * each other they lie on the ground, and its outline is traced on the mesh.
+ */
+function outlinerOnCube(grid: CubeSphereGrid): (cells: number[]) => Outline {
+	const values = new Float32Array(grid.cellCount);
+	const wet = new Uint8Array(grid.cellCount);
+	const at = grid.directions();
+	/** Two cells further out than the lake, the outermost dry: the outline closes inside them. */
+	const reach = Math.ceil(3 * LAKE_SMOOTHING);
+	/** The last search that found each cell. */
+	const foundBy = new Int32Array(grid.cellCount);
+	let search = 0;
+	const { offsets } = grid;
+	const around = (cells: readonly number[], steps: number): number[] => {
+		search++;
+		const found = cells.slice();
+		for (const i of found) foundBy[i] = search;
+		let from = 0;
+		for (let k = 0; k < steps; k++) {
+			const to = found.length;
+			for (; from < to; from++) {
+				const i = found[from]!;
+				const edge = grid.onEdge(i);
+				for (let d = 1; d <= 8; d++) {
+					const j = edge ? grid.edgeNeighbour(i, d) : i + offsets[d]!;
+					if (j < 0 || foundBy[j] === search) continue;
+					foundBy[j] = search;
+					found.push(j);
+				}
+			}
+		}
+		return found;
+	};
+	return (cells) => {
+		for (const i of cells) wet[i] = 1;
+		const touched = around(cells, reach + 1);
+		for (const i of touched) {
+			// The cells here are this wide, in radians.
+			const cell = Math.sqrt(grid.areaKm2(i)) / KM_PER_DEGREE / (180 / Math.PI);
+			const spread = 2 * (LAKE_SMOOTHING * cell) ** 2;
+			let sum = 0;
+			let total = 0;
+			for (const j of around([i], reach)) {
+				const dx = at[3 * j]! - at[3 * i]!;
+				const dy = at[3 * j + 1]! - at[3 * i + 1]!;
+				const dz = at[3 * j + 2]! - at[3 * i + 2]!;
+				const weight = Math.exp(-(dx * dx + dy * dy + dz * dz) / spread);
+				total += weight;
+				if (wet[j]) sum += weight;
+			}
+			values[i] = sum / total;
+		}
+		const touchedCells = touched.slice().sort((a, b) => a - b);
+		const polygons = traceAreasOnSphere(
+			grid,
+			values,
+			LAKE_OUTLINE,
+			0.1 * grid.cellSize,
+			touchedCells
+		);
+		for (const i of cells) wet[i] = 0;
+		for (const i of touched) values[i] = 0;
+		return stored(polygons);
+	};
+}
+
 /**
  * A lake's cells as smooth polygons, traced over just the window around them.
  * A lake running across the antimeridian on a planet keeps the whole width,
  * so its outline is not cut at the seam.
  */
-function outline(cells: number[], grid: LonLatGrid): [number, number][][][] {
+function outlineInWindow(cells: number[], grid: LonLatGrid): Outline {
 	const { columns: width, rows: height } = grid;
 	const margin = 3;
 	let top = height;
@@ -282,6 +365,5 @@ function outline(cells: number[], grid: LonLatGrid): [number, number][][][] {
 		mask[(((i / width) | 0) - r0) * window.width + ((i % width) - c0)] = 1;
 	}
 	const values = gaussianBlur(mask, window, LAKE_SMOOTHING);
-	const polygons = traceAreas({ ...window, values }, LAKE_OUTLINE, 0.1 * grid.cellSize);
-	return polygons.map((polygon) => polygon.rings.map(quantize)) as [number, number][][][];
+	return stored(traceAreas({ ...window, values }, LAKE_OUTLINE, 0.1 * grid.cellSize));
 }

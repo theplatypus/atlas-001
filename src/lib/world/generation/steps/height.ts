@@ -1,5 +1,7 @@
 import type { GenerationStep } from '../../pipeline/step.js';
+import { setField } from '../../pipeline/patch.js';
 import type { GraphPatch, WorldPatch } from '../../pipeline/patch.js';
+import { gridOfShape } from '../../fields/grid.js';
 import {
 	ARTIFACT_CONTROL_POINTS,
 	ARTIFACT_HEIGHT,
@@ -486,53 +488,22 @@ export const heightStep: GenerationStep<HeightParams> = {
 			}
 		}));
 
+		const { extent } = world.metadata;
+		const grid = gridOfShape(extent, output.width, output.height);
+		const store = (fieldId: string, data: Float32Array) => setField(fieldId, grid, extent, data);
+
 		return {
 			fieldChanges: [
-				{
-					kind: 'setField',
-					fieldId: FIELD_HEIGHT,
-					width: output.width,
-					height: output.height,
-					extent: world.metadata.extent,
-					data: output.data
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_ISLANDS,
-					width: output.width,
-					height: output.height,
-					extent: world.metadata.extent,
-					data: Float32Array.from(output.islands)
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_SEDIMENT,
-					width: output.width,
-					height: output.height,
-					extent: world.metadata.extent,
-					data: output.sediment
-				},
+				store(FIELD_HEIGHT, output.data),
+				store(FIELD_ISLANDS, Float32Array.from(output.islands)),
+				store(FIELD_SEDIMENT, output.sediment),
 				output.deltaLand
-					? {
-							kind: 'setField',
-							fieldId: FIELD_DELTA_LAND,
-							width: output.width,
-							height: output.height,
-							extent: world.metadata.extent,
-							data: Float32Array.from(output.deltaLand)
-						}
+					? store(FIELD_DELTA_LAND, Float32Array.from(output.deltaLand))
 					: { kind: 'removeField', fieldId: FIELD_DELTA_LAND },
 				...SKELETON_FIELDS.map((fieldId, k) => {
 					const shaped = output.skeleton;
 					if (!shaped) return { kind: 'removeField' as const, fieldId };
-					return {
-						kind: 'setField' as const,
-						fieldId,
-						width: output.width,
-						height: output.height,
-						extent: world.metadata.extent,
-						data: [shaped.target, shaped.base, shaped.share][k]!
-					};
+					return store(fieldId, [shaped.target, shaped.base, shaped.share][k]!);
 				})
 			],
 			graphChanges,

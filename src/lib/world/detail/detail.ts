@@ -1,15 +1,22 @@
 import type { WorldExtent } from '../model/types.js';
 import { spansGlobe } from '../model/types.js';
 import { asLonLat, gridOf } from '../fields/grid.js';
+import { CubeSphereGrid } from '../fields/cubeSphere.js';
+import type { LonLatGrid } from '../fields/lonLatGrid.js';
 import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
 import type { Position } from '../geometry/geometry.js';
 import { pointInRing } from '../geometry/geometry.js';
-import { sharedRuns } from '../geometry/sharedRuns.js';
+import { brokenAtCut, sharedRuns } from '../geometry/sharedRuns.js';
 import { positionKey, samePosition } from '../geometry/simplify.js';
 import { createSurfaceNoise } from '../generation/surfaceNoise.js';
+import type { SurfaceNoise } from '../generation/surfaceNoise.js';
+import type { Point } from '../generation/rivers/lines.js';
 import { createNoise2D } from '../generation/noise.js';
 import { hashString, rngFromString } from '../generation/rng.js';
 import { sampleBicubic, sampleBilinear, sampleBSplines } from './bicubic.js';
+import { cellOn, directionAt, spotOn } from './onCube.js';
+import { inSpace, length as lengthOf, onMap, segmentDistanceSq } from './surface.js';
+import type { Surface } from './surface.js';
 import { createValleys, valleyHalfWidth } from './valleys.js';
 import { createRiverLines } from './rivers.js';
 import type { RiverWater } from './rivers.js';
@@ -154,6 +161,8 @@ const BICUBIC_OVERSHOOT = 0.29;
 /** The sea ice is cut along this much of the coast's potential, so the cut wins at the shore. */
 const ICE_COAST_CUT = 0.25;
 
+/** The latitude furthest from the equator that a region is looked up at. */
+const MOST_INSIDE = 90 - 1e-9;
 /** How tall a border wiggle is against its wavelength. */
 const BORDER_STEEPNESS = 0.06;
 /** Share of a border's room - its distance to the rest of both outlines - a wiggle may use. */
@@ -274,6 +283,11 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	const { extent, seed } = snapshot;
 	const planet = spansGlobe(extent);
 	const turn = planet ? extent.maxX - extent.minX : 0;
+	/** Whether the fields lie on a planet's own grid, and lines are detailed in space. */
+	const space = (snapshot.height ?? snapshot.potential)?.grid.kind === 'cube';
+	/** So many degrees of arc as degrees of longitude at a latitude: as they are on a map. */
+	const degreesAcross = (arc: number, lat: number): number =>
+		space ? arc / Math.max(1e-6, Math.cos((Math.min(90, Math.abs(lat)) * Math.PI) / 180)) : arc;
 	const potentialField = snapshot.potential;
 	const heightField = snapshot.height;
 	const maskCell = potentialField ? cellOf(potentialField) : 1;
@@ -290,7 +304,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	while (thresholdZoom < MAX_DETAIL_ZOOM && levelForZoom(thresholdZoom) === 0) thresholdZoom++;
 
 	// --- land and sea ---
-	const coastNoise = createSurfaceNoise(rngFromString(`${seed}::landMask::coast`), extent);
+	const coastNoise = noiseAt(rngFromString(`${seed}::landMask::coast`), extent, space);
 	const coastBase = 1 / (COAST_WAVELENGTH_CELLS * maskCell);
 	const coastScale = (snapshot.coastRoughness * COAST_AMPLITUDE) / COAST_NORM;
 	// The coast octaves each level adds, as frequencies and weights.
@@ -332,7 +346,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		? [relief.amplitude, relief.mountain, relief.around, relief.reach]
 		: [];
 	const reliefAt = new Float64Array(4);
-	const reliefNoise = createSurfaceNoise(rngFromString(`${seed}::height::relief`), extent);
+	const reliefNoise = noiseAt(rngFromString(`${seed}::height::relief`), extent, space);
 	// An octave's wavelength in metres, at the world's middle latitude.
 	const cellMetres =
 		heightCell * METRES_PER_DEGREE * Math.cos((((extent.minY + extent.maxY) / 2) * Math.PI) / 180);
@@ -421,6 +435,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	const lines = createRiverLines(rivers, {
 		seed,
 		extent,
+		space,
 		cell: heightCell,
 		halfWidth: (order) => valleyHalfWidth(heightCell, order),
 		...(snapshot.skeleton
@@ -443,9 +458,14 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 				if (y >= box.maxY) break;
 			}
 			return false;
+		},
+		mayBeWaterNear: (water, x, y, level) => {
+			if (!potentialField) return false;
+			if (water !== 'sea') return lakes?.close(x, y) ?? false;
+			return seaPossible!(x, y) <= (reachByLevel[level] ??= coastReach(level));
 		}
 	});
-	const valleys = createValleys(rivers, extent, heightCell, glacial, lines);
+	const valleys = createValleys(rivers, extent, heightCell, glacial, lines, space);
 	const valley: ValleySample = { carve: 0, near: 1, channel: 0 };
 	const riverBounds: Bounds[] = [];
 	const riversIn = (box: Bounds): number[] => {
@@ -455,8 +475,12 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			// Past its stored line, a river strays a little, or a cell into water.
 			const grow = heightCell + lines.stray(order);
 			if (b.minY - grow > box.maxY || b.maxY + grow < box.minY) return;
+			const wide = degreesAcross(
+				grow,
+				Math.min(largest(b.minY, b.maxY), largest(box.minY, box.maxY)) + grow
+			);
 			for (const dx of planet ? [0, turn, -turn] : [0]) {
-				if (b.minX - grow + dx <= box.maxX && b.maxX + grow + dx >= box.minX) {
+				if (b.minX - wide + dx <= box.maxX && b.maxX + wide + dx >= box.minX) {
 					out.push(r);
 					break;
 				}
@@ -685,6 +709,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 	const bounds = new Map<string, Bounds>();
 	for (const [id, ring] of rings) bounds.set(id, boundsOf(ring));
 	const borderNoise = createNoise2D(rngFromString(`${seed}::detail::border`));
+	const surface = space ? inSpace : onMap(extent);
 
 	/**
 	 * A pair's shared runs, in the lower id's ring order and frame, each with
@@ -702,10 +727,11 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			const ringB = rings.get(b);
 			runs = [];
 			if (ringA && ringB) {
-				for (const run of sharedRuns(ringA, ringB, turn)) {
-					const shiftB = frameShift(run[0]!, ringB, turn);
+				for (const piece of brokenAtCut(sharedRuns(ringA, ringB, turn), [ringA, ringB], turn)) {
+					const run = shiftTo(piece, frameShift(piece, ringA, turn));
+					const shiftB = frameShift(run, ringB, turn);
 					const others = [ringA, shiftTo(ringB, -shiftB)];
-					runs.push({ run, room: run.map((v) => roomAround(v, others)) });
+					runs.push({ run, room: roomAlong(run, others, space) });
 				}
 			}
 			runCache.set(key, runs);
@@ -727,36 +753,41 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		near?: Bounds
 	): Position[] => {
 		if (level <= 0 || run.length < 2) return run;
+		const places = surface.places(run);
 		const along = [0];
 		for (let i = 1; i < run.length; i++) {
-			along.push(along[i - 1]! + hypot(run[i]![0] - run[i - 1]![0], run[i]![1] - run[i - 1]![1]));
+			along.push(along[i - 1]! + sizeOf(lessOf(places[i]!, places[i - 1]!)));
 		}
 		const total = along[along.length - 1]!;
 		if (total <= 0) return run;
-		const normals = vertexNormals(run);
+		const normals = vertexNormals(places, surface);
 		const fade = Math.min(total / 2, 2 * maskCell);
 		const offset = (hashString(pairKey)[0] % 100_000) * 0.731;
 		const finest = maskCell / 2 ** (level - 1);
 		const spacing = finest / BORDER_SAMPLES_PER_WAVE;
 		const reach = 2 * BORDER_STEEPNESS * maskCell;
-		const wanted = (a: Position, b: Position) =>
-			!near ||
-			(Math.max(a[0], b[0]) >= near.minX - reach &&
-				Math.min(a[0], b[0]) <= near.maxX + reach &&
+		const wanted = (a: Position, b: Position) => {
+			if (!near) return true;
+			const wide = degreesAcross(
+				reach,
+				Math.min(largest(a[1], b[1]), largest(near.minY, near.maxY)) + reach
+			);
+			return (
+				Math.max(a[0], b[0]) >= near.minX - wide &&
+				Math.min(a[0], b[0]) <= near.maxX + wide &&
 				Math.max(a[1], b[1]) >= near.minY - reach &&
-				Math.min(a[1], b[1]) <= near.maxY + reach);
+				Math.min(a[1], b[1]) <= near.maxY + reach
+			);
+		};
 		const at = (segment: number, s: number): Position => {
-			const a = run[segment]!;
-			const b = run[segment + 1]!;
+			const a = places[segment]!;
+			const b = places[segment + 1]!;
 			const length = along[segment + 1]! - along[segment]! || 1;
 			const t = (s - along[segment]!) / length;
 			const na = normals[segment]!;
 			const nb = normals[segment + 1]!;
-			let nx = na[0] + (nb[0] - na[0]) * t;
-			let ny = na[1] + (nb[1] - na[1]) * t;
-			const n = hypot(nx, ny) || 1;
-			nx /= n;
-			ny /= n;
+			const normal = na.map((v, c) => v + (nb[c]! - v) * t) as Point;
+			const n = sizeOf(normal) || 1;
 			let push = 0;
 			for (let k = 1; k <= level; k++) {
 				const wavelength = maskCell / 2 ** (k - 1);
@@ -768,7 +799,10 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 			push *= ease(s / fade) * ease((total - s) / fade);
 			const space = WIGGLE_ROOM * (room[segment]! + (room[segment + 1]! - room[segment]!) * t);
 			push = Math.max(-space, Math.min(space, push));
-			return [a[0] + (b[0] - a[0]) * t + nx * push, a[1] + (b[1] - a[1]) * t + ny * push];
+			return surface.position(
+				a.map((v, c) => v + (b[c]! - v) * t + (normal[c]! / n) * push) as Point,
+				run[segment]![0] + (run[segment + 1]![0] - run[segment]![0]) * t
+			);
 		};
 		const out: Position[] = [run[0]!];
 		for (let segment = 0; segment < run.length - 1; segment++) {
@@ -802,7 +836,7 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 				let dx = 0;
 				if (regionId !== low) {
 					placed = [...run].reverse();
-					dx = frameShift(placed[0]!, ring, turn);
+					dx = frameShift(placed, ring, turn);
 				}
 				const nearHere =
 					near && dx !== 0 ? { ...near, minX: near.minX - dx, maxX: near.maxX - dx } : near;
@@ -861,7 +895,9 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		return out;
 	};
 
-	const regionAt = (x: number, y: number, level: number): string | undefined => {
+	const regionAt = (x: number, lat: number, level: number): string | undefined => {
+		// A ring round a pole runs along the pole's own latitude: just inside it.
+		const y = space ? Math.max(-MOST_INSIDE, Math.min(MOST_INSIDE, lat)) : lat;
 		const xs = planet ? [x, x + turn, x - turn] : [x];
 		const inRing = (ring: Position[] | undefined) =>
 			!!ring && xs.some((px) => pointInRing(ring, px, y));
@@ -876,8 +912,8 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
 		}
 		if (level <= 0) return stored;
 		const near: Bounds = {
-			minX: x - maskCell,
-			maxX: x + maskCell,
+			minX: x - degreesAcross(maskCell, y),
+			maxX: x + degreesAcross(maskCell, y),
 			minY: y - maskCell,
 			maxY: y + maskCell
 		};
@@ -925,8 +961,38 @@ export function createWorldDetail(snapshot: DetailSnapshot): WorldDetail {
  */
 function cellwiseLowest(field: DetailField): (x: number, y: number) => number {
 	const { data } = field;
-	const grid = asLonLat(gridOf(field.grid));
 	const kept = new Map<number, number>();
+	const on = gridOf(field.grid);
+	if (on instanceof CubeSphereGrid) {
+		return (x, y) => {
+			const key = cellOn(on, x, y);
+			let lowest = kept.get(key);
+			if (lowest !== undefined) return lowest;
+			let lo = Infinity;
+			let hi = -Infinity;
+			// The cells up to three steps away, into the next faces too.
+			let ring = [key];
+			const met = new Set(ring);
+			for (let step = 0; step <= 3; step++) {
+				const next: number[] = [];
+				for (const i of ring) {
+					lo = Math.min(lo, data[i]!);
+					hi = Math.max(hi, data[i]!);
+					for (let d = 1; d <= 8; d++) {
+						const j = on.neighbour(i, d);
+						if (j < 0 || met.has(j)) continue;
+						met.add(j);
+						next.push(j);
+					}
+				}
+				ring = next;
+			}
+			lowest = lo - BICUBIC_OVERSHOOT * (hi - lo);
+			kept.set(key, lowest);
+			return lowest;
+		};
+	}
+	const grid = asLonLat(on);
 	const place: Position = [0, 0];
 	return (x, y) => {
 		grid.columnsAndRows(x, y, place);
@@ -957,7 +1023,26 @@ function cellwiseLowest(field: DetailField): (x: number, y: number) => number {
  */
 function filledShare(sediment: DetailField): (x: number, y: number) => number {
 	const { data } = sediment;
-	const grid = asLonLat(gridOf(sediment.grid));
+	const on = gridOf(sediment.grid);
+	if (on instanceof CubeSphereGrid) {
+		return (x, y) => {
+			const [face, u, v] = spotOn(on, x, y);
+			const c = Math.min(on.size - 1, Math.floor(u));
+			const r = Math.min(on.size - 1, Math.floor(v));
+			let nearest = 1;
+			for (let j = r - 1; j <= r + 1; j++) {
+				const dy = Math.max(0, j - v, v - j - 1);
+				for (let i = c - 1; i <= c + 1; i++) {
+					const cell = on.cellBeside(face, i, j);
+					if (cell < 0 || !(data[cell]! > 0)) continue;
+					const dx = Math.max(0, i - u, u - i - 1);
+					nearest = Math.min(nearest, dx * dx + dy * dy);
+				}
+			}
+			return ease(1 - Math.sqrt(nearest));
+		};
+	}
+	const grid: LonLatGrid = asLonLat(on);
 	const place: Position = [0, 0];
 	return (x, y) => {
 		const [u, v] = grid.columnsAndRows(x, y, place);
@@ -1090,49 +1175,88 @@ export function reliefFields(field: DetailField): {
 	reach: DetailField;
 } {
 	const { data } = field;
-	const { width, height } = field.grid;
+	const grid = gridOf(field.grid);
+	const { columns: width, rows: height } = grid;
 	const amplitude = new Float32Array(width * height);
 	const mountain = new Float32Array(width * height);
 	const aroundData = new Float32Array(width * height);
 	const reachData = new Float32Array(width * height);
-	const at = (r: number, c: number) =>
+	let at = (r: number, c: number) =>
 		data[Math.min(height - 1, Math.max(0, r)) * width + Math.min(width - 1, Math.max(0, c))]!;
-	const cells = (2 * VALLEY_REACH + 1) ** 2;
-	for (let r = 0; r < height; r++) {
-		for (let c = 0; c < width; c++) {
-			let lo = Infinity;
-			let hi = -Infinity;
-			let lowland = Infinity;
-			let sum = 0;
-			for (let dr = -LOWLAND_REACH; dr <= LOWLAND_REACH; dr++) {
-				for (let dc = -LOWLAND_REACH; dc <= LOWLAND_REACH; dc++) {
-					const v = at(r + dr, c + dc);
-					if (v < lowland) lowland = v;
-					if (Math.abs(dr) <= 1 && Math.abs(dc) <= 1) {
-						if (v < lo) lo = v;
-						if (v > hi) hi = v;
-					}
-					if (Math.abs(dr) <= VALLEY_REACH && Math.abs(dc) <= VALLEY_REACH) sum += v;
-				}
-			}
-			const base = Math.max(0, lowland);
-			const plain = 0.25 * (hi - lo) + 20;
-			const prominence = Math.max(0, data[r * width + c]! - base);
-			const m = smoothstep(MOUNTAIN_FROM, MOUNTAIN_TO, prominence);
-			amplitude[r * width + c] = plain + m * (MOUNTAIN_SHARE * prominence - plain);
-			mountain[r * width + c] = m;
-			const mean = sum / cells;
-			aroundData[r * width + c] = mean;
-			reachData[r * width + c] = Math.max(mean - base, VALLEY_PROMINENCE);
-		}
-	}
+	if (grid instanceof CubeSphereGrid) {
+		// Rows run through the faces one after another, each with a margin of the next ones' cells.
+		const faces = grid.panels(LOWLAND_REACH).map((panel) => grid.pad(data, panel));
+		const across = width + 2 * LOWLAND_REACH;
+		let own = 0;
+		at = (r, c) => faces[own]![(r - own * width + LOWLAND_REACH) * across + c + LOWLAND_REACH]!;
+		for (; own < 6; own++) fill(own * width, (own + 1) * width);
+	} else fill(0, height);
 	return {
 		amplitude: { ...field, data: amplitude },
 		mountain: { ...field, data: mountain },
 		around: { ...field, data: aroundData },
 		reach: { ...field, data: reachData }
 	};
+
+	function fill(from: number, to: number): void {
+		const cells = (2 * VALLEY_REACH + 1) ** 2;
+		for (let r = from; r < to; r++) {
+			for (let c = 0; c < width; c++) {
+				let lo = Infinity;
+				let hi = -Infinity;
+				let lowland = Infinity;
+				let sum = 0;
+				for (let dr = -LOWLAND_REACH; dr <= LOWLAND_REACH; dr++) {
+					for (let dc = -LOWLAND_REACH; dc <= LOWLAND_REACH; dc++) {
+						const v = at(r + dr, c + dc);
+						if (v < lowland) lowland = v;
+						if (Math.abs(dr) <= 1 && Math.abs(dc) <= 1) {
+							if (v < lo) lo = v;
+							if (v > hi) hi = v;
+						}
+						if (Math.abs(dr) <= VALLEY_REACH && Math.abs(dc) <= VALLEY_REACH) sum += v;
+					}
+				}
+				const base = Math.max(0, lowland);
+				const plain = 0.25 * (hi - lo) + 20;
+				const prominence = Math.max(0, data[r * width + c]! - base);
+				const m = smoothstep(MOUNTAIN_FROM, MOUNTAIN_TO, prominence);
+				amplitude[r * width + c] = plain + m * (MOUNTAIN_SHARE * prominence - plain);
+				mountain[r * width + c] = m;
+				const mean = sum / cells;
+				aroundData[r * width + c] = mean;
+				reachData[r * width + c] = Math.max(mean - base, VALLEY_PROMINENCE);
+			}
+		}
+	}
 }
+
+/** Noise at places of the world: on a planet's own grid, from their direction, worked out once. */
+function noiseAt(
+	rng: ReturnType<typeof rngFromString>,
+	extent: WorldExtent,
+	space: boolean
+): Pick<SurfaceNoise, 'rawSum' | 'rawEach'> {
+	const noise = createSurfaceNoise(rng, extent);
+	if (!space) return noise;
+	return {
+		rawSum(x, y, frequencies, weights) {
+			const [dx, dy, dz] = directionAt(x, y);
+			return noise.rawSumAt(dx, dy, dz, frequencies, weights);
+		},
+		rawEach(x, y, frequencies, out) {
+			const [dx, dy, dz] = directionAt(x, y);
+			noise.rawEachAt(dx, dy, dz, frequencies, out);
+		}
+	};
+}
+
+/** The larger of two latitudes, whichever side of the equator they lie. */
+const largest = (a: number, b: number): number => Math.max(Math.abs(a), Math.abs(b));
+
+/** `a` less `b`. */
+const lessOf = (a: Point, b: Point): Point => a.map((v, c) => v - b[c]!) as Point;
+const sizeOf = (d: Point): number => (d.length === 2 ? hypot(d[0], d[1]) : lengthOf(d));
 
 /**
  * How much of a stored valley a place is, 0 to 1: how far the stored ground
@@ -1166,26 +1290,43 @@ function boundsOf(ring: Position[]): Bounds {
 }
 
 /** Unit normals at each vertex of a line, averaged from the segments meeting there. */
-function vertexNormals(line: Position[]): Position[] {
-	const segment = (i: number): Position => {
-		const dx = line[i + 1]![0] - line[i]![0];
-		const dy = line[i + 1]![1] - line[i]![1];
-		const n = hypot(dx, dy) || 1;
-		return [-dy / n, dx / n];
+function vertexNormals(line: Point[], surface: Surface): Point[] {
+	const segment = (i: number): Point => {
+		const way = lessOf(line[i + 1]!, line[i]!);
+		const n = sizeOf(way) || 1;
+		return surface.left(way.map((v) => v / n) as Point, line[i]!);
 	};
-	return line.map((_p, i) => {
+	return line.map((p, i) => {
 		const before = i > 0 ? segment(i - 1) : undefined;
 		const after = i < line.length - 1 ? segment(i) : undefined;
-		const nx = (before?.[0] ?? 0) + (after?.[0] ?? 0);
-		const ny = (before?.[1] ?? 0) + (after?.[1] ?? 0);
-		const n = hypot(nx, ny) || 1;
-		return [nx / n, ny / n];
+		const sum = p.map((_, c) => (before?.[c] ?? 0) + (after?.[c] ?? 0)) as Point;
+		const n = sizeOf(sum) || 1;
+		return sum.map((v) => v / n) as Point;
 	});
 }
 
 /** Points moved by `dx` degrees of longitude: whole turns of the world, on a planet. */
 function shiftTo(points: Position[], dx: number): Position[] {
 	return dx === 0 ? points : points.map(([x, y]) => [x + dx, y] as Position);
+}
+
+/** `roomAround` at every vertex of a run, in space on a planet's own grid. */
+function roomAlong(run: Position[], rings: Position[][], space: boolean): number[] {
+	if (!space) return run.map((v) => roomAround(v, rings));
+	const places = inSpace.places(run);
+	const outlines = rings.map((ring) => inSpace.places(ring));
+	return run.map((v, k) => {
+		const [x, y, z] = places[k] as [number, number, number];
+		let best = Infinity;
+		rings.forEach((ring, r) => {
+			const at = outlines[r]! as [number, number, number][];
+			for (let i = 0; i < ring.length - 1; i++) {
+				if (samePosition(ring[i]!, v) || samePosition(ring[i + 1]!, v)) continue;
+				best = Math.min(best, segmentDistanceSq(x, y, z, ...at[i]!, ...at[i + 1]!));
+			}
+		});
+		return Number.isFinite(best) ? Math.sqrt(best) : 0;
+	});
 }
 
 /**
@@ -1228,11 +1369,23 @@ function countRun(ring: Position[], start: number, detailed: Position[], n: numb
 	return 1;
 }
 
-/** The whole turns of the world that bring `point` onto a vertex of `ring`. */
-function frameShift(point: Position, ring: Position[], turn: number): number {
+/**
+ * The whole turns of the world that bring a run onto `ring`. Told by its first
+ * segment: a ring cut open round a pole has the vertex it is cut at twice.
+ */
+function frameShift(run: Position[], ring: Position[], turn: number): number {
 	if (turn <= 0) return 0;
+	const from = run[0]!;
+	const to = run[1] ?? from;
 	for (const dx of [0, turn, -turn]) {
-		if (ring.some((p) => samePosition(p, [point[0] + dx, point[1]]))) return dx;
+		const a: Position = [from[0] + dx, from[1]];
+		const b: Position = [to[0] + dx, to[1]];
+		for (let i = 1; i < ring.length; i++) {
+			const p = ring[i - 1]!;
+			const q = ring[i]!;
+			if (samePosition(p, a) ? samePosition(q, b) : samePosition(p, b) && samePosition(q, a))
+				return dx;
+		}
 	}
 	return 0;
 }

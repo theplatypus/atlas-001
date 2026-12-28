@@ -1,7 +1,8 @@
 import type Graph from 'graphology';
 import type { ReadonlyWorld } from '../model/types.js';
 import { GRAPH_SKELETON_RIDGES, GRAPH_SKELETON_VALLEYS } from '../model/types.js';
-import { offsetKm } from './graph.js';
+import { onCubeSphere } from '../model/planetGrid.js';
+import { groundKm, offsetKm } from './graph.js';
 
 /** What the inspector shows of a valley. */
 export interface ValleyFacts {
@@ -35,26 +36,32 @@ export interface RidgeFacts {
 	moved: boolean;
 }
 
-function lengthOf(graph: Graph, source: string, target: string): number {
-	const [dx, dy] = offsetKm(
+/** How long a link between two anchors is on the ground, km. */
+type Measure = (graph: Graph, source: string, target: string) => number;
+
+const ends = (graph: Graph, source: string, target: string) =>
+	[
 		graph.getNodeAttribute(source, 'x') as number,
 		graph.getNodeAttribute(source, 'y') as number,
 		graph.getNodeAttribute(target, 'x') as number,
 		graph.getNodeAttribute(target, 'y') as number
-	);
-	return Math.hypot(dx, dy);
-}
+	] as const;
+const onGround: Measure = (...link) => groundKm(...ends(...link));
+const onMap: Measure = (...link) => Math.hypot(...offsetKm(...ends(...link)));
+const measureOf = (world: ReadonlyWorld): Measure =>
+	onCubeSphere(world.metadata.extent) ? onGround : onMap;
 
 /** A stored valley's facts, or undefined when the skeleton has no such valley. */
 export function valleyFacts(world: ReadonlyWorld, valleyId: string): ValleyFacts | undefined {
 	const graph = world.graphs.get(GRAPH_SKELETON_VALLEYS);
 	if (!graph) return undefined;
+	const measure = measureOf(world);
 	const anchors = new Set<string>();
 	let lengthKm = 0;
 	graph.forEachEdge((_edge, attributes, source, target) => {
 		if (attributes.valleyId !== valleyId) return;
 		anchors.add(source);
-		lengthKm += lengthOf(graph, source, target);
+		lengthKm += measure(graph, source, target);
 	});
 	if (anchors.size === 0) return undefined;
 	let lowest = '';
@@ -117,13 +124,14 @@ export function valleyFacts(world: ReadonlyWorld, valleyId: string): ValleyFacts
 export function ridgeFacts(world: ReadonlyWorld, ridgeId: string): RidgeFacts | undefined {
 	const graph = world.graphs.get(GRAPH_SKELETON_RIDGES);
 	if (!graph) return undefined;
+	const measure = measureOf(world);
 	const anchors = new Set<string>();
 	let lengthKm = 0;
 	graph.forEachEdge((_edge, attributes, source, target) => {
 		if (attributes.ridgeId !== ridgeId) return;
 		anchors.add(source);
 		anchors.add(target);
-		lengthKm += lengthOf(graph, source, target);
+		lengthKm += measure(graph, source, target);
 	});
 	if (anchors.size === 0) return undefined;
 	let highestZ = -Infinity;
@@ -161,7 +169,7 @@ export function ridgeOfAnchor(graph: Graph, anchorId: string): string | undefine
 	let id: string | undefined;
 	let longest = -1;
 	graph.forEachEdge(anchorId, (_edge, attributes, source, target) => {
-		const length = lengthOf(graph, source, target);
+		const length = onGround(graph, source, target);
 		if (length > longest) {
 			longest = length;
 			id = attributes.ridgeId as string;

@@ -1,7 +1,8 @@
 import type { Feature, FeatureCollection } from './geojson.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
-import { asLonLat } from '$world/fields/grid.js';
-import { traceLines } from '$world/generation/vector/contour.js';
+import { newLocated, readBetween } from '$world/fields/grid.js';
+import { LonLatGrid } from '$world/fields/lonLatGrid.js';
+import { traceLinesOn } from '$world/generation/vector/traceOn.js';
 import { quantize } from '$world/geometry/simplify.js';
 import type { Position } from '$world/geometry/geometry.js';
 import { sampleBilinear } from '$world/detail/bicubic.js';
@@ -59,10 +60,11 @@ export function traceContours(
 			kind: 'depth' as const
 		}))
 	];
-	const grid = asLonLat(height.grid);
+	const { grid } = height;
 	const { cellSize } = grid;
-	const traced = traceLines(
-		{ ...grid.panels()[0], values },
+	const traced = traceLinesOn(
+		grid,
+		values,
 		levels.map((l) => l.level),
 		Math.max(0, options.simplify) * cellSize
 	);
@@ -72,11 +74,22 @@ export function traceContours(
 	// longitude shrinks with latitude.
 	const half = cellSize / 2;
 	const field = { grid: grid.spec, data: values };
-	const slope = (x: number, y: number): [number, number] => [
+	const onMap = (x: number, y: number): [number, number] => [
 		(sampleBilinear(field, x + half, y) - sampleBilinear(field, x - half, y)) /
 			Math.max(0.05, Math.cos((y * Math.PI) / 180)),
 		sampleBilinear(field, x, y + half) - sampleBilinear(field, x, y - half)
 	];
+	const at = newLocated();
+	const read = (x: number, y: number): number => readBetween(values, grid.locate(x, y, 'wrap', at));
+	const onSphere = (x: number, y: number): [number, number] => {
+		// As far to either side on the ground as up and down, but where the pole is nearer.
+		const aside = half / Math.max(half / 90, Math.cos((y * Math.PI) / 180));
+		return [
+			read(x + aside, y) - read(x - aside, y),
+			read(x, Math.min(90, y + half)) - read(x, Math.max(-90, y - half))
+		];
+	};
+	const slope = grid instanceof LonLatGrid ? onMap : onSphere;
 	for (const { level, kind } of levels) {
 		const lines = traced.get(level) ?? [];
 		if (lines.length === 0) continue;

@@ -151,14 +151,14 @@ describe('water balance', () => {
 			['flow', 'diffuseFlow', 1],
 			['flow', 'channelArea', channelArea]
 		]);
-		const { extent, data } = world.fields.get(FIELD_FLOW_ACCUMULATION)!;
+		const { grid } = world.fields.require(FIELD_FLOW_ACCUMULATION);
 		let rivers = 0;
 		world.graphs.get(GRAPH_RIVERS)!.forEachNode((_id, a) => {
 			// A delta's branches carry a part of their river each.
 			if (a.kind !== 'source') return;
 			rivers += 1;
 			expect(a.accumulation as number).toBeGreaterThanOrEqual(
-				channelCells(extent, data.length, channelArea) * (1 - 1e-6)
+				channelCells(grid, channelArea) * (1 - 1e-6)
 			);
 		});
 		expect(rivers).toBeGreaterThan(10);

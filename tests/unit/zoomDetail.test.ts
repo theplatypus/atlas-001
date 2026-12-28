@@ -1,3 +1,5 @@
+import { gridOf, rasterSpec } from '../../src/lib/world/fields/grid.js';
+import { LonLatGrid } from '../../src/lib/world/fields/lonLatGrid.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -41,6 +43,7 @@ import type { Bounds, WorldDetail } from '../../src/lib/world/detail/index.js';
 import { traceLines } from '../../src/lib/world/generation/vector/contour.js';
 import { latitudeSnowline } from '../../src/lib/world/generation/snowline.js';
 import { landFromElevation } from '../../src/lib/world/generation/land.js';
+import { plainsWorlds } from './helpers/plainsWorlds.js';
 
 let world: World;
 let detail: WorldDetail;
@@ -142,7 +145,7 @@ const heightCell = () => {
 /** The plain fine-relief amplitude: a quarter of the elevation range around each cell, plus 20 m. */
 function amplitudeOf(field: DetailField): DetailField {
 	const { data } = field;
-	const { width, height } = field.grid;
+	const { width, height } = rasterSpec(field.grid);
 	const out = new Float32Array(width * height);
 	for (let r = 0; r < height; r++) {
 		for (let c = 0; c < width; c++) {
@@ -305,8 +308,10 @@ function coastPoint(): Position {
 /** Whether a river's valley, or a lake's bank, can shape the ground at a place. */
 const waterNear = (snap: DetailSnapshot): ((x: number, y: number) => boolean) => {
 	const { extent } = snap;
-	const cell = (extent.maxX - extent.minX) / snap.height!.grid.width;
-	const valleys = createValleys(snap.rivers, extent, cell);
+	const grid = gridOf(snap.height!.grid);
+	const cell = grid instanceof LonLatGrid ? grid.columnDegrees : grid.cellSize;
+	const space = !(grid instanceof LonLatGrid);
+	const valleys = createValleys(snap.rivers, extent, cell, undefined, undefined, space);
 	const model = createWorldDetail({ ...snap, rivers: [] });
 	// A river may be lengthened by a cell to the shore, its valley with it.
 	const around = [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => [i * cell, j * cell] as const));
@@ -337,12 +342,14 @@ describe('detail model foundations', () => {
 
 	it('samples bicubically through every stored value, continuously', () => {
 		const field = snapshotForDetail(world).height!;
-		for (const { i, x, y } of centres(field.grid)) {
+		for (const { i, x, y } of centres(rasterSpec(field.grid))) {
 			expect(sampleBicubic(field, x, y)).toBeCloseTo(field.data[i]!, 3);
 		}
-		const cellX = (field.grid.extent.maxX - field.grid.extent.minX) / field.grid.width;
-		const x = field.grid.extent.minX + 10 * cellX;
-		const y = (field.grid.extent.minY + field.grid.extent.maxY) / 2;
+		const cellX =
+			(rasterSpec(field.grid).extent.maxX - rasterSpec(field.grid).extent.minX) /
+			rasterSpec(field.grid).width;
+		const x = rasterSpec(field.grid).extent.minX + 10 * cellX;
+		const y = (rasterSpec(field.grid).extent.minY + rasterSpec(field.grid).extent.maxY) / 2;
 		const left = sampleBicubic(field, x - 1e-7, y);
 		const right = sampleBicubic(field, x + 1e-7, y);
 		expect(Math.abs(left - right)).toBeLessThan(1e-2);
@@ -805,7 +812,7 @@ describe('mountain relief field', () => {
 		const { amplitude, mountain } = reliefFields(field);
 		const old = amplitudeOf(field);
 		const { data } = field;
-		const { width, height } = field.grid;
+		const { width, height } = rasterSpec(field.grid);
 		let plains = 0;
 		let ranges = 0;
 		for (let i = 0; i < data.length; i++) {
@@ -840,8 +847,12 @@ describe('mountain relief field', () => {
 	it('shows no crease along stored cell lines', () => {
 		const field = snapshotForDetail(world).height!;
 		const { amplitude } = reliefFields(field);
-		const cellX = (field.grid.extent.maxX - field.grid.extent.minX) / field.grid.width;
-		const cellY = (field.grid.extent.maxY - field.grid.extent.minY) / field.grid.height;
+		const cellX =
+			(rasterSpec(field.grid).extent.maxX - rasterSpec(field.grid).extent.minX) /
+			rasterSpec(field.grid).width;
+		const cellY =
+			(rasterSpec(field.grid).extent.maxY - rasterSpec(field.grid).extent.minY) /
+			rasterSpec(field.grid).height;
 		// The second difference over a step h: it shrinks as h squared where the
 		// field is smooth, but only as h across a crease.
 		const bend = (x: number, y: number, h: number) =>
@@ -852,11 +863,13 @@ describe('mountain relief field', () => {
 			);
 		let checked = 0;
 		for (let k = 0; k < 400; k++) {
-			const c = 10 + ((k * 37) % (field.grid.width - 20));
-			const y = field.grid.extent.minY + (10 + ((k * 53) % (field.grid.height - 20)) + 0.3) * cellY;
+			const c = 10 + ((k * 37) % (rasterSpec(field.grid).width - 20));
+			const y =
+				rasterSpec(field.grid).extent.minY +
+				(10 + ((k * 53) % (rasterSpec(field.grid).height - 20)) + 0.3) * cellY;
 			// Cell edges and centres both: the spline's knots sit at centres.
 			for (const at of [0, 0.5]) {
-				const x = field.grid.extent.minX + (c + at) * cellX;
+				const x = rasterSpec(field.grid).extent.minX + (c + at) * cellX;
 				const coarse = bend(x, y, cellX * 1e-2);
 				if (coarse < 1e-6) continue;
 				expect(bend(x, y, cellX * 1e-3) / coarse).toBeLessThan(0.02);
@@ -1420,58 +1433,24 @@ function measureValleyCalm(
 }
 
 describe('calm stored valleys', () => {
-	let planet: World;
 	let ranged: World;
-	let plainRegion: World;
+	/** By the name of their entry in the fixture: a region and a planet. */
+	let worlds: Record<string, World>;
 	const plains = JSON.parse(
 		readFileSync(join(__dirname, 'fixtures', 'plainsDetail.json'), 'utf8')
 	) as Record<string, { points: [number, number][]; levels: number[][] }>;
 
 	beforeAll(async () => {
-		// A region with high ranges, and a planet, as they were before the
-		// Poisson-disc sampler: the fixture below was recorded on those.
+		// A region with high ranges, as it was before the Poisson-disc sampler.
 		ranged = createWorld({ seed: 'zoom-detail-range' });
 		setStepParameter(ranged, 'controlPoints', 'sampler', 'dart');
 		await runStale(ranged);
-		// The plains fixture (scripts/record-plains-detail.ts) was recorded
-		// without intra-plate heights, which raise some of its plains, and
-		// without arc volcanoes or coastal islands, which change the sea floor
-		// its coastal plains are read with: they are turned off so the test
-		// still compares the detail alone.
-		plainRegion = createWorld({ seed: 'zoom-detail' });
-		planet = createWorld({
-			seed: 'erosion-noise-planet',
-			extent: WORLD_PRESETS.find((p) => p.id === 'planet')!.extent
-		});
-		for (const w of [plainRegion, planet]) {
-			setStepParameter(w, 'controlPoints', 'sampler', 'dart');
-			setStepParameter(w, 'height', 'hotspotRelief', 0);
-			setStepParameter(w, 'height', 'ancientRelief', 0);
-			setStepParameter(w, 'height', 'arcVolcanoes', 0);
-			setStepParameter(w, 'height', 'coastalIslands', 0);
-			setStepParameter(w, 'landMask', 'continentalIslands', 0);
-			// Nor with land sunk near closed edges, which moves the coasts there.
-			setStepParameter(w, 'height', 'islandsOffEdges', false);
-			// Nor with a planet's regions built on the sphere, which moves its plates.
-			setStepParameter(w, 'regions', 'diagram', 'mercator');
-			// Nor with the climate that keeps its water, the relief it shapes, or
-			// the sediment laid on it, which have other rivers and other ground.
-			setStepParameter(w, 'height', 'deposition', 0);
-			setStepParameter(w, 'climate', 'conserveMoisture', false);
-			setStepParameter(w, 'climate', 'evaporationModel', 'mean');
-			setStepParameter(w, 'skeleton', 'snowline', 'latitude');
-			setStepParameter(w, 'skeleton', 'rainErosion', 0);
-			// Nor with water spreading over open ground, which moves the springs.
-			setStepParameter(w, 'flow', 'diffuseFlow', 0);
-			await runStale(w);
-		}
+		worlds = plainsWorlds();
+		for (const w of Object.values(worlds)) await runStale(w);
 	});
 
 	it('leaves plains exactly as they were, away from rivers and lakes', () => {
-		for (const [name, w] of [
-			['region', plainRegion],
-			['planet', planet]
-		] as const) {
+		for (const [name, w] of Object.entries(worlds)) {
 			const snap = snapshotForDetail(w);
 			const d = createWorldDetail(snap);
 			const { points, levels } = plains[name]!;
@@ -1529,7 +1508,7 @@ describe('calm stored valleys', () => {
 		const ratios = (
 			[
 				['region', ranged],
-				['planet', planet]
+				['planet', worlds.planet!]
 			] as const
 		).map(([name, w]) => {
 			const level = createWorldDetail(snapshotForDetail(w)).levelForZoom(9);

@@ -1,3 +1,4 @@
+import type { GridSpec } from '../fields/grid.js';
 import type { WorldExtent } from '../model/types.js';
 import type { HeightParams } from '../generation/height/types.js';
 import type { ClimateParams } from '../generation/climate/types.js';
@@ -124,7 +125,7 @@ export interface SkeletonOutput {
 	/** Smallest area a stored valley drains, km². */
 	storeArea: number;
 	/** The preliminary climate's runoff, mm a year, on its own grid; absent when the relief does not read it. */
-	runoff?: { data: Float32Array; width: number; height: number };
+	runoff?: { data: Float32Array; grid: GridSpec };
 	computeMs: number;
 }
 

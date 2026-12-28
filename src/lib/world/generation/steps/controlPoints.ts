@@ -2,8 +2,9 @@ import Graph from 'graphology';
 import type { GenerationStep } from '../../pipeline/step.js';
 import type { WorldPatch } from '../../pipeline/patch.js';
 import { ARTIFACT_CONTROL_POINTS, GRAPH_CONTROL_POINTS } from '../../model/types.js';
+import type { ReadonlyWorld } from '../../model/types.js';
 import { generatedControlPointId } from '../../model/ids.js';
-import { sampleSpacedPoints, type Sampler } from '../sampling.js';
+import { sampleSpacedPoints, withinLatitude, type Sampler } from '../sampling.js';
 
 const STEP_ID = 'controlPoints';
 
@@ -13,6 +14,8 @@ export interface ControlPointParams extends Record<string, unknown> {
 	margin: number;
 	attemptsPerPoint: number;
 	sampler: Sampler;
+	/** How far from the equator a planet's points are placed, in degrees. */
+	latitudeLimit: number;
 }
 
 export interface ControlPointAttributes {
@@ -22,6 +25,12 @@ export interface ControlPointAttributes {
 	manual: boolean;
 	/** True once a moveControlPoint edit has been replayed onto this node. */
 	moved?: boolean;
+}
+
+/** A world's "Latitude limit", for the stages that place things after the points. */
+export function latitudeLimitOf(world: ReadonlyWorld): number {
+	const params = { ...controlPointsStep.defaultParams, ...world.pipeline.stepParams[STEP_ID] };
+	return params.latitudeLimit;
 }
 
 /**
@@ -45,7 +54,8 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 		minSpacing: 0,
 		margin: 0.5,
 		attemptsPerPoint: 30,
-		sampler: 'poisson'
+		sampler: 'poisson',
+		latitudeLimit: 90
 	},
 
 	paramSpecs: [
@@ -95,6 +105,16 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 				{ value: 'poisson', label: 'Poisson disc' },
 				{ value: 'dart', label: 'Dart throwing' }
 			]
+		},
+		{
+			key: 'latitudeLimit',
+			label: 'Latitude limit',
+			summary: "How far from the equator a planet's control points and hotspots are placed.",
+			unit: '°',
+			kind: 'number',
+			min: 10,
+			max: 90,
+			step: 1
 		}
 	],
 
@@ -102,7 +122,7 @@ export const controlPointsStep: GenerationStep<ControlPointParams> = {
 		const rng = context.rng.forStep(STEP_ID);
 		const positions = sampleSpacedPoints(rng, {
 			sampler: params.sampler,
-			extent: world.metadata.extent,
+			extent: withinLatitude(world.metadata.extent, params.latitudeLimit),
 			count: Math.max(0, Math.floor(params.count)),
 			minSpacing: params.minSpacing,
 			margin: params.margin,

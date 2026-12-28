@@ -1,3 +1,4 @@
+import { rasterSpec } from '../../src/lib/world/fields/grid.js';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { sampleBicubic, sampleBilinear } from '../../src/lib/world/detail/bicubic.js';
 import {
@@ -146,7 +147,7 @@ describe('generations by level', () => {
 			expect(levels.length).toBe(spacings.length - 1);
 			const extent = WORLD_PRESETS.find((p) => p.id === preset)!.extent;
 			// A stored cell spans 8 pixels at level 1, twice as many each level on.
-			const height = snapshotForDetail(cw.world).height!.grid;
+			const height = rasterSpec(snapshotForDetail(cw.world).height!.grid);
 			const cellKm =
 				Math.max(
 					(height.extent.maxX - height.extent.minX) / height.width,

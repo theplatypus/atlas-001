@@ -1,0 +1,81 @@
+# run 1, load before: { 4.34 46.97 68.59 }
+stage               region  continent     planet
+controlPoints            4          8         66
+regions                  7         19        143
+landMask                41        128        445
+plates                   1          1          9
+tectonics               28         55        344
+hotspots                 0          0          0
+intraplate              10         27        190
+skeleton               487        509        747
+height                 352        305        869
+coastline               10         30        123
+relief                  20         52        229
+flow                    22         50        303
+climate                 59        113        328
+water                   14         32        184
+rivers                 161        246        785
+biomes                  13         29        114
+biomeMap                20         81        415
+total                 1300       1779       5695
+
+region: total 1300 ms (budget 1500), relief stages 1023 ms
+continent: total 1779 ms (budget 2200), relief stages 1111 ms
+planet: total 5695 ms (budget 6500), relief stages 2704 ms (budget 3200)
+row kernels on 10 threads
+# load after: { 4.92 43.05 66.42 }
+
+# run 2, load before: { 3.87 32.28 59.77 }
+stage               region  continent     planet
+controlPoints            4          8         66
+regions                  6         20        151
+landMask                40        124        440
+plates                   1          1          9
+tectonics               28         57        349
+hotspots                 0          0          0
+intraplate              11         28        210
+skeleton               498        509        798
+height                 321        332        968
+coastline               10         22        136
+relief                  19         51        246
+flow                    22         51        315
+climate                 56        116        350
+water                   14         31        166
+rivers                 149        252        777
+biomes                  14         28        111
+biomeMap                22         66        400
+total                 1267       1793       6205
+
+region: total 1267 ms (budget 1500), relief stages 990 ms
+continent: total 1793 ms (budget 2200), relief stages 1145 ms
+planet: total 6205 ms (budget 6500), relief stages 2859 ms (budget 3200)
+row kernels on 10 threads
+# load after: { 3.68 29.53 57.82 }
+
+# run 3, load before: { 3.62 22.45 52.08 }
+stage               region  continent     planet
+controlPoints            4          9         67
+regions                  6         19        146
+landMask                40        127        446
+plates                   1          1          9
+tectonics               30         65        345
+hotspots                 0          0          0
+intraplate              11         27        189
+skeleton               499        505        749
+height                 372        326        887
+coastline                9         30        128
+relief                  20         52        232
+flow                    22         51        310
+climate                 52        113        337
+water                   15         31        163
+rivers                 148        271        790
+biomes                  13         29        111
+biomeMap                20         66        413
+total                 1307       1791       5711
+
+region: total 1307 ms (budget 1500), relief stages 1041 ms
+continent: total 1791 ms (budget 2200), relief stages 1153 ms
+planet: total 5711 ms (budget 6500), relief stages 2737 ms (budget 3200)
+row kernels on 10 threads
+# load after: { 4.65 21.15 50.75 }
+

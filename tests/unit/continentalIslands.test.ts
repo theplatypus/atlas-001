@@ -292,7 +292,7 @@ describe('continental straits', () => {
 		const { candidates, landmassOf } = islandCandidates(raster, land);
 		const cuts = cutsFor(candidates, landmassOf);
 		const regionLand = Float32Array.from(raster.cells, (r) => (land[r] ? 1 : 0));
-		const distance = straitDistance(raster, cuts, 1, 1);
+		const distance = straitDistance(raster, cuts);
 		openStraits(regionLand, raster, cuts, distance, 1.5);
 		let opened = 0;
 		for (let i = 0; i < regionLand.length; i++) {

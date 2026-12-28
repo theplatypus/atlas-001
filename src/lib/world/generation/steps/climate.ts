@@ -1,6 +1,7 @@
 import type { GenerationStep } from '../../pipeline/step.js';
 import { waterStep } from './water.js';
 import type { WaterParams } from '../water/computeWater.js';
+import { setField } from '../../pipeline/patch.js';
 import type { GraphPatch, WorldPatch } from '../../pipeline/patch.js';
 import {
 	ARTIFACT_FLOW_DIRECTION,
@@ -382,56 +383,16 @@ export const climateStep: GenerationStep<ClimateParams> = {
 			}
 		}));
 
+		const store = (fieldId: string, data: Float32Array) =>
+			setField(fieldId, height.grid, extent, data);
 		return {
 			fieldChanges: [
-				{
-					kind: 'setField',
-					fieldId: FIELD_TEMPERATURE,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.temperature
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_TEMPERATURE_SUMMER,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.summerTemperature
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_TEMPERATURE_WINTER,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.winterTemperature
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_GROWING_SEASON,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.growingSeason
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_MOISTURE,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.moisture
-				},
-				{
-					kind: 'setField',
-					fieldId: FIELD_EVAPORATION,
-					width: output.width,
-					height: output.height,
-					extent,
-					data: output.evaporation
-				}
+				store(FIELD_TEMPERATURE, output.temperature),
+				store(FIELD_TEMPERATURE_SUMMER, output.summerTemperature),
+				store(FIELD_TEMPERATURE_WINTER, output.winterTemperature),
+				store(FIELD_GROWING_SEASON, output.growingSeason),
+				store(FIELD_MOISTURE, output.moisture),
+				store(FIELD_EVAPORATION, output.evaporation)
 			],
 			graphChanges,
 			counts: {

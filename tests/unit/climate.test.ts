@@ -4,6 +4,7 @@ import {
 	prevailingWind
 } from '../../src/lib/world/generation/climate/computeClimate.js';
 import type { ClimateInput, ClimateParams } from '../../src/lib/world/generation/climate/types.js';
+import { rasterSpec } from '../../src/lib/world/fields/grid.js';
 import { createWorld } from '../../src/lib/world/model/world.js';
 import { artifactState, runStale } from '../../src/lib/world/pipeline/pipeline.js';
 import { setStepParameter } from '../../src/lib/world/model/world.js';
@@ -106,7 +107,7 @@ describe('temperature', () => {
 		const output = computeClimate(input);
 		let flat = -1;
 		let peak = -1;
-		for (let col = 0; col < input.grid.width; col++) {
+		for (let col = 0; col < rasterSpec(input.grid).width; col++) {
 			if (input.landMask[col]! < 0.5) continue;
 			if (input.height[col]! < 200) flat = col;
 			if (peak < 0 || input.height[col]! > input.height[peak]!) peak = col;
@@ -131,7 +132,7 @@ describe('temperature', () => {
 		const input = ridgeInput(50);
 		let flat = -1;
 		let peak = -1;
-		for (let col = 0; col < input.grid.width; col++) {
+		for (let col = 0; col < rasterSpec(input.grid).width; col++) {
 			if (input.landMask[col]! < 0.5) continue;
 			if (input.height[col]! < 200) flat = col;
 			if (peak < 0 || input.height[col]! > input.height[peak]!) peak = col;
@@ -145,16 +146,16 @@ describe('moisture', () => {
 	it('is wettest on the windward coast and drier inland', () => {
 		const input = ridgeInput(45); // westerlies: air enters from the west
 		const output = computeClimate(input);
-		const firstLand = Math.floor(input.grid.width * 0.25) + 1;
-		const inland = Math.floor(input.grid.width * 0.42);
+		const firstLand = Math.floor(rasterSpec(input.grid).width * 0.25) + 1;
+		const inland = Math.floor(rasterSpec(input.grid).width * 0.42);
 		expect(output.moisture[firstLand]!).toBeGreaterThan(output.moisture[inland]!);
 	});
 
 	it('leaves a rain shadow behind a ridge', () => {
 		const input = ridgeInput(45);
 		const output = computeClimate(input);
-		const windward = Math.floor(input.grid.width * 0.48);
-		const lee = Math.floor(input.grid.width * 0.6);
+		const windward = Math.floor(rasterSpec(input.grid).width * 0.48);
+		const lee = Math.floor(rasterSpec(input.grid).width * 0.6);
 		// The climb wrings the air out, so the far side gets much less.
 		expect(output.moisture[windward]!).toBeGreaterThan(output.moisture[lee]! * 2);
 	});
@@ -584,11 +585,14 @@ describe('microclimate', () => {
 		// coastline keeps the temperature it was measured at.
 		const flat = () => {
 			const input = ridgeInput(40);
-			return computeClimate({ ...input, height: new Float32Array(input.grid.width).fill(150) });
+			return computeClimate({
+				...input,
+				height: new Float32Array(rasterSpec(input.grid).width).fill(150)
+			});
 		};
 		const without = computeClimate({
 			...ridgeInput(40),
-			height: new Float32Array(ridgeInput(40).grid.width).fill(150),
+			height: new Float32Array(rasterSpec(ridgeInput(40).grid).width).fill(150),
 			params: { ...PARAMS, temperatureNoise: 0, microclimate: 0 }
 		});
 		const with_ = flat();

@@ -95,10 +95,11 @@ Stages cannot simply move in the order they run, because early ones use later on
 
 - `climateOnSphere(grid, ground, land, params)` serves both callers: the climate stage at N, and the skeleton's preliminary climate at N/4.
   - It converts the ground and the land to a raster of 4N × 2N over ±90°.
-  - It runs the kernel unchanged.
+  - It runs the kernel, whose second lap round a planet starts from the first one's end: with the highest ground crossed and the distance from the sea, and not only the moisture. Without them, land across the antimeridian had a seam there, as it does on today's planets.
   - It converts the results back.
 - The preliminary climate's ground is averaged over blocks of 4 × 4 cells, which are exact within a face, as today. Its runoff is a field on the cube-sphere of N/4.
-- Within 2° of a pole, the walk along a parallel becomes the mean of the row. A row there is under 1,400 km round, and the wind has no meaningful east.
+- Within 2° of a pole, the walk along a parallel becomes the mean of the row. A row there is under 1,400 km round, and the wind has no meaningful east. So does a row that never leaves land: the wind has no coast to start from there.
+- However far it has blown along a parallel, the air counts as no further from the sea than that circle is wide. Near a pole the circles are small, and a lap round one would otherwise make its middle as continental as Siberia, with summers warm enough for trees.
 - Region means are taken on the cube-sphere, not on the raster, weighted by area.
 - Cost: this raster has 6% more cells than today's, and the two conversions add about 0.1 s.
 - _Alternative: carry moisture along wind paths on the faces._ It is truer, but it is a new climate model, whose rain shadows and water budget would need calibrating again.
@@ -114,7 +115,7 @@ Stages cannot simply move in the order they run, because early ones use later on
 ### 6. Land, tectonics and islands
 
 - Noise takes a cell's direction directly (`fbmAt(v)`), with the same values as at its longitude and latitude, and no trigonometry per sample.
-- The coast's warp offsets places by kilometres east and north, not degrees.
+- The coast's warp offsets places along the ground by a smooth 3D noise vector, laid flat on the ground there, not by degrees. An offset of so many kilometres east and north would tear at the poles, where east turns about.
 - `continentalIslands.ts`, `cutChannels`, `keepIslands` and `halfLandRows` step through neighbours. The strait's distance comes from the sweep of §2.
 - A volcano is drawn by spreading from the cell at its centre through neighbours, out to its cut-off, instead of over a rectangle.
 - "Closed edges" and "Keep land off edges" stay for bounded worlds only.
@@ -124,15 +125,15 @@ Stages cannot simply move in the order they run, because early ones use later on
 
 - **Points** lie on one lattice per face, stacked like the fields. Ids keep the form `sk_v<level>_<i>_<j>`. Spacing is on the ground.
 - **The graph** uses `sphericalDelaunay`, so the 12° band copied across the antimeridian goes.
-- **The evaluator** keeps `E(lon, lat)`. On a planet its buckets are cells of a coarse cube-sphere, and each query and its candidate spans are mapped to a local plane about the query. The curve arithmetic then runs unchanged. The path in degrees stays for bounded worlds, where the hashes guard it.
+- **The evaluator** keeps `E(lon, lat)`. On a planet its buckets are cells of a coarse cube-sphere, and its curves are followed as places in space, not in the local plane about each query first planned here. A straight line between two places is as good as the way over the ground at a valley's length, costs no trigonometry, and never needs an east or a north, so nothing changes at the poles. The path in degrees stays for bounded worlds, where the hashes guard it.
 - The ice balance and rain-driven erosion read the preliminary climate of §4.
 
-### 8. Rivers and close-zoom water measure in local planes
+### 8. Rivers and close-zoom water measure on the ground
 
-- `SegmentGrid` buckets segments by cells of a coarse cube-sphere on a planet. `near` hands each segment over in a plane about the query, in degrees on the ground, as it hands it over today turned by 360°. Joining, splitting and delta branches are then the same code in that plane, and their distances become true.
+- `SegmentGrid` buckets segments by cells of a coarse cube-sphere on a planet, and measures in space, in degrees on the ground. Joining, splitting and delta branches read their distances from it, which become true.
 - Places on a line are kept as a share along a stored segment, which does not depend on the plane.
 - A line passing within a cell of a pole gets a point at the pole, on the longitudes of both sides, so its longitude jumps only there.
-- `detail/rivers.ts`, `lakes.ts` and `valleys.ts` use the same local planes. No tile reaches above 85.05°, so close zoom needs only to be continuous up to there and finite beyond.
+- `detail/rivers.ts`, `lakes.ts` and `valleys.ts` measure in space too. No tile reaches above 85.05°, so close zoom needs only to be continuous up to there and finite beyond.
 
 ### 9. Shapes are traced over a mesh of cell centres
 
@@ -144,13 +145,16 @@ Stages cannot simply move in the order they run, because early ones use later on
 
 ### 10. Detail, tiles and the poles on the globe
 
-- **Detail** reads its 4 × 4 neighbourhood in the face's plane, from faces padded by two cells, built once per snapshot.
-- **Tiles** locate their lattice points once per tile and share them between all reads. The location is exact on a 17 × 17 sub-lattice and interpolated between, except near a face's edge, where it is exact.
+- **Detail** reads its 4 × 4 neighbourhood in the face's plane, from faces padded by two cells, built once per snapshot. Within half a cell of a face's side, what the two faces give is blended, so the ground is continuous across it.
+- **Tiles** locate every lattice point exactly, once, and share the location between all reads. The 17 × 17 sub-lattice first planned was not needed: a tile stays within its budget without it.
 - **Far-zoom images** read each pixel through the field's grid.
 - **The poles.** A custom layer draws two caps from 85.05° to 90°, on the globe only:
-  - their picture is an azimuthal image, drawn once from the fields by the code that draws the far-zoom image, with coast, borders, rivers and biomes drawn into it;
-  - it covers the streaks MapLibre draws there, and follows the ground's height when 3D relief is on.
-- Whether such a layer can sit over the stretched tiles, with 3D relief and fog, is not known. It is the first thing to try (task 1.2), before any stage moves.
+  - their picture is an azimuthal image, made from the map's own layers, in their order and with the paint MapLibre works out for each, so that the caps follow every view and setting. Its ground is drawn by the tile worker, to the third level of detail, so it is softer than the map very close up;
+  - the shapes given to the map's tiles end at 85.05°, areas and lines alike, on the lines the caps draw (`cutAtRims`). MapLibre brings places past its limit down onto it, which bent lines that cross it and, where a continent reaches over it, painted the sea over the land;
+  - it laps 4 pixels over the map, since MapLibre flattens lines past its limit onto the limit, which left a thin ring there;
+  - it covers the streaks MapLibre draws there, and follows the ground's height when 3D relief is on, with the relief's light;
+  - labels and circles are not drawn on it, and stop at 85.05°.
+- That such a layer can sit over the stretched tiles, with 3D relief and fog, was tried first (task 1.2), before any stage moved. It can.
 - _Fallback:_ caps in the mean colour of the ring at 85°, which hide the streaks but show no land. The `map-view` requirement would then have to be reduced, so that is a decision to bring back, not to take silently.
 
 ### 11. Planets saved earlier
@@ -159,7 +163,8 @@ Stages cannot simply move in the order they run, because early ones use later on
 - `migrateLoaded` first fills in older settings, as for any world, then:
   - sets "Latitude limit" to the latitude the extent stopped at;
   - sets the extent to ±90° and drops "Planet borders";
-  - keeps the control points, the parameters and the edit log;
+  - keeps the control points, the parameters and the edit log. Edits that put something beyond the old limit take the place they were held at;
+  - marks the edits that name a river node, a skeleton anchor or a valley as lost (`lost` in the log). These names are cells of the old grid, and the same name could be another place on the new one, which the edit would move;
   - marks everything from the regions onwards as missing.
 - **"Latitude limit"** bounds a planet's control points, less the margin wherever it stops short of a pole. At 85 both samplers draw the points they drew before. Without it, a recipe would come back with every point moved and its edits on the wrong ones.
 - What an upgraded planet keeps and loses:
@@ -169,7 +174,7 @@ Stages cannot simply move in the order they run, because early ones use later on
   | seed, parameters, edit log                         | extent, ±85° to ±90°                                          |
   | control points, and their ids                      | regions next to the poles, which grow over them               |
   | region and plate ids, plate motion, land overrides | coast, elevation, flow and climate, in detail                 |
-  | hotspots added or moved by hand                    | generated hotspots, spread over the whole sphere              |
+  | hotspots added or moved by hand                    | generated hotspots, up to the same latitude limit             |
   |                                                    | river, lake and skeleton ids, so edits that name one are lost |
 
 - This breaks the rule that a saved world regenerates as it was made. Keeping the rule would mean keeping today's planet pipeline for good, beside the new one.

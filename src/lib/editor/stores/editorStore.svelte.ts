@@ -67,6 +67,7 @@ import {
 	runStep,
 	runStepAndDownstream
 } from '$world/pipeline/pipeline.js';
+import type { StepRunResult } from '$world/pipeline/pipeline.js';
 import { compareWithRecorded, worldSerializer } from '$world/serialization/serializer.js';
 
 export type Selection =
@@ -182,6 +183,8 @@ class EditorStore {
 	wiki = $state<{ topic: TopicId; section: string | null } | null>(null);
 	/** A regeneration was asked for while one was running: run once more after it. */
 	#rerun = false;
+	/** A planet just opened that was saved before planets reached their poles, until it has been regenerated. */
+	#upgraded: World | null = null;
 	/** A recipe just opened, until it has been regenerated and checked. */
 	#recipe: {
 		world: World;
@@ -458,7 +461,7 @@ class EditorStore {
 		await this.#guard(async () => {
 			const world = this.#world;
 			const results = await runStale(world);
-			const report = this.#recipeReport(world);
+			const report = this.#upgradeReport(world, results) ?? this.#recipeReport(world);
 			if (report) {
 				this.bump(report);
 				return;
@@ -822,7 +825,7 @@ class EditorStore {
 	 * If the file cannot be read, this throws and the current world stays.
 	 */
 	async importWorld(bytes: Uint8Array): Promise<void> {
-		const { world, recordedHashes } = await worldSerializer.decode(bytes);
+		const { world, recordedHashes, upgraded } = await worldSerializer.decode(bytes);
 		this.#replaceWorld(world);
 		this.selection = null;
 		// The size control follows the world that is now on the map.
@@ -834,13 +837,33 @@ class EditorStore {
 			this.customSize = footprintOf(extent);
 			this.worldPreset = 'custom';
 		}
-		if (recordedHashes) {
+		if (upgraded) {
+			this.#upgraded = world;
+			this.bump(`Upgrading planet "${world.metadata.name}"…`);
+			await this.runAll();
+		} else if (recordedHashes) {
 			this.#recipe = { world, lastEdit: world.edits.at(-1), recordedHashes };
 			this.bump(`Loading recipe "${world.metadata.name}"…`);
 			await this.runAll();
 		} else {
 			this.bump(`Loaded world "${world.metadata.name}".`);
 		}
+	}
+
+	/**
+	 * What to say of a planet from before planets reached their poles, once it
+	 * is regenerated. Null when none is waiting.
+	 */
+	#upgradeReport(world: World, results: readonly StepRunResult[]): string | null {
+		// The run may be of the world that was open before it.
+		if (this.#upgraded !== world) return null;
+		this.#upgraded = null;
+		const lost = results.reduce((sum, r) => sum + r.lostEdits, 0);
+		const edits =
+			lost === 0
+				? 'All its edits still apply.'
+				: `${lost} of its edits no longer ${lost === 1 ? 'finds' : 'find'} what ${lost === 1 ? 'it names, and stays' : 'they name, and stay'} in the log.`;
+		return `Upgraded planet "${world.metadata.name}" to reach its poles, and regenerated it. ${edits}`;
 	}
 
 	/**

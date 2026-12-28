@@ -102,6 +102,15 @@ export function chamferDistance(isSeed: (index: number) => boolean, panel: Panel
 export function signedCoastDistance(landMask: Float32Array, panel: Panel): Float32Array {
 	const toOcean = chamferDistance((i) => landMask[i]! < 0.5, panel);
 	const toLand = chamferDistance((i) => landMask[i]! >= 0.5, panel);
+	return signedBy(landMask, toOcean, toLand);
+}
+
+/** One signed distance from the two: to the sea on land, and to the land at sea. */
+export function signedBy(
+	landMask: Float32Array,
+	toOcean: Float32Array,
+	toLand: Float32Array
+): Float32Array {
 	const signed = new Float32Array(landMask.length);
 	for (let i = 0; i < signed.length; i++) {
 		signed[i] = landMask[i]! >= 0.5 ? toOcean[i]! : -toLand[i]!;

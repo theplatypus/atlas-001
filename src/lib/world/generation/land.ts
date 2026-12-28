@@ -5,10 +5,12 @@ import {
 	FIELD_LAND_POTENTIAL
 } from '../model/types.js';
 import type { IslandOrigin, ReadonlyWorld } from '../model/types.js';
-import { lonLatGrid, onePanel } from '../fields/grid.js';
+import { CubeSphereGrid } from '../fields/cubeSphere.js';
+import { gridOfShape, onePanel } from '../fields/grid.js';
 import type { FieldGrid } from '../fields/grid.js';
 import type { ScalarField } from '../fields/scalarField.js';
 import { signedCoastDistance } from './distanceField.js';
+import { signedCoastOn } from './gridKernels.js';
 import { resampleNearest } from './resample.js';
 import { AGREEMENT_MARGIN, signedLandField } from './steps/coastline.js';
 
@@ -39,7 +41,7 @@ export function landFromElevation(
 	const elevation = world.fields.require(FIELD_HEIGHT);
 	const land = new Float32Array(elevation.data.length);
 	for (let i = 0; i < land.length; i++) land[i] = elevation.data[i]! > SEA_LEVEL ? 1 : 0;
-	return resampleNearest(land, elevation.grid, lonLatGrid(elevation.extent, width, height));
+	return resampleNearest(land, elevation.grid, gridOfShape(elevation.extent, width, height));
 }
 
 /**
@@ -135,7 +137,10 @@ function raisedDistance(raised: Float32Array, grid: FieldGrid): Float32Array {
 		while (i < raised.length && raised[i] === last.raised[i]) i++;
 		if (i === raised.length) return last.distance;
 	}
-	const distance = signedCoastDistance(raised, { ...onePanel(grid), cellWidth: 1, cellHeight: 1 });
+	const distance =
+		grid instanceof CubeSphereGrid
+			? signedCoastOn(grid, raised).map((degrees) => degrees / grid.cellSize)
+			: signedCoastDistance(raised, { ...onePanel(grid), cellWidth: 1, cellHeight: 1 });
 	lastRaised = { raised, grid, distance };
 	return distance;
 }

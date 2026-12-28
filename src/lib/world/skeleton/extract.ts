@@ -1,4 +1,4 @@
-import { offsetKm } from './graph.js';
+import { arcKm, offsetKm } from './graph.js';
 import type { PointGraph } from './graph.js';
 import type { LatticePoints } from './points.js';
 import type { Drainage } from './solver.js';
@@ -7,6 +7,9 @@ import type { WorldExtent } from '../model/types.js';
 import { KM_PER_DEGREE } from '../fields/lonLatGrid.js';
 import { lonDelta, spansGlobe } from '../model/types.js';
 import { hypot } from '../geometry/hypot.js';
+import { cross, dot, lonLatOf, unitVector } from '../geometry/sphericalVoronoi.js';
+import type { Vector } from '../geometry/sphericalVoronoi.js';
+import { cubeSphereGrid } from '../fields/grid.js';
 
 /** Simplification tolerance, as a share of the local point spacing: valleys, then ridges. */
 const SIMPLIFY = 0.3;
@@ -137,7 +140,10 @@ export function extractSkeleton(input: ExtractInput): Extracted {
 		keep[chain[0]!] = 1;
 		keep[chain[chain.length - 1]!] = 1;
 	}
-	for (const chain of stems) simplify(chain, points, keep);
+	for (const chain of stems) {
+		const tolerance = chain.map((p) => SIMPLIFY * points.spacingKm[p]!);
+		douglasPeucker(chain, strayFrom(chain, points), tolerance, keep);
+	}
 	const anchorOf = new Int32Array(n).fill(-1);
 	const anchors: number[] = [];
 	const addAnchor = (p: number): number => {
@@ -204,7 +210,8 @@ export function extractSkeleton(input: ExtractInput): Extracted {
 
 	const stemRank = Uint8Array.from(stems, (chain) => strahler[chain[1]!]!);
 	const ridges = extractRidges(input, inValley, stemOf, stemRank);
-	clearValleys(ridges, valleys, input.reachKm);
+	if (points.directions) clearValleysOnSphere(ridges, valleys, input.reachKm);
+	else clearValleys(ridges, valleys, input.reachKm);
 	return { valleys, ridges };
 }
 
@@ -267,14 +274,27 @@ function extractRidges(
 	const rz = new Float64Array(r);
 	const spacing = new Float64Array(r);
 	const globe = spansGlobe(extent);
+	const { directions } = points;
+	const middles = directions && new Float64Array(3 * r);
 	for (let k = 0; k < r; k++) {
 		const e = edges[k]!;
 		const a = graph.edgeA[e]!;
 		const b = graph.edgeB[e]!;
-		let x = points.x[a]! + lonDelta(points.x[a]!, points.x[b]!) / 2;
-		if (globe) x = ((((x - extent.minX) % 360) + 360) % 360) + extent.minX;
-		rx[k] = x;
-		ry[k] = (points.y[a]! + points.y[b]!) / 2;
+		if (middles) {
+			const x = directions[3 * a]! + directions[3 * b]!;
+			const y = directions[3 * a + 1]! + directions[3 * b + 1]!;
+			const z = directions[3 * a + 2]! + directions[3 * b + 2]!;
+			const length = Math.sqrt(x * x + y * y + z * z);
+			middles[3 * k] = x / length;
+			middles[3 * k + 1] = y / length;
+			middles[3 * k + 2] = z / length;
+			[rx[k], ry[k]] = lonLatOf([x, y, z]);
+		} else {
+			let x = points.x[a]! + lonDelta(points.x[a]!, points.x[b]!) / 2;
+			if (globe) x = ((((x - extent.minX) % 360) + 360) % 360) + extent.minX;
+			rx[k] = x;
+			ry[k] = (points.y[a]! + points.y[b]!) / 2;
+		}
 		rz[k] = Math.max(target[a]!, target[b]!, z[a]!, z[b]!);
 		spacing[k] = Math.min(points.spacingKm[a]!, points.spacingKm[b]!);
 	}
@@ -292,8 +312,8 @@ function extractRidges(
 	for (let l = 0; l < links.length; l += 2) {
 		const p = links[l]!;
 		const q = links[l + 1]!;
-		const [dx, dy] = offsetKm(rx[p]!, ry[p]!, rx[q]!, ry[q]!);
-		linkLength[l / 2] = hypot(dx, dy);
+		if (middles) linkLength[l / 2] = arcKm(chordBetween(middles, p, q));
+		else linkLength[l / 2] = hypot(...offsetKm(rx[p]!, ry[p]!, rx[q]!, ry[q]!));
 		const fp = find(p);
 		const fq = find(q);
 		if (fp !== fq) parent[Math.max(fp, fq)] = Math.min(fp, fq);
@@ -367,7 +387,9 @@ function extractRidges(
 	for (const chain of chains) {
 		keep[chain[0]!] = 1;
 		keep[chain[chain.length - 1]!] = 1;
-		simplifyChain(chain, rx, ry, spacing, keep);
+		const places = { x: rx, y: ry, ...(middles ? { directions: middles } : {}) };
+		const tolerance = chain.map((k) => SIMPLIFY_RIDGES * spacing[k]!);
+		douglasPeucker(chain, strayFrom(chain, places), tolerance, keep);
 	}
 	const index = new Int32Array(r).fill(-1);
 	let count = 0;
@@ -419,54 +441,82 @@ function compareCells(cell: Int32Array, p: number, q: number): number {
 	return 0;
 }
 
-/** Douglas–Peucker over a stem's points, marking the ones to keep. */
-function simplify(chain: number[], points: LatticePoints, keep: Uint8Array): void {
-	const xs = new Float64Array(chain.length);
-	const ys = new Float64Array(chain.length);
-	const tolerance = new Float64Array(chain.length);
-	const ox = points.x[chain[0]!]!;
-	const oy = points.y[chain[0]!]!;
-	for (let k = 0; k < chain.length; k++) {
-		const p = chain[k]!;
-		const [dx, dy] = offsetKm(ox, oy, points.x[p]!, points.y[p]!);
-		xs[k] = dx;
-		ys[k] = dy;
-		tolerance[k] = SIMPLIFY * points.spacingKm[p]!;
-	}
-	douglasPeucker(chain, xs, ys, tolerance, keep);
+/** Points of the ground, with their unit vectors on a cube-sphere. */
+type Places = Pick<LatticePoints, 'x' | 'y' | 'directions'>;
+
+/** The straight line between two unit vectors of a list, in radii. */
+function chordBetween(directions: Float64Array, p: number, q: number): number {
+	const dx = directions[3 * p]! - directions[3 * q]!;
+	const dy = directions[3 * p + 1]! - directions[3 * q + 1]!;
+	const dz = directions[3 * p + 2]! - directions[3 * q + 2]!;
+	return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
-function simplifyChain(
-	chain: number[],
-	rx: Float64Array,
-	ry: Float64Array,
-	spacing: Float64Array,
-	keep: Uint8Array
-): void {
+/** From two points of a chain, how far a third lies from the line between them, km. */
+type Stray = (a: number, b: number) => (k: number) => number;
+
+function strayFrom(chain: number[], { x, y, directions }: Places): Stray {
+	if (directions) return strayOnSphere(chain, directions);
 	const xs = new Float64Array(chain.length);
 	const ys = new Float64Array(chain.length);
-	const tolerance = new Float64Array(chain.length);
-	const ox = rx[chain[0]!]!;
-	const oy = ry[chain[0]!]!;
+	const ox = x[chain[0]!]!;
+	const oy = y[chain[0]!]!;
 	for (let k = 0; k < chain.length; k++) {
-		const p = chain[k]!;
-		const [dx, dy] = offsetKm(ox, oy, rx[p]!, ry[p]!);
+		const [dx, dy] = offsetKm(ox, oy, x[chain[k]!]!, y[chain[k]!]!);
 		xs[k] = dx;
 		ys[k] = dy;
-		tolerance[k] = SIMPLIFY_RIDGES * spacing[p]!;
 	}
-	douglasPeucker(chain, xs, ys, tolerance, keep);
+	return (a, b) => {
+		const ax = xs[a]!;
+		const ay = ys[a]!;
+		const dx = xs[b]! - ax;
+		const dy = ys[b]! - ay;
+		const len2 = dx * dx + dy * dy;
+		return (k) => {
+			const px = xs[k]! - ax;
+			const py = ys[k]! - ay;
+			let t = len2 > 0 ? (px * dx + py * dy) / len2 : 0;
+			t = Math.max(0, Math.min(1, t));
+			return hypot(px - t * dx, py - t * dy);
+		};
+	};
+}
+
+/** From great circles, however long: how far a place lies from the plane of one. */
+function strayOnSphere(chain: number[], directions: Float64Array): Stray {
+	const at = (k: number): Vector => {
+		const p = 3 * chain[k]!;
+		return [directions[p]!, directions[p + 1]!, directions[p + 2]!];
+	};
+	return (a, b) => {
+		const from = at(a);
+		const to = at(b);
+		const square = cross(from, to);
+		const length = Math.sqrt(dot(square, square));
+		return (k) => {
+			const place = at(k);
+			const beside =
+				length > 1e-12 &&
+				dot(cross(from, place), square) >= 0 &&
+				dot(cross(place, to), square) >= 0;
+			if (beside) return arcKm(Math.abs(dot(place, square)) / length);
+			// Past one end, or both ends are one.
+			const p = chain[k]!;
+			return arcKm(
+				Math.min(chordBetween(directions, p, chain[a]!), chordBetween(directions, p, chain[b]!))
+			);
+		};
+	};
 }
 
 /**
- * Keeps the points of a polyline that stray from the line between kept ones
- * by more than their tolerance. Points already kept split the line first.
+ * Keeps the points of a line that stray from the straight one between kept
+ * ones by more than their tolerance. Points already kept split it first.
  */
 function douglasPeucker(
 	chain: number[],
-	xs: Float64Array,
-	ys: Float64Array,
-	tolerance: Float64Array,
+	stray: Stray,
+	tolerance: number[],
 	keep: Uint8Array
 ): void {
 	const last = chain.length - 1;
@@ -483,20 +533,11 @@ function douglasPeucker(
 		const b = stack.pop()!;
 		const a = stack.pop()!;
 		if (b - a < 2) continue;
-		const ax = xs[a]!;
-		const ay = ys[a]!;
-		const dx = xs[b]! - ax;
-		const dy = ys[b]! - ay;
-		const len2 = dx * dx + dy * dy;
+		const strayed = stray(a, b);
 		let worst = -1;
 		let worstExcess = 0;
 		for (let k = a + 1; k < b; k++) {
-			const px = xs[k]! - ax;
-			const py = ys[k]! - ay;
-			let t = len2 > 0 ? (px * dx + py * dy) / len2 : 0;
-			t = Math.max(0, Math.min(1, t));
-			const distance = hypot(px - t * dx, py - t * dy);
-			const excess = distance - tolerance[k]!;
+			const excess = strayed(k) - tolerance[k]!;
 			if (excess > worstExcess) {
 				worstExcess = excess;
 				worst = k;
@@ -557,6 +598,47 @@ function clearValleys(ridges: SkeletonRidges, valleys: SkeletonValleys, reachKm:
 					if (dx * dx + dy * dy > reachKm * reachKm) continue;
 					highest = valleys.z[a]! + CLEARANCE;
 				}
+			}
+		}
+		ridges.z[r] = highest;
+	}
+}
+
+/** The same on a cube-sphere, the anchors gathered by the cells of a coarse one. */
+function clearValleysOnSphere(
+	ridges: SkeletonRidges,
+	valleys: SkeletonValleys,
+	reachKm: number
+): void {
+	if (ridges.count === 0 || valleys.count === 0) return;
+	// Cells no narrower than the reach, even slanted beside a corner of the cube:
+	// what is within reach of a place is in its cell or in one next to it.
+	const reach = reachKm / KM_PER_DEGREE;
+	const grid = cubeSphereGrid(Math.max(2, Math.min(256, Math.floor((0.55 * 90) / reach))));
+	const heads = new Int32Array(grid.cellCount).fill(-1);
+	const nexts = new Int32Array(valleys.count);
+	const places = new Float64Array(3 * valleys.count);
+	for (let a = 0; a < valleys.count; a++) {
+		const place = unitVector(valleys.x[a]!, valleys.y[a]!);
+		places.set(place, 3 * a);
+		const cell = grid.cellOf(...place);
+		nexts[a] = heads[cell]!;
+		heads[cell] = a;
+	}
+	for (let r = 0; r < ridges.count; r++) {
+		const [x, y, z] = unitVector(ridges.x[r]!, ridges.y[r]!);
+		const own = grid.cellOf(x, y, z);
+		let highest = ridges.z[r]!;
+		for (let d = 0; d <= 8; d++) {
+			const cell = grid.edgeNeighbour(own, d);
+			if (cell < 0) continue;
+			for (let a = heads[cell]!; a >= 0; a = nexts[a]!) {
+				if (!(valleys.z[a]! + CLEARANCE > highest)) continue;
+				const dx = places[3 * a]! - x;
+				const dy = places[3 * a + 1]! - y;
+				const dz = places[3 * a + 2]! - z;
+				if (arcKm(Math.sqrt(dx * dx + dy * dy + dz * dz)) > reachKm) continue;
+				highest = valleys.z[a]! + CLEARANCE;
 			}
 		}
 		ridges.z[r] = highest;

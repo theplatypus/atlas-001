@@ -1,3 +1,4 @@
+import { rasterSpec } from '../fields/grid.js';
 import type { DetailField } from '../detail/snapshot.js';
 import { sampleBilinear } from '../detail/bicubic.js';
 import type { SkeletonCurves } from './curves.js';
@@ -103,7 +104,7 @@ export function calibrationWindows(
  */
 export function fullShare(share: DetailField, x: number, y: number): boolean {
 	const { data } = share;
-	const { width, height, extent } = share.grid;
+	const { width, height, extent } = rasterSpec(share.grid);
 	const col = Math.floor(((x - extent.minX) / (extent.maxX - extent.minX)) * width);
 	// Rows count up from the south, as the samplers read them.
 	const row = Math.floor(((y - extent.minY) / (extent.maxY - extent.minY)) * height);

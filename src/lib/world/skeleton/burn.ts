@@ -1,3 +1,7 @@
+import { CubeSphereGrid } from '../fields/cubeSphere.js';
+import { asLonLat } from '../fields/grid.js';
+import type { FieldGrid } from '../fields/grid.js';
+import { unitVector } from '../geometry/sphericalVoronoi.js';
 import type { LonLatGrid } from '../fields/lonLatGrid.js';
 import type { SkeletonCurves } from './curves.js';
 
@@ -21,6 +25,51 @@ const DESCENT_PASSES = 16;
 /** How far below a cell its next down the route lies at least, m. */
 const ROUTE_DROP = 0.1;
 
+/** A line followed from point to point, a few steps to a cell. */
+interface Line {
+	/** Turns to the next point, and says in how many steps to go there. */
+	to(lon: number, lat: number): number;
+	/** The cell a share of the way there, or -1 outside the grid. */
+	cellAt(t: number): number;
+}
+
+/** Straight in longitude and latitude. */
+function overTheMap(grid: LonLatGrid): (lon: number, lat: number) => Line {
+	return (bx, by) => {
+		let [ax, ay] = [bx, by];
+		return {
+			to(lon, lat) {
+				[ax, ay] = [bx, by];
+				bx = grid.wrapX ? lon - 360 * Math.round((lon - ax) / 360) : lon;
+				by = lat;
+				const across = Math.abs(bx - ax) / grid.columnDegrees;
+				const up = Math.abs(by - ay) / grid.cellHeight;
+				return Math.max(1, Math.ceil(STEPS_PER_CELL * Math.max(across, up)));
+			},
+			cellAt: (t) => grid.cellAtByCells(ax + (bx - ax) * t, ay + (by - ay) * t)
+		};
+	};
+}
+
+/** Along great circles. */
+function overTheGround(grid: CubeSphereGrid): (lon: number, lat: number) => Line {
+	return (lon, lat) => {
+		let b = unitVector(lon, lat);
+		let a = b;
+		return {
+			to(nextLon, nextLat) {
+				a = b;
+				b = unitVector(nextLon, nextLat);
+				const degrees = (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * 180) / Math.PI;
+				// Cells are 0.7 of their nominal width at the least.
+				return Math.max(1, Math.ceil((STEPS_PER_CELL * degrees) / (0.7 * grid.cellSize)));
+			},
+			cellAt: (t) =>
+				grid.cellOf(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t)
+		};
+	};
+}
+
 /**
  * Burns the skeleton's valleys into a grid of the world, for flow routing.
  *
@@ -32,7 +81,8 @@ const ROUTE_DROP = 0.1;
  * divide too fine for the grid to hold, and the burned surface falls a
  * little at every step of that route.
  */
-export function burnValleys(curves: SkeletonCurves, grid: LonLatGrid): BurnedValleys {
+export function burnValleys(curves: SkeletonCurves, grid: FieldGrid): BurnedValleys {
+	const follow = grid instanceof CubeSphereGrid ? overTheGround(grid) : overTheMap(asLonLat(grid));
 	const bed = new Float32Array(grid.cellCount).fill(Infinity);
 	const route = new Int32Array(grid.cellCount).fill(-1);
 	const routeArea = new Float32Array(grid.cellCount);
@@ -46,27 +96,13 @@ export function burnValleys(curves: SkeletonCurves, grid: LonLatGrid): BurnedVal
 		pathArea.length = 0;
 		const mouth = v.offsets[c]!;
 		const head = v.offsets[c + 1]! - 1;
+		const line = follow(v.x[head]!, v.y[head]!);
 		// From the head down: anchor a, then a - 1, down to the mouth.
-		let previousX = v.x[head]!;
 		for (let a = head; a > mouth; a--) {
-			const ax = previousX;
-			let bx = v.x[a - 1]!;
-			if (grid.wrapX) bx -= 360 * Math.round((bx - ax) / 360);
-			previousX = bx;
-			const ay = v.y[a]!;
-			const by = v.y[a - 1]!;
-			const steps = Math.max(
-				1,
-				Math.ceil(
-					STEPS_PER_CELL *
-						Math.max(Math.abs(bx - ax) / grid.columnDegrees, Math.abs(by - ay) / grid.cellHeight)
-				)
-			);
+			const steps = line.to(v.x[a - 1]!, v.y[a - 1]!);
 			for (let s = a === head ? 0 : 1; s <= steps; s++) {
 				const t = s / steps;
-				const x = ax + (bx - ax) * t;
-				const y = ay + (by - ay) * t;
-				const i = grid.cellAtByCells(x, y);
+				const i = line.cellAt(t);
 				if (i < 0) continue;
 				const z = v.z[a]! + (v.z[a - 1]! - v.z[a]!) * t;
 				if (z < bed[i]!) bed[i] = z;

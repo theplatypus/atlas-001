@@ -347,7 +347,7 @@ export function traceAreaLevels(
 const INDEXED_RING = 256;
 
 /** A ring's edges by latitude band: band `k` lists the edges spanning any of it. */
-interface RingIndex {
+export interface RingIndex {
 	minY: number;
 	bandHeight: number;
 	starts: Int32Array;
@@ -355,7 +355,7 @@ interface RingIndex {
 }
 
 /** Edge `i` joins vertex `i` and the one before it, as `pointInRing` reads them. */
-function ringIndex(ring: Position[], minY: number, maxY: number): RingIndex {
+export function ringIndex(ring: Position[], minY: number, maxY: number): RingIndex {
 	const n = ring.length;
 	const bands = Math.max(1, Math.min(4096, Math.ceil(n / 8)));
 	const bandHeight = (maxY - minY) / bands || 1;
@@ -382,7 +382,7 @@ function ringIndex(ring: Position[], minY: number, maxY: number): RingIndex {
  * leaves out lies wholly above or below the probe and could not flip the
  * answer, and the ones it tests are tested exactly as there.
  */
-function inIndexedRing(ring: Position[], index: RingIndex, x: number, y: number): boolean {
+export function inIndexedRing(ring: Position[], index: RingIndex, x: number, y: number): boolean {
 	const bands = index.starts.length - 1;
 	const k = Math.floor((y - index.minY) / index.bandHeight);
 	if (k < 0 || k >= bands) return pointInRing(ring, x, y);
@@ -480,7 +480,7 @@ function oriented(ring: Position[], counterClockwise: boolean): Position[] {
 	return ringSignedArea(ring) > 0 === counterClockwise ? ring : [...ring].reverse();
 }
 
-function closeLoop(ring: Position[]): Position[] {
+export function closeLoop(ring: Position[]): Position[] {
 	return [...ring, ring[0]!];
 }
 

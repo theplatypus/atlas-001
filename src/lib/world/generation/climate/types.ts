@@ -1,3 +1,4 @@
+import type { CubeSpec } from '../../fields/cubeSphere.js';
 import type { GridSpec } from '../../fields/grid.js';
 import type { WaterParams } from '../water/computeWater.js';
 
@@ -122,7 +123,9 @@ export interface ClimateParams extends Record<string, unknown> {
 
 /** Where the ground drains, for the lakes the climate waters the air from. */
 export interface ClimateDrainage {
-	/** The flow stage's D8 codes and filled surface, on the climate's grid. */
+	/** The grid the water runs on with its ground, where that is not the climate's own. */
+	ground?: { grid: CubeSpec; height: Float32Array; landMask: Float32Array };
+	/** The flow stage's D8 codes and filled surface, on the ground's grid. */
 	direction: Float32Array;
 	filled: Float32Array;
 	/** The water stage's parameters: its lakes are the ones to foresee. */
@@ -144,6 +147,7 @@ export interface ClimateBudget {
 
 export interface ClimateInput {
 	seed: string;
+	/** A planet's climate is worked out on a raster of its own (`climateOnSphere`). */
 	grid: GridSpec;
 	height: Float32Array;
 	landMask: Float32Array;

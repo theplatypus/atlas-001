@@ -38,6 +38,8 @@ export class LonLatGrid implements FieldGrid {
 	readonly rows: number;
 	readonly cellCount: number;
 	readonly cellSize: number;
+	/** As if a degree of longitude were as long everywhere. */
+	readonly squareDegrees: number;
 	readonly offsets: Int32Array;
 	readonly steps: Float64Array;
 
@@ -73,6 +75,7 @@ export class LonLatGrid implements FieldGrid {
 		this.wrapX = spansGlobe(extent);
 		this.#spanX = extentWidth(extent);
 		this.#spanY = extentHeight(extent);
+		this.squareDegrees = this.#spanX * this.#spanY;
 		this.columnDegrees = this.#spanX / width;
 		this.cellHeight = this.#spanY / height;
 		this.cellSize = Math.max(this.columnDegrees, this.cellHeight);

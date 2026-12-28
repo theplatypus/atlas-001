@@ -1,0 +1,92 @@
+{
+	"bench-1": {
+		"whole": {
+			"groundKm2": 511212570,
+			"landShare": 0.3965,
+			"landRainMm": 985,
+			"riverEnds": 1256,
+			"riverEndsAtEdge": 0,
+			"riverReaches": 4904,
+			"lakes": 89,
+			"lakeAreaKm2": 2706656
+		},
+		"below85": {
+			"groundKm2": 509261272,
+			"landShare": 0.3974,
+			"landRainMm": 986,
+			"riverEnds": 1250,
+			"riverEndsAtEdge": 0,
+			"riverReaches": 4898,
+			"lakes": 89,
+			"lakeAreaKm2": 2706656
+		},
+		"reachesPerMillionKm2": {
+			"0-15": 30,
+			"15-30": 13,
+			"30-45": 23,
+			"45-60": 34,
+			"60-75": 26,
+			"75-90": 20
+		}
+	},
+	"bench-2": {
+		"whole": {
+			"groundKm2": 511212570,
+			"landShare": 0.3541,
+			"landRainMm": 972,
+			"riverEnds": 1164,
+			"riverEndsAtEdge": 0,
+			"riverReaches": 3917,
+			"lakes": 109,
+			"lakeAreaKm2": 3198881
+		},
+		"below85": {
+			"groundKm2": 509261272,
+			"landShare": 0.3519,
+			"landRainMm": 979,
+			"riverEnds": 1154,
+			"riverEndsAtEdge": 0,
+			"riverReaches": 3886,
+			"lakes": 109,
+			"lakeAreaKm2": 3198881
+		},
+		"reachesPerMillionKm2": {
+			"0-15": 33,
+			"15-30": 13,
+			"30-45": 15,
+			"45-60": 28,
+			"60-75": 23,
+			"75-90": 13
+		}
+	},
+	"bench-3": {
+		"whole": {
+			"groundKm2": 511212570,
+			"landShare": 0.3987,
+			"landRainMm": 952,
+			"riverEnds": 1387,
+			"riverEndsAtEdge": 0,
+			"riverReaches": 4333,
+			"lakes": 99,
+			"lakeAreaKm2": 5134408
+		},
+		"below85": {
+			"groundKm2": 509261272,
+			"landShare": 0.3965,
+			"landRainMm": 960,
+			"riverEnds": 1383,
+			"riverEndsAtEdge": 0,
+			"riverReaches": 4307,
+			"lakes": 98,
+			"lakeAreaKm2": 5120140
+		},
+		"reachesPerMillionKm2": {
+			"0-15": 41,
+			"15-30": 16,
+			"30-45": 16,
+			"45-60": 25,
+			"60-75": 19,
+			"75-90": 11
+		}
+	}
+}

@@ -1,0 +1,68 @@
+{
+	"bench-1": {
+		"whole": {
+			"groundKm2": 509267607,
+			"landShare": 0.3966,
+			"landRainMm": 979,
+			"riverEnds": 1635,
+			"riverEndsAtEdge": 7,
+			"riverReaches": 7087,
+			"lakes": 89,
+			"lakeAreaKm2": 4270810
+		},
+		"below85": {
+			"groundKm2": 509267607,
+			"landShare": 0.3966,
+			"landRainMm": 979,
+			"riverEnds": 1634,
+			"riverEndsAtEdge": 7,
+			"riverReaches": 7087,
+			"lakes": 89,
+			"lakeAreaKm2": 4270810
+		}
+	},
+	"bench-2": {
+		"whole": {
+			"groundKm2": 509267607,
+			"landShare": 0.3532,
+			"landRainMm": 964,
+			"riverEnds": 1702,
+			"riverEndsAtEdge": 14,
+			"riverReaches": 6482,
+			"lakes": 99,
+			"lakeAreaKm2": 3437341
+		},
+		"below85": {
+			"groundKm2": 509267607,
+			"landShare": 0.3532,
+			"landRainMm": 964,
+			"riverEnds": 1702,
+			"riverEndsAtEdge": 14,
+			"riverReaches": 6482,
+			"lakes": 99,
+			"lakeAreaKm2": 3437341
+		}
+	},
+	"bench-3": {
+		"whole": {
+			"groundKm2": 509267607,
+			"landShare": 0.4011,
+			"landRainMm": 929,
+			"riverEnds": 1924,
+			"riverEndsAtEdge": 8,
+			"riverReaches": 7291,
+			"lakes": 106,
+			"lakeAreaKm2": 4093337
+		},
+		"below85": {
+			"groundKm2": 509267607,
+			"landShare": 0.4011,
+			"landRainMm": 929,
+			"riverEnds": 1924,
+			"riverEndsAtEdge": 8,
+			"riverReaches": 7291,
+			"lakes": 106,
+			"lakeAreaKm2": 4093337
+		}
+	}
+}

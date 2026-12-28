@@ -18,7 +18,8 @@ import {
 import type { World } from '../../src/lib/world/model/types.js';
 import { createWorldDetail, snapshotForDetail } from '../../src/lib/world/detail/index.js';
 import { biomeByIndex } from '../../src/lib/world/biome/biomes.js';
-import { asLonLat } from '../../src/lib/world/fields/grid.js';
+import type { FieldGrid } from '../../src/lib/world/fields/grid.js';
+import { LonLatGrid } from '../../src/lib/world/fields/lonLatGrid.js';
 import {
 	DELIVERY,
 	deposit,
@@ -31,9 +32,11 @@ import type { DepositionInput } from '../../src/lib/world/generation/height/depo
 import type { CoastlineNodeAttributes } from '../../src/lib/world/generation/steps/coastline.js';
 import { pointInRing } from '../../src/lib/world/geometry/geometry.js';
 import type { Position } from '../../src/lib/world/geometry/geometry.js';
+import { cross, dot, lonLatOf } from '../../src/lib/world/geometry/sphericalVoronoi.js';
+import type { Vector } from '../../src/lib/world/geometry/sphericalVoronoi.js';
+import { placeOf } from '../../src/lib/world/skeleton/space.js';
 import { burnValleys } from '../../src/lib/world/skeleton/burn.js';
 import { skeletonCurves } from '../../src/lib/world/skeleton/curves.js';
-import { KM_PER_DEGREE } from '../../src/lib/world/fields/lonLatGrid.js';
 import { riversOf } from './helpers/riverNetwork.js';
 
 /** A world up to its height stage, with "Deposition" at `deposition`. */
@@ -54,7 +57,7 @@ function inputOf(world: World, deposition = 1): DepositionInput {
 	const runoff = world.fields.require(FIELD_PRECLIMATE_RUNOFF);
 	const data = (id: string) => world.fields.require(id).data as Float32Array;
 	return {
-		grid: asLonLat(height.grid),
+		grid: height.grid,
 		elevation: height.data as Float32Array,
 		mask: data(FIELD_LAND_MASK),
 		target: data(FIELD_SKELETON_TARGET),
@@ -63,18 +66,18 @@ function inputOf(world: World, deposition = 1): DepositionInput {
 			world.graphs.require(GRAPH_SKELETON_VALLEYS),
 			world.graphs.require(GRAPH_SKELETON_RIDGES)
 		),
-		runoff: { data: runoff.data as Float32Array, width: runoff.width, height: runoff.height },
+		runoff: { data: runoff.data as Float32Array, grid: runoff.grid },
 		deposition
 	};
 }
 
-const areaIn = ({ grid }: DepositionInput) => {
-	return (i: number): number =>
-		grid.cellWidth[(i / grid.columns) | 0]! * grid.cellHeight * KM_PER_DEGREE ** 2;
-};
+const areaIn =
+	({ grid }: DepositionInput) =>
+	(i: number): number =>
+		grid.areaKm2(i);
 
-/** 8-connected groups of the cells set in `cells`, on a grid that does not wrap. */
-function groups(cells: ArrayLike<number>, width: number, height: number): number[][] {
+/** 8-connected groups of the cells set in `cells`. */
+function groups(cells: ArrayLike<number>, grid: FieldGrid): number[][] {
 	const seen = new Set<number>();
 	const found: number[][] = [];
 	for (let start = 0; start < cells.length; start++) {
@@ -82,7 +85,7 @@ function groups(cells: ArrayLike<number>, width: number, height: number): number
 		const group = [start];
 		seen.add(start);
 		for (let k = 0; k < group.length; k++) {
-			for (const j of around(group[k]!, 1, width, height)) {
+			for (const j of around(group[k]!, 1, grid)) {
 				if (!cells[j] || seen.has(j)) continue;
 				seen.add(j);
 				group.push(j);
@@ -93,23 +96,30 @@ function groups(cells: ArrayLike<number>, width: number, height: number): number
 	return found;
 }
 
-/** The cells within `reach` rows and columns of one. */
-function around(i: number, reach: number, width: number, height: number): number[] {
-	const out: number[] = [];
-	const row = (i / width) | 0;
-	const col = i % width;
-	for (let r = Math.max(0, row - reach); r <= Math.min(height - 1, row + reach); r++) {
-		for (let c = Math.max(0, col - reach); c <= Math.min(width - 1, col + reach); c++) {
-			out.push(r * width + c);
+/** The cells within `reach` steps of one, itself included: on a raster, within as many rows and columns. */
+function around(i: number, reach: number, grid: FieldGrid): number[] {
+	const found = new Set([i]);
+	let last = [i];
+	for (let step = 0; step < reach; step++) {
+		const next: number[] = [];
+		for (const from of last) {
+			for (let d = 1; d <= 8; d++) {
+				const j = grid.neighbour(from, d);
+				if (j < 0 || found.has(j)) continue;
+				found.add(j);
+				next.push(j);
+			}
 		}
+		last = next;
 	}
-	return out;
+	return [...found];
 }
 
 const WORLDS = [
 	['region', 'bench-1'],
 	['region', 'bench-3'],
-	['continent', 'bench-1']
+	['continent', 'bench-1'],
+	['planet', 'bench-1']
 ] as const;
 
 describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
@@ -232,8 +242,10 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 	it('builds lobes off the coast, of two cells or more, above the sea', () => {
 		const after = filled.fields.require(FIELD_HEIGHT).data;
 		const { mask } = input;
-		const { columns: width, rows: height } = input.grid;
-		const found = groups(lobes, width, height);
+		const { grid } = input;
+		// Counted on the ground on a planet, where cells are narrower in places.
+		const reach = grid instanceof LonLatGrid ? LOBE_REACH : 1.5 * LOBE_REACH;
+		const found = groups(lobes, grid);
 		expect(found.length).toBeGreaterThan(0);
 		for (const cells of found) {
 			expect(cells.length).toBeGreaterThanOrEqual(2);
@@ -242,10 +254,11 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 				expect(input.elevation[i]!).toBeLessThanOrEqual(0);
 				expect(input.elevation[i]!).toBeGreaterThanOrEqual(-LOBE_DEPTH);
 				// Islands keep their channel.
-				for (const j of around(i, 1, width, height)) {
+				for (const j of around(i, 1, grid)) {
 					if (input.elevation[j]! > 0) expect(mask[j]!).toBeGreaterThanOrEqual(0.5);
 				}
-				expect(around(i, LOBE_REACH, width, height).some((j) => mask[j]! >= 0.5)).toBe(true);
+				const coast = around(i, reach, grid).filter((j) => mask[j]! >= 0.5);
+				expect(coast.some((j) => grid.cellsApart(i, j) <= Math.SQRT2 * LOBE_REACH)).toBe(true);
 			}
 		}
 	});
@@ -253,7 +266,7 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 	it('builds each lobe with no more than its drainage brought to the sea', () => {
 		const { receiver, order, reached } = routeSediment(input);
 		const { elevation, target } = input;
-		const { columns: width, rows: height } = input.grid;
+		const { grid } = input;
 		const area = areaIn(input);
 		const load = new Float64Array(elevation.length);
 		for (let k = reached - 1; k >= 0; k--) {
@@ -263,12 +276,12 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 			load[i] = load[i]! + own;
 			if (receiver[i]! >= 0) load[receiver[i]!] = load[receiver[i]!]! + load[i]!;
 		}
-		for (const cells of groups(lobes, width, height)) {
+		for (const cells of groups(lobes, grid)) {
 			let volume = 0;
 			const feeding = new Set<number>();
 			for (const i of cells) {
 				volume += sediment[i]! * area(i);
-				for (const j of around(i, 1, width, height)) if (elevation[j]! <= 0) feeding.add(j);
+				for (const j of around(i, 1, grid)) if (elevation[j]! <= 0) feeding.add(j);
 			}
 			let brought = 0;
 			for (const j of feeding) brought += load[j]!;
@@ -289,10 +302,37 @@ describe.each(WORLDS)('sediment (%s %s)', (preset, seed) => {
 	});
 });
 
+/** The cell three cells to one side of a line from one cell towards another, or -1 off the grid. */
+function threeAside(grid: FieldGrid, at: number, far: number, side: number): number {
+	if (grid instanceof LonLatGrid) {
+		const { columns: width, rows: height } = grid;
+		const dx = (far % width) - (at % width);
+		const dy = ((far / width) | 0) - ((at / width) | 0);
+		const length = Math.hypot(dx, dy) || 1;
+		const col = Math.round((at % width) - (side * 3 * dy) / length);
+		const row = Math.round(((at / width) | 0) + (side * 3 * dx) / length);
+		return col < 0 || row < 0 || col >= width || row >= height ? -1 : row * width + col;
+	}
+	const towards = (i: number): Vector => {
+		const [lon, lat] = grid.lonLatOf(i, [0, 0]);
+		return [...placeOf(lon, lat, [0, 0, 0])] as Vector;
+	};
+	const [from, to] = [towards(at), towards(far)];
+	const square = cross(from, to);
+	const length = Math.sqrt(dot(square, square)) || 1;
+	const step = (side * 3 * grid.cellSize * Math.PI * Math.sqrt(dot(from, from))) / (180 * length);
+	return grid.cellAt(
+		...lonLatOf([
+			from[0] + square[0] * step,
+			from[1] + square[1] * step,
+			from[2] + square[2] * step
+		])
+	);
+}
+
 /** Of the big valleys leaving the mountains onto open land, how many lay a fan there. */
 function fans(world: World, input: DepositionInput): { fans: number; valleys: number } {
 	const { grid, elevation, target, share, curves } = input;
-	const { columns: width, rows: height } = grid;
 	const sediment = world.fields.require(FIELD_SEDIMENT).data;
 	const { receiver, order, reached } = routeSediment(input);
 	const { cells } = burnValleys(curves, grid);
@@ -329,15 +369,10 @@ function fans(world: World, input: DepositionInput): { fans: number; valleys: nu
 		result.valleys += 1;
 		const isFan = (k: number): boolean => {
 			const [at, far] = [run[k]!, run[k + 5]!];
-			const dx = (far % width) - (at % width);
-			const dy = ((far / width) | 0) - ((at / width) | 0);
-			const length = Math.hypot(dx, dy) || 1;
 			const beside = (side: number): number => {
-				const col = Math.round((at % width) - (side * 3 * dy) / length);
-				const row = Math.round(((at / width) | 0) + (side * 3 * dx) / length);
-				if (col < 0 || row < 0 || col >= width || row >= height) return 0;
+				const j = threeAside(grid, at, far, side);
 				// The plain alone: a mountainside is not across its path.
-				return share[row * width + col]! > 0 ? 0 : sediment[row * width + col]!;
+				return j < 0 || share[j]! > 0 ? 0 : sediment[j]!;
 			};
 			return (
 				sediment[at]! > sediment[far]! && sediment[at]! > beside(1) && sediment[at]! > beside(-1)
@@ -392,6 +427,7 @@ describe('a delta lobe downstream', () => {
 	let world: World;
 	let width: number;
 	let height: number;
+	let grid: FieldGrid;
 	let lobes: ArrayLike<number>;
 	const cellOf = ({ x, y }: { x: number; y: number }): number => {
 		const { minX, minY, maxX, maxY } = world.metadata.extent;
@@ -404,7 +440,7 @@ describe('a delta lobe downstream', () => {
 		world = createWorld({ seed: 'bench-2', extent });
 		await runStale(world);
 		const field = world.fields.require(FIELD_DELTA_LAND);
-		({ width, height } = field);
+		({ width, height, grid } = field);
 		lobes = field.data;
 	});
 
@@ -444,7 +480,7 @@ describe('a delta lobe downstream', () => {
 			if (!(lobes[own]! > 0)) return;
 			crossing += 1;
 			// Drawn where the ground meets the sea: a sea cell touches the mouth's.
-			const shore = around(cellOf(node), 1, width, height);
+			const shore = around(cellOf(node), 1, grid);
 			expect(shore.some((j) => elevation[j]! <= 0)).toBe(true);
 			expect(shore.some((j) => lobes[j]! > 0)).toBe(true);
 		});

@@ -3,8 +3,7 @@ import type { GenerationStep } from '../../pipeline/step.js';
 import type { GeometryPatch, WorldPatch } from '../../pipeline/patch.js';
 import { ARTIFACT_HEIGHT, ARTIFACT_RELIEF, FIELD_HEIGHT, GRAPH_RELIEF } from '../../model/types.js';
 import { quantize } from '../../geometry/simplify.js';
-import { asLonLat } from '../../fields/grid.js';
-import { traceAreaLevels } from '../vector/contour.js';
+import { traceAreaLevelsOn } from '../vector/traceOn.js';
 
 const STEP_ID = 'relief';
 export const RELIEF_GEOMETRY_PREFIX = 'relief/';
@@ -88,10 +87,10 @@ export const reliefStep: GenerationStep<ReliefParams> = {
 
 		const [min, max] = height.minMax();
 		const levels = RELIEF_LEVELS.filter((level) => level > min && level < max);
-		const grid = asLonLat(height.grid);
-		const [panel] = grid.panels();
-		const traced = traceAreaLevels(
-			{ ...panel, values: height.data },
+		const { grid } = height;
+		const traced = traceAreaLevelsOn(
+			grid,
+			height.data,
 			levels,
 			Math.max(0, params.simplify) * grid.cellSize
 		);

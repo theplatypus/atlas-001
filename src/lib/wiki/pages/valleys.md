@@ -120,4 +120,4 @@ The slope left across each hollow when it is filled, in metres per cell, so that
 
 ### flow.drainAtBorder
 
-Whether water can leave the map at its edge, as well as into the sea. On, the map behaves like a window onto a larger land: rivers can run off the edge, and low ground at the border drains through it. Off, the map is a closed world: every drop must reach the sea or end in a lake, so low ground at the border becomes a basin that may hold one. On a planet the east and west edges wrap round, so only the poles can act as an edge. It concerns flow routing only: the relief skeleton always lets its valleys leave at an edge that does not wrap.
+Whether water can leave the map at its edge, as well as into the sea. On, the map behaves like a window onto a larger land: rivers can run off the edge, and low ground at the border drains through it. Off, the map is a closed world: every drop must reach the sea or end in a lake, so low ground at the border becomes a basin that may hold one. A planet has no edge, so there it changes nothing. It concerns flow routing only: the relief skeleton always lets its valleys leave at an edge that does not wrap.

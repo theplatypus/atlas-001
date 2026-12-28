@@ -70,13 +70,10 @@ describe('seasonal potential evaporation', () => {
 		const world = await climateOf('bench-1', 'planet', 'seasonal');
 		const field = world.fields.require(FIELD_EVAPORATION);
 		const land = landFromElevation(world, field.width, field.height);
-		const { minY, maxY } = world.metadata.extent;
 		const median = (from: number, to: number) => {
 			const values: number[] = [];
 			for (let i = 0; i < land.length; i++) {
-				const latitude = Math.abs(
-					minY + ((((i / field.width) | 0) + 0.5) / field.height) * (maxY - minY)
-				);
+				const latitude = Math.abs(field.grid.lonLatOf(i, [0, 0])[1]);
 				if (land[i]! >= 0.5 && latitude >= from && latitude < to) values.push(field.data[i]!);
 			}
 			return values.sort((a, b) => a - b)[values.length >> 1]!;

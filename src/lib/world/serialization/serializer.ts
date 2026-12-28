@@ -65,6 +65,8 @@ export interface LoadedWorld {
 	 * `compareWithRecorded` checks the regenerated world against them.
 	 */
 	recordedHashes?: Record<ArtifactId, string>;
+	/** A planet saved before planets reached their poles: widened, and to be regenerated. */
+	upgraded: boolean;
 }
 
 /**
@@ -139,6 +141,10 @@ export class JsonWorldSerializer {
 	}
 
 	deserialize(input: unknown): World {
+		return this.read(input).world;
+	}
+
+	read(input: unknown): Pick<LoadedWorld, 'world' | 'upgraded'> {
 		const doc = input as WorldDocument;
 		if (!doc || typeof doc !== 'object') throw new Error('World document is not an object');
 		if (doc.formatVersion !== FORMAT_VERSION) {
@@ -158,8 +164,7 @@ export class JsonWorldSerializer {
 			pipeline: structuredClone(doc.pipeline),
 			edits: structuredClone(doc.edits ?? [])
 		};
-		migrateLoaded(world);
-		return world;
+		return { world, upgraded: migrateLoaded(world) };
 	}
 
 	stringify(world: World): string {
@@ -213,7 +218,7 @@ export class BinaryWorldSerializer implements WorldSerializer {
 	}
 
 	async decode(bytes: Uint8Array): Promise<LoadedWorld> {
-		if (!hasMagic(bytes)) return { world: this.#decodeJson(bytes), kind: 'full' };
+		if (!hasMagic(bytes)) return { ...this.#decodeJson(bytes), kind: 'full' };
 		const container = await openContainer(bytes);
 		const header = container.header as unknown as BinaryHeader;
 		const world: World = {
@@ -237,20 +242,20 @@ export class BinaryWorldSerializer implements WorldSerializer {
 				}
 			})
 		);
-		migrateLoaded(world);
-		if (header.kind !== 'recipe') return { world, kind: 'full' };
+		const upgraded = migrateLoaded(world);
+		if (header.kind !== 'recipe') return { world, kind: 'full', upgraded };
 		for (const artifact of Object.values(world.pipeline.artifacts)) {
 			artifact.state = 'missing';
 			delete artifact.error;
 		}
 		world.pipeline.provenance = {};
-		return { world, kind: 'recipe', recordedHashes: header.outputHashes ?? {} };
+		return { world, kind: 'recipe', recordedHashes: header.outputHashes ?? {}, upgraded };
 	}
 
-	#decodeJson(bytes: Uint8Array): World {
+	#decodeJson(bytes: Uint8Array): Pick<LoadedWorld, 'world' | 'upgraded'> {
 		const first = bytes.find((b) => b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d);
 		if (first !== 0x7b) throw new Error('Not a world file');
-		return new JsonWorldSerializer().parse(decodeText(bytes));
+		return new JsonWorldSerializer().read(JSON.parse(decodeText(bytes)));
 	}
 }
 

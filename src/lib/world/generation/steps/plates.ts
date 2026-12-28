@@ -15,6 +15,8 @@ import { regionOrder } from '../regionRaster.js';
 import { hashString } from '../rng.js';
 import type { Rng } from '../rng.js';
 import { hypot } from '../../geometry/hypot.js';
+import { unitVector } from '../../geometry/sphericalVoronoi.js';
+import type { Vector } from '../../geometry/sphericalVoronoi.js';
 
 const STEP_ID = 'plates';
 
@@ -253,6 +255,13 @@ export function plateVelocity(plate: PlateAttributes, lon: number, lat: number):
 		Math.sin(phi) * Math.sin(lambda) * vy +
 		Math.cos(phi) * vz;
 	return [east, north];
+}
+
+/** The same at a direction from the planet's middle, as a vector along the ground. */
+export function plateVelocityAt(plate: PlateAttributes, [px, py, pz]: Vector): Vector {
+	const [kx, ky, kz] = unitVector(...plate.pole);
+	const speed = ((plate.rotationRate * Math.PI) / 180 / 1e6) * CM_PER_RADIAN;
+	return [speed * (ky * pz - kz * py), speed * (kz * px - kx * pz), speed * (kx * py - ky * px)];
 }
 
 /**

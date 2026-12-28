@@ -158,7 +158,7 @@ Region borders are curved and, by "border noise", wiggled - the wiggle is a
 function of the border alone, so neighbours still share it exactly and no
 border can cross another.
 
-Worlds can be a bounded region or a whole planet that wraps in longitude, and
+Worlds can be a bounded region or a whole planet, poles included, and
 can be viewed as a flat map or on a globe.
 
 Milestone C - hydrological world: depression filling, D8 flow routing and
@@ -194,14 +194,16 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
   geometry/             GeometryStore - polygons/lines/points by id, and the
                         Voronoi diagram on the sphere
   fields/               FieldStore + ScalarField - continuous data (TypedArrays)
-                        and the grids they lie on: where cells are, their size,
-                        area and neighbours, and how a place is read
+                        and the grids they lie on, a raster or a planet's
+                        cube-sphere: where cells are, their size, area and
+                        neighbours, and how a place is read
   pipeline/             steps, patches, runner, invalidation, provenance
   generation/           deterministic RNG, noise, sampling, generation steps
     height/             the height kernel and its worker boundary
     flow/               the flow-routing kernel and its worker boundary
     rivers/             joining river lines where they meet, splitting them into
                         reaches, delta branches
+    climate/            the climate kernel, and its way to a planet's grid and back
     vector/             marching squares: field -> polygons and contour lines
   skeleton/             the relief skeleton: valley tree, ridges, their elevation
     lab/                the exact port of the mountain-lab experiment
@@ -211,13 +213,15 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
 
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
   tiles/                close-zoom vector and relief tiles, built in a worker
+  poles/                the globe beyond 85.05 degrees, which no tile reaches
 src/lib/editor/         Svelte stores and components
 src/routes/lab/         dev page rendering the mountain-lab reference patch
 static/glyphs/          the map's font glyphs (see below)
 scripts/                build-glyphs.mjs, which makes them; bench, hashes and
                         profile (generation time, stage output hashes, CPU
                         profiles per stage), calibrate (real-range bands),
-                        calibrate-relief (the lab), screenshots
+                        calibrate-relief (the lab), planet-stats (what the bench
+                        planets hold), screenshots
 ```
 
 The map draws text only from signed distance field glyphs, served by the app
@@ -280,35 +284,41 @@ Everything that measures or walks the surface accounts for this:
 - **Voronoi cells** are built on the sphere: borders lie halfway between two
   points along the surface, so the antimeridian and the poles are places like
   any other, and a cell's elevation and climate are read from the ground nearest
-  to its point. Cells are cut at the limits of latitude. Planets saved before
-  this keep the diagram they were made with, built on the flat map (the "Planet
-  borders" parameter).
+  to its point.
 - **Control points** are placed by a Poisson-disc sampler that measures along
   the surface, which spreads them evenly over it. Worlds saved before it keep
   the dart throwing they were made with (the "Point sampler" parameter), so
   their points and the edits on them stay put when they regenerate.
-- **Grids** (land mask, elevation, flow) wrap in longitude, and cell width is
-  computed per row: a degree of longitude covers half as much ground at 60
-  degrees of latitude as at the equator. Distances, flow routing and river
-  lengths all use that, and river lengths are great-circle.
+- **Fields** (land mask, elevation, flow, climate) lie on a cube-sphere: the six
+  faces of a cube blown up to a sphere, each a square of cells. The largest cell
+  covers 1.41 times the ground of the smallest, and every cell has eight
+  neighbours but the three round each of the eight corners, which have seven. A
+  face's edge, the antimeridian and the poles are ground like any other: water,
+  blurs and coasts cross them. A bounded world keeps a raster of longitudes and
+  latitudes, whose cell width is computed per row. Every stage reads either
+  through the same interface (`src/lib/world/fields/grid.ts`), in distances and
+  areas on the ground.
+- **Close zoom** reads the faces directly, and blends two of them within half a
+  cell of their common side.
 - **Region area** is reported twice: `area` is the planar polygon area in square
   degrees, a property of the shape; `surfaceArea` is the exact spherical area
   and is the one to use for anything physical.
 
 ### What a planet still approximates
 
-- Nothing is modelled above 85 degrees, so a planet has a small unmapped cap at
-  each pole. That limit comes from Mercator, which the flat view still uses.
-- Fields are stored on a grid of longitudes and latitudes, whose cells narrow
-  towards the poles.
-- Flow treats the top and bottom rows as boundaries rather than routing across
-  the poles.
+- The flat map stops at 85.05 degrees, where Web Mercator does. The globe shows
+  the ground beyond, on two caps drawn from the map's own layers
+  (`src/lib/rendering/poles/`): without labels, and softer than the map very
+  close up.
+- The climate walks the wind along parallels, on a raster the fields are
+  converted to and back. Within 2 degrees of a pole, where the wind has no
+  meaningful east, a row takes its mean.
+- The cube has eight corners, where three faces meet and a cell has seven
+  neighbours instead of eight. They are always in the same places, at 35
+  degrees north and south.
 
-Fixing those properly means a field grid laid over the sphere, such as a
-cube-sphere, which would change the container fields live in. The graph layer
-would not change: regions, rivers, adjacency, the pipeline, edits and
-serialization are topology and attributes, and none of them are projection
-aware.
+Planets saved when they stopped at 85 degrees are upgraded as they open: see
+"World files".
 
 ## Architectural invariants
 
@@ -693,7 +703,7 @@ would replace.
 ## World files
 
 Export writes `<world id>.world`: a binary file of format version 2, a quarter
-of its JSON or less (about 44 MB for a planet).
+of its JSON or less (about 41 MB for a planet).
 
 ```
 8 bytes   89 57 42 57 0D 0A 1A 0A   ("\x89WBW\r\n\x1a\n")
@@ -713,6 +723,13 @@ checksum tells which chunk of a damaged file is broken. The code is in
   was when saved. Only the same build in the same browser is sure to give the
   same world: a changed generator makes another one, and another browser may
   round some last digits differently, which is reported too but does not show.
+- **Planets saved when they stopped at 85 degrees** are upgraded when opened,
+  whichever the format: they keep their seed, parameters,
+  control points, and the names of their regions and plates, and everything from
+  the regions on is generated again, up to the poles. Coasts, mountains and
+  rivers change in detail. Edits of river nodes, skeleton anchors and valleys no
+  longer find what they name; they stay in the log, and the status line counts
+  them.
 - **`.world.json`**, the format before, still opens. Exporting it again converts
   it. The file's first bytes tell the formats apart, not its name.
 - A build from before version 2 cannot open a `.world` file.

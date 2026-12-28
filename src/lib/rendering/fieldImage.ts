@@ -1,5 +1,7 @@
-import { asLonLat } from '$world/fields/grid.js';
+import { CubeSphereGrid } from '$world/fields/cubeSphere.js';
+import { asLonLat, newLocated, readBetween } from '$world/fields/grid.js';
 import type { ScalarField } from '$world/fields/scalarField.js';
+import type { WorldExtent } from '$world/model/types.js';
 
 /**
  * Renders a ScalarField into an image for MapLibre.
@@ -11,7 +13,28 @@ import type { ScalarField } from '$world/fields/scalarField.js';
  * towards the top and bottom of the world.
  */
 
+const RADIANS = Math.PI / 180;
 const mercatorY = (lat: number): number => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+/** Where Web Mercator stops: its map is a square. */
+const MERCATOR_LIMIT = 85.051;
+/** The part of a world the map can draw: a planet reaches past it, to its poles. */
+function drawnExtent({ minX, minY, maxX, maxY }: WorldExtent): WorldExtent {
+	return {
+		minX,
+		minY: Math.max(minY, -MERCATOR_LIMIT),
+		maxX,
+		maxY: Math.min(maxY, MERCATOR_LIMIT)
+	};
+}
+/**
+ * The size of a field's own image: a pixel to a cell. A planet's cells do not
+ * lie in rows, so its image has a pixel to a cell's width at the equator.
+ */
+function ownPixels({ grid, width, height, extent }: ScalarField): [number, number] {
+	if (!(grid instanceof CubeSphereGrid)) return [width, height];
+	const { minX, minY, maxX, maxY } = drawnExtent(extent);
+	return [Math.round((maxX - minX) / grid.cellSize), Math.round((maxY - minY) / grid.cellSize)];
+}
 const inverseMercatorY = (y: number): number =>
 	((Math.atan(Math.exp(y)) - Math.PI / 4) * 360) / Math.PI;
 
@@ -232,50 +255,27 @@ export function renderFieldImage(
 	colorize: Colorizer,
 	options: FieldImageOptions = {}
 ): FieldImage | undefined {
-	const width = Math.max(1, options.width ?? field.width);
-	const height = Math.max(1, options.height ?? field.height);
+	const [across, down] = ownPixels(field);
+	const width = Math.max(1, options.width ?? across);
+	const height = Math.max(1, options.height ?? down);
 	const canvas = createCanvas(width, height);
 	if (!canvas) return undefined;
 	const context = canvas.getContext('2d');
 	if (!context) return undefined;
 
-	const { minX, minY, maxX, maxY } = field.extent;
+	const { minX, minY, maxX, maxY } = drawnExtent(field.extent);
 	const topMercator = mercatorY(maxY);
 	const bottomMercator = mercatorY(minY);
 
 	const image = context.createImageData(width, height);
-	const pixels = image.data;
-	const hillshade = options.hillshade ?? false;
-	const strength = options.hillshadeStrength ?? 1;
-	// Relief can be shaded from a different field: a biome or temperature map
-	// still reads better with the terrain under it.
-	const relief = options.reliefField ?? field;
-	// A classification has no meaningful midpoint between two values, so it is
-	// sampled rather than interpolated.
-	const read = options.discrete
-		? (lon: number, lat: number) => field.sampleNearest(lon, lat)
-		: (lon: number, lat: number) => field.sample(lon, lat);
+	const paint = fieldPainter(field, colorize, options);
 
 	for (let row = 0; row < height; row++) {
 		const t = (row + 0.5) / height;
 		const lat = inverseMercatorY(topMercator + (bottomMercator - topMercator) * t);
 		for (let col = 0; col < width; col++) {
 			const lon = minX + ((col + 0.5) / width) * (maxX - minX);
-			const value = read(lon, lat);
-			let [r, g, b] = colorize(value);
-
-			if (hillshade && relief.sample(lon, lat) > 0) {
-				const shade = lambertShade(relief, lon, lat, strength);
-				r = Math.round(r * shade);
-				g = Math.round(g * shade);
-				b = Math.round(b * shade);
-			}
-
-			const i = (row * width + col) * 4;
-			pixels[i] = r;
-			pixels[i + 1] = g;
-			pixels[i + 2] = b;
-			pixels[i + 3] = 255;
+			paint(lon, lat, image.data, (row * width + col) * 4);
 		}
 	}
 
@@ -290,6 +290,60 @@ export function renderFieldImage(
 			[maxX, minY],
 			[minX, minY]
 		]
+	};
+}
+
+/** Writes the colour of a place, as RGBA, into `pixels` from `i`. */
+export type Painter = (lon: number, lat: number, pixels: Uint8ClampedArray, i: number) => void;
+
+/** Colours places from a field, shaded as the options say. */
+export function fieldPainter(
+	field: ScalarField,
+	colorize: Colorizer,
+	options: FieldImageOptions = {}
+): Painter {
+	const strength = options.hillshadeStrength ?? 1;
+	// Relief can be shaded from a different field: a biome or temperature map
+	// still reads better with the terrain under it.
+	const ground = options.hillshade ? groundOf(options.reliefField ?? field) : undefined;
+	// A classification has no meaningful midpoint between two values, so it is
+	// sampled rather than interpolated.
+	const read = options.discrete
+		? (lon: number, lat: number) => field.sampleNearest(lon, lat)
+		: (lon: number, lat: number) => field.sample(lon, lat);
+	return (lon, lat, pixels, i) => {
+		let [r, g, b] = colorize(read(lon, lat));
+		if (ground) {
+			const [height, east, north] = ground(lon, lat);
+			if (height > 0) {
+				const shade = shadeFromGradient(east, north, strength);
+				r = Math.round(r * shade);
+				g = Math.round(g * shade);
+				b = Math.round(b * shade);
+			}
+		}
+		pixels[i] = r;
+		pixels[i + 1] = g;
+		pixels[i + 2] = b;
+		pixels[i + 3] = 255;
+	};
+}
+
+/**
+ * Lays black or white over a place, as RGBA into `pixels` from `i`: what
+ * darkens or lightens it as multiplying its colour by the shade would.
+ */
+export function shadePainter(relief: ScalarField, strength = 1.4): Painter {
+	const ground = groundOf(relief);
+	return (lon, lat, pixels, i) => {
+		const [height, east, north] = ground(lon, lat);
+		if (height <= 0) return;
+		const shade = shadeFromGradient(east, north, strength);
+		const light = shade > 1;
+		pixels[i] = light ? 255 : 0;
+		pixels[i + 1] = light ? 255 : 0;
+		pixels[i + 2] = light ? 255 : 0;
+		pixels[i + 3] = Math.round(255 * Math.min(0.6, light ? (shade - 1) * 1.2 : 1 - shade));
 	};
 }
 
@@ -310,35 +364,26 @@ export function renderShadeImage(relief: ScalarField, strength = 1.4): FieldImag
 	// Drawn finer than the grid. Height is sampled bilinearly, so the extra
 	// pixels follow the interpolated slope and ridges stop showing as rows of
 	// cells; capped so a planet stays a few million pixels.
-	const scale = Math.max(
-		1,
-		Math.min(3, Math.sqrt(SHADE_PIXEL_BUDGET / (relief.width * relief.height)))
-	);
-	const width = Math.round(relief.width * scale);
-	const height = Math.round(relief.height * scale);
+	const [across, down] = ownPixels(relief);
+	const scale = Math.max(1, Math.min(3, Math.sqrt(SHADE_PIXEL_BUDGET / (across * down))));
+	const width = Math.round(across * scale);
+	const height = Math.round(down * scale);
 	const canvas = createCanvas(width, height);
 	if (!canvas) return undefined;
 	const context = canvas.getContext('2d');
 	if (!context) return undefined;
 
-	const { minX, minY, maxX, maxY } = relief.extent;
+	const { minX, minY, maxX, maxY } = drawnExtent(relief.extent);
 	const topMercator = mercatorY(maxY);
 	const bottomMercator = mercatorY(minY);
 	const image = context.createImageData(width, height);
-	const pixels = image.data;
+	const paint = shadePainter(relief, strength);
 	for (let row = 0; row < height; row++) {
 		const t = (row + 0.5) / height;
 		const lat = inverseMercatorY(topMercator + (bottomMercator - topMercator) * t);
 		for (let col = 0; col < width; col++) {
 			const lon = minX + ((col + 0.5) / width) * (maxX - minX);
-			const i = (row * width + col) * 4;
-			if (relief.sample(lon, lat) <= 0) continue;
-			const shade = lambertShade(relief, lon, lat, strength);
-			const light = shade > 1;
-			pixels[i] = light ? 255 : 0;
-			pixels[i + 1] = light ? 255 : 0;
-			pixels[i + 2] = light ? 255 : 0;
-			pixels[i + 3] = Math.round(255 * Math.min(0.6, light ? (shade - 1) * 1.2 : 1 - shade));
+			paint(lon, lat, image.data, (row * width + col) * 4);
 		}
 	}
 	context.putImageData(image, 0, 0);
@@ -355,22 +400,69 @@ export function renderShadeImage(relief: ScalarField, strength = 1.4): FieldImag
 	};
 }
 
-/**
- * Lambert shading from the local gradient, light from the north-west.
- *
- * Returns a multiplier around 1: below 1 on slopes facing away from the light.
- */
-function lambertShade(field: ScalarField, lon: number, lat: number, strength: number): number {
-	const { columnDegrees: stepX, cellHeight: stepY } = asLonLat(field.grid);
-	const dzdx = (field.sample(lon + stepX, lat) - field.sample(lon - stepX, lat)) / (2 * stepX);
-	const dzdy = (field.sample(lon, lat + stepY) - field.sample(lon, lat - stepY)) / (2 * stepX);
-	return shadeFromGradient(dzdx, dzdy, strength);
+/** The ground at a place: its height and its rise, in metres for every degree east and north. */
+type Ground = (lon: number, lat: number) => readonly [height: number, east: number, north: number];
+
+function groundOf(relief: ScalarField): Ground {
+	const { grid } = relief;
+	if (grid instanceof CubeSphereGrid) return groundOnSphere(relief, grid);
+	const { columnDegrees: stepX, cellHeight: stepY } = asLonLat(grid);
+	const read = (lon: number, lat: number) => relief.sample(lon, lat);
+	const ground: [number, number, number] = [0, 0, 0];
+	return (lon, lat) => {
+		ground[0] = read(lon, lat);
+		// Nothing is shaded at sea: its slope is left as it was.
+		if (ground[0] <= 0) return ground;
+		ground[1] = (read(lon + stepX, lat) - read(lon - stepX, lat)) / (2 * stepX);
+		ground[2] = (read(lon, lat + stepY) - read(lon, lat - stepY)) / (2 * stepX);
+		return ground;
+	};
 }
 
 /**
- * The shading multiplier for a slope, given as metres of rise per degree east
- * and per degree north: the field images' shading (the relief map has its own,
- * `shadeRelief`).
+ * The same on a planet's own grid, a cell away on the ground on every side:
+ * read by direction, as working each place out from its longitude and
+ * latitude would take most of the time.
+ */
+function groundOnSphere({ data }: ScalarField, grid: CubeSphereGrid): Ground {
+	const at = newLocated();
+	const read = (x: number, y: number, z: number) =>
+		readBetween(data, grid.locateDirection(x, y, z, at));
+	const { cellSize } = grid;
+	const cosStep = Math.cos(cellSize * RADIANS);
+	const sinStep = Math.sin(cellSize * RADIANS);
+	let row = NaN;
+	let across = 0;
+	let up = 0;
+	const ground: [number, number, number] = [0, 0, 0];
+	return (lon, lat) => {
+		if (lat !== row) {
+			row = lat;
+			across = Math.cos(lat * RADIANS);
+			up = Math.sin(lat * RADIANS);
+		}
+		const east = Math.sin(lon * RADIANS);
+		const front = Math.cos(lon * RADIANS);
+		const x = across * front;
+		const y = across * east;
+		ground[0] = read(x, y, up);
+		if (ground[0] <= 0) return ground;
+		// A step along each way over the ground: towards the east, then the north.
+		const [cx, cy, cz] = [x * cosStep, y * cosStep, up * cosStep];
+		const [ex, ey] = [-east * sinStep, front * sinStep];
+		const [nx, ny, nz] = [-up * front * sinStep, -up * east * sinStep, across * sinStep];
+		ground[1] = (read(cx + ex, cy + ey, cz) - read(cx - ex, cy - ey, cz)) / (2 * cellSize);
+		ground[2] =
+			(read(cx + nx, cy + ny, cz + nz) - read(cx - nx, cy - ny, cz - nz)) / (2 * cellSize);
+		return ground;
+	};
+}
+
+/**
+ * Lambert shading of a slope, given as metres of rise per degree east and per
+ * degree north, light from the north-west: the field images' shading (the
+ * relief map has its own, `shadeRelief`). A multiplier around 1, below 1 on
+ * slopes facing away from the light.
  */
 export function shadeFromGradient(dzdx: number, dzdy: number, strength: number): number {
 	// Vertical exaggeration: elevation is in metres, the ground in degrees.

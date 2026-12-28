@@ -1,14 +1,24 @@
-import { siteFinder, siteNetOf } from '../../geometry/sphericalVoronoi.js';
+import { nearestSite, siteFinder, siteNetOf } from '../../geometry/sphericalVoronoi.js';
 import type { RegionSites } from '../../geometry/sphericalVoronoi.js';
-import { smoothstep, toUnit } from '../noise.js';
+import type { Position } from '../../geometry/geometry.js';
+import { smoothstep } from '../noise.js';
 import { edgeSink, edgeWidth } from '../closedEdges.js';
 import type { HeightInput, HeightOutput } from './types.js';
 import { createTerrain, prepareTerrainGrid } from './landTerrain.js';
 import type { LandSample, Terrain, TerrainGrid } from './landTerrain.js';
 import { SIDES } from '../../fields/directions.js';
-import { asLonLat, atWorldEdge, gridOf, newLocated, readBetween } from '../../fields/grid.js';
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
+import {
+	asLonLat,
+	atWorldEdge,
+	cubeSphereGrid,
+	gridOf,
+	gridOfShape,
+	newLocated,
+	readBetween
+} from '../../fields/grid.js';
 import type { FieldGrid, GridSpec } from '../../fields/grid.js';
-import type { LonLatGrid } from '../../fields/lonLatGrid.js';
+import { LonLatGrid } from '../../fields/lonLatGrid.js';
 import { runInline } from '../../parallel/rows.js';
 import type { RowKernel, RowOutput, RowSteps } from '../../parallel/rows.js';
 import { deposit } from './deposition.js';
@@ -74,6 +84,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 	const started = Date.now();
 	const { extent } = input;
 	const prepared = prepareTerrainGrid(input);
+	const { grid } = prepared;
 	const terrain: TerrainSpec = {
 		seed: input.seed,
 		extent,
@@ -124,7 +135,7 @@ export function* heightSteps(input: HeightInput): RowSteps<HeightOutput> {
 		half,
 		...(skeleton ? { skeleton, weight } : {}),
 		edgeReach:
-			input.closedEdges && input.params.islandsOffEdges === true && !prepared.grid.wrapX
+			input.closedEdges && input.params.islandsOffEdges === true && hasFrame(grid)
 				? edgeWidth(extent, input.sites.length / 2)
 				: 0,
 		sites: input.sites,
@@ -200,7 +211,9 @@ export function heightRows(
 ): RowOutput {
 	const { coast, weight, edgeReach } = shared;
 	const { params } = shared.terrain;
-	const grid = asLonLat(gridOf(shared.grid));
+	const grid = gridOf(shared.grid);
+	const sphere = grid instanceof CubeSphereGrid ? grid : undefined;
+	const flat = sphere ? undefined : asLonLat(grid);
 	const gridWidth = grid.columns;
 	// Every query writes to the skeleton's scratch: each thread has its own.
 	let skeleton = memo.get('skeleton') as PreparedSkeleton | undefined;
@@ -223,11 +236,11 @@ export function heightRows(
 	const tectonics = shared.tectonics;
 	const hotspotField = shared.hotspot;
 	const arcField = shared.arc;
-	const { tectonicWeight, rangeShare, hotspotHeight, arcHeight, islandsOn, fbmParams } = terrain;
-	const basinNoise = terrain.basinNoise;
-	const warped: [number, number] = [0, 0];
-	const quarterX = grid.columnDegrees / 4;
-	const quarterY = grid.cellHeight / 4;
+	const { tectonicWeight, rangeShare, hotspotHeight, arcHeight, islandsOn } = terrain;
+	const quarterX = flat ? flat.columnDegrees / 4 : 0;
+	const quarterY = flat ? flat.cellHeight / 4 : 0;
+	const place: Position = [0, 0];
+	const towards: [number, number, number] = [0, 0, 0];
 
 	const cells = (to - from) * gridWidth;
 	const offset = from * gridWidth;
@@ -247,13 +260,17 @@ export function heightRows(
 	// definition of a Voronoi cell, found in this pass.
 	const siteOf = new Int32Array(cells).fill(-1);
 	const nearest = finder?.();
+	const net = sphere && shared.siteNet;
+	let site = 0;
 
 	for (let row = from; row < to; row++) {
-		const y = grid.latitude(row);
+		let y = flat ? flat.latitude(row) : 0;
 		for (let col = 0; col < gridWidth; col++) {
 			const i = row * gridWidth + col;
 			const o = i - offset;
-			const x = grid.longitude(col);
+			let x: number;
+			if (flat) x = flat.longitude(col);
+			else [x, y] = sphere!.lonLatOf(i, place);
 			const distance = coast[i]!;
 			const tectonic = tectonics ? tectonics[i]! : 0;
 			let value: number;
@@ -271,8 +288,10 @@ export function heightRows(
 					const share = weight[i]! * smoothstep(MOUNTAIN_FROM, MOUNTAIN_FULL, target - base);
 					let sum = 0;
 					for (let k = 0; k < 4; k++) {
-						const sx = x + (k & 1 ? quarterX : -quarterX);
-						const sy = y + (k & 2 ? quarterY : -quarterY);
+						let sx = x + (k & 1 ? quarterX : -quarterX);
+						let sy = y + (k & 2 ? quarterY : -quarterY);
+						if (sphere)
+							[sx, sy] = sphere.lonLatWithin(i, k & 1 ? 0.25 : -0.25, k & 2 ? 0.25 : -0.25, place);
 						sum += skeletonElevation(skeleton, sx, sy, target, base);
 					}
 					// The mountains are the skeleton's; the land never sinks below the sea.
@@ -288,9 +307,8 @@ export function heightRows(
 				if (value < LAND_FLOOR) value = LAND_FLOOR;
 			} else {
 				const offshore = smoothstep(0, Math.max(params.shelfWidth, 1e-6), -distance);
-				const sunk = edgeReach > 0 ? edgeSink(grid, i, edgeReach) : 0;
-				const [wx, wy] = terrain.warp(x, y, warped);
-				const basin = toUnit(basinNoise.fbm(wx, wy, fbmParams));
+				const sunk = flat && edgeReach > 0 ? edgeSink(flat, i, edgeReach) : 0;
+				const basin = terrain.basin(x, y);
 				value = -params.maxDepth * offshore * (0.35 + 0.65 * basin);
 				if (tectonicWeight > 0) {
 					if (tectonic > 0) {
@@ -350,7 +368,10 @@ export function heightRows(
 				else islands[o] = arcAdded > hotAdded ? ISLAND_ARC : ISLAND_HOTSPOT;
 			}
 
-			if (nearest) siteOf[o] = nearest(x, y);
+			if (net) {
+				const [vx, vy, vz] = sphere!.directionOf(i, towards);
+				siteOf[o] = site = nearestSite(net, vx, vy, vz, site);
+			} else if (nearest) siteOf[o] = nearest(x, y);
 		}
 	}
 	return { data, islands, siteOf, ...(shaped ?? {}) };
@@ -387,6 +408,7 @@ function finishHeight(
 
 	// The rock the skeleton cut out of the ranges settles where the ground
 	// levels out, last of all: islands and shoals stand by now.
+	const { runoff } = input;
 	const deposited =
 		shaped && input.skeleton && (input.params.deposition ?? 0) > 0
 			? deposit({
@@ -396,7 +418,14 @@ function finishHeight(
 					target: shaped.target,
 					share: shaped.share,
 					curves: input.skeleton.curves,
-					...(input.runoff ? { runoff: input.runoff } : {}),
+					...(runoff
+						? {
+								runoff: {
+									data: runoff.data,
+									grid: gridOfShape(input.extent, runoff.width, runoff.height)
+								}
+							}
+						: {}),
 					deposition: input.params.deposition!
 				})
 			: undefined;
@@ -412,6 +441,8 @@ function finishHeight(
 	const regionMean = new Float32Array(siteCount);
 	const regionSum = new Float64Array(siteCount);
 	const regionCount = new Float64Array(siteCount);
+	// Cells of a cube-sphere are nearly equal, but not quite: each counts by its ground.
+	const sphere = grid instanceof CubeSphereGrid ? grid : undefined;
 	for (let i = 0; i < data.length; i++) {
 		const value = data[i]!;
 		if (value < min) min = value;
@@ -420,8 +451,9 @@ function finishHeight(
 		if (site < 0) continue;
 		if (value < regionMin[site]!) regionMin[site] = value;
 		if (value > regionMax[site]!) regionMax[site] = value;
-		regionSum[site] = regionSum[site]! + value;
-		regionCount[site] = regionCount[site]! + 1;
+		const counts = sphere ? sphere.areaKm2(i) : 1;
+		regionSum[site] = regionSum[site]! + value * counts;
+		regionCount[site] = regionCount[site]! + counts;
 	}
 
 	for (let i = 0; i < siteCount; i++) {
@@ -475,6 +507,9 @@ function* skeletonFor(input: HeightInput): RowSteps<PreparedSkeleton | undefined
 	});
 }
 
+/** Whether the world ends at its grid's edges. A planet's first and last rows are no frame. */
+const hasFrame = (grid: FieldGrid): boolean => grid instanceof LonLatGrid && !grid.wrapX;
+
 /** The land less its micro-relief, on a grid of half the resolution. */
 interface HalfLandGrid {
 	value: Float32Array;
@@ -497,12 +532,12 @@ function cutChannels(
 	data: Float32Array,
 	islands: Uint8Array,
 	mask: Float32Array,
-	grid: LonLatGrid
+	grid: FieldGrid
 ): void {
+	const framed = hasFrame(grid);
 	for (let i = 0; i < grid.cellCount; i++) {
 		if (islands[i] !== ISLAND_COASTAL) continue;
-		// A planet's first and last rows are no frame.
-		let cut = !grid.wrapX && atWorldEdge(grid, i);
+		let cut = framed && atWorldEdge(grid, i);
 		for (let d = 1; d <= 8 && !cut; d++) {
 			const j = grid.neighbour(i, d);
 			cut = j >= 0 && mask[j]! >= 0.5;
@@ -539,8 +574,9 @@ export function halfLandRows(
 	memo: Map<string, unknown>
 ): RowOutput {
 	const { mask, coast } = shared;
-	const grid = asLonLat(gridOf(shared.grid));
-	const { columns: width, rows: height, extent } = grid;
+	const grid = gridOf(shared.grid);
+	const { columns: width, rows: height } = grid;
+	const { extent } = shared.terrain;
 	const terrain = terrainFor(shared.terrain, memo);
 	const halfWidth = Math.ceil(width / 2);
 	const value = new Float32Array(halfWidth * (to - from));
@@ -552,21 +588,27 @@ export function halfLandRows(
 	// With coastal islands, the province is also wanted over the island band,
 	// a block's width beyond it so that reading it back bilinearly holds.
 	const bandReach = terrain.coastalAmount > 0 ? terrain.islandBand + 2 * grid.cellSize : -1;
-	const cell = (c: number, r: number): number => {
-		const col = grid.column(c);
-		return r < 0 || r >= height || col < 0 ? -1 : r * width + col;
+	// A cube-sphere's faces have an even number of cells to a side, so the
+	// blocks are the cells of one of half the size.
+	const halves = grid instanceof CubeSphereGrid ? cubeSphereGrid(halfWidth) : undefined;
+	const place: Position = [0, 0];
+	/** Whether a cell or one of its neighbours is land. */
+	const besideLand = (i: number): boolean => {
+		if (mask[i]! >= 0.5) return true;
+		const edge = grid.onEdge(i);
+		for (let d = 1; d <= 8; d++) {
+			const j = edge ? grid.edgeNeighbour(i, d) : i + grid.offsets[d]!;
+			if (j >= 0 && mask[j]! >= 0.5) return true;
+		}
+		return false;
 	};
 	for (let hr = from; hr < to; hr++) {
 		for (let hc = 0; hc < halfWidth; hc++) {
 			// Only blocks within a cell of land are read.
 			let near = false;
-			for (let r = 2 * hr - 1; r <= 2 * hr + 2 && !near; r++) {
-				for (let c = 2 * hc - 1; c <= 2 * hc + 2; c++) {
-					const i = cell(c, r);
-					if (i >= 0 && mask[i]! >= 0.5) {
-						near = true;
-						break;
-					}
+			for (let r = 2 * hr; r <= 2 * hr + 1 && r < height && !near; r++) {
+				for (let c = 2 * hc; c <= 2 * hc + 1 && c < width && !near; c++) {
+					near = besideLand(r * width + c);
 				}
 			}
 			if (!near && bandReach < 0) continue;
@@ -586,8 +628,9 @@ export function halfLandRows(
 					n++;
 				}
 			}
-			const x = extent.minX + (Math.min(2 * hc + 1, width - 0.5) / width) * worldWidth;
-			const y = extent.minY + (Math.min(2 * hr + 1, height - 0.5) / height) * worldHeight;
+			let x = extent.minX + (Math.min(2 * hc + 1, width - 0.5) / width) * worldWidth;
+			let y = extent.minY + (Math.min(2 * hr + 1, height - 0.5) / height) * worldHeight;
+			if (halves) [x, y] = halves.lonLatOf(hr * halfWidth + hc, place);
 			const k = (hr - from) * halfWidth + hc;
 			if (!near) {
 				// At sea in the island band: its province alone, the land 0.
@@ -604,7 +647,7 @@ export function halfLandRows(
 }
 
 /** Reads a half-resolution grid bilinearly at the cells of the full grid. */
-function halfReader(half: HalfLandGrid, grid: LonLatGrid): HalfResolutionLand {
+function halfReader(half: HalfLandGrid, grid: FieldGrid): HalfResolutionLand {
 	const at = newLocated();
 	let located = -1;
 	const read = (data: Float32Array, i: number): number => {

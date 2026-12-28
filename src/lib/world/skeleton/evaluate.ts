@@ -9,7 +9,24 @@ import { smoothstep as sharedSmoothstep } from '../generation/noise.js';
 import type { CurveSet, SkeletonCurves } from './curves.js';
 import { valueNoise2 as sharedNoise2, valueNoise3 as sharedNoise3 } from './valueNoise.js';
 import { hashInts } from './hash.js';
+import { groundKm } from './graph.js';
 import { hypot as sharedHypot } from '../geometry/hypot.js';
+import { onCubeSphere } from '../model/planetGrid.js';
+import {
+	anyInBounds,
+	buildFaceIndex,
+	chordKm,
+	eastOn,
+	faceBucket,
+	northOn,
+	onMap,
+	placeOf,
+	planeAt,
+	RADIUS_KM as RADIUS_KM_SHARED,
+	setOnGround,
+	underPlane
+} from './space.js';
+import type { FaceIndex, Place, Places, Plane } from './space.js';
 
 /**
  * Elevation from the skeleton: the mountain-lab model in world units.
@@ -20,6 +37,11 @@ import { hypot as sharedHypot } from '../geometry/hypot.js';
  * wins. All lengths are in km. The lab's square is about 47 km across: its
  * trunk, a 0.022-wide floor and 0.19-wide walls, is a valley draining about
  * 2,000 km² with a 1 km floor half-width and 9 km walls.
+ *
+ * On a map, distances are taken in the plane, a degree of longitude as long
+ * as it is at the query. On a planet's cube-sphere they are taken in space
+ * instead (`space.ts`), and every span's finer tributaries grow on a plane
+ * of their own that touches the ground there.
  */
 
 // Imports read once into module constants: hot loops then do not go through
@@ -29,10 +51,13 @@ const valueNoise2 = sharedNoise2;
 const valueNoise3 = sharedNoise3;
 const smoothstep = sharedSmoothstep;
 const hypot = sharedHypot;
+const RADIUS_KM = RADIUS_KM_SHARED;
 
 /** The lab's unit square, in km. */
 export const LAB_KM = 47;
 const EARTH_RADIUS_KM = 6371;
+/** From where noise is read to where distances are taken. */
+const POINT_TO_PLACE = RADIUS_KM / EARTH_RADIUS_KM;
 
 /**
  * Hydraulic geometry: floor half-width and wall width of a valley draining
@@ -170,8 +195,11 @@ export interface Polylines {
 	floor?: Float32Array;
 	wall?: Float32Array;
 	glacial?: Float32Array;
+	/** On a cube-sphere: the samples' places in space. */
+	space?: Places;
 	spans: Spans;
-	index: BucketIndex;
+	/** By rows of latitude, or on a cube-sphere by its faces. */
+	index: BucketIndex | FaceIndex;
 	/** Valleys only: per span, the range of what its cross-section is read from. */
 	spanBounds?: SpanBounds;
 }
@@ -198,10 +226,13 @@ interface Spans {
 	first: Int32Array;
 	last: Int32Array;
 	curve: Int32Array;
+	/** Their boxes on the map; empty on a cube-sphere. */
 	minX: Float64Array;
 	maxX: Float64Array;
 	minY: Float64Array;
 	maxY: Float64Array;
+	/** On a cube-sphere, balls round the samples instead: x, y, z and radius, km. */
+	balls?: Float64Array;
 	/** How far from the span its curve reaches, km. */
 	reach: Float32Array;
 }
@@ -217,8 +248,10 @@ interface Scratch {
 	bestSegment: Int32Array;
 	bestT: Float64Array;
 	bestQx: Float64Array;
-	/** The spans whose finer tributaries may reach the query. */
+	/** The spans whose finer tributaries may reach the query, and the query among each one's. */
 	tributarySpans: Int32Array;
+	tributaryX: Float64Array;
+	tributaryY: Float64Array;
 	/** The valleys within reach, nearest first, by their place in `touched`. */
 	order: Int32Array;
 	/** Per valley, its first candidate span; per candidate, the valley's next one (-1: none). */
@@ -257,7 +290,7 @@ export function* prepareSkeletonSteps(
 	for (let c = 0; c < valleyCount; c++) {
 		valleyBasin[c] = 0.5 + 0.5 * valueNoise2(0.37, 2.1, v.salt[c]! ^ seedWord);
 	}
-	const look = { globe, seedWord, variation, labKm };
+	const look = { globe, onSphere: onCubeSphere(extent), seedWord, variation, labKm };
 	const valleys = yield* samplePolylines(plainSet(v), extent, look, {
 		area: v.area,
 		glacial: v.glacial,
@@ -293,6 +326,8 @@ export function* prepareSkeletonSteps(
 			bestT: new Float64Array(largest),
 			bestQx: new Float64Array(largest),
 			tributarySpans: new Int32Array(largestBucket),
+			tributaryX: new Float64Array(largestBucket),
+			tributaryY: new Float64Array(largestBucket),
 			order: new Int32Array(largest),
 			firstCandidate: new Int32Array(largest),
 			nextCandidate: new Int32Array(largestBucket),
@@ -340,6 +375,8 @@ interface ValleyTraits {
 /** What every curve is drawn with. */
 interface CurveLook {
 	globe: boolean;
+	/** Whether they are drawn in space, on a cube-sphere, instead of on the map. */
+	onSphere: boolean;
 	seedWord: number;
 	variation: number;
 	labKm: number;
@@ -399,6 +436,9 @@ export function sampleCurves(shared: SampleCurvesShared, from: number, to: numbe
 		glacial: new Float32Array(count)
 	};
 	if (!valley) reach.fill(RIDGE_REACH * labKm);
+	const space: Places | undefined = shared.onSphere
+		? { x: new Float64Array(count), y: new Float64Array(count), z: new Float64Array(count) }
+		: undefined;
 	const p = [0, 0, 0];
 	for (let c = from; c < to; c++) {
 		const head = set.offsets[c]!;
@@ -414,17 +454,28 @@ export function sampleCurves(shared: SampleCurvesShared, from: number, to: numbe
 			const rise = set.z[a + 1]! - set.z[a]!;
 			for (let k = 0; k < m; k++, at++) {
 				const t = k / m;
-				x[at] = catmullRom(px[before]!, px[a]!, px[a + 1]!, px[after]!, t);
-				y[at] = catmullRom(set.y[before]!, set.y[a]!, set.y[a + 1]!, set.y[after]!, t);
+				if (!space) {
+					x[at] = catmullRom(px[before]!, px[a]!, px[a + 1]!, px[after]!, t);
+					y[at] = catmullRom(set.y[before]!, set.y[a]!, set.y[a + 1]!, set.y[after]!, t);
+				}
 				z[at] = set.z[a]! + rise * t;
 			}
 		}
-		x[last] = px[tail]!;
-		y[last] = set.y[tail]!;
 		z[last] = set.z[tail]!;
+		if (space) {
+			drawInSpace(shared, c, space, first);
+			let near = set.x[head]!;
+			for (let j = first; j <= last; j++) {
+				[x[j], y[j]] = onMap(space.x[j]!, space.y[j]!, space.z[j]!, near);
+				near = x[j]!;
+			}
+		} else {
+			x[last] = px[tail]!;
+			y[last] = set.y[tail]!;
+		}
 
 		// Bends: along the normal, tapering to nothing at every anchor (lab §4).
-		if (variation > 0) {
+		if (variation > 0 && !space) {
 			const salt = set.salt[c]! ^ seedWord;
 			let distance = 0;
 			// The place before the bend of the sample before, and of this one.
@@ -466,8 +517,12 @@ export function sampleCurves(shared: SampleCurvesShared, from: number, to: numbe
 
 		let distance = 0;
 		for (let j = first + 1; j <= last; j++) {
-			const kx = KM_PER_DEGREE * Math.cos((((y[j]! + y[j - 1]!) / 2) * Math.PI) / 180);
-			distance += hypot((x[j]! - x[j - 1]!) * kx, (y[j]! - y[j - 1]!) * KM_PER_DEGREE);
+			if (space) {
+				distance += chordKm(space, j - 1, j);
+			} else {
+				const kx = KM_PER_DEGREE * Math.cos((((y[j]! + y[j - 1]!) / 2) * Math.PI) / 180);
+				distance += hypot((x[j]! - x[j - 1]!) * kx, (y[j]! - y[j - 1]!) * KM_PER_DEGREE);
+			}
 			along[j] = distance;
 		}
 		if (!valley) continue;
@@ -507,7 +562,105 @@ export function sampleCurves(shared: SampleCurvesShared, from: number, to: numbe
 			}
 		}
 	}
-	return { x, y, z, along, reach, ...valley };
+	return {
+		x,
+		y,
+		z,
+		along,
+		reach,
+		...valley,
+		...(space && { spaceX: space.x, spaceY: space.y, spaceZ: space.z })
+	};
+}
+
+/**
+ * Curve `c`'s samples in space, from entry `first` of `out` on: the spline
+ * through its anchors' places, bent as on the map, along the ground.
+ */
+function drawInSpace(shared: SampleCurvesShared, c: number, out: Places, first: number): void {
+	const { set, spanSamples, variation, seedWord, labKm } = shared;
+	const head = set.offsets[c]!;
+	const tail = set.offsets[c + 1]! - 1;
+	const anchors: Places = {
+		x: new Float64Array(tail - head + 1),
+		y: new Float64Array(tail - head + 1),
+		z: new Float64Array(tail - head + 1)
+	};
+	const place: Place = [0, 0, 0];
+	for (let a = head; a <= tail; a++) {
+		[anchors.x[a - head], anchors.y[a - head], anchors.z[a - head]] = placeOf(
+			set.x[a]!,
+			set.y[a]!,
+			place
+		);
+	}
+	const spline = (values: Float64Array, a: number, t: number): number =>
+		catmullRom(
+			values[Math.max(0, a - 1)]!,
+			values[a]!,
+			values[a + 1]!,
+			values[Math.min(tail - head, a + 2)]!,
+			t
+		);
+	let at = first;
+	for (let a = 0; a < tail - head; a++) {
+		const m = spanSamples[head + a]!;
+		for (let k = 0; k < m; k++, at++) {
+			const t = k / m;
+			setOnGround(
+				out,
+				at,
+				spline(anchors.x, a, t),
+				spline(anchors.y, a, t),
+				spline(anchors.z, a, t)
+			);
+		}
+	}
+	const end = tail - head;
+	setOnGround(out, at, anchors.x[end]!, anchors.y[end]!, anchors.z[end]!);
+	if (!(variation > 0)) return;
+
+	// Bends: along the normal, tapering to nothing at every anchor (lab §4).
+	const salt = set.salt[c]! ^ seedWord;
+	let distance = 0;
+	// The place before the bend of the sample before, and of this one.
+	let wx = out.x[first]!;
+	let wy = out.y[first]!;
+	let wz = out.z[first]!;
+	at = first;
+	for (let a = 0; a < tail - head; a++) {
+		const m = spanSamples[head + a]!;
+		const scale = Math.min(0.23 * labKm, chordKm(anchors, a, a + 1));
+		for (let k = 0; k < m; k++, at++) {
+			const cx = out.x[at]!;
+			const cy = out.y[at]!;
+			const cz = out.z[at]!;
+			distance += Math.sqrt((cx - wx) ** 2 + (cy - wy) ** 2 + (cz - wz) ** 2);
+			if (k > 0) {
+				const tx = out.x[at + 1]! - wx;
+				const ty = out.y[at + 1]! - wy;
+				const tz = out.z[at + 1]! - wz;
+				// To the left along the ground: up times the way it runs.
+				const nx = cy * tz - cz * ty;
+				const ny = cz * tx - cx * tz;
+				const nz = cx * ty - cy * tx;
+				const length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+				if (!(length < 1e-9 * RADIUS_KM)) {
+					const taper = Math.sin((Math.PI * k) / m) ** 2;
+					const d = distance / labKm;
+					const bends =
+						0.13 * valueNoise2(d * 13, 1.3, salt) +
+						0.04 * valueNoise2(d * 33, 3.8, salt) +
+						0.012 * valueNoise2(d * 69, 6.1, salt);
+					const offset = (variation * taper * scale * bends) / length;
+					setOnGround(out, at, cx + nx * offset, cy + ny * offset, cz + nz * offset);
+				}
+			}
+			wx = cx;
+			wy = cy;
+			wz = cz;
+		}
+	}
 }
 
 function* samplePolylines(
@@ -516,7 +669,11 @@ function* samplePolylines(
 	look: CurveLook,
 	traits?: ValleyTraits
 ): RowSteps<Polylines> {
-	const { globe, labKm } = look;
+	const { globe, onSphere, labKm } = look;
+	const ends: [Place, Place] = [
+		[0, 0, 0],
+		[0, 0, 0]
+	];
 	const curveCount = set.offsets.length - 1;
 	const curveFirst = new Int32Array(curveCount + 1);
 	// How many samples each span between two anchors takes.
@@ -541,7 +698,15 @@ function* samplePolylines(
 			const by = set.y[a]!;
 			const cy = set.y[a + 1]!;
 			const kx = KM_PER_DEGREE * Math.cos((((by + cy) / 2) * Math.PI) / 180);
-			const spanKm = hypot((px[a + 1]! - px[a]!) * kx, (cy - by) * KM_PER_DEGREE);
+			let spanKm = hypot((px[a + 1]! - px[a]!) * kx, (cy - by) * KM_PER_DEGREE);
+			if (onSphere) {
+				const [from, to] = ends;
+				placeOf(set.x[a]!, by, from);
+				placeOf(set.x[a + 1]!, cy, to);
+				spanKm = Math.sqrt(
+					(to[0] - from[0]) ** 2 + (to[1] - from[1]) ** 2 + (to[2] - from[2]) ** 2
+				);
+			}
 			let step = leastStep;
 			if (traits) {
 				const area = Math.exp(Math.log(Math.max(1e-3, traits.area[a]!)));
@@ -582,8 +747,17 @@ function* samplePolylines(
 		y,
 		z,
 		along: samples.along as Float32Array,
+		...(onSphere
+			? {
+					space: {
+						x: samples.spaceX as Float64Array,
+						y: samples.spaceY as Float64Array,
+						z: samples.spaceZ as Float64Array
+					}
+				}
+			: {}),
 		spans: undefined as unknown as Spans,
-		index: undefined as unknown as BucketIndex
+		index: undefined as unknown as Polylines['index']
 	};
 	if (traits) {
 		polylines.head = samples.head as Float32Array;
@@ -627,13 +801,24 @@ function* samplePolylines(
 		first: chunkFirst,
 		last: chunkLast,
 		curve: chunkCurve,
-		minX: new Float64Array(spanCount),
-		maxX: new Float64Array(spanCount),
-		minY: new Float64Array(spanCount),
-		maxY: new Float64Array(spanCount),
+		minX: new Float64Array(onSphere ? 0 : spanCount),
+		maxX: new Float64Array(onSphere ? 0 : spanCount),
+		minY: new Float64Array(onSphere ? 0 : spanCount),
+		maxY: new Float64Array(onSphere ? 0 : spanCount),
 		reach: new Float32Array(spanCount)
 	};
-	for (let s = 0; s < spanCount; s++) {
+	const { space } = polylines;
+	if (space) {
+		spans.balls = ballsRound(space, spans);
+		for (let s = 0; s < spanCount; s++) {
+			let reach = 0;
+			for (let j = spans.first[s]!; j <= spans.last[s]!; j++) {
+				reach = Math.max(reach, reachOfSample[j]!);
+			}
+			spans.reach[s] = reach;
+		}
+	}
+	for (let s = 0; s < spanCount && !space; s++) {
 		let minX = Infinity;
 		let maxX = -Infinity;
 		let minY = Infinity;
@@ -682,8 +867,36 @@ function* samplePolylines(
 		}
 		polylines.spanBounds = bounds;
 	}
-	polylines.index = buildIndex(extent, globe, spans, BUCKET_KM * (labKm / LAB_KM));
+	const bucketKm = BUCKET_KM * (labKm / LAB_KM);
+	polylines.index = spans.balls
+		? buildFaceIndex(spans.balls, spans.reach, bucketKm)
+		: buildIndex(extent, globe, spans, bucketKm);
 	return polylines;
+}
+
+/** A ball round each span's samples: `Spans.balls`. */
+function ballsRound(space: Places, spans: Spans): Float64Array {
+	const balls = new Float64Array(4 * spans.count);
+	for (let s = 0; s < spans.count; s++) {
+		const first = spans.first[s]!;
+		const last = spans.last[s]!;
+		const x = (space.x[first]! + space.x[last]!) / 2;
+		const y = (space.y[first]! + space.y[last]!) / 2;
+		const z = (space.z[first]! + space.z[last]!) / 2;
+		let radius2 = 0;
+		for (let j = first; j <= last; j++) {
+			radius2 = Math.max(
+				radius2,
+				(space.x[j]! - x) ** 2 + (space.y[j]! - y) ** 2 + (space.z[j]! - z) ** 2
+			);
+		}
+		balls[4 * s] = x;
+		balls[4 * s + 1] = y;
+		balls[4 * s + 2] = z;
+		// A millimetre wider, so that no rounding puts a sample outside it.
+		balls[4 * s + 3] = Math.sqrt(radius2) + 1e-6;
+	}
+	return balls;
 }
 
 function interpolate(data: Float32Array, j: number, t: number): number {
@@ -833,7 +1046,7 @@ function buildIndex(
 	return index;
 }
 
-function fullestBucket(index: BucketIndex): number {
+function fullestBucket(index: BucketIndex | FaceIndex): number {
 	let most = 0;
 	for (let b = 0; b + 1 < index.starts.length; b++) {
 		most = Math.max(most, index.starts[b + 1]! - index.starts[b]!);
@@ -855,7 +1068,11 @@ function bucketAt(index: BucketIndex, x: number, y: number): number {
 /** Whether any valley or ridge reaches into the bounds: tiles outside can skip the skeleton. */
 export function skeletonWithin(prepared: PreparedSkeleton, bounds: WorldExtent): boolean {
 	for (const lines of [prepared.valleys, prepared.ridges]) {
-		const index = lines.index;
+		if (lines.space) {
+			if (anyInBounds(lines.index as FaceIndex, bounds)) return true;
+			continue;
+		}
+		const index = lines.index as BucketIndex;
 		const r0 = Math.max(0, Math.floor((bounds.minY - index.minY) / index.rowHeight));
 		const r1 = Math.min(index.rows - 1, Math.floor((bounds.maxY - index.minY) / index.rowHeight));
 		for (let r = r0; r <= r1; r++) {
@@ -876,6 +1093,93 @@ export function skeletonWithin(prepared: PreparedSkeleton, bounds: WorldExtent):
 		}
 	}
 	return false;
+}
+
+// --- Distances in space -----------------------------------------------------
+
+/** The squared distance from a place to a span's ball, `boxes[at]` on, km²: Infinity beyond its reach. */
+function ballDistance2(
+	boxes: Float64Array,
+	at: number,
+	reach: number,
+	x: number,
+	y: number,
+	z: number
+): number {
+	const dx = boxes[at]! - x;
+	const dy = boxes[at + 1]! - y;
+	const dz = boxes[at + 2]! - z;
+	const radius = boxes[at + 3]!;
+	const d2 = dx * dx + dy * dy + dz * dz;
+	const farthest = radius + reach;
+	if (d2 > farthest * farthest) return Infinity;
+	if (d2 <= radius * radius) return 0;
+	const outside = Math.sqrt(d2) - radius;
+	return outside * outside;
+}
+
+/** The squared distance from a place to sample `j`, km². */
+function sampleDistance2(space: Places, j: number, x: number, y: number, z: number): number {
+	const dx = space.x[j]! - x;
+	const dy = space.y[j]! - y;
+	const dz = space.z[j]! - z;
+	return dx * dx + dy * dy + dz * dz;
+}
+
+/** How far along its segment the nearest point lies, at the last `segmentDistance2`. */
+let spaceT = 0;
+
+/** The squared distance from a place to the segment from sample `j` on, km². */
+function segmentDistance2(space: Places, j: number, x: number, y: number, z: number): number {
+	const ax = space.x[j]! - x;
+	const ay = space.y[j]! - y;
+	const az = space.z[j]! - z;
+	const sx = space.x[j + 1]! - x - ax;
+	const sy = space.y[j + 1]! - y - ay;
+	const sz = space.z[j + 1]! - z - az;
+	const length2 = sx * sx + sy * sy + sz * sz;
+	let t = length2 > 0 ? -(ax * sx + ay * sy + az * sz) / length2 : 0;
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	spaceT = t;
+	const px = ax + t * sx;
+	const py = ay + t * sy;
+	const pz = az + t * sz;
+	return px * px + py * py + pz * pz;
+}
+
+/**
+ * How far to the left of a curve a place lies, km: `t` along segment `j` of
+ * samples `first` to `last`, as `lateralOnMap` measures it.
+ */
+function lateralInSpace(
+	space: Places,
+	first: number,
+	last: number,
+	j: number,
+	t: number,
+	x: number,
+	y: number,
+	z: number
+): number {
+	const a0 = j > first ? j - 1 : j;
+	const b1 = j + 2 <= last ? j + 2 : j + 1;
+	const ax = space.x[j + 1]! - space.x[a0]!;
+	const ay = space.y[j + 1]! - space.y[a0]!;
+	const az = space.z[j + 1]! - space.z[a0]!;
+	const bx = space.x[b1]! - space.x[j]!;
+	const by = space.y[b1]! - space.y[j]!;
+	const bz = space.z[b1]! - space.z[j]!;
+	const al = (1 - t) / (Math.sqrt(ax * ax + ay * ay + az * az) || 1);
+	const bl = t / (Math.sqrt(bx * bx + by * by + bz * bz) || 1);
+	const tx = ax * al + bx * bl;
+	const ty = ay * al + by * bl;
+	const tz = az * al + bz * bl;
+	const rx = x - (space.x[j]! + (space.x[j + 1]! - space.x[j]!) * t);
+	const ry = y - (space.y[j]! + (space.y[j + 1]! - space.y[j]!) * t);
+	const rz = z - (space.z[j]! + (space.z[j + 1]! - space.z[j]!) * t);
+	const tangent = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
+	const up = x * (ty * rz - tz * ry) + y * (tz * rx - tx * rz) + z * (tx * ry - ty * rx);
+	return up / (tangent * RADIUS_KM);
 }
 
 // --- The elevation ----------------------------------------------------------
@@ -995,7 +1299,14 @@ function highGround(
 	const { variation, seedWord, labKm } = prepared;
 
 	// The high ground: the crests near ridges, a share of them far away.
-	const ridge = nearestRidge(prepared, x, y, kx);
+	const ridge = prepared.ridges.space
+		? nearestRidgeInSpace(
+				prepared,
+				point[0]! * POINT_TO_PLACE,
+				point[1]! * POINT_TO_PLACE,
+				point[2]! * POINT_TO_PLACE
+			)
+		: nearestRidge(prepared, x, y, kx);
 	lastRidge2 = ridge.distance2;
 	const spread = RIDGE_SPREAD * labKm * labKm;
 	const crest = 1 + variation * 0.48 * noiseAt(point, 8 / labKm, seedWord + 179);
@@ -1056,7 +1367,14 @@ function carve(
 	lastBlend = 1;
 	lastBed = -Infinity;
 	lastChannel = 0;
-	const bucket = bucketAt(lines.index, x, y);
+	// On a cube-sphere, the query's place.
+	const { space } = lines;
+	const sx0 = point[0]! * POINT_TO_PLACE;
+	const sy0 = point[1]! * POINT_TO_PLACE;
+	const sz0 = point[2]! * POINT_TO_PLACE;
+	const bucket = space
+		? faceBucket((lines.index as FaceIndex).size, sx0, sy0, sz0)
+		: bucketAt(lines.index as BucketIndex, x, y);
 	if (bucket < 0) return high;
 	const scratch = prepared.scratch;
 	const query = ++scratch.query;
@@ -1071,13 +1389,18 @@ function carve(
 	const globe = prepared.globe;
 	for (let k = index.starts[bucket]!; k < index.starts[bucket + 1]!; k++) {
 		const at = k * ITEM_FIELDS;
-		const minX = boxes[at]!;
-		const maxX = boxes[at + 1]!;
-		const qx = globe ? frameOf(minX, maxX, x) : x;
-		const ex = Math.max(0, minX - qx, qx - maxX) * kx;
-		const ey = Math.max(0, boxes[at + 2]! - y, y - boxes[at + 3]!) * KM_PER_DEGREE;
-		const box = ex * ex + ey * ey;
 		const reach = boxes[at + 4]!;
+		let box: number;
+		if (space) {
+			box = ballDistance2(boxes, at, reach, sx0, sy0, sz0);
+		} else {
+			const minX = boxes[at]!;
+			const maxX = boxes[at + 1]!;
+			const qx = globe ? frameOf(minX, maxX, x) : x;
+			const ex = Math.max(0, minX - qx, qx - maxX) * kx;
+			const ey = Math.max(0, boxes[at + 2]! - y, y - boxes[at + 3]!) * KM_PER_DEGREE;
+			box = ex * ex + ey * ey;
+		}
 		if (box > reach * reach) continue;
 		const s = index.items[k]!;
 		const c = spans.curve[s]!;
@@ -1166,9 +1489,17 @@ function carve(
 		let bound = Infinity;
 		for (let q = scratch.headCandidate[c]!; q >= 0; q = scratch.laterCandidate[q]!) {
 			const s = scratch.candidates[q]!;
-			const qx = frameX(prepared, spans, s, x);
 			const j = spans.first[s]!;
 			const l = spans.last[s]!;
+			if (space) {
+				bound = Math.min(
+					bound,
+					sampleDistance2(space, j, sx0, sy0, sz0),
+					sampleDistance2(space, l, sx0, sy0, sz0)
+				);
+				continue;
+			}
+			const qx = frameX(prepared, spans, s, x);
 			const dx = (lx[j]! - qx) * kx;
 			const dy = (ly[j]! - y) * KM_PER_DEGREE;
 			const ex2 = (lx[l]! - qx) * kx;
@@ -1180,6 +1511,17 @@ function carve(
 			const s = scratch.candidates[q]!;
 			const box = scratch.candidateBox[q]!;
 			if (box > bound || box >= scratch.bestD2[c]!) continue;
+			if (space) {
+				for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+					const d2 = segmentDistance2(space, j, sx0, sy0, sz0);
+					if (d2 < scratch.bestD2[c]!) {
+						scratch.bestD2[c] = d2;
+						scratch.bestSegment[c] = j;
+						scratch.bestT[c] = spaceT;
+					}
+				}
+				continue;
+			}
 			const qx = frameX(prepared, spans, s, x);
 			for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
 				const ax = (lx[j]! - qx) * kx;
@@ -1245,9 +1587,21 @@ function carve(
 			for (let q = scratch.firstCandidate[c]!; q >= 0; q = scratch.nextCandidate[q]!) {
 				if (scratch.candidateBox[q]! > limit2) continue;
 				const s = scratch.candidates[q]!;
-				const qx = frameX(prepared, spans, s, x);
 				const reach = spans.reach[s]!;
 				const reach2 = reach * reach;
+				if (space) {
+					for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+						const d2 = segmentDistance2(space, j, sx0, sy0, sz0);
+						if (d2 > limit2 || d2 >= reach2) continue;
+						const dj = Math.sqrt(d2);
+						let weight = easeWeight(dj, d, span);
+						if (dj > 0.8 * reach) weight *= 1 - smoothstep(0.8 * reach, reach, dj);
+						weights += weight;
+						place += weight * (j + spaceT);
+					}
+					continue;
+				}
+				const qx = frameX(prepared, spans, s, x);
 				for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
 					const ax = (lx[j]! - qx) * kx;
 					const ay = (ly[j]! - y) * KM_PER_DEGREE;
@@ -1275,16 +1629,18 @@ function carve(
 				scratch.bestT[c] = Math.min(1, at - j);
 			}
 		}
+		const first = lines.curveFirst[c]!;
+		const last = lines.curveFirst[c + 1]! - 1;
+		const segment = scratch.bestSegment[c]!;
+		const t = scratch.bestT[c]!;
 		const value = valleyValue(
 			prepared,
 			lines,
-			lines.curveFirst[c]!,
-			lines.curveFirst[c + 1]! - 1,
-			scratch.bestSegment[c]!,
-			scratch.bestT[c]!,
-			scratch.bestQx[c]!,
-			y,
-			kx,
+			segment,
+			t,
+			space
+				? lateralInSpace(space, first, last, segment, t, sx0, sy0, sz0)
+				: lateralOnMap(lines, first, last, segment, t, scratch.bestQx[c]!, y, kx),
 			d,
 			prepared.valleyOrder[c]!,
 			prepared.valleyBasin[c]!,
@@ -1457,12 +1813,10 @@ interface ValleyLines {
 }
 
 /**
- * The high ground carved by one valley at a query `d` km from it, whose
- * place is `t` along segment `j` of samples `first` to `last`: the lab's
- * cross-section. Beyond its walls, the high ground itself.
+ * How far to the left of a curve a query lies, km: its place is `t` along
+ * segment `j` of samples `first` to `last`.
  */
-function valleyValue(
-	prepared: PreparedSkeleton,
+function lateralOnMap(
 	lines: ValleyLines,
 	first: number,
 	last: number,
@@ -1470,19 +1824,10 @@ function valleyValue(
 	t: number,
 	qx: number,
 	y: number,
-	kx: number,
-	d: number,
-	order: number,
-	basin: number,
-	salt: number,
-	high: number,
-	roughness: number,
-	sideNoise: number,
-	floorNoise: number
+	kx: number
 ): number {
 	const lx = lines.x;
 	const ly = lines.y;
-	const w = interpolate(lines.floor!, j, t) * roughness;
 	// The direction there, turning smoothly through each sample: the
 	// directions at both ends of the segment, eased between.
 	const a0 = j > first ? j - 1 : j;
@@ -1503,7 +1848,30 @@ function valleyValue(
 	const rx = (qx - (lx[j]! + (lx[j + 1]! - lx[j]!) * t)) * kx;
 	const ry = (y - (ly[j]! + (ly[j + 1]! - ly[j]!) * t)) * KM_PER_DEGREE;
 	const tangent = Math.sqrt(tx * tx + ty * ty) || 1;
-	const lateral = (tx * ry - ty * rx) / tangent;
+	return (tx * ry - ty * rx) / tangent;
+}
+
+/**
+ * The high ground carved by one valley at a query `d` km from it and
+ * `lateral` km to its left, whose place is `t` along segment `j`: the lab's
+ * cross-section. Beyond its walls, the high ground itself.
+ */
+function valleyValue(
+	prepared: PreparedSkeleton,
+	lines: ValleyLines,
+	j: number,
+	t: number,
+	lateral: number,
+	d: number,
+	order: number,
+	basin: number,
+	salt: number,
+	high: number,
+	roughness: number,
+	sideNoise: number,
+	floorNoise: number
+): number {
+	const w = interpolate(lines.floor!, j, t) * roughness;
 	// The side, eased from one wall to the other across the floor, so that
 	// beyond a valley's ends, where the sides meet, nothing jumps.
 	let side = Math.max(-1, Math.min(1, lateral / Math.max(w, 0.2)));
@@ -1565,6 +1933,85 @@ function frameOf(minX: number, maxX: number, x: number): number {
 }
 
 const ridgeResult = { distance2: Infinity, z: 0, dx: 0, dy: 0 };
+/** The nearest point of the ridges at the last `nearestRidgeInSpace`, where there is one. */
+const ridgePlace: Place = [0, 0, 0];
+
+/** `nearestRidge` from a place in space: its `ridgePlace` tells which way the ridge lies. */
+function nearestRidgeInSpace(
+	prepared: PreparedSkeleton,
+	x: number,
+	y: number,
+	z: number
+): typeof ridgeResult {
+	ridgeResult.distance2 = Infinity;
+	ridgeResult.z = 0;
+	const lines = prepared.ridges;
+	const space = lines.space!;
+	const { spans } = lines;
+	const index = lines.index as FaceIndex;
+	const scratch = prepared.scratch;
+	const bucket = faceBucket(index.size, x, y, z);
+	let bound = Infinity;
+	let candidates = 0;
+	const boxes = index.itemBoxes;
+	for (let k = index.starts[bucket]!; k < index.starts[bucket + 1]!; k++) {
+		const at = k * ITEM_FIELDS;
+		const reach = boxes[at + 4]!;
+		const box = ballDistance2(boxes, at, reach, x, y, z);
+		if (box > reach * reach) continue;
+		const s = index.items[k]!;
+		bound = Math.min(
+			bound,
+			sampleDistance2(space, spans.first[s]!, x, y, z),
+			sampleDistance2(space, spans.last[s]!, x, y, z)
+		);
+		scratch.candidates[candidates] = s;
+		scratch.candidateBox[candidates++] = box;
+	}
+	let best = Infinity;
+	let bestJ = -1;
+	let bestT = 0;
+	for (let k = 0; k < candidates; k++) {
+		if (scratch.candidateBox[k]! > bound || scratch.candidateBox[k]! >= best) continue;
+		const s = scratch.candidates[k]!;
+		const reach = spans.reach[s]!;
+		for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+			const d2 = segmentDistance2(space, j, x, y, z);
+			if (d2 < best && d2 <= reach * reach) {
+				best = d2;
+				bestJ = j;
+				bestT = spaceT;
+			}
+		}
+	}
+	if (bestJ < 0) return ridgeResult;
+	ridgeResult.distance2 = best;
+	ridgePlace[0] = space.x[bestJ]! + (space.x[bestJ + 1]! - space.x[bestJ]!) * bestT;
+	ridgePlace[1] = space.y[bestJ]! + (space.y[bestJ + 1]! - space.y[bestJ]!) * bestT;
+	ridgePlace[2] = space.z[bestJ]! + (space.z[bestJ + 1]! - space.z[bestJ]!) * bestT;
+	// The crest's height, eased as on the map.
+	const d = Math.sqrt(best);
+	const span = PLACE_EASE * d + PLACE_EASE_MIN_KM;
+	const limit = d + span;
+	let weights = 0;
+	let height = 0;
+	for (let k = 0; k < candidates; k++) {
+		if (scratch.candidateBox[k]! > limit * limit) continue;
+		const s = scratch.candidates[k]!;
+		const reach = spans.reach[s]!;
+		for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+			const d2 = segmentDistance2(space, j, x, y, z);
+			if (d2 > limit * limit || d2 >= reach * reach) continue;
+			const dj = Math.sqrt(d2);
+			const weight = easeWeight(dj, d, span) * (1 - smoothstep(0.8 * reach, reach, dj));
+			weights += weight;
+			height += weight * (lines.z[j]! + (lines.z[j + 1]! - lines.z[j]!) * spaceT);
+		}
+	}
+	if (weights > 0) ridgeResult.z = height / weights;
+	else ridgeResult.distance2 = Infinity;
+	return ridgeResult;
+}
 
 function nearestRidge(
 	prepared: PreparedSkeleton,
@@ -1575,7 +2022,7 @@ function nearestRidge(
 	ridgeResult.distance2 = Infinity;
 	ridgeResult.z = 0;
 	const lines = prepared.ridges;
-	const bucket = bucketAt(lines.index, x, y);
+	const bucket = bucketAt(lines.index as BucketIndex, x, y);
 	if (bucket < 0) return ridgeResult;
 	const { spans, index } = lines;
 	const scratch = prepared.scratch;
@@ -1732,6 +2179,7 @@ export interface Tributaries {
 	depth: number;
 	/** Curve `q` holds samples `curveFirst[q]` to `curveFirst[q + 1] - 1`, from its mouth up. */
 	curveFirst: Int32Array;
+	/** Longitude and latitude; on a cube-sphere, positions on the span's own plane (`Plane`). */
 	x: Float64Array;
 	y: Float64Array;
 	z: Float32Array;
@@ -1998,6 +2446,76 @@ function emptyGrown(): Grown {
 	};
 }
 
+/**
+ * The plane span `s`'s finer tributaries grow on, on a cube-sphere: what is
+ * written for a map then holds for them as it stands, wherever the span is.
+ */
+function planeOf(prepared: PreparedSkeleton, s: number): Plane | undefined {
+	const { space, spans } = prepared.valleys;
+	return space && planeAt(space, (spans.first[s]! + spans.last[s]!) >> 1);
+}
+
+const growingPlace: Place = [0, 0, 0];
+
+/** `nearestRidge` where tributaries grow. */
+function ridgeNear(
+	prepared: PreparedSkeleton,
+	plane: Plane | undefined,
+	x: number,
+	y: number,
+	kx: number
+): typeof ridgeResult {
+	if (!plane) return nearestRidge(prepared, x, y, kx);
+	const [px, py, pz] = underPlane(plane, x, y, growingPlace);
+	const ridge = nearestRidgeInSpace(prepared, px, py, pz);
+	if (ridge.distance2 < Infinity) {
+		const dx = ridgePlace[0] - px;
+		const dy = ridgePlace[1] - py;
+		const dz = ridgePlace[2] - pz;
+		ridge.dx = dx * plane.ex + dy * plane.ey;
+		ridge.dy = dx * plane.nx + dy * plane.ny + dz * plane.nz;
+	}
+	return ridge;
+}
+
+/** The part of a valley its span `s`'s tributaries grow beside, as it lies on their plane. */
+function valleyOnPlane(lines: Polylines, s: number, plane: Plane): Parent & { from: number } {
+	const { spans, along } = lines;
+	const space = lines.space!;
+	const c = spans.curve[s]!;
+	let from = spans.first[s]!;
+	let to = spans.last[s]!;
+	// As far along it as `distanceTo` looks from anywhere on the span.
+	const window = 2 * spans.reach[s]!;
+	const low = along[from]! - window;
+	const high = along[to]! + window;
+	while (from > lines.curveFirst[c]! && along[from]! >= low) from--;
+	while (to < lines.curveFirst[c + 1]! - 1 && along[to]! <= high) to++;
+	const x = new Float64Array(to - from + 1);
+	const y = new Float64Array(to - from + 1);
+	for (let k = 0; k < x.length; k++) {
+		const j = from + k;
+		x[k] = eastOn(plane, space.x[j]!, space.y[j]!);
+		y[k] = northOn(plane, space.x[j]!, space.y[j]!, space.z[j]!);
+	}
+	const part = (values: Float32Array): Float32Array => values.subarray(from, to + 1);
+	return {
+		lines: {
+			x,
+			y,
+			z: part(lines.z),
+			along: part(along),
+			head: part(lines.head!),
+			floor: part(lines.floor!),
+			wall: part(lines.wall!),
+			glacial: part(lines.glacial!)
+		},
+		first: 0,
+		last: to - from,
+		from
+	};
+}
+
 /** The first generation of span `s`'s tributaries, grown from the span's banks. */
 function firstGeneration(prepared: PreparedSkeleton, s: number): Tributaries {
 	const lines = prepared.valleys;
@@ -2005,11 +2523,11 @@ function firstGeneration(prepared: PreparedSkeleton, s: number): Tributaries {
 	const c = spans.curve[s]!;
 	const first = spans.first[s]!;
 	const last = spans.last[s]!;
-	const parent: Parent = {
-		lines,
-		first: lines.curveFirst[c]!,
-		last: lines.curveFirst[c + 1]! - 1
-	};
+	const plane = planeOf(prepared, s);
+	const parent: Parent & { from: number } = plane
+		? valleyOnPlane(lines, s, plane)
+		: { lines, first: lines.curveFirst[c]!, last: lines.curveFirst[c + 1]! - 1, from: 0 };
+	const { x: lx, y: ly } = parent.lines;
 	const grown = emptyGrown();
 	if (prepared.terrain) {
 		const salt = (prepared.valleySalt[c]! ^ prepared.seedWord) | 0;
@@ -2026,13 +2544,15 @@ function firstGeneration(prepared: PreparedSkeleton, s: number): Tributaries {
 				while (j + 1 < last && psi[j + 1]! <= at) j++;
 				const t = psi[j + 1]! > psi[j]! ? (at - psi[j]!) / (psi[j + 1]! - psi[j]!) : 0;
 				if (interpolate(lines.head!, j, t) > 0.9) continue;
-				const ox = lines.x[j]! + (lines.x[j + 1]! - lines.x[j]!) * t;
-				const oy = lines.y[j]! + (lines.y[j + 1]! - lines.y[j]!) * t;
+				const i = j - parent.from;
+				const ox = lx[i]! + (lx[i + 1]! - lx[i]!) * t;
+				const oy = ly[i]! + (ly[i + 1]! - ly[i]!) * t;
 				const tributarySalt = Math.floor(hashInts(salt, k, bank, 1) * 2147483647);
 				growTributary(
 					prepared,
+					plane,
 					parent,
-					j,
+					i,
 					t,
 					bank,
 					tributarySalt,
@@ -2088,10 +2608,11 @@ function nextGeneration(prepared: PreparedSkeleton, s: number, set: Tributaries)
 	keep(set.salt, grown.salt);
 	keep(set.reach, grown.reach);
 	const budget = prepared.valleys.spans.reach[s]!;
+	const plane = planeOf(prepared, s);
 	for (let q = 0; q < set.count; q++) {
 		if (set.generation[q] !== set.depth) continue;
 		const line = lineage(prepared, set, q);
-		spawnNext(prepared, line.chain, line.ox, line.oy, budget, grown, generation, q);
+		spawnNext(prepared, plane, line.chain, line.ox, line.oy, budget, grown, generation, q);
 	}
 	return packTributaries(grown, generation);
 }
@@ -2167,6 +2688,7 @@ function childrenOf(
 	const generation = set.generation[q]! + 1;
 	spawnNext(
 		prepared,
+		planeOf(prepared, s),
 		line.chain,
 		line.ox,
 		line.oy,
@@ -2189,6 +2711,7 @@ function childrenOf(
  */
 function spawnNext(
 	prepared: PreparedSkeleton,
+	plane: Plane | undefined,
 	chain: readonly ChainLink[],
 	ox: number,
 	oy: number,
@@ -2238,13 +2761,9 @@ function spawnNext(
 			const value = valleyValue(
 				prepared,
 				al,
-				0,
-				an - 1,
 				bestJ,
 				bestT,
-				hx,
-				hy,
-				kx,
+				lateralOnMap(al, 0, an - 1, bestJ, bestT, hx, hy, kx),
 				Math.sqrt(best),
 				1,
 				chainBasin[i]!,
@@ -2271,6 +2790,7 @@ function spawnNext(
 			if (up < 0.1 || up > 0.8) continue;
 			growTributary(
 				prepared,
+				plane,
 				parent,
 				j,
 				t,
@@ -2297,6 +2817,7 @@ function spawnNext(
  */
 function growTributary(
 	prepared: PreparedSkeleton,
+	plane: Plane | undefined,
 	parent: Parent,
 	j: number,
 	t: number,
@@ -2341,7 +2862,7 @@ function growTributary(
 	let px = x0;
 	let py = y0;
 	// The ridge nearest where it has got to, as a vector, km.
-	let ridge = nearestRidge(prepared, px, py, kx);
+	let ridge = ridgeNear(prepared, plane, px, py, kx);
 	let ridgeD2 = ridge.distance2;
 	let ridgeX = ridge.dx;
 	let ridgeY = ridge.dy;
@@ -2373,7 +2894,7 @@ function growTributary(
 		if (hypot(ex, ey) + reachBound > budget) break;
 		// Short of the ridge.
 		const qk = KM_PER_DEGREE * Math.max(1e-3, Math.cos((qy * Math.PI) / 180));
-		ridge = nearestRidge(prepared, qx, qy, qk);
+		ridge = ridgeNear(prepared, plane, qx, qy, qk);
 		if (ridge.distance2 <= stopShort * stopShort) break;
 		ridgeD2 = ridge.distance2;
 		ridgeX = ridge.dx;
@@ -2400,11 +2921,13 @@ function growTributary(
 	let read = 0;
 	for (let k = 1; k < n; k++) {
 		if (k % TRIBUTARY_GROUND_STRIDE !== 0 && k !== n - 1) continue;
-		const wx = wrapX(prepared, xs[k]!);
-		prepared.terrain!(wx, ys[k]!, terrainAt);
+		const [wx, wy] = plane
+			? onMap(...underPlane(plane, xs[k]!, ys[k]!, growingPlace))
+			: [wrapX(prepared, xs[k]!), ys[k]!];
+		prepared.terrain!(wx, wy, terrainAt);
 		const target = terrainAt[0]!;
 		const base = Math.max(0, Math.min(target, terrainAt[1]!));
-		let g = skeletonElevation(prepared, wx, ys[k]!, target, base);
+		let g = skeletonElevation(prepared, wx, wy, target, base);
 		if (surface) {
 			const gk = KM_PER_DEGREE * Math.max(1e-3, Math.cos((ys[k]! * Math.PI) / 180));
 			g = Math.min(g, surface(xs[k]!, ys[k]!, g, gk));
@@ -2682,8 +3205,8 @@ function tributaryGrid(set: Tributaries): Tributaries['grid'] {
 function carveTributaries(
 	prepared: PreparedSkeleton,
 	x: number,
-	y: number,
-	kx: number,
+	y0: number,
+	kx0: number,
 	h0: number,
 	candidates: number,
 	shares: ArrayLike<number>,
@@ -2694,7 +3217,24 @@ function carveTributaries(
 ): number {
 	const scratch = prepared.scratch;
 	const spanList = scratch.tributarySpans;
-	for (let k = 0; k < candidates; k++) spanList[k] = scratch.candidates[k]!;
+	const { tributaryX, tributaryY } = scratch;
+	const { space, spans } = prepared.valleys;
+	// The query as each span's tributaries see it.
+	const kx = space ? KM_PER_DEGREE : kx0;
+	for (let k = 0; k < candidates; k++) {
+		const s = scratch.candidates[k]!;
+		spanList[k] = s;
+		if (space) {
+			const plane = planeOf(prepared, s)!;
+			const px = point[0]! * POINT_TO_PLACE;
+			const py = point[1]! * POINT_TO_PLACE;
+			tributaryX[k] = eastOn(plane, px, py);
+			tributaryY[k] = northOn(plane, px, py, point[2]! * POINT_TO_PLACE);
+		} else {
+			tributaryX[k] = frameX(prepared, spans, s, x);
+			tributaryY[k] = y0;
+		}
+	}
 	// Cleared before growing, never while: every candidate's set stays.
 	if (prepared.tributaryCurves >= TRIBUTARY_CACHE) {
 		prepared.tributaries.clear();
@@ -2730,7 +3270,8 @@ function carveTributaries(
 			const s = spanList[k]!;
 			const set = prepared.tributaries.get(s)!;
 			if (set.count === 0) continue;
-			const qx = frameX(prepared, prepared.valleys.spans, s, x);
+			const qx = tributaryX[k]!;
+			const y = tributaryY[k]!;
 			const grid = set.grid;
 			const i = Math.floor((qx - grid.minX) / grid.cellX);
 			const j = Math.floor((y - grid.minY) / grid.cellY);
@@ -2774,7 +3315,8 @@ function carveTributaries(
 		const s = spanList[k]!;
 		const set = prepared.tributaries.get(s)!;
 		if (set.count === 0) continue;
-		const qx = frameX(prepared, prepared.valleys.spans, s, x);
+		const qx = tributaryX[k]!;
+		const y = tributaryY[k]!;
 		const margins = familyMargins(prepared, set, depth);
 		// Packed breadth first: the generation the families grow from comes
 		// last, or before deeper ones where the whole span was grown deeper.
@@ -2782,7 +3324,7 @@ function carveTributaries(
 			const g = set.generation[q]!;
 			if (g < localFrom - 1) break;
 			if (g === localFrom - 1 && inFamily(set, margins, q, qx, y, kx)) {
-				pushParent(parents, s, set, q, qx);
+				pushParent(parents, s, set, q, qx, y);
 			}
 		}
 	}
@@ -2808,6 +3350,7 @@ function carveTributaries(
 			const children = families.get(parents.set[n]!)!.children![parents.q[n]!]!;
 			if (children.count === 0) continue;
 			const qx = parents.qx[n]!;
+			const y = parents.qy[n]!;
 			const margins = generation < depth ? familyMargins(prepared, children, depth) : undefined;
 			for (let q = 0; q < children.count; q++) {
 				if (share > 0) {
@@ -2833,7 +3376,7 @@ function carveTributaries(
 					}
 				}
 				if (margins && inFamily(children, margins, q, qx, y, kx)) {
-					pushParent(next, parents.s[n]!, children, q, qx);
+					pushParent(next, parents.s[n]!, children, q, qx, y);
 				}
 			}
 		}
@@ -2850,17 +3393,27 @@ interface LocalParents {
 	s: number[];
 	set: Tributaries[];
 	q: number[];
+	/** The query, as the curve's span sees it. */
 	qx: number[];
+	qy: number[];
 }
-const localParents: LocalParents = { count: 0, s: [], set: [], q: [], qx: [] };
-const localNext: LocalParents = { count: 0, s: [], set: [], q: [], qx: [] };
+const localParents: LocalParents = { count: 0, s: [], set: [], q: [], qx: [], qy: [] };
+const localNext: LocalParents = { count: 0, s: [], set: [], q: [], qx: [], qy: [] };
 
-function pushParent(list: LocalParents, s: number, set: Tributaries, q: number, qx: number): void {
+function pushParent(
+	list: LocalParents,
+	s: number,
+	set: Tributaries,
+	q: number,
+	qx: number,
+	qy: number
+): void {
 	const n = list.count++;
 	list.s[n] = s;
 	list.set[n] = set;
 	list.q[n] = q;
 	list.qx[n] = qx;
+	list.qy[n] = qy;
 }
 
 /**
@@ -2969,16 +3522,13 @@ function tributaryValue(
 	if (cut(d) >= needed) return ground;
 	const place = easedPlace(set, first, last, qx, y, kx, d);
 	const j = Math.min(Math.floor(place), last - 1);
+	const t = Math.min(1, place - j);
 	return valleyValue(
 		prepared,
 		set,
-		first,
-		last,
 		j,
-		Math.min(1, place - j),
-		qx,
-		y,
-		kx,
+		t,
+		lateralOnMap(set, first, last, j, t, qx, y, kx),
 		d,
 		1,
 		set.basin[q]!,
@@ -3028,7 +3578,21 @@ export function valleyPlace(
 	}
 	let best = lines.curveFirst[c]!;
 	let bestDistance = Infinity;
+	const { space } = lines;
+	const here = space && placeOf(x, y, [0, 0, 0]);
 	for (let s = lo; s < spans.count && spans.curve[s] === c; s++) {
+		if (space) {
+			const [hx, hy, hz] = here!;
+			if (ballDistance2(spans.balls!, 4 * s, bestDistance, hx, hy, hz) === Infinity) continue;
+			for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
+				const distance = Math.sqrt(segmentDistance2(space, j, hx, hy, hz));
+				if (distance < bestDistance) {
+					bestDistance = distance;
+					best = j;
+				}
+			}
+			continue;
+		}
 		const qx = frameX(prepared, spans, s, x);
 		const ex = Math.max(0, spans.minX[s]! - qx, qx - spans.maxX[s]!) * kx;
 		const ey = Math.max(0, spans.minY[s]! - y, y - spans.maxY[s]!) * KM_PER_DEGREE;
@@ -3036,7 +3600,7 @@ export function valleyPlace(
 		// Well past the nearest, without the root; else by the distance itself.
 		if (box2 > bestDistance * bestDistance * 1.000001 || hypot(ex, ey) >= bestDistance) continue;
 		for (let j = spans.first[s]!; j < spans.last[s]!; j++) {
-			const distance = segmentDistance(prepared, j, x, y);
+			const distance = segmentDistanceOnMap(prepared, j, x, y);
 			if (distance < bestDistance) {
 				bestDistance = distance;
 				best = j;
@@ -3075,7 +3639,9 @@ export function valleyPlaces(
 			// moved, plus how far it and the last one lie from the curve.
 			const kx = KM_PER_DEGREE * Math.cos((y * Math.PI) / 180);
 			const qx = prepared.globe ? x - 360 * Math.round((x - px) / 360) : x;
-			const moved = hypot((qx - px) * kx, (y - py) * KM_PER_DEGREE);
+			const moved = lines.space
+				? groundKm(px, py, x, y)
+				: hypot((qx - px) * kx, (y - py) * KM_PER_DEGREE);
 			const from = previous.along;
 			let best = j;
 			let bestDistance = segmentDistance(prepared, j, x, y);
@@ -3125,15 +3691,30 @@ function segmentOf(prepared: PreparedSkeleton, c: number, along: number): number
 	return lo;
 }
 
-/** The longitude scale, km per degree, of the last segmentDistance call. */
-let scratchKx = 0;
 /** Where on its segment the last segmentDistance call's nearest point lies. */
 let scratchT = 0;
 
+/** The place in space of the last segmentDistance call's (x, y): asked for many segments in turn. */
+const sought: Place = [0, 0, 0];
+let soughtX = NaN;
+let soughtY = NaN;
+
 /** The distance, km, from (x, y) to segment `j` of the valley lines. */
 function segmentDistance(prepared: PreparedSkeleton, j: number, x: number, y: number): number {
+	const { space } = prepared.valleys;
+	if (!space) return segmentDistanceOnMap(prepared, j, x, y);
+	if (x !== soughtX || y !== soughtY) {
+		placeOf((soughtX = x), (soughtY = y), sought);
+	}
+	const d2 = segmentDistance2(space, j, sought[0], sought[1], sought[2]);
+	scratchT = spaceT;
+	return Math.sqrt(d2);
+}
+
+/** The same where the lines lie on a map. Apart, and so small enough to be inlined where it is asked for in a loop. */
+function segmentDistanceOnMap(prepared: PreparedSkeleton, j: number, x: number, y: number): number {
 	const lines = prepared.valleys;
-	scratchKx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
+	const scratchKx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
 	const qx = prepared.globe ? x - 360 * Math.round((x - lines.x[j]!) / 360) : x;
 	const ax = (lines.x[j]! - qx) * scratchKx;
 	const ay = (lines.y[j]! - y) * KM_PER_DEGREE;
@@ -3212,6 +3793,7 @@ function channelPoint(
 ): [number, number] {
 	const lines = prepared.valleys;
 	const { seedWord } = prepared;
+	if (lines.space) return channelPointInSpace(prepared, lines.space, c, j, t);
 	const x = lines.x[j]! + (lines.x[j + 1]! - lines.x[j]!) * t;
 	const y = lines.y[j]! + (lines.y[j + 1]! - lines.y[j]!) * t;
 	const kx = KM_PER_DEGREE * Math.max(1e-3, Math.cos((y * Math.PI) / 180));
@@ -3235,4 +3817,43 @@ function channelPoint(
 		py = y + (tx / tangent) * (offset / KM_PER_DEGREE);
 	}
 	return [px, py];
+}
+
+/** The same on a cube-sphere. */
+function channelPointInSpace(
+	prepared: PreparedSkeleton,
+	space: Places,
+	c: number,
+	j: number,
+	t: number
+): [number, number] {
+	const lines = prepared.valleys;
+	const { seedWord } = prepared;
+	const sx = space.x[j + 1]! - space.x[j]!;
+	const sy = space.y[j + 1]! - space.y[j]!;
+	const sz = space.z[j + 1]! - space.z[j]!;
+	const x = space.x[j]! + sx * t;
+	const y = space.y[j]! + sy * t;
+	const z = space.z[j]! + sz * t;
+	// To the left along the ground.
+	const nx = y * sz - z * sy;
+	const ny = z * sx - x * sz;
+	const nz = x * sy - y * sx;
+	const length = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+	const floor = interpolate(lines.floor!, j, t);
+	const along = interpolate(lines.along, j, t) / LAB_KM;
+	const wave = valueNoise2(along * 26, 2, seedWord + prepared.valleySalt[c]! * 51);
+	const p = [0, 0, 0];
+	let [px, py, pz] = [x, y, z];
+	for (let round = 0; round < 3; round++) {
+		p[0] = px / POINT_TO_PLACE;
+		p[1] = py / POINT_TO_PLACE;
+		p[2] = pz / POINT_TO_PLACE;
+		const roughness = 1 + 0.22 * noiseAt(p, 15 / LAB_KM, seedWord);
+		const offset = (0.38 * floor * roughness * wave) / length;
+		px = x + nx * offset;
+		py = y + ny * offset;
+		pz = z + nz * offset;
+	}
+	return onMap(px, py, pz, lines.x[j]!);
 }

@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { contentHashes } from '../../src/lib/world/bench/contentHashes.js';
 import { createWorldDetail } from '../../src/lib/world/detail/detail.js';
 import { snapshotForDetail } from '../../src/lib/world/detail/snapshot.js';
 import { rasterizeRegions } from '../../src/lib/world/generation/regionRaster.js';
@@ -24,65 +23,28 @@ import {
 	GLOBE_EXTENT,
 	setStepParameter
 } from '../../src/lib/world/model/world.js';
-import { orderedSteps, runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
-import {
-	compareWithRecorded,
-	worldSerializer
-} from '../../src/lib/world/serialization/serializer.js';
+import { runStale, runStep } from '../../src/lib/world/pipeline/pipeline.js';
+import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
 import { lonLatGrid } from '../../src/lib/world/fields/grid.js';
 
-const FIXTURES = 'tests/unit/fixtures';
-
-/**
- * A small planet saved by commit bcd5960, before regions could be built on
- * the sphere, with a moved control point, a land override and a moved river
- * node: whole, as a recipe, and one hash per field, graph and set of
- * geometries. Hashes only compare within one JavaScript engine: if they all
- * change with a new version of Node, check against that commit before
- * recording them again.
- */
-const EXPECTED = JSON.parse(
-	readFileSync(`${FIXTURES}/planet-flat-regions.hashes.json`, 'utf8')
-) as Record<string, string>;
-
-const load = (name: string) =>
-	worldSerializer.decode(new Uint8Array(readFileSync(`${FIXTURES}/${name}`)));
-
 describe('a planet saved before regions were built on the sphere', () => {
-	it.each(['planet-flat-regions.world', 'planet-flat-regions-recipe.world'])(
-		'regenerates as it was made (%s)',
-		async (name) => {
-			const { world, recordedHashes } = await load(name);
-			const made = world.edits.map((edit) => edit.kind).filter((k) => k !== 'setStepParameter');
-			expect(made).toEqual(['moveControlPoint', 'overrideRegionLandState', 'moveRiverNode']);
-			for (const step of orderedSteps()) await runStep(world, step.id);
-			expect(contentHashes(world)).toEqual(EXPECTED);
-			if (recordedHashes) expect(compareWithRecorded(world, recordedHashes)).toEqual([]);
-		},
-		180_000
-	);
-
-	it('opens whole with nothing to regenerate', async () => {
-		const { world } = await load('planet-flat-regions.world');
-		expect(await runStale(world)).toEqual([]);
-	});
-
-	it('moves to the sphere from its regions on, its points and region ids staying', async () => {
-		const { world } = await load('planet-flat-regions.world');
-		const points = world.graphs.require(GRAPH_CONTROL_POINTS).export();
-		const before = world.graphs.require(GRAPH_REGIONS);
-		const ids = before.nodes();
-		const site = before.getNodeAttribute(ids[40]!, 'site');
-		const ring = regionRing(world, ids[40]!);
-		setStepParameter(world, 'regions', 'diagram', 'sphere');
-		const ran = (await runStale(world)).map((r) => r.stepId);
-		const steps = orderedSteps().map((s) => s.id);
-		expect(ran).toEqual(steps.slice(steps.indexOf('regions')));
-		expect(world.graphs.require(GRAPH_CONTROL_POINTS).export()).toEqual(points);
-		const after = world.graphs.require(GRAPH_REGIONS);
-		expect(after.nodes()).toEqual(ids);
-		expect(after.getNodeAttribute(ids[40]!, 'site')).toEqual(site);
-		expect(regionRing(world, ids[40]!)).not.toEqual(ring);
+	// Saved by commit bcd5960, its regions cut on the flat map.
+	it('has them cut on the sphere, its points and region ids staying', async () => {
+		const bytes = readFileSync('tests/unit/fixtures/planet-flat-regions.world');
+		const expected = JSON.parse(
+			readFileSync('tests/unit/fixtures/planet-flat-regions.expected.json', 'utf8')
+		) as { controlPoints: [string, number, number][]; regions: string[] };
+		const { world, upgraded } = await worldSerializer.decode(new Uint8Array(bytes));
+		expect(upgraded).toBe(true);
+		expect(world.pipeline.stepParams.regions).not.toHaveProperty('diagram');
+		await runStale(world);
+		const points = world.graphs
+			.require(GRAPH_CONTROL_POINTS)
+			.mapNodes((id, a) => [id, a.x, a.y] as [string, number, number]);
+		expect(points).toEqual(expected.controlPoints);
+		expect(world.graphs.require(GRAPH_REGIONS).nodes()).toEqual(expected.regions);
+		const total = attributesOf(world).reduce((sum, a) => sum + a.surfaceArea, 0);
+		expect(Math.abs(total / bandTo(90) - 1)).toBeLessThan(1e-3);
 	});
 });
 
@@ -113,8 +75,11 @@ async function regionsOf(
 	return world;
 }
 
-/** Square degrees between the planet's limits of latitude. */
-const BAND = 4 * Math.PI * Math.sin((85 * Math.PI) / 180) * (180 / Math.PI) ** 2;
+/** The latitude new planets reach. */
+const LIMIT = GLOBE_EXTENT.maxY;
+/** Square degrees of the planet between two parallels as far from the equator. */
+const bandTo = (latitude: number) =>
+	4 * Math.PI * Math.sin((latitude * Math.PI) / 180) * (180 / Math.PI) ** 2;
 
 /** How many regions each stored cell's centre lies in. */
 function coverage(world: World, width: number, height: number): Uint8Array {
@@ -154,7 +119,7 @@ describe('regions built on the sphere', () => {
 		graph.forEachEdge((_edge, _a, a, b) => {
 			const onB = new Set(regionRing(world, b).map(([x, y]) => positionKey(turnless(x), y)));
 			for (const [x, y] of regionRing(world, a)) {
-				if (Math.abs(y) === 85 || !onB.has(positionKey(turnless(x), y))) continue;
+				if (Math.abs(y) === LIMIT || !onB.has(positionKey(turnless(x), y))) continue;
 				worst = Math.max(
 					worst,
 					Math.abs(arcDistance(x, y, ...site(a)) - arcDistance(x, y, ...site(b)))
@@ -176,15 +141,14 @@ describe('regions built on the sphere', () => {
 		const world = await regionsOf('tiling', params, count);
 		const total = attributesOf(world).reduce((sum, a) => sum + a.surfaceArea, 0);
 		const margin = (params as { clipMargin?: number }).clipMargin ?? 0;
-		const limit = 85 - margin;
-		const band = (BAND * Math.sin((limit * Math.PI) / 180)) / Math.sin((85 * Math.PI) / 180);
-		expect(Math.abs(total / band - 1)).toBeLessThan(1e-3);
+		const limit = LIMIT - margin;
+		expect(Math.abs(total / bandTo(limit) - 1)).toBeLessThan(1e-3);
 		const width = 512;
 		const height = 242;
 		const times = coverage(world, width, height);
 		let wrong = 0;
 		times.forEach((n, i) => {
-			const y = -85 + ((Math.floor(i / width) + 0.5) / height) * 170;
+			const y = (((Math.floor(i / width) + 0.5) / height) * 2 - 1) * LIMIT;
 			if (n !== (Math.abs(y) < limit ? 1 : 0)) wrong++;
 		});
 		expect(wrong).toBe(0);
@@ -215,7 +179,7 @@ describe('regions built on the sphere', () => {
 		for (const seed of ['polar', 'polar-1', 'polar-2', 'polar-3', 'polar-4', 'polar-5']) {
 			const world = await regionsOf(seed, { curvature: 0, borderNoise: 0 }, 12);
 			const regions = attributesOf(world);
-			for (const limit of [-85, 85]) {
+			for (const limit of [-LIMIT, LIMIT]) {
 				// The regions met all along the limit: one alone surrounds the pole.
 				const met = new Set<string>();
 				for (let x = -180; x < 180; x += 0.5) {
@@ -233,7 +197,7 @@ describe('regions built on the sphere', () => {
 				expect(along.length, `${seed} ${id}`).toBe(2);
 				expect(Math.abs(along[0]! - along[1]!)).toBeCloseTo(360, 9);
 				expect(ring[0]).toEqual(ring.at(-1));
-				expect(Math.abs(centroid[1])).toBeLessThanOrEqual(85);
+				expect(Math.abs(centroid[1])).toBeLessThanOrEqual(LIMIT);
 			}
 		}
 		expect(surrounded).toBeGreaterThan(4);
@@ -276,11 +240,10 @@ describe('regions built on the sphere', () => {
 		expect(turned).toBeGreaterThan(20);
 	});
 
-	it('still come from the flat map with too few points for a sphere', async () => {
+	it('come from the flat map with too few points for a sphere, and reach the poles', async () => {
 		const world = await regionsOf('three', {}, 3);
-		const flat = await regionsOf('three', { diagram: 'mercator' }, 3);
 		expect(world.graphs.require(GRAPH_REGIONS).order).toBe(3);
-		expect(world.geometries.export()).toEqual(flat.geometries.export());
+		expect(coverage(world, 360, 180).filter((n) => n !== 1).length).toBe(0);
 	});
 
 	it('keep a detailed border the same on both sides, round a pole too', async () => {
@@ -291,7 +254,7 @@ describe('regions built on the sphere', () => {
 		await runStale(world);
 		const detail = createWorldDetail(snapshotForDetail(world));
 		const polar = attributesOf(world)
-			.filter((a) => Math.abs(a.site[1]) > 65)
+			.filter((a) => Math.abs(a.site[1]) > 60)
 			.map((a) => a.id);
 		let checked = 0;
 		let detailed = 0;
@@ -308,6 +271,8 @@ describe('regions built on the sphere', () => {
 			expect(Math.min(from, to), `${a} | ${b} ends`).toBeGreaterThanOrEqual(0);
 			// Every point of the border from one end to the other is on both.
 			for (let k = from; k !== to; k = (k + 1) % onA.length) {
+				// The way to the pole and back, where a ring is cut open, is no border.
+				if (onA[k]!.endsWith('9000000')) continue;
 				if (!onB.has(onA[k]!)) expect.fail(`${a} | ${b} differ at ${onA[k]}`);
 				detailed++;
 			}
@@ -329,28 +294,32 @@ describe('a bounded world', () => {
 	it.each([
 		['region', DEFAULT_EXTENT],
 		['continent', { minX: -60, minY: -40, maxX: 60, maxY: 40 }]
-	])(
-		'has the same %s whichever way planets are built',
-		async (_label, extent) => {
-			const hashes = [];
-			for (const diagram of ['sphere', 'mercator']) {
-				const world = createWorld({ seed: 'bounded', extent });
-				setStepParameter(world, 'regions', 'diagram', diagram);
-				setStepParameter(world, 'height', 'resolution', 128);
-				setStepParameter(world, 'skeleton', 'pointBudget', 2000);
-				await runStale(world);
-				hashes.push(contentHashes(world));
+	])('has the cells of the Mercator plane (%s)', async (_label, extent) => {
+		const params = { curvature: 0, borderNoise: 0 };
+		const world = await regionsOf('bounded', params, 200, extent);
+		const up = (y: number) =>
+			(180 / Math.PI) * Math.log(Math.tan(Math.PI / 4 + (y * Math.PI) / 360));
+		const sites = attributesOf(world);
+		let corners = 0;
+		for (const { id } of sites) {
+			for (const [x, y] of regionRing(world, id)) {
+				const away = sites
+					.map(({ site }) => Math.hypot(site[0] - x, up(site[1]) - up(y)))
+					.sort((a, b) => a - b);
+				const own = sites.find((s) => s.id === id)!.site;
+				expect(Math.hypot(own[0] - x, up(own[1]) - up(y)) - away[0]!).toBeLessThan(1e-4);
+				if (away[2]! - away[0]! < 1e-4) corners++;
 			}
-			expect(hashes[0]).toEqual(hashes[1]);
-		},
-		180_000
-	);
+		}
+		expect(corners).toBeGreaterThan(300);
+	});
 });
 
 describe("ground counted in a planet's regions", () => {
 	let world: World;
 	/** The region nearest to each stored cell along the surface, by trying them all. */
 	let nearest: string[];
+	let places: Position[];
 	const WIDTH = 256;
 	beforeAll(async () => {
 		world = createWorld({ seed: 'counted', extent: GLOBE_EXTENT });
@@ -359,12 +328,10 @@ describe("ground counted in a planet's regions", () => {
 		setStepParameter(world, 'skeleton', 'pointBudget', 2000);
 		await runStale(world);
 		const sites = attributesOf(world).map(({ id, site }) => ({ id, at: unitVector(...site) }));
-		const { height } = world.fields.require(FIELD_HEIGHT);
-		nearest = Array.from({ length: WIDTH * height }, (_, i) => {
-			const [x, y, z] = unitVector(
-				-180 + (((i % WIDTH) + 0.5) / WIDTH) * 360,
-				-85 + ((Math.floor(i / WIDTH) + 0.5) / height) * 170
-			);
+		const { grid } = world.fields.require(FIELD_HEIGHT);
+		places = Array.from({ length: grid.cellCount }, (_, i) => grid.lonLatOf(i, [0, 0]));
+		nearest = places.map((place) => {
+			const [x, y, z] = unitVector(...place);
 			let best = '';
 			let closest = -2;
 			for (const { id, at } of sites) {
@@ -381,8 +348,11 @@ describe("ground counted in a planet's regions", () => {
 		const height = world.fields.require(FIELD_HEIGHT).data;
 		const temperature = world.fields.require(FIELD_TEMPERATURE).data;
 		const moisture = world.fields.require(FIELD_MOISTURE).data;
+		const { grid } = world.fields.require(FIELD_HEIGHT);
+		const weight = (i: number) => grid.areaKm2(i);
 		const mean = (data: ArrayLike<number>, of: number[]) =>
-			of.reduce((sum, i) => sum + data[i]!, 0) / of.length;
+			of.reduce((sum, i) => sum + data[i]! * weight(i), 0) /
+			of.reduce((sum, i) => sum + weight(i), 0);
 		const close = (got: number, wanted: number) =>
 			expect(Math.abs(got - wanted)).toBeLessThanOrEqual(1e-5 * Math.max(1, Math.abs(wanted)));
 		let checked = 0;
@@ -404,7 +374,9 @@ describe("ground counted in a planet's regions", () => {
 		const sites = new Map(attributesOf(world).map((a) => [a.id, a.site]));
 		// Just west of the line, nearest to a site just east of it: the test
 		// above holds only if these are counted there.
-		const across = nearest.filter((id, i) => i % WIDTH === WIDTH - 1 && sites.get(id)![0] < -90);
+		const across = nearest.filter(
+			(id, i) => places[i]![0] > 180 - 360 / WIDTH && sites.get(id)![0] < -90
+		);
 		expect(across.length).toBeGreaterThan(20);
 	});
 });

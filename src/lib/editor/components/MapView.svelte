@@ -29,6 +29,9 @@
 	import { DEFAULT_CONTOURS, traceContours } from '$rendering/contours.js';
 	import { contourPaint } from '$rendering/contourPaint.js';
 	import { viewLightDirections, viewLightPaint } from '$rendering/viewLight.js';
+	import type { FeatureCollection } from '$rendering/geojson.js';
+	import { cutAtRims } from '$rendering/poles/capRim.js';
+	import { PolarCaps } from '$rendering/poles/polarCaps.js';
 	import { TileService } from '$rendering/tiles/tileService.js';
 	import {
 		anchorOf,
@@ -47,6 +50,7 @@
 		spansGlobe
 	} from '$world/model/types.js';
 	import { storedLakes } from '$world/detail/index.js';
+	import { onCubeSphere } from '$world/model/planetGrid.js';
 	import type { WorldExtent } from '$world/model/types.js';
 	import { MAX_PLATE_SPEED } from '$world/generation/steps/plates.js';
 	import type { PlateAttributes } from '$world/generation/steps/plates.js';
@@ -58,9 +62,11 @@
 		SEDIMENT_RAMP,
 		TECTONICS_RAMP,
 		TEMPERATURE_RAMP,
+		fieldPainter,
 		rampColorizer,
 		renderFieldImage,
 		renderShadeImage,
+		shadePainter,
 		terrainExaggeration
 	} from '$rendering/fieldImage.js';
 	import { biomeByIndex } from '$world/biome/biomes.js';
@@ -139,6 +145,8 @@
 	};
 	/** Close-zoom tiles from the world's detail; created once the map has loaded. */
 	let tiles: TileService | undefined;
+	/** What covers the globe above the latitude the tiles stop at. */
+	let caps: PolarCaps | undefined;
 	/** Bumped whenever the tiles' world changes, for whatever reads the detail. */
 	let detailVersion = $state(0);
 	/** The map's bearing when it last came to rest, which illuminated contours are lit for. */
@@ -250,7 +258,8 @@
 	 * relief they do not: the light that follows the view shades them all.
 	 */
 	const baked = $derived(editor.hillshade && !editor.terrain3d);
-	const heightImage = $derived.by(() => {
+	/** What the raster is drawn from: a field and its colours, or the relief as bare shading. */
+	const picture = $derived.by(() => {
 		trackWorld();
 		const layer = editor.fieldLayer;
 		const field = editor.shownField;
@@ -259,7 +268,7 @@
 		if (vectorLayer === 'relief') return undefined;
 		if (vectorLayer) {
 			const relief = editor.heightField;
-			return baked && relief ? renderShadeImage(relief) : undefined;
+			return baked && relief ? { relief } : undefined;
 		}
 		// Every layer is shaded by the terrain, not by itself: a temperature or
 		// biome map reads far better with the relief showing through.
@@ -288,8 +297,21 @@
 									: layer === 'biomes'
 										? (value: number) => biomeByIndex(value).color
 										: rampColorizer(ELEVATION_RAMP);
-		return renderFieldImage(field, colorize, options);
+		return { field, colorize, options };
 	});
+	const heightImage = $derived.by(() => {
+		if (!picture) return undefined;
+		return picture.relief
+			? renderShadeImage(picture.relief)
+			: renderFieldImage(picture.field, picture.colorize, picture.options);
+	});
+	/** The same picture place by place, for the poles. */
+	const imagePainter = () => {
+		if (!picture) return undefined;
+		return picture.relief
+			? shadePainter(picture.relief)
+			: fieldPainter(picture.field, picture.colorize, picture.options);
+	};
 	// Always built: the land and water in it are the fills vector layers stand
 	// on, whether or not the shoreline itself is being stroked.
 	const coastline = $derived.by(() => {
@@ -701,11 +723,21 @@
 				id: 'sea-ice',
 				type: 'fill',
 				source: 'sea-ice',
+				filter: ['!=', ['get', 'part'], 'edge'],
 				paint: {
 					'fill-color': biomeColor('seaIce'),
 					'fill-opacity': 0.85,
-					'fill-outline-color': '#ffffff'
+					// It would smooth both sides of a cut, and so draw it.
+					'fill-antialias': false
 				}
+			});
+			// Not the outline of the area, which on a planet is cut open to the pole.
+			map.addLayer({
+				id: 'sea-ice-edge',
+				type: 'line',
+				source: 'sea-ice',
+				filter: ['!=', ['get', 'part'], 'area'],
+				paint: { 'line-color': '#ffffff', 'line-opacity': 0.85 }
 			});
 			map.addLayer({
 				id: 'region-neighbor',
@@ -1405,6 +1437,7 @@
 			});
 
 			addDetail(map);
+			addCaps(map);
 			// The same hover on the regions drawn from close-zoom tiles.
 			map.on('mousemove', twinOf('region-fill'), onHover);
 			map.on('mouseleave', twinOf('region-fill'), onLeave);
@@ -1428,6 +1461,9 @@
 			// And how long the worker took over the last tiles, for measuring.
 			(window as unknown as { __atlas001TileTimings?: () => unknown }).__atlas001TileTimings = () =>
 				tiles?.timings;
+			// Whether the poles are drawn as the map stands.
+			(window as unknown as { __atlas001Caps?: () => unknown }).__atlas001Caps = () =>
+				caps?.settled;
 		});
 
 		window.addEventListener('keydown', onKeyDown);
@@ -1440,6 +1476,9 @@
 			delete (window as unknown as { __atlas001Map?: maplibregl.Map }).__atlas001Map;
 			delete (window as unknown as { __atlas001Detail?: unknown }).__atlas001Detail;
 			delete (window as unknown as { __atlas001TileTimings?: unknown }).__atlas001TileTimings;
+			delete (window as unknown as { __atlas001Caps?: unknown }).__atlas001Caps;
+			caps?.dispose();
+			caps = undefined;
 			tiles?.dispose();
 			tiles = undefined;
 			resizeObserver?.disconnect();
@@ -1449,9 +1488,10 @@
 		};
 	});
 
-	function setData(id: string, data: unknown): void {
+	function setData(id: string, data: FeatureCollection): void {
 		const source = map?.getSource(id) as maplibregl.GeoJSONSource | undefined;
-		source?.setData(data as never);
+		source?.setData((onCubeSphere(editor.extent) ? cutAtRims(data) : data) as never);
+		caps?.changed();
 	}
 
 	$effect(() => {
@@ -1486,7 +1526,9 @@
 		// them, so close up it is the layers that show or hide.
 		const ice = (shown: boolean) => (editor.showSeaIce && shown ? 'visible' : 'none');
 		map.setLayoutProperty('biome-ice', 'visibility', ice(vectorLayer === 'biomes'));
-		map.setLayoutProperty('sea-ice', 'visibility', ice(vectorLayer !== 'biomes'));
+		for (const id of ['sea-ice', 'sea-ice-edge']) {
+			map.setLayoutProperty(id, 'visibility', ice(vectorLayer !== 'biomes'));
+		}
 		for (const id of ['river-path', ...RIVER_LINES, 'river-selected']) {
 			map.setLayoutProperty(id, 'visibility', editor.showRivers ? 'visible' : 'none');
 		}
@@ -1765,6 +1807,7 @@
 		'lake-fill': 'lakes',
 		'lake-line': 'lakes',
 		'sea-ice': 'seaIce',
+		'sea-ice-edge': 'seaIce',
 		'biome-ice': 'seaIce'
 	};
 	/** The layers that draw rivers, and that a click on one hits. */
@@ -1871,11 +1914,56 @@
 			(target as unknown as Record<string, unknown>)[method] = (id: string, ...rest: unknown[]) => {
 				const result = original(id, ...rest);
 				if (id in DETAIL_TWINS && target.getLayer(twinOf(id))) original(twinOf(id), ...rest);
+				// The poles light themselves, and leave out what follows the pointer.
+				if (id !== LIGHT_LAYER && !POINTER_LAYERS.has(id)) caps?.changed();
 				return result;
 			};
 		}
 		applyDetailZoom(target);
 	}
+
+	/** The layers that follow the pointer. */
+	const POINTER_LAYERS = new Set(['region-hover-line', twinOf('region-hover-line')]);
+
+	/** Draws the globe's poles, which no tile reaches, over every other layer. */
+	function addCaps(target: maplibregl.Map): void {
+		if (!tiles) return;
+		const drawn: Record<string, () => object> = {
+			coastline: () => coastline,
+			'biome-map': () => biomeMap,
+			regions: () => regions,
+			adjacency: () => adjacency,
+			'sea-ice': () => seaIce,
+			contours: () => contours,
+			plates: () => plates,
+			intraplate: () => intraplate,
+			rivers: () => rivers,
+			lakes: () => lakes,
+			'skeleton-handles': () => skeletonFeatures
+		};
+		caps = new PolarCaps({
+			map: target,
+			tiles,
+			data: (source) => drawn[source]?.() as never,
+			painter: imagePainter,
+			reliefLayer: 'relief-raster',
+			fieldLayer: ELEVATION_LAYER,
+			overlayFrom: LIGHT_LAYER,
+			skip: POINTER_LAYERS
+		});
+	}
+	$effect(() => {
+		if (!ready || !caps) return;
+		void picture;
+		void detailVersion;
+		const options = {
+			enabled: editor.globeView && onCubeSphere(editor.extent),
+			shade: baked,
+			lit: editor.terrain3d && editor.hillshade && editor.fieldLayer !== 'none',
+			contourInterval: contourParam()
+		};
+		untrack(() => caps!.configure(options));
+	});
 
 	/** Contour interval asked of vector tiles: 0 when contours are off, so none are traced. */
 	const contourParam = () => (editor.showContours ? editor.contourInterval : 0);

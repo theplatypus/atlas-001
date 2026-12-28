@@ -1,6 +1,8 @@
 import Graph from 'graphology';
 import type { GenerationStep } from '../../pipeline/step.js';
+import { setField } from '../../pipeline/patch.js';
 import type { WorldPatch } from '../../pipeline/patch.js';
+import { gridOf } from '../../fields/grid.js';
 import {
 	ARTIFACT_INTRAPLATE,
 	ARTIFACT_LAND_MASK,
@@ -166,12 +168,12 @@ export const skeletonStep: GenerationStep<SkeletonParams> = {
 		return {
 			fieldChanges: [
 				output.runoff
-					? {
-							kind: 'setField',
-							fieldId: FIELD_PRECLIMATE_RUNOFF,
-							extent: world.metadata.extent,
-							...output.runoff
-						}
+					? setField(
+							FIELD_PRECLIMATE_RUNOFF,
+							gridOf(output.runoff.grid),
+							world.metadata.extent,
+							output.runoff.data
+						)
 					: { kind: 'removeField', fieldId: FIELD_PRECLIMATE_RUNOFF }
 			],
 			graphChanges: [

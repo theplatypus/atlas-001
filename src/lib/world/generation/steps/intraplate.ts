@@ -17,7 +17,6 @@ import {
 	GRAPH_HOTSPOT_TRACKS,
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
-	extentHeight,
 	extentWidth,
 	spansGlobe
 } from '../../model/types.js';
@@ -25,8 +24,11 @@ import type { Position } from '../../geometry/geometry.js';
 import type { RegionAttributes } from './regions.js';
 import type { HotspotAttributes } from './hotspots.js';
 import { regionOrder } from '../regionRaster.js';
-import { chamferNearest } from '../distanceField.js';
-import { asLonLat, onePanel } from '../../fields/grid.js';
+import { regionSpacing } from '../gridGeometry.js';
+import { nearestOn } from '../gridKernels.js';
+import { CubeSphereGrid } from '../../fields/cubeSphere.js';
+import { lonLatOf, unitVector } from '../../geometry/sphericalVoronoi.js';
+import { setField } from '../../pipeline/patch.js';
 import { resampleBilinear, resampleNearest } from '../resample.js';
 import { createSurfaceNoise } from '../surfaceNoise.js';
 import { smoothstep, toUnit } from '../noise.js';
@@ -213,11 +215,9 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 			plateOf[i] = plateIndex.get(a.plate ?? '') ?? 0;
 		});
 
-		const width = cellsField.width;
-		const height = cellsField.height;
-		const cells = width * height;
-		const regionCells = cellsField.data;
-		const grid = asLonLat(cellsField.grid);
+		const { grid, data: regionCells } = cellsField;
+		const cells = grid.cellCount;
+		const onSphere = grid instanceof CubeSphereGrid;
 		const land = resampleNearest(maskField.data, maskField.grid, grid);
 		const plateAt = new Int32Array(cells);
 		for (let i = 0; i < cells; i++) {
@@ -226,7 +226,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 		}
 		const wrapX = spansGlobe(extent);
 		const lattice = new Lattice(grid);
-		const spacing = Math.sqrt((extentWidth(extent) * extentHeight(extent)) / order.length);
+		const spacing = regionSpacing(extent, order.length);
 		const geometryChanges: GeometryPatch[] = [removeAll];
 
 		// --- hotspots and their tracks ---
@@ -262,7 +262,8 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 				track,
 				params.trackAge,
 				coneRadius,
-				context.rng.forEntity(STEP_ID, id)
+				context.rng.forEntity(STEP_ID, id),
+				onSphere
 			);
 			for (const volcano of volcanoes) {
 				lattice.splat(hotspotRelief, volcano.position, coneRadius, volcano.height);
@@ -328,7 +329,7 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 				olderAt[i] = r >= 0 ? olderOf[r]! : -1;
 			}
 			const beyond = acrossBoundary(grid, olderAt);
-			const { distance, source } = chamferNearest((i) => beyond[i]! >= 0, onePanel(grid));
+			const { distance, source } = nearestOn(grid, (i) => beyond[i]! >= 0);
 			// Ranges along a suture, not one even wall: whole stretches of it
 			// rise and others fall to nothing. Read where the suture is, so a
 			// range keeps its height across its width.
@@ -391,22 +392,8 @@ export const intraplateStep: GenerationStep<IntraplateParams> = {
 			{ kind: 'replaceGraph', graphId: GRAPH_HOTSPOT_TRACKS, graph: hotspotGraph.export() }
 		];
 		const fieldChanges: FieldPatch[] = [
-			{
-				kind: 'setField',
-				fieldId: FIELD_HOTSPOT_RELIEF,
-				width,
-				height,
-				extent,
-				data: hotspotRelief
-			},
-			{
-				kind: 'setField',
-				fieldId: FIELD_SUTURE_RELIEF,
-				width,
-				height,
-				extent,
-				data: sutureRelief
-			}
+			setField(FIELD_HOTSPOT_RELIEF, grid, extent, hotspotRelief),
+			setField(FIELD_SUTURE_RELIEF, grid, extent, sutureRelief)
 		];
 		return {
 			graphChanges,
@@ -486,7 +473,8 @@ export function placeVolcanoes(
 	track: Track,
 	trackAge: number,
 	coneRadius: number,
-	random: Rng
+	random: Rng,
+	onSphere = false
 ): { position: Position; age: number; height: number }[] {
 	const volcanoes: { position: Position; age: number; height: number }[] = [];
 	let next = random.range(GAP_MIN, GAP_MAX) * coneRadius;
@@ -497,10 +485,9 @@ export function placeVolcanoes(
 		const segment = arc(ax, ay, bx, by);
 		while (segment > 0 && travelled + segment >= next) {
 			const t = (next - travelled) / segment;
-			let dx = bx - ax;
-			if (dx > 180) dx -= 360;
-			if (dx < -180) dx += 360;
-			const position: Position = [ax + t * dx, ay + t * (by - ay)];
+			const position = onSphere
+				? between(track.points[i - 1]!, track.points[i]!, t)
+				: onMapBetween(track.points[i - 1]!, track.points[i]!, t);
 			const age = track.ages[i - 1]! + t * (track.ages[i]! - track.ages[i - 1]!);
 			const decay = 1 - AGE_DECAY * Math.sqrt(Math.min(age / Math.max(trackAge, 1e-6), 1));
 			volcanoes.push({ position, age, height: decay * random.range(0.7, 1) });
@@ -509,6 +496,21 @@ export function placeVolcanoes(
 		travelled += segment;
 	}
 	return volcanoes;
+}
+
+/** A share of the way between two places a short step apart, along the ground. */
+function between(from: Position, to: Position, t: number): Position {
+	const a = unitVector(...from);
+	const b = unitVector(...to);
+	return lonLatOf([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]);
+}
+
+/** The same in longitude and latitude, as bounded worlds have it. */
+function onMapBetween([ax, ay]: Position, [bx, by]: Position, t: number): Position {
+	let dx = bx - ax;
+	if (dx > 180) dx -= 360;
+	if (dx < -180) dx += 360;
+	return [ax + t * dx, ay + t * (by - ay)];
 }
 
 /** Total length of a polyline, in degrees of arc. */
