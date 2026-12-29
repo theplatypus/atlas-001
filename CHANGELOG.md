@@ -2,6 +2,12 @@
 
 Every release of atlas-001, latest first. Written by git-cliff from the commit messages: do not edit by hand.
 
+## [0.27.0] - 2026-12-29
+
+### Added
+
+- **editor:** export the map as an image and the world as a heightmap ([e6b957d](https://github.com/theplatypus/atlas-001/commit/e6b957d8dc3a28e10f21cc9e442b20ac346e9406))
+
 ## [0.26.1] - 2026-12-29
 
 ### Fixed
@@ -351,6 +357,7 @@ Milestone A, interactive graph geography.
 
 - **world:** milestone A, interactive graph geography ([e97256f](https://github.com/theplatypus/atlas-001/commit/e97256f9ea49dd893313250e4b2aa7ec93c0e4fb))
 
+[0.27.0]: https://github.com/theplatypus/atlas-001/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/theplatypus/atlas-001/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/theplatypus/atlas-001/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/theplatypus/atlas-001/compare/v0.24.0...v0.25.0
