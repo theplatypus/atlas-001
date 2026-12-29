@@ -2,6 +2,13 @@
 
 Every release of atlas-001, latest first. Written by git-cliff from the commit messages: do not edit by hand.
 
+## [0.26.1] - 2026-12-29
+
+### Fixed
+
+- **map:** keep illuminated contours from crashing a planet ([0f0a08e](https://github.com/theplatypus/atlas-001/commit/0f0a08e8ed5530e9689a611ffe7f153d16cf6580))
+- **map:** keep a planet from filling the browser's memory ([e4fc9f4](https://github.com/theplatypus/atlas-001/commit/e4fc9f43f8414b8301e06fefee73922382ab4d36))
+
 ## [0.26.0] - 2026-12-29
 
 ### Added
@@ -344,6 +351,7 @@ Milestone A, interactive graph geography.
 
 - **world:** milestone A, interactive graph geography ([e97256f](https://github.com/theplatypus/atlas-001/commit/e97256f9ea49dd893313250e4b2aa7ec93c0e4fb))
 
+[0.26.1]: https://github.com/theplatypus/atlas-001/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/theplatypus/atlas-001/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/theplatypus/atlas-001/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/theplatypus/atlas-001/compare/v0.23.0...v0.24.0
