@@ -83,6 +83,7 @@ import type { LoadedWorld, SaveKind } from '$world/serialization/serializer.js';
 import type { WorldEditDraft } from '$world/model/edits.js';
 import { encodeWorld } from '../storage/encodeWorld.js';
 import { SavedWorlds } from '../storage/savedWorlds.js';
+import { MapExports } from './mapExports.svelte.js';
 import { WorldKeeper } from '../storage/worldKeeper.svelte.js';
 import type { Opened } from '../storage/worldKeeper.svelte.js';
 
@@ -118,6 +119,12 @@ class EditorStore {
 	/** Saves the world in the browser as it is worked on, and keeps the ones before it. */
 	readonly keeper = new WorldKeeper(encodeWorld, (problem) =>
 		this.bump((t) => t.savedWorlds.problems[problem])
+	);
+	/** Saves the map as an image, and the terrain as a heightmap. */
+	readonly exports = new MapExports(
+		() => this.#world.metadata,
+		// Not `bump`, which has the map draw the whole world again: it is as it was.
+		(say) => (this.#say = say)
 	);
 	/** Counts the worlds asked for, so that one slow to open does not replace a later one. */
 	#asked = 0;

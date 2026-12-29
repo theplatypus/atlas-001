@@ -5,9 +5,11 @@ import { buildCapGround } from '../poles/capGround.js';
 import type { CapGround } from '../poles/capGround.js';
 import type { Pole } from '../poles/capPlane.js';
 import { buildCapShapes, buildVectorTile } from './vectorTile.js';
-import { colourRelief, RELIEF_TILE_SIZE, tileElevation } from './reliefTile.js';
+import { colourRelief, tileElevation } from './reliefTile.js';
 import type { ElevationGrid } from './reliefTile.js';
 import { buildDemPixels } from './demTile.js';
+import { sampleHeightBand } from '../export/heightBand.js';
+import type { HeightBand, HeightBandRequest } from '../export/heightBand.js';
 
 export type TileKind = 'vector' | 'relief' | 'dem';
 
@@ -28,9 +30,12 @@ export type TileRequest =
 			y: number;
 			contourInterval: number;
 			shade: boolean;
+			/** Pixels of a relief tile for each one of the usual size, each way. */
+			density: number;
 	  }
 	| ({ type: 'capGround'; id: number; version: number } & CapGroundRequest)
-	| ({ type: 'capShapes'; id: number; version: number } & CapShapesRequest);
+	| ({ type: 'capShapes'; id: number; version: number } & CapShapesRequest)
+	| ({ type: 'heightBand'; id: number; version: number } & HeightBandRequest);
 
 /** What the ground of a pole's cap is drawn from: see `buildCapGround`. */
 export interface CapGroundRequest {
@@ -54,6 +59,7 @@ export type CapShapes = ReturnType<typeof buildCapShapes>;
 
 export type TileResponse = { id: number; data: ArrayBuffer | null; ms: number };
 export type CapResponse = { id: number; cap: CapGround | CapShapes | null };
+export type HeightBandResponse = { id: number; band: HeightBand | null };
 
 /** Tiles kept, most recently used last. */
 const CACHE_SIZE = 300;
@@ -97,6 +103,14 @@ scope.onmessage = async (event: MessageEvent<TileRequest>) => {
 		grids.clear();
 		return;
 	}
+	if (message.type === 'heightBand') {
+		const band = detail && message.version === version ? sampleHeightBand(detail, message) : null;
+		scope.postMessage(
+			{ id: message.id, band } satisfies HeightBandResponse,
+			band ? [band.metres.buffer] : []
+		);
+		return;
+	}
 	if (message.type !== 'tile') {
 		if (!detail || message.version !== version) {
 			scope.postMessage({ id: message.id, cap: null } satisfies CapResponse);
@@ -115,13 +129,14 @@ scope.onmessage = async (event: MessageEvent<TileRequest>) => {
 		}
 		return;
 	}
-	const { id, kind, z, x, y, contourInterval, shade } = message;
+	const { id, kind, z, x, y, contourInterval, shade, density } = message;
 	if (!detail || message.version !== version) {
 		scope.postMessage({ id, data: null, ms: 0 } satisfies TileResponse);
 		return;
 	}
 	// What else goes into a tile of each kind; the version is the world.
-	const options = kind === 'vector' ? contourInterval : kind === 'relief' ? shade : '';
+	const options =
+		kind === 'vector' ? contourInterval : kind === 'relief' ? `${shade}x${density}` : '';
 	const key = `${kind}/${version}/${z}/${x}/${y}/${options}`;
 	let data = cache.get(key);
 	// Time spent building the tile, not waiting on the encoder or other tiles.
@@ -136,11 +151,12 @@ scope.onmessage = async (event: MessageEvent<TileRequest>) => {
 		ms = performance.now() - started;
 	} else {
 		const started = performance.now();
-		const grid = gridAt(detail, z, x, y);
+		// A dense one is for an image of the map, asked for once: not kept.
+		const grid = density > 1 ? tileElevation(detail, z, x, y, density) : gridAt(detail, z, x, y);
 		const pixels =
 			kind === 'relief' ? colourRelief(detail, grid, shade) : buildDemPixels(detail, grid);
 		ms = performance.now() - started;
-		data = await encodePng(pixels);
+		data = await encodePng(pixels, grid.width);
 	}
 	cache.set(key, data);
 	if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
@@ -153,14 +169,10 @@ function toBuffer(bytes: Uint8Array): ArrayBuffer {
 	return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-async function encodePng(pixels: Uint8ClampedArray): Promise<ArrayBuffer> {
-	const canvas = new OffscreenCanvas(RELIEF_TILE_SIZE, RELIEF_TILE_SIZE);
+async function encodePng(pixels: Uint8ClampedArray, size: number): Promise<ArrayBuffer> {
+	const canvas = new OffscreenCanvas(size, size);
 	const context = canvas.getContext('2d')!;
-	context.putImageData(
-		new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, RELIEF_TILE_SIZE, RELIEF_TILE_SIZE),
-		0,
-		0
-	);
+	context.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, size, size), 0, 0);
 	const blob = await canvas.convertToBlob({ type: 'image/png' });
 	return blob.arrayBuffer();
 }

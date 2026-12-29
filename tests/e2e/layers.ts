@@ -12,6 +12,12 @@ export async function openPreferences(page: Page): Promise<void> {
 	if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
 }
 
+/** Opens the World panel's export menu, if it is not open already. */
+export async function openExport(page: Page): Promise<void> {
+	const toggle = page.getByTestId('export-toggle');
+	if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+}
+
 /** Shows a field as the map: a chip, or a season under Temperature. */
 export async function chooseMap(page: Page, layer: string): Promise<void> {
 	await openLayers(page);

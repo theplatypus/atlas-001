@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
-	import { causeOf, importError } from '../errorText.js';
+	import { importError } from '../errorText.js';
 	import { language } from '$i18n/language.svelte.js';
+	import ExportMenu from './ExportMenu.svelte';
 	import RecentWorlds from './RecentWorlds.svelte';
 	import SizePicker from './SizePicker.svelte';
 
@@ -30,24 +31,6 @@
 		const seed = seedInput.trim();
 		if (seed.length === 0) return;
 		editor.setSeed(seed);
-	}
-
-	async function download(
-		encode: () => Promise<Uint8Array<ArrayBuffer>>,
-		extension: string
-	): Promise<void> {
-		const name = `${editor.world.metadata.id}${extension}`;
-		try {
-			const blob = new Blob([await encode()], { type: 'application/octet-stream' });
-			const url = URL.createObjectURL(blob);
-			const anchor = document.createElement('a');
-			anchor.href = url;
-			anchor.download = name;
-			anchor.click();
-			URL.revokeObjectURL(url);
-		} catch (error) {
-			editor.bump((t) => t.errors.exportFailed(causeOf(error)));
-		}
 	}
 
 	async function importWorld(event: Event): Promise<void> {
@@ -114,21 +97,7 @@
 	<p class="help">{editor.keeper.failed ? said.help : `${said.help} ${said.helpKept}`}</p>
 
 	<div class="io">
-		<button
-			onclick={() => download(() => editor.exportWorld(), '.world')}
-			data-testid="export-world"
-			disabled={editor.busy}
-		>
-			{said.export}
-		</button>
-		<button
-			onclick={() => download(() => editor.exportRecipe(), '.recipe.world')}
-			data-testid="export-recipe"
-			disabled={editor.busy}
-			title={said.recipeHint}
-		>
-			{said.exportRecipe}
-		</button>
+		<ExportMenu />
 		<button onclick={() => fileInput.click()} data-testid="import-world">{said.import}</button>
 		<input
 			class="hidden"
@@ -200,7 +169,7 @@
 		flex-wrap: wrap;
 		gap: 0.3rem;
 	}
-	.io button {
+	.io > button {
 		flex: 1 1 auto;
 		padding-inline: 0.4rem;
 		white-space: nowrap;

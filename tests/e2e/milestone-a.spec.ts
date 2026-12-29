@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openLayers, closeLayers, showRegionsAndPoints } from './layers.js';
+import { openLayers, closeLayers, showRegionsAndPoints, openExport } from './layers.js';
 
 /**
  * Milestone A definition of done, driven through the real UI.
@@ -174,6 +174,7 @@ test('generate, inspect, edit, regenerate, export and reload a world', async ({ 
 	const referenceGeometries = await page.getByTestId('geometry-count').innerText();
 
 	const downloadPromise = page.waitForEvent('download');
+	await openExport(page);
 	await page.getByTestId('export-world').click();
 	const download = await downloadPromise;
 	const exportPath = (await download.path())!;

@@ -2,12 +2,15 @@ import * as maplibregl from 'maplibre-gl';
 import type { World } from '$world/model/types.js';
 import { createWorldDetail, snapshotForDetail } from '$world/detail/index.js';
 import type { DetailSnapshot, WorldDetail } from '$world/detail/index.js';
+import type { HeightBand, HeightBandRequest } from '../export/heightBand.js';
+import type { HeightSource } from '../export/heightmap.js';
 import type { CapGround } from '../poles/capGround.js';
 import type {
 	CapGroundRequest,
 	CapResponse,
 	CapShapes,
 	CapShapesRequest,
+	HeightBandResponse,
 	TileKind,
 	TileRequest,
 	TileResponse
@@ -33,15 +36,18 @@ const MAX_TILE_WORKERS = 4;
  * count - and each send bumps the version written into tile URLs, so the map
  * never shows a tile of an older world.
  */
-export class TileService {
+export class TileService implements HeightSource {
 	#workers: Worker[];
 	#pending = new Map<number, (response: TileResponse) => void>();
 	#pendingCaps = new Map<number, (cap: CapResponse['cap']) => void>();
+	#pendingBands = new Map<number, (band: HeightBand | null) => void>();
 	#nextId = 0;
 	#signature = '';
 	#snapshot: DetailSnapshot | undefined;
 	#detail: WorldDetail | undefined;
 	version = 0;
+	/** Pixels of a relief tile for each one of the usual size, each way: over 1 while an image is made. */
+	reliefDensity = 1;
 	#elevationHeld = false;
 	#heldElevation: (() => void)[] = [];
 	/** Milliseconds the last tiles took to build in the worker, their size and `z/x/y`, for measuring. */
@@ -52,7 +58,13 @@ export class TileService {
 		const count = Math.max(1, Math.min(MAX_TILE_WORKERS, cores - 2));
 		this.#workers = Array.from({ length: count }, () => {
 			const worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
-			worker.onmessage = (event: MessageEvent<TileResponse | CapResponse>) => {
+			worker.onmessage = (event: MessageEvent<TileResponse | CapResponse | HeightBandResponse>) => {
+				if ('band' in event.data) {
+					const answer = this.#pendingBands.get(event.data.id);
+					this.#pendingBands.delete(event.data.id);
+					answer?.(event.data.band);
+					return;
+				}
 				if ('cap' in event.data) {
 					const answer = this.#pendingCaps.get(event.data.id);
 					this.#pendingCaps.delete(event.data.id);
@@ -104,7 +116,8 @@ export class TileService {
 	}
 
 	reliefUrl(shade: boolean): string {
-		return `${TILE_PROTOCOL}://relief/${this.version}/{z}/{x}/{y}?shade=${shade ? 1 : 0}`;
+		const dense = this.reliefDensity > 1 ? `&density=${this.reliefDensity}` : '';
+		return `${TILE_PROTOCOL}://relief/${this.version}/{z}/{x}/{y}?shade=${shade ? 1 : 0}${dense}`;
 	}
 
 	/** 3D relief (DEM) tiles: terrarium-encoded detailed elevation, water flat. */
@@ -130,6 +143,28 @@ export class TileService {
 		return this.#askCap('capShapes', request) as Promise<CapShapes | null>;
 	}
 
+	/** Every worker can sample a band of a heightmap. */
+	get lanes(): number {
+		return this.#workers.length;
+	}
+
+	heightBand(
+		lane: number,
+		version: number,
+		request: HeightBandRequest
+	): Promise<HeightBand | null> {
+		const id = this.#nextId++;
+		return new Promise((resolve) => {
+			this.#pendingBands.set(id, resolve);
+			this.#workers[lane]!.postMessage({
+				type: 'heightBand',
+				id,
+				version,
+				...request
+			} satisfies TileRequest);
+		});
+	}
+
 	#askCap<T extends 'capGround' | 'capShapes'>(
 		type: T,
 		request: T extends 'capGround' ? CapGroundRequest : CapShapesRequest
@@ -145,11 +180,11 @@ export class TileService {
 
 	async #load(url: string): Promise<{ data: ArrayBuffer }> {
 		const match =
-			/^wb:\/\/(vector|relief|dem)\/(\d+)\/(\d+)\/(\d+)\/(\d+)(?:\?(?:interval=(\d+)|shade=(\d)|(light)=1))?/.exec(
+			/^wb:\/\/(vector|relief|dem)\/(\d+)\/(\d+)\/(\d+)\/(\d+)(?:\?(?:interval=(\d+)|shade=(\d)(?:&density=(\d))?|(light)=1))?/.exec(
 				url
 			);
 		if (!match) throw new Error(`Unknown tile ${url}`);
-		const [, kind, version, z, x, y, interval, shade, light] = match;
+		const [, kind, version, z, x, y, interval, shade, density, light] = match;
 		const id = this.#nextId++;
 		const worker = this.#workers[workerFor(Number(z), Number(x), Number(y), this.#workers.length)]!;
 		const response = await new Promise<TileResponse>((resolve) => {
@@ -163,7 +198,8 @@ export class TileService {
 				x: Number(x),
 				y: Number(y),
 				contourInterval: Number(interval ?? 0),
-				shade: shade === '1'
+				shade: shade === '1',
+				density: Number(density ?? 1)
 			} satisfies TileRequest);
 		});
 		if (response.ms > 0) {
@@ -205,6 +241,8 @@ export class TileService {
 		for (const worker of this.#workers) worker.terminate();
 		this.#pending.clear();
 		this.#pendingCaps.clear();
+		for (const resolve of this.#pendingBands.values()) resolve(null);
+		this.#pendingBands.clear();
 	}
 }
 

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openExport } from './layers.js';
 
 declare global {
 	interface Window {
@@ -101,6 +102,7 @@ test('an imported world of a custom size shows that size', async ({ page }) => {
 	await page.getByTestId('apply-seed').click();
 	await waitGenerated(page);
 	const downloadPromise = page.waitForEvent('download');
+	await openExport(page);
 	await page.getByTestId('export-world').click();
 	const exportPath = (await (await downloadPromise).path())!;
 

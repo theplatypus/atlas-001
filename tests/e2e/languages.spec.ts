@@ -2,7 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { hashArtifact } from '../../src/lib/world/pipeline/pipeline.js';
 import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
-import { closeLayers, openLayers, openPreferences, showRegionsAndPoints } from './layers.js';
+import {
+	closeLayers,
+	openLayers,
+	openPreferences,
+	showRegionsAndPoints,
+	openExport
+} from './layers.js';
 import { openTopic, showParam } from './params.js';
 
 async function openApp(page: Page): Promise<void> {
@@ -245,6 +251,7 @@ test('a file that is not a world says so in French', async ({ page }) => {
 	await expect(status(page)).toHaveText('Échec de l’import : ce fichier n’est pas un monde');
 
 	const download = page.waitForEvent('download');
+	await openExport(page);
 	await page.getByTestId('export-recipe').click();
 	const recipe = await readFile((await (await download).path())!);
 	await open('cut.world', recipe.subarray(0, 40));
@@ -286,6 +293,7 @@ test('the map detail is a preference: kept for new worlds, not for opened ones',
 }) => {
 	await openApp(page);
 	const saved = page.waitForEvent('download');
+	await openExport(page);
 	await page.getByTestId('export-recipe').click();
 	const recipe = await readFile((await (await saved).path())!);
 
@@ -340,6 +348,7 @@ test('a world is the same file in either language', async ({ page }) => {
 		// The parameter and the region.
 		await expect(page.getByTestId('edit-count')).toHaveText('2');
 		await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
+		await openExport(page);
 		await expect(page.getByTestId('export-world')).toBeEnabled();
 		const download = page.waitForEvent('download');
 		await page.getByTestId('export-world').click();

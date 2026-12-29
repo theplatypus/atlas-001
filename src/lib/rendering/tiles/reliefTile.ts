@@ -35,6 +35,10 @@ export interface ElevationGrid {
  * one-pixel margin. The map shows these tiles one zoom step finer than
  * 512-pixel vector tiles, so the level of detail is taken one zoom lower and
  * both show the same detail.
+ *
+ * With a `density` over 1 the lattice has so many times the pixels each way,
+ * of the same ground at the same level of detail: for screens and images with
+ * more pixels, as the vector tiles are drawn sharper there.
  */
 export function reliefElevation(
 	detail: WorldDetail,
@@ -42,9 +46,10 @@ export function reliefElevation(
 	left: number,
 	top: number,
 	width: number,
-	height: number
+	height: number,
+	density = 1
 ): ElevationGrid {
-	const lattice: TileLattice = { z, x: 0, y: 0, size: RELIEF_TILE_SIZE };
+	const lattice: TileLattice = { z, x: 0, y: 0, size: RELIEF_TILE_SIZE * density };
 	const level = detail.levelForZoom(Math.max(0, z - 1));
 	const w = width + 2;
 	const h = height + 2;
@@ -74,9 +79,15 @@ export function reliefElevation(
 }
 
 /** One relief tile's elevation grid. */
-export function tileElevation(detail: WorldDetail, z: number, x: number, y: number): ElevationGrid {
-	const size = RELIEF_TILE_SIZE;
-	return reliefElevation(detail, z, x * size, y * size, size, size);
+export function tileElevation(
+	detail: WorldDetail,
+	z: number,
+	x: number,
+	y: number,
+	density = 1
+): ElevationGrid {
+	const size = RELIEF_TILE_SIZE * density;
+	return reliefElevation(detail, z, x * size, y * size, size, size, density);
 }
 
 /**

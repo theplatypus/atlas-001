@@ -217,6 +217,7 @@ src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
 src/lib/rendering/      export adapters (world -> GeoJSON, field -> raster)
   tiles/                close-zoom vector and relief tiles, built in a worker
   poles/                the globe beyond 85.05 degrees, which no tile reaches
+  export/               the map as an image, the terrain as a 16-bit heightmap
 src/lib/editor/         Svelte stores and components
 src/lib/i18n/           every text and number shown, in English and French
 src/routes/lab/         dev page rendering the mountain-lab reference patch
@@ -761,7 +762,7 @@ Every value comes back bit for bit, so nothing needs regenerating, and gzip's
 checksum tells which chunk of a damaged file is broken. The code is in
 `src/lib/world/serialization/`.
 
-- **`.recipe.world`**, from "Export recipe", is the header alone: the seed,
+- **`.recipe.world`**, from "Export > Recipe", is the header alone: the seed,
   parameters and edits, a few kilobytes to share. Opening it runs the whole
   pipeline, then names in the status line any stage whose output is not what it
   was when saved. Only the same build in the same browser is sure to give the
@@ -777,6 +778,21 @@ checksum tells which chunk of a damaged file is broken. The code is in
 - **`.world.json`**, the format before, still opens. Exporting it again converts
   it. The file's first bytes tell the formats apart, not its name.
 - A build from before version 2 cannot open a `.world` file.
+
+## Map images and heightmaps
+
+"Export" in the World panel also saves what other tools read:
+
+- **Map image**: the map as it is on screen, as a PNG at one, two or three times
+  the screen's resolution. Handles, the selection, the pin and the ruler are left
+  out. The map itself is drawn again for it, with relief tiles that have as many
+  more pixels at the same level of detail, and put back after.
+- **Heightmap**: the whole world's elevation as a 16-bit greyscale PNG, up to
+  4096 pixels, sampled from the close-zoom detail by the tile workers, band by
+  band between the map's own tiles. How to read the heights back, and to import
+  it into QGIS or a game engine: [docs/heightmaps.md](docs/heightmaps.md).
+
+The code is in `src/lib/rendering/export/`.
 
 ## Saved worlds
 

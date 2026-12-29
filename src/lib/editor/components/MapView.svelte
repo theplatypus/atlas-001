@@ -44,6 +44,8 @@
 	import { PolarCaps } from '$rendering/poles/polarCaps.js';
 	import { ContourTiles, STRETCH_LAYER, STRETCH_MAX_ZOOM } from '$rendering/tiles/contourTiles.js';
 	import { TileService } from '$rendering/tiles/tileService.js';
+	import { captureMap } from '$rendering/export/mapImage.js';
+	import type { ImageScale } from '$rendering/export/mapImage.js';
 	import {
 		anchorOf,
 		draggedHandles,
@@ -1489,6 +1491,7 @@
 				if (pin && detailsPopup.isOpen()) describePin();
 			});
 			ready = true;
+			if (tiles) editor.exports.map = { heights: tiles, capture };
 			// Debug/test handle: lets end-to-end tests project world coordinates to
 			// screen pixels so they can click and drag exact features. Read-only as
 			// far as the world model is concerned.
@@ -1516,6 +1519,7 @@
 			delete (window as unknown as { __atlas001Detail?: unknown }).__atlas001Detail;
 			delete (window as unknown as { __atlas001TileTimings?: unknown }).__atlas001TileTimings;
 			delete (window as unknown as { __atlas001Caps?: unknown }).__atlas001Caps;
+			editor.exports.map = null;
 			caps?.dispose();
 			caps = undefined;
 			contourTiles?.dispose();
@@ -1987,6 +1991,10 @@
 		for (const method of ['setFilter', 'setPaintProperty', 'setLayoutProperty'] as const) {
 			const original = target[method].bind(target) as (id: string, ...rest: unknown[]) => unknown;
 			(target as unknown as Record<string, unknown>)[method] = (id: string, ...rest: unknown[]) => {
+				if (method === 'setLayoutProperty' && rest[0] === 'visibility' && leftOut?.has(id)) {
+					leftOut.set(id, rest[1] as Visibility);
+					return target;
+				}
 				const result = original(id, ...rest);
 				if (id in DETAIL_TWINS && target.getLayer(twinOf(id))) original(twinOf(id), ...rest);
 				// The poles light themselves, and leave out what follows the pointer.
@@ -1995,6 +2003,74 @@
 			};
 		}
 		applyDetailZoom(target);
+	}
+
+	type Visibility = maplibregl.VisibilitySpecification;
+	/** What edits, selects or measures, and is no part of the map: images of it leave these out. */
+	const TOOL_LAYERS = [
+		'region-neighbor',
+		'region-selected',
+		'region-hover-line',
+		'region-selected-line',
+		'river-path',
+		'river-selected',
+		'river-nodes',
+		'river-node-selected',
+		'control-points',
+		'control-point-selected',
+		'plate-arrow',
+		'plate-tip',
+		'hotspot-handles',
+		'hotspot-selected',
+		'skeleton-ridges',
+		'skeleton-valleys',
+		'skeleton-selected',
+		'skeleton-anchors',
+		'ruler-casing',
+		'ruler-line',
+		'ruler-points'
+	];
+	/**
+	 * While an image is made, the layers it leaves out, with whether each is to
+	 * show after: what is asked of them meanwhile is kept here until then.
+	 */
+	let leftOut: Map<string, Visibility> | undefined;
+
+	/** The map as it is on screen, as an image. */
+	function capture(scale: ImageScale) {
+		const target = map!;
+		const setDensity = (density: number) => {
+			if (!tiles || tiles.reliefDensity === density) return;
+			tiles.reliefDensity = density;
+			(target.getSource('relief-tiles') as maplibregl.RasterTileSource).setTiles([
+				tiles.reliefUrl(baked)
+			]);
+		};
+		return captureMap(target, {
+			scale,
+			prepare: () => {
+				const held = new Map<string, Visibility>();
+				for (const id of TOOL_LAYERS) {
+					if (!target.getLayer(id)) continue;
+					held.set(id, target.getLayoutProperty(id, 'visibility') ?? 'visible');
+					target.setLayoutProperty(id, 'visibility', 'none');
+				}
+				leftOut = held;
+				setDensity(scale);
+				return () => {
+					leftOut = undefined;
+					for (const [id, visibility] of held) {
+						if (target.getLayer(id)) target.setLayoutProperty(id, 'visibility', visibility);
+					}
+					setDensity(1);
+				};
+			},
+			// The poles are drawn, and the raised ground has come to rest.
+			settled: () => caps?.settled !== false && restTimer === undefined && easing === undefined,
+			backdrop: getComputedStyle(document.body).backgroundColor,
+			// Lets end-to-end tests stand in for a lesser graphics card.
+			limit: (window as unknown as { __atlas001ImageLimit?: number }).__atlas001ImageLimit
+		});
 	}
 
 	/** The layers that follow the pointer. */

@@ -194,11 +194,27 @@ const texts: Catalogue = {
 		generate: 'Générer un nouveau monde',
 		help: 'Exécute toutes les étapes avec cette graine.',
 		helpKept: 'Le monde actuellement sur la carte est gardé.',
-		export: 'Exporter',
-		exportRecipe: 'Exporter la recette',
+		import: 'Importer'
+	},
+	exportMenu: {
+		title: 'Exporter',
+		world: 'Fichier du monde',
+		recipe: 'Recette',
 		recipeHint:
 			'Seulement la graine, les paramètres et les modifications : un petit fichier à partager, régénéré à l’ouverture',
-		import: 'Importer'
+		image: 'Image de la carte',
+		imageScale: 'Résolution de l’image de la carte',
+		times: (times) => (times === 1 ? 'Comme à l’écran' : `${n.plain(times)}x plus nette`),
+		imageHint: 'La carte telle qu’elle est, sans poignées, sélection, repère ni règle.',
+		heightmap: 'Carte des hauteurs',
+		heightmapSize: 'Taille de la carte des hauteurs',
+		pixels: (width, height) => `${n.field(width, 0)} x ${n.field(height, 0)}`,
+		flattenSea: 'Aplanir la mer',
+		heightmapHint:
+			'L’altitude du monde entier en gris sur 16 bits, pour les moteurs de jeu, les outils 3D et les SIG. Ses altitudes minimale et maximale sont dans le nom du fichier.',
+		makingImage: 'Dessin de l’image…',
+		makingHeightmap: 'Création de la carte des hauteurs…',
+		cancel: 'Annuler'
 	},
 	savedWorlds: {
 		continue: 'Continuer',
@@ -559,6 +575,15 @@ const texts: Catalogue = {
 		computed: (stages, ms) =>
 			`${n.plain(stages)} ${n.plural(stages, 'étape calculée', 'étapes calculées')} en ${n.write('duration', ms)}.`,
 		upToDate: 'Tout est déjà à jour.',
+		imageSaved: (width, height) =>
+			`Carte enregistrée en image de ${n.field(width, 0)} x ${n.field(height, 0)} pixels.`,
+		imageSmaller: (width, height) =>
+			`Carte enregistrée en image de ${n.field(width, 0)} x ${n.field(height, 0)} pixels, le plus que cet appareil puisse dessiner.`,
+		heightmapSaved: (min, max) =>
+			`Carte des hauteurs enregistrée : le noir vaut ${n.write('elevation', min)}, le blanc ${n.write('elevation', max)}.`,
+		heightmapCancelled: 'Carte des hauteurs annulée.',
+		heightmapStopped:
+			'Le monde a changé pendant la création de sa carte des hauteurs : rien n’a été enregistré.',
 		paramSet: (stage, param, value) => `${stage} : ${param} = ${value}`,
 		detailSet: (level) => `Détail du tracé : ${level.toLowerCase()}.`,
 		topicReset: (topic, count) =>

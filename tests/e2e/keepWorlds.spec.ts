@@ -3,7 +3,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { contentHashes } from '../../src/lib/world/bench/contentHashes.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
-import { openPreferences, showRegionsAndPoints } from './layers.js';
+import { openPreferences, showRegionsAndPoints, openExport } from './layers.js';
 import { showParam } from './params.js';
 
 async function openApp(page: Page): Promise<void> {
@@ -41,6 +41,7 @@ const recentSeeds = (page: Page) => recent(page).locator('.seed').allInnerTexts(
 /** The world on the map, as Export writes it. */
 async function exported(page: Page): Promise<World> {
 	const download = page.waitForEvent('download');
+	await openExport(page);
 	await page.getByTestId('export-world').click();
 	const path = await (await download).path();
 	return (await worldSerializer.decode(await readFile(path))).world;

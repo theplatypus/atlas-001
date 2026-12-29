@@ -108,11 +108,27 @@ export const en = {
 		generate: 'Generate new world',
 		help: 'Runs the whole pipeline on this seed.',
 		helpKept: 'The world on the map now is kept.',
-		export: 'Export',
-		exportRecipe: 'Export recipe',
+		import: 'Import'
+	},
+	exportMenu: {
+		title: 'Export',
+		world: 'World file',
+		recipe: 'Recipe',
 		recipeHint:
 			'Only the seed, parameters and edits: a small file to share, regenerated when it is opened',
-		import: 'Import'
+		image: 'Map image',
+		imageScale: 'Resolution of the map image',
+		times: (times: number) => (times === 1 ? 'As on screen' : `${n.plain(times)}x sharper`),
+		imageHint: 'The map as it is now, without handles, selection, pin or ruler.',
+		heightmap: 'Heightmap',
+		heightmapSize: 'Size of the heightmap',
+		pixels: (width: number, height: number) => `${n.field(width, 0)} x ${n.field(height, 0)}`,
+		flattenSea: 'Flatten the sea',
+		heightmapHint:
+			'The whole world’s elevation in 16-bit grey, for game engines, 3D tools and GIS. Its lowest and highest elevation are in the file’s name.',
+		makingImage: 'Drawing the image…',
+		makingHeightmap: 'Making the heightmap…',
+		cancel: 'Cancel'
 	},
 	/** Worlds saved in the browser. */
 	savedWorlds: {
@@ -454,6 +470,14 @@ export const en = {
 		computed: (stages: number, ms: number) =>
 			`Computed ${n.plain(stages)} stage(s) in ${n.write('duration', ms)}.`,
 		upToDate: 'Everything is already up to date.',
+		imageSaved: (width: number, height: number) =>
+			`Saved the map as an image of ${n.field(width, 0)} x ${n.field(height, 0)} pixels.`,
+		imageSmaller: (width: number, height: number) =>
+			`Saved the map as an image of ${n.field(width, 0)} x ${n.field(height, 0)} pixels, the largest this device can draw.`,
+		heightmapSaved: (min: number, max: number) =>
+			`Saved the heightmap: black is ${n.write('elevation', min)}, white is ${n.write('elevation', max)}.`,
+		heightmapCancelled: 'Heightmap cancelled.',
+		heightmapStopped: 'The world changed while its heightmap was made, so no heightmap was saved.',
 		paramSet: (stage: string, param: string, value: string) => `${stage}: ${param} = ${value}`,
 		detailSet: (level: string) => `Geometry detail: ${level.toLowerCase()}.`,
 		topicReset: (topic: string, count: number) => `${topic}: ${n.plain(count)} parameter(s) reset.`,

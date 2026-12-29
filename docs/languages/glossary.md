@@ -22,6 +22,7 @@ both are listed. The French texts are in `src/lib/i18n/fr.ts` and
 | parameter         | paramètre           |                                                 |
 | default           | valeur par défaut   |                                                 |
 | topic             | thème               | of the parameters and the wiki                  |
+| heightmap         | carte des hauteurs  | the exported image of the elevation             |
 | recipe            | recette             | a file with the seed, parameters and edits      |
 | edit              | modification        |                                                 |
 | handle            | poignée             | what is dragged on the map                      |

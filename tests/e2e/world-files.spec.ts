@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test, type Download, type Page } from '@playwright/test';
 import { openContainer, packContainer } from '../../src/lib/world/serialization/container.js';
 import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
+import { openExport } from './layers.js';
 
 const FIXTURE = 'tests/unit/fixtures/world-v1-region.world.json';
 
@@ -17,6 +18,7 @@ const importFile = (
 
 async function clickDownload(page: Page, button: string): Promise<Download> {
 	const download = page.waitForEvent('download');
+	await openExport(page);
 	await page.getByTestId(button).click();
 	return download;
 }

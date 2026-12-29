@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { showParam } from './params.js';
 import { expect, test, type Page } from '@playwright/test';
 import { worldSerializer } from '../../src/lib/world/serialization/serializer.js';
-import { openLayers, showRegionsAndPoints } from './layers.js';
+import { openLayers, showRegionsAndPoints, openExport } from './layers.js';
 
 declare global {
 	interface Window {
@@ -211,6 +211,7 @@ test('generates a planet that wraps, and renders it on a globe', async ({ page }
 	// rendered tiles normalise coordinates back into range, so this has to be
 	// checked against the world itself rather than what MapLibre is drawing.
 	const downloadPromise = page.waitForEvent('download');
+	await openExport(page);
 	await page.getByTestId('export-world').click();
 	const file = await readFile((await (await downloadPromise).path())!);
 	const { world: exported } = await worldSerializer.decode(file);
