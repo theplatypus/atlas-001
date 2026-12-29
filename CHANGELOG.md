@@ -2,6 +2,12 @@
 
 Every release of atlas-001, latest first. Written by git-cliff from the commit messages: do not edit by hand.
 
+## [0.28.0] - 2026-12-29
+
+### Added
+
+- **editor:** undo and redo every edit ([4ffe6ff](https://github.com/theplatypus/atlas-001/commit/4ffe6ffa4228dd0082ea58f966c464ddae033dd5))
+
 ## [0.27.0] - 2026-12-29
 
 ### Added
@@ -357,6 +363,7 @@ Milestone A, interactive graph geography.
 
 - **world:** milestone A, interactive graph geography ([e97256f](https://github.com/theplatypus/atlas-001/commit/e97256f9ea49dd893313250e4b2aa7ec93c0e4fb))
 
+[0.28.0]: https://github.com/theplatypus/atlas-001/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/theplatypus/atlas-001/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/theplatypus/atlas-001/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/theplatypus/atlas-001/compare/v0.25.0...v0.26.0
