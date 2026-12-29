@@ -2,7 +2,7 @@
 
 v1 is a desktop web app that people other than its author can use: they can shape a world without losing it, take it elsewhere, and know what to rely on. The generator is close to that already. What is missing is mostly around it.
 
-Nine OpenSpec changes cover it. Each can be reviewed, built and merged alone. The first two are done, released as v0.22.0 and v0.23.0, so are the third and the eighth, released together as v0.25.0, and the fourth, released as v0.26.0. The sixth is done too.
+Nine OpenSpec changes cover it. Each can be reviewed, built and merged alone. The first two are done, released as v0.22.0 and v0.23.0, so are the third and the eighth, released together as v0.25.0, the fourth, released as v0.26.0, the sixth, released as v0.27.0, and the fifth, released as v0.28.0.
 
 | Order | Change                                                                                                            | What a user gets                                                              | Tasks | Needs  |
 | ----: | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ----: | ------ |
@@ -10,7 +10,7 @@ Nine OpenSpec changes cover it. Each can be reviewed, built and merged alone. Th
 |     2 | [`connect-lakes`](../openspec/changes/archive/2026-12-28-connect-lakes/proposal.md)                               | No more striped lakes                                                         |     8 | 1      |
 |     3 | [`add-languages`](../openspec/changes/archive/2026-12-28-add-languages/proposal.md)                               | The interface in English and French, with numbers and units written to match  |    13 | 1      |
 |     4 | [`keep-worlds-safe`](../openspec/changes/archive/2026-12-29-keep-worlds-safe/proposal.md)                         | Worlds saved as they are worked on, and the last ten to go back to            |    10 | 1, 3   |
-|     5 | [`undo-edits`](../openspec/changes/undo-edits/proposal.md)                                                        | Undo and redo for every edit and parameter                                    |     8 | 1, 3   |
+|     5 | [`undo-edits`](../openspec/changes/archive/2026-12-29-undo-edits/proposal.md)                                     | Undo and redo for every edit and parameter                                    |     8 | 1, 3   |
 |     6 | [`export-images-and-heightmaps`](../openspec/changes/archive/2026-12-29-export-images-and-heightmaps/proposal.md) | A map image and a 16-bit heightmap                                            |     9 | 1, 3   |
 |     7 | [`name-worlds-and-places`](../openspec/changes/name-worlds-and-places/proposal.md)                                | A name for the world, and labels on the map                                   |     7 | 5      |
 |     8 | [`translate-wiki`](../openspec/changes/archive/2026-12-28-translate-wiki/proposal.md)                             | The parameter wiki in French                                                  |     7 | 3      |
