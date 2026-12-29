@@ -192,7 +192,7 @@ The end-to-end tests and the budgets run only on your own machine.
 
 ```
 src/lib/world/          canonical world model - no UI, no MapLibre, no Svelte
-  model/                ids, extents, metadata, edits, world factory
+  model/                ids, extents, metadata, edits, undo, world factory
   graph/                GraphStore (graphology), river DAG validation
   geometry/             GeometryStore - polygons/lines/points by id, and the
                         Voronoi diagram on the sphere
@@ -561,6 +561,14 @@ output hashes, entity counts.
 - Shift-click the map to add a control point - or, with hotspot handles shown,
   a hotspot.
 - "Remove point" in the inspector deletes one.
+- Undo with Ctrl+Z, or Cmd+Z on a Mac, and redo with Shift and the same, or
+  Ctrl+Y; the two buttons on the map do so too, and name what they would undo or
+  redo. Every edit and every parameter can be undone, back to the world as it was
+  generated, imported or opened, and what one action changed together, such as
+  resetting a topic, is undone together. An undone edit leaves the edit log: its
+  stage runs again with the edits left, and the stages after it follow
+  "Auto-regenerate after edits". Asked for during a run, it waits for the run to
+  end. In a text or number field the shortcuts are the browser's.
 - Export/Import round-trips the whole world, including the edit log (see
   [World files](#world-files)).
 - The world is saved in the browser a second after each run or edit, and the

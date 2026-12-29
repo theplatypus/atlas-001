@@ -50,6 +50,29 @@ While a text or number field has the focus, the shortcuts are the browser's. The
 
 ## Risks / Trade-offs
 
-- [Undo on a planet takes seconds] → The same as the edit it undoes, plus one stage. The status line says what is being undone while it runs.
+- [Undo on a planet takes seconds] → Up to 7.6 s, less than most of the edits it undoes: see Timings. The status line says what is being undone while it runs.
 - [An edit replayed gives another result than the edit applied in place, so undo does not come back to the same world] → The two share one function by design, and the hash scenario checks it for every kind.
-- [The river stage must run again to undo a moved river node, where the edit itself ran nothing] → About 0.2 s on a region and 0.8 s on a planet.
+- [The river stage must run again to undo a moved river node, where the edit itself ran nothing] → The stage takes 0.1 s on a region and 0.7 s on a planet; with the map redrawn, the undo takes 0.2 s and 1.9 s.
+
+## Timings
+
+Seconds from asking to the end of the run, map redraw included, with auto-regeneration on. Production build in headless Chromium on an Apple M3 Pro with other work running (load 4 to 10). Region: median of three. Planet: one run.
+
+| Edit                                    | Region: edit | Region: undo | Planet: edit | Planet: undo |
+| --------------------------------------- | ------------ | ------------ | ------------ | ------------ |
+| `moveControlPoint`                      | 1.2          | 0.95         | 11.6         | 7.1          |
+| `addControlPoint`                       | 1.1          | 0.98         | 11.0         | 7.6          |
+| `removeControlPoint`                    | 1.0          | 1.0          | 11.1         | 7.1          |
+| `setControlPointLock`                   | 0.04         | 0.07         | 0.63         | 1.2          |
+| `overrideRegionLandState`               | 1.1          | 1.00         | 10.3         | 6.9          |
+| `moveRiverNode`                         | 0.05         | 0.18         | 0.69         | 1.9          |
+| `setPlateMotion`                        | 1.1          | 0.90         | 10.2         | 6.7          |
+| `moveHotspot`                           | 1.1          | 0.89         | 9.5          | 6.2          |
+| `addHotspot`                            | 1.1          | 0.90         | 9.5          | 6.2          |
+| `removeHotspot`                         | 1.1          | 0.89         | 9.6          | 6.3          |
+| `moveSkeletonAnchor`                    | 0.70         | 0.99         | 8.5          | 5.6          |
+| `removeValley`                          | 0.69         | 0.98         | 8.6          | 5.7          |
+| `setStepParameter`, highest elevation   | 1.00         | 0.92         | 9.2          | 6.2          |
+| `setStepParameter`, control point count | 1.1          | 1.0          | 10.8         | 7.1          |
+
+An edit that regenerates draws the map twice, once when made and once at the end; its undo draws it only at the end. Undo takes longer than the edit where the edit runs no stage or, on a region, where its own stage is a large part of the run.

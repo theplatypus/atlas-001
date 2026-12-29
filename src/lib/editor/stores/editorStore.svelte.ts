@@ -52,6 +52,7 @@ import {
 	FIELD_TEMPERATURE_SUMMER,
 	FIELD_TEMPERATURE_WINTER,
 	GRAPH_CONTROL_POINTS,
+	GRAPH_HOTSPOTS,
 	GRAPH_PLATES,
 	GRAPH_REGIONS,
 	GRAPH_LAKES,
@@ -62,17 +63,18 @@ import {
 	createWorld,
 	customExtent,
 	footprintOf,
-	presetMatching,
-	recordEdit,
-	setStepParameter
+	parameterEdit,
+	presetMatching
 } from '$world/model/world.js';
 import type { WorldFootprint } from '$world/model/world.js';
+import { makeEdit, redoEdits, rerunEdited, undoEdits } from '$world/model/undo.js';
+import type { ToRerun, UndoableEdit } from '$world/model/undo.js';
+import { ridgeFacts, valleyFacts } from '$world/skeleton/inspect.js';
 import { installBrowserRowPool } from '$world/parallel/browserPool.js';
 import { startStageWorkers } from '$world/pipeline/stageWorkers.js';
 import { STEPS, getStep } from '$world/pipeline/registry.js';
 import {
 	artifactState,
-	invalidateDownstream,
 	runStale,
 	runStep,
 	runStepAndDownstream
@@ -103,6 +105,24 @@ export type GraphMode = MapViewSettings['graphMode'];
 
 /** Something to say, in whichever language is chosen when it is read. */
 export type Say = (text: Catalogue) => string;
+
+/** Everything one action changed in the world: undone, and redone, together. */
+interface Step {
+	/** What the status line said of it. */
+	say: Say;
+	edits: UndoableEdit[];
+}
+
+/** Something to do to the world once the run under way has ended. */
+interface Waiting {
+	apply: (world: World, rerun: ToRerun) => void;
+	/** What to say while the world regenerates, and once it has. */
+	doing: Say;
+	done: Say;
+}
+
+/** What a step did, to name it in a sentence or on a button. */
+const nameOf = (step: Step, text: Catalogue): string => step.say(text).replace(/\.$/, '');
 
 export const DEFAULT_SEED = 'atlas-01';
 
@@ -222,6 +242,11 @@ class EditorStore {
 	wiki = $state<{ topic: TopicId; section: string | null } | null>(null);
 	/** A regeneration was asked for while one was running: run once more after it. */
 	#rerun = false;
+	/** The steps taken in this session, latest last, and those undone since the last of them. */
+	#done = $state.raw<readonly Step[]>([]);
+	#undone = $state.raw<readonly Step[]>([]);
+	/** Undos and redos asked for during a run, and edits made after them, in order. */
+	#waiting: Waiting[] = [];
 	/** A planet just opened that was saved before planets reached their poles, until it has been regenerated. */
 	#upgraded: World | null = null;
 	/** A recipe just opened, until it has been regenerated and checked. */
@@ -336,6 +361,9 @@ class EditorStore {
 		const planet = spansGlobe(world.metadata.extent);
 		if (planet !== spansGlobe(this.#world.metadata.extent)) this.globeView = planet;
 		this.#world = world;
+		this.#done = [];
+		this.#undone = [];
+		this.#waiting = [];
 		// A new world, or a recipe, has nothing to draw until its stages have run.
 		this.hasWorld = artifactState(world, ARTIFACT_CONTROL_POINTS) !== 'missing';
 	}
@@ -552,13 +580,14 @@ class EditorStore {
 	}
 
 	setParam(stepId: StepId, key: string, value: unknown): void {
-		this.#setParameter(stepId, key, value);
-		this.bump((t) =>
-			t.status.paramSet(
-				t.world.stages[stepId]!.label,
-				paramTexts(t, stepId, key).label,
-				writeParamValue(t, `${stepId}.${key}`, this.specOf(stepId, key), value)
-			)
+		this.#edit(
+			(t) =>
+				t.status.paramSet(
+					t.world.stages[stepId]!.label,
+					paramTexts(t, stepId, key).label,
+					writeParamValue(t, `${stepId}.${key}`, this.specOf(stepId, key), value)
+				),
+			parameterEdit(stepId, key, value)
 		);
 		if (this.liveUpdate) void this.runAll();
 	}
@@ -578,9 +607,12 @@ class EditorStore {
 
 	/** Sets every stage parameter a detail preset covers, then regenerates once. */
 	setGeometryDetail(level: GeometryDetail): void {
-		for (const [step, key, value] of GEOMETRY_DETAIL[level].settings)
-			this.#setParameter(step, key, value);
-		this.bump((t) => t.status.detailSet(t.detail[level]));
+		this.#edit(
+			(t) => t.status.detailSet(t.detail[level]),
+			...GEOMETRY_DETAIL[level].settings.map(([step, key, value]) =>
+				parameterEdit(step, key, value)
+			)
+		);
 		// Choosing it on the welcome card must not make a world.
 		if (this.liveUpdate && this.hasWorld) void this.runAll();
 	}
@@ -601,10 +633,10 @@ class EditorStore {
 		const topic = topicById(topicId);
 		const changed = paramsOfTopic(topic).filter((p) => this.isChanged(p.step, p.key));
 		if (changed.length === 0) return;
-		for (const { step, key } of changed) {
-			this.#setParameter(step, key, getStep(step).defaultParams[key]);
-		}
-		this.bump((t) => t.status.topicReset(t.topics[topicId], changed.length));
+		this.#edit(
+			(t) => t.status.topicReset(t.topics[topicId], changed.length),
+			...changed.map(({ step, key }) => parameterEdit(step, key, getStep(step).defaultParams[key]))
+		);
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -628,7 +660,9 @@ class EditorStore {
 				this.hasWorld = artifactState(this.#world, ARTIFACT_CONTROL_POINTS) !== 'missing';
 			}
 		}
-		if (this.#rerun) {
+		if (this.#waiting.length > 0) {
+			await this.#guard((world) => this.#catchUp(world));
+		} else if (this.#rerun) {
 			this.#rerun = false;
 			await this.runAll();
 		}
@@ -636,15 +670,104 @@ class EditorStore {
 
 	// --- editing ---------------------------------------------------------
 
-	/** Records an edit of the world on the map, which is then to be saved. */
-	#edit(edit: WorldEditDraft): void {
-		recordEdit(this.#world, edit);
-		this.keeper.edited();
+	/**
+	 * Makes the edits of one action on the world on the map, which is then to
+	 * be saved, and says what it did. They are one step to undo.
+	 */
+	#edit(say: Say, ...drafts: WorldEditDraft[]): void {
+		const step: Step = { say, edits: [] };
+		const apply = (world: World): void => {
+			step.edits = drafts.map((draft) => makeEdit(world, draft));
+		};
+		// What is chosen before there is a world is how it will be made.
+		if (this.hasWorld || this.busy) {
+			this.#done = [...this.#done, step];
+			this.#undone = [];
+		}
+		if (this.#waiting.length > 0) {
+			// After the undos asked for before it.
+			this.#waiting.push({ apply, doing: say, done: say });
+		} else {
+			apply(this.#world);
+			this.keeper.edited();
+		}
+		this.bump(say);
 	}
 
-	#setParameter(stepId: StepId, key: string, value: unknown): void {
-		setStepParameter(this.#world, stepId, key, value);
-		this.keeper.edited();
+	/** What undoing would take back, or null if there is nothing to undo. */
+	get undoable(): string | null {
+		const step = this.#done.at(-1);
+		return step ? nameOf(step, language.text) : null;
+	}
+
+	/** What redoing would put back, or null if there is nothing to redo. */
+	get redoable(): string | null {
+		const step = this.#undone.at(-1);
+		return step ? nameOf(step, language.text) : null;
+	}
+
+	/** Takes back the last step, once the run under way has ended. */
+	async undo(): Promise<void> {
+		const step = this.#done.at(-1);
+		if (!step) return;
+		this.#done = this.#done.slice(0, -1);
+		this.#undone = [...this.#undone, step];
+		await this.#goThrough({
+			apply: (world, rerun) => undoEdits(world, step.edits, rerun),
+			doing: (t) => t.status.undoing(nameOf(step, t)),
+			done: (t) => t.status.undone(nameOf(step, t))
+		});
+	}
+
+	/** Puts back the last step undone, once the run under way has ended. */
+	async redo(): Promise<void> {
+		const step = this.#undone.at(-1);
+		if (!step) return;
+		this.#undone = this.#undone.slice(0, -1);
+		this.#done = [...this.#done, step];
+		await this.#goThrough({
+			apply: (world) => redoEdits(world, step.edits),
+			doing: (t) => t.status.redoing(nameOf(step, t)),
+			done: (t) => t.status.redone(nameOf(step, t))
+		});
+	}
+
+	async #goThrough(asked: Waiting): Promise<void> {
+		this.#waiting.push(asked);
+		this.#say = asked.doing;
+		if (!this.busy) await this.#guard((world) => this.#catchUp(world));
+	}
+
+	/**
+	 * Does what was waiting, in order, then brings what was edited up to date,
+	 * and everything after it as well if edits regenerate it. The map is drawn
+	 * again once, at the end: drawing a planet holds the stages up for seconds.
+	 */
+	async #catchUp(world: World): Promise<void> {
+		const asked = this.#waiting.splice(0);
+		const rerun: ToRerun = new Map();
+		for (const { apply } of asked) {
+			apply(world, rerun);
+			this.keeper.edited();
+		}
+		const sayAll =
+			(which: 'doing' | 'done'): Say =>
+			(t) =>
+				asked.map((one) => one[which](t)).join(' ');
+		this.#say = sayAll('doing');
+		await rerunEdited(world, rerun);
+
+		let all = this.liveUpdate;
+		// Replaced during the run, it leaves the run asked for to the new one.
+		if (world === this.#world) {
+			this.#letGoOfMissing();
+			all ||= this.#rerun;
+			this.#rerun = false;
+		}
+		if (all) await runStale(world);
+		if (world !== this.#world) return;
+		this.#letGoOfMissing();
+		this.bump(sayAll('done'));
 	}
 
 	/**
@@ -653,9 +776,14 @@ class EditorStore {
 	 * applied in place, and replayed whenever the rivers are rebuilt.
 	 */
 	moveRiverNode(nodeId: string, x: number, y: number): void {
-		this.#edit({ kind: 'moveRiverNode', target: ARTIFACT_RIVERS, nodeId, x, y });
 		this.selection = { kind: 'riverNode', id: nodeId };
-		this.bump((t) => t.status.riverNodeMoved(nodeId));
+		this.#edit((t) => t.status.riverNodeMoved(nodeId), {
+			kind: 'moveRiverNode',
+			target: ARTIFACT_RIVERS,
+			nodeId,
+			x,
+			y
+		});
 	}
 
 	/**
@@ -666,16 +794,14 @@ class EditorStore {
 	setPlateMotion(plateId: string, speed: number, heading: number): void {
 		const plates = this.#world.graphs.get(GRAPH_PLATES);
 		if (!plates?.hasNode(plateId)) return;
-		this.#edit({
+		this.selection = { kind: 'plate', id: plateId };
+		this.#edit((t) => t.status.plateMotion(plateId, speed, heading), {
 			kind: 'setPlateMotion',
 			target: ARTIFACT_PLATES,
 			plateId,
 			speed,
 			heading
 		});
-		invalidateDownstream(this.#world, ARTIFACT_PLATES);
-		this.selection = { kind: 'plate', id: plateId };
-		this.bump((t) => t.status.plateMotion(plateId, speed, heading));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -685,10 +811,14 @@ class EditorStore {
 	 * recomputed; the plates are not.
 	 */
 	moveHotspot(hotspotId: string, x: number, y: number): void {
-		this.#edit({ kind: 'moveHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
-		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		this.selection = { kind: 'hotspot', id: hotspotId };
-		this.bump((t) => t.status.moved(hotspotId));
+		this.#edit((t) => t.status.moved(hotspotId), {
+			kind: 'moveHotspot',
+			target: ARTIFACT_HOTSPOTS,
+			hotspotId,
+			x,
+			y
+		});
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -698,15 +828,13 @@ class EditorStore {
 	 * everything built on them are recomputed.
 	 */
 	moveSkeletonAnchor(anchorId: SkeletonAnchorId, x: number, y: number): void {
-		this.#edit({
+		this.#edit((t) => t.status.moved(anchorId), {
 			kind: 'moveSkeletonAnchor',
 			target: ARTIFACT_SKELETON,
 			anchorId,
 			x,
 			y
 		});
-		invalidateDownstream(this.#world, ARTIFACT_SKELETON);
-		this.bump((t) => t.status.moved(anchorId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -716,33 +844,41 @@ class EditorStore {
 	 * recomputed.
 	 */
 	removeValley(valleyId: ValleyId): void {
-		this.#edit({ kind: 'removeValley', target: ARTIFACT_SKELETON, valleyId });
-		invalidateDownstream(this.#world, ARTIFACT_SKELETON);
 		if (this.selection?.kind === 'valley' && this.selection.id === valleyId) {
 			this.selection = null;
 		}
-		this.bump((t) => t.status.valleyRemoved(valleyId));
+		this.#edit((t) => t.status.valleyRemoved(valleyId), {
+			kind: 'removeValley',
+			target: ARTIFACT_SKELETON,
+			valleyId
+		});
 		if (this.liveUpdate) void this.runAll();
 	}
 
 	/** Adds a hotspot by hand, with an `hs_m####` id, and selects it. */
 	addHotspot(x: number, y: number): string {
 		const hotspotId = nextManualHotspotId(this.#world.metadata.counters);
-		this.#edit({ kind: 'addHotspot', target: ARTIFACT_HOTSPOTS, hotspotId, x, y });
-		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		this.selection = { kind: 'hotspot', id: hotspotId };
-		this.bump((t) => t.status.added(hotspotId));
+		this.#edit((t) => t.status.added(hotspotId), {
+			kind: 'addHotspot',
+			target: ARTIFACT_HOTSPOTS,
+			hotspotId,
+			x,
+			y
+		});
 		if (this.liveUpdate) void this.runAll();
 		return hotspotId;
 	}
 
 	removeHotspot(hotspotId: string): void {
-		this.#edit({ kind: 'removeHotspot', target: ARTIFACT_HOTSPOTS, hotspotId });
-		invalidateDownstream(this.#world, ARTIFACT_HOTSPOTS);
 		if (this.selection?.kind === 'hotspot' && this.selection.id === hotspotId) {
 			this.selection = null;
 		}
-		this.bump((t) => t.status.removed(hotspotId));
+		this.#edit((t) => t.status.removed(hotspotId), {
+			kind: 'removeHotspot',
+			target: ARTIFACT_HOTSPOTS,
+			hotspotId
+		});
 		if (this.liveUpdate) void this.runAll();
 	}
 
@@ -757,60 +893,51 @@ class EditorStore {
 	}
 
 	moveControlPoint(pointId: ControlPointId, x: number, y: number): void {
-		this.#edit({
+		this.#edit((t) => t.status.moved(pointId), {
 			kind: 'moveControlPoint',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId,
 			x,
 			y
 		});
-		// The control point graph is still valid (the edit was applied in
-		// place); everything derived from it is not.
-		invalidateDownstream(this.#world, ARTIFACT_CONTROL_POINTS);
-		this.bump((t) => t.status.moved(pointId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
 	addControlPoint(x: number, y: number): ControlPointId {
 		const pointId = nextManualControlPointId(this.#world.metadata.counters);
-		this.#edit({
+		this.selection = { kind: 'controlPoint', id: pointId };
+		this.#edit((t) => t.status.added(pointId), {
 			kind: 'addControlPoint',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId,
 			x,
 			y
 		});
-		invalidateDownstream(this.#world, ARTIFACT_CONTROL_POINTS);
-		this.selection = { kind: 'controlPoint', id: pointId };
-		this.bump((t) => t.status.added(pointId));
 		if (this.liveUpdate) void this.runAll();
 		return pointId;
 	}
 
 	removeControlPoint(pointId: ControlPointId): void {
-		this.#edit({
+		if (this.selection?.kind === 'controlPoint' && this.selection.id === pointId) {
+			this.selection = null;
+		}
+		this.#edit((t) => t.status.removed(pointId), {
 			kind: 'removeControlPoint',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId
 		});
-		invalidateDownstream(this.#world, ARTIFACT_CONTROL_POINTS);
-		if (this.selection?.kind === 'controlPoint' && this.selection.id === pointId) {
-			this.selection = null;
-		}
-		this.bump((t) => t.status.removed(pointId));
 		if (this.liveUpdate) void this.runAll();
 	}
 
 	toggleControlPointLock(pointId: ControlPointId): void {
 		const graph = this.#world.graphs.get(GRAPH_CONTROL_POINTS);
 		const locked = graph?.getNodeAttribute(pointId, 'locked') === true;
-		this.#edit({
+		this.#edit((t) => (locked ? t.status.unlocked(pointId) : t.status.locked(pointId)), {
 			kind: 'setControlPointLock',
 			target: ARTIFACT_CONTROL_POINTS,
 			pointId,
 			locked: !locked
 		});
-		this.bump((t) => (locked ? t.status.unlocked(pointId) : t.status.locked(pointId)));
 	}
 
 	// --- selection -------------------------------------------------------
@@ -884,6 +1011,25 @@ class EditorStore {
 	clearSelection(): void {
 		this.selection = null;
 		this.version += 1;
+	}
+
+	/** Lets go of the selection if what is selected is no longer in the world. */
+	#letGoOfMissing(): void {
+		const selection = this.selection;
+		if (!selection) return;
+		const { id } = selection;
+		const { graphs } = this.#world;
+		const there = {
+			region: () => graphs.get(GRAPH_REGIONS)?.hasNode(id),
+			controlPoint: () => graphs.get(GRAPH_CONTROL_POINTS)?.hasNode(id),
+			riverEdge: () => graphs.get(GRAPH_RIVERS)?.hasEdge(id),
+			riverNode: () => graphs.get(GRAPH_RIVERS)?.hasNode(id),
+			plate: () => graphs.get(GRAPH_PLATES)?.hasNode(id),
+			hotspot: () => graphs.get(GRAPH_HOTSPOTS)?.hasNode(id),
+			valley: () => valleyFacts(this.#world, id) !== undefined,
+			ridge: () => ridgeFacts(this.#world, id) !== undefined
+		}[selection.kind]();
+		if (!there) this.selection = null;
 	}
 
 	/** Region that corresponds to the current selection, in either direction. */
@@ -1170,15 +1316,12 @@ class EditorStore {
 		const regions = this.#world.graphs.get(GRAPH_REGIONS);
 		if (!regions?.hasNode(regionId)) return;
 		const land = regions.getNodeAttribute(regionId, 'land') === true;
-		this.#edit({
+		this.#edit((t) => (land ? t.status.setToOcean(regionId) : t.status.setToLand(regionId)), {
 			kind: 'overrideRegionLandState',
 			target: ARTIFACT_LAND_MASK,
 			regionId,
 			land: !land
 		});
-		// The mask itself stays valid: the override was applied in place.
-		invalidateDownstream(this.#world, ARTIFACT_LAND_MASK);
-		this.bump((t) => (land ? t.status.setToOcean(regionId) : t.status.setToLand(regionId)));
 		if (this.liveUpdate) void this.runAll();
 	}
 }

@@ -2,7 +2,11 @@ import { GraphStore } from '../graph/graphStore.js';
 import { GeometryStore } from '../geometry/geometryStore.js';
 import { FieldStore } from '../fields/fieldStore.js';
 import { createPipelineState } from '../pipeline/pipeline.js';
-import { invalidateArtifact, stepsReadingParamsOf } from '../pipeline/pipeline.js';
+import {
+	invalidateArtifact,
+	invalidateDownstream,
+	stepsReadingParamsOf
+} from '../pipeline/pipeline.js';
 import { createIdCounters, nextEditId } from './ids.js';
 import type { StepId } from './ids.js';
 import type { World, WorldExtent } from './types.js';
@@ -252,11 +256,29 @@ export function recordEdit(world: World, edit: WorldEditDraft): WorldEdit {
 	return full;
 }
 
+/** The edit that sets a stage parameter. */
+export function parameterEdit(stepId: StepId, key: string, value: unknown): WorldEditDraft {
+	return { kind: 'setStepParameter', target: PARAMS_ARTIFACT, stepId, key, value };
+}
+
 export function setStepParameter(world: World, stepId: StepId, key: string, value: unknown): void {
-	recordEdit(world, { kind: 'setStepParameter', target: PARAMS_ARTIFACT, stepId, key, value });
+	invalidateAfter(world, recordEdit(world, parameterEdit(stepId, key, value)));
+}
+
+/**
+ * Marks stale what follows from an edit that was just made, undone or redone.
+ * What it edits is left as it is.
+ */
+export function invalidateAfter(world: World, edit: WorldEdit): void {
+	// Nothing is generated from a lock.
+	if (edit.kind === 'setControlPointLock') return;
+	if (edit.kind !== 'setStepParameter') {
+		invalidateDownstream(world, edit.target);
+		return;
+	}
 	// A parameter change invalidates the step that owns it, the steps that
 	// read its parameters, and everything below.
-	const readers = new Set([stepId, ...stepsReadingParamsOf(stepId, key)]);
+	const readers = new Set([edit.stepId, ...stepsReadingParamsOf(edit.stepId, edit.key)]);
 	for (const artifact of Object.values(world.pipeline.artifacts)) {
 		if (artifact.producedBy !== null && readers.has(artifact.producedBy)) {
 			invalidateArtifact(world, artifact.id);

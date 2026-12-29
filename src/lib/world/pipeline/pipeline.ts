@@ -180,10 +180,15 @@ export class StageError extends Error {
 	}
 }
 
+/**
+ * Runs one stage, and marks what follows it stale - except after an output
+ * that comes out with the hash `unchanged`, the one what follows was made from.
+ */
 export async function runStep(
 	world: World,
 	stepId: StepId,
-	steps: AnyGenerationStep[] = STEPS
+	steps: AnyGenerationStep[] = STEPS,
+	unchanged?: string
 ): Promise<StepRunResult> {
 	const step = steps.find((s) => s.id === stepId) ?? getStep(stepId);
 	const params = { ...step.defaultParams, ...(world.pipeline.stepParams[stepId] ?? {}) };
@@ -218,7 +223,9 @@ export async function runStep(
 			outputHashes[output] = hashArtifact(world, output, steps);
 			setState(world, output, 'valid');
 		}
-		for (const output of step.outputs) invalidateDownstream(world, output, steps);
+		for (const output of step.outputs) {
+			if (outputHashes[output] !== unchanged) invalidateDownstream(world, output, steps);
+		}
 		for (const extra of patch.invalidates ?? []) invalidateArtifact(world, extra, steps);
 
 		const counts = patch.counts ?? {};

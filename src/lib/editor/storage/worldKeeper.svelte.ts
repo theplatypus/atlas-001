@@ -161,7 +161,7 @@ export class WorldKeeper {
 		return { world: kept.world, made: kept.made };
 	}
 
-	/** The world on the map was edited. */
+	/** The world on the map was edited, or an edit of it undone. */
 	edited(): void {
 		const kept = this.#current;
 		if (!kept || !this.#storage) return;
@@ -169,6 +169,8 @@ export class WorldKeeper {
 		if (!kept.made && !kept.stored && this.#running !== kept.world) return;
 		// Its first edit settles on it. A world only this tab has stays on offer.
 		if (this.previous && !this.#left.get(this.previous.key)?.failed) this.previous = null;
+		// An edit made after an undo is not the one that was exported.
+		kept.exportedEdits = Math.min(kept.exportedEdits, kept.world.edits.length);
 		kept.changedAt = Date.now();
 		this.#changed(kept);
 		if (!this.#askedToPersist) {

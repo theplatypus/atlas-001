@@ -177,6 +177,19 @@ describe.concurrent('keeping worlds', () => {
 		expect(here.problems).toEqual(['refused']);
 	});
 
+	it('asks for an edit made after an exported one was undone', async () => {
+		const here = await tab(null);
+		const world = generate(here, 'a');
+		edit(here, world);
+		here.keeper.exported(world, 1);
+		await until(() => here.keeper.failed);
+		world.edits = [];
+		here.keeper.edited();
+		expect(here.keeper.mustAsk()).toBe(false);
+		edit(here, world);
+		expect(here.keeper.mustAsk()).toBe(true);
+	});
+
 	it('has nothing to lose in a detail chosen before there is a world', async () => {
 		const here = await tab(null);
 		const world = createWorld({ seed: 'none yet' });

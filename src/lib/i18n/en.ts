@@ -296,6 +296,9 @@ export const en = {
 		regenerate: 'Regenerate',
 		pin: 'Drag to explore; close the details to remove',
 		ruler: 'Measure a distance',
+		/** `step`: what it would undo, if anything. */
+		undo: (step: string | null) => (step === null ? 'Undo' : `Undo: ${step}`),
+		redo: (step: string | null) => (step === null ? 'Redo' : `Redo: ${step}`),
 		/** The map library's own texts. */
 		title: 'Map',
 		zoomIn: 'Zoom in',
@@ -492,6 +495,10 @@ export const en = {
 		unlocked: (id: string) => `${id} unlocked.`,
 		setToLand: (id: string) => `${id} set to land.`,
 		setToOcean: (id: string) => `${id} set to ocean.`,
+		undoing: (step: string) => `Undoing: ${step}…`,
+		undone: (step: string) => `Undone: ${step}.`,
+		redoing: (step: string) => `Redoing: ${step}…`,
+		redone: (step: string) => `Redone: ${step}.`,
 		loadingRecipe: (name: string) => `Loading recipe "${name}"…`,
 		openingSaved: 'Opening the saved world…',
 		backToWorld: (name: string) => `Back to world "${name}".`,

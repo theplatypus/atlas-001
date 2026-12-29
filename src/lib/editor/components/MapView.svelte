@@ -2450,7 +2450,8 @@
 	}
 	.stale {
 		position: absolute;
-		top: 0.75rem;
+		/* Under the row of buttons, which it is too wide to share. */
+		top: 3.1rem;
 		left: 50%;
 		transform: translateX(-50%);
 		display: flex;

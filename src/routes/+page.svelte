@@ -2,6 +2,7 @@
 	import MapLayers from '$editor/components/MapLayers.svelte';
 	import MapView from '$editor/components/MapView.svelte';
 	import PreferencesMenu from '$editor/components/PreferencesMenu.svelte';
+	import UndoButtons from '$editor/components/UndoButtons.svelte';
 	import Welcome from '$editor/components/Welcome.svelte';
 	import WorldPlaceholder from '$editor/components/WorldPlaceholder.svelte';
 	import ParameterPanel from '$editor/components/ParameterPanel.svelte';
@@ -55,6 +56,7 @@
 	<main>
 		<MapView />
 		<WorldPlaceholder />
+		<UndoButtons />
 		<MapLayers />
 		<PreferencesMenu />
 		<Welcome />
