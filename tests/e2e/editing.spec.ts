@@ -269,6 +269,68 @@ test('a river node can be dragged, and the rivers bend to follow it', async ({ p
 		.toBeGreaterThan(25);
 });
 
+test('selecting a region gives the map none of its shapes again', async ({ page }) => {
+	await generateWorld(page);
+	const land = await landPoint(page);
+	await page.waitForFunction(() => window.__atlas001Map.loaded());
+	// Each time MapLibre is given a source's shapes, it builds them all afresh:
+	// on a planet, enough at every change of the world to crash the tab.
+	await page.evaluate(() => {
+		const given: string[] = [];
+		(window as unknown as { given: string[] }).given = given;
+		const map = window.__atlas001Map;
+		for (const id of Object.keys(map.getStyle().sources)) {
+			const source = map.getSource(id) as import('maplibre-gl').GeoJSONSource;
+			if (source.type !== 'geojson') continue;
+			const setData = source.setData.bind(source);
+			source.setData = (data) => {
+				given.push(id);
+				return setData(data);
+			};
+		}
+	});
+	const given = () => page.evaluate(() => (window as unknown as { given: string[] }).given);
+
+	await page.mouse.click(land.x, land.y);
+	await expect(page.getByTestId('region-id')).toBeVisible();
+	expect(await given()).toEqual([]);
+
+	// What an edit changes is still given, once.
+	await page.getByTestId('toggle-land').click();
+	await expect.poll(given).toContain('regions');
+	await expect(page.getByTestId('stage-biomeMap')).toHaveAttribute('data-state', 'valid');
+	await expect(page.getByTestId('status')).toHaveText(/^Computed/);
+	expect(await given()).not.toContain('control-points');
+});
+
+test('a point pressed and let go almost in place is drawn where it was', async ({ page }) => {
+	await generateWorld(page);
+	const point = () =>
+		page.evaluate(() => {
+			const map = window.__atlas001Map;
+			const rect = map.getCanvas().getBoundingClientRect();
+			const wanted = (window as unknown as { pointId?: string }).pointId;
+			const all = map
+				.querySourceFeatures('control-points')
+				.map((f) => ({
+					id: f.properties!.pointId as string,
+					p: map.project((f.geometry as GeoJSON.Point).coordinates as [number, number])
+				}))
+				.filter(({ p }) => p.x > 80 && p.y > 80 && p.x < rect.width - 80 && p.y < rect.height - 80);
+			const found = all.find(({ id }) => !wanted || id === wanted)!;
+			(window as unknown as { pointId?: string }).pointId = found.id;
+			return { x: rect.left + found.p.x, y: rect.top + found.p.y };
+		});
+	const before = await point();
+	await page.mouse.move(before.x, before.y);
+	await page.mouse.down();
+	await page.mouse.move(before.x + 2, before.y);
+	await expect.poll(async () => (await point()).x - before.x).toBeGreaterThan(1);
+	await page.mouse.up();
+	await expect.poll(async () => Math.abs((await point()).x - before.x)).toBeLessThan(0.5);
+	await expect(page.getByTestId('edit-count')).toHaveText('0');
+});
+
 test('opening a stage shows what it is about, and a new world the default view', async ({
 	page
 }) => {

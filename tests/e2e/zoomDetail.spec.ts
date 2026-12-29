@@ -326,8 +326,9 @@ test('contours can be drawn illuminated, restyled without tracing again', async 
 	await zoomTo(page, [lon, lat], threshold + 2);
 	await page.waitForTimeout(500);
 	// Anything traced from here on: tiles built by the worker, or far-zoom
-	// contours given to the map anew. (MapLibre re-parses the tiles it holds
-	// when a data-driven paint changes; that traces nothing.)
+	// lines that are not those the map had. (MapLibre re-parses the tiles it
+	// holds when a data-driven paint changes; that traces nothing. Nor does
+	// cutting the far-zoom lines by aspect, which only this style needs.)
 	const built = () =>
 		page.evaluate(
 			() =>
@@ -336,18 +337,23 @@ test('contours can be drawn illuminated, restyled without tracing again', async 
 					.filter((t) => (t as { kind: string }).kind === 'vector').length
 		);
 	const builtBefore = await built();
-	await page.evaluate(() => {
-		const w = window as unknown as { __retraced: number };
-		w.__retraced = 0;
-		const source = window.__atlas001Map.getSource('contours') as unknown as {
-			setData: (data: unknown) => void;
-		};
-		const setData = source.setData.bind(source);
-		source.setData = (data) => {
-			w.__retraced++;
-			setData(data);
-		};
-	});
+	/** The far-zoom lines the map has: how many pieces, and every segment of them. */
+	const farLines = () =>
+		page.evaluate(async () => {
+			const source = window.__atlas001Map.getSource('contours') as unknown as {
+				getData: () => Promise<GeoJSON.FeatureCollection<GeoJSON.MultiLineString>>;
+			};
+			const drawn = (await source.getData()).features.filter((f) => f.properties?.label !== true);
+			const lines = drawn.flatMap((f) =>
+				f.geometry.coordinates.map((line) => ({ level: f.properties!.level as number, line }))
+			);
+			const segments = lines.flatMap(({ level, line }) =>
+				line.slice(1).map((to, i) => [level, ...line[i]!, ...to].join())
+			);
+			return { pieces: lines.length, segments: segments.sort().join(';') };
+		});
+	const whole = await farLines();
+	expect(whole.pieces).toBeGreaterThan(0);
 	const paint = () =>
 		page.evaluate(() =>
 			['contour-line', 'contour-line-detail'].map((id) =>
@@ -359,13 +365,13 @@ test('contours can be drawn illuminated, restyled without tracing again', async 
 	await page.getByTestId('contour-style').selectOption('illuminated');
 	await expect.poll(async () => (await paint()).every((p) => p.includes('aspect'))).toBe(true);
 	expect((await paint())[0]).toBe((await paint())[1]);
+	await expect.poll(async () => (await farLines()).pieces).toBeGreaterThan(whole.pieces);
+	expect((await farLines()).segments).toBe(whole.segments);
 	await page.getByTestId('contour-style').selectOption('plain');
 	await expect.poll(paint).toEqual(plain);
+	await expect.poll(farLines).toEqual(whole);
 	await page.waitForTimeout(500);
 	expect(await built()).toBe(builtBefore);
-	expect(await page.evaluate(() => (window as unknown as { __retraced: number }).__retraced)).toBe(
-		0
-	);
 });
 
 /** Middle of the largest rivers' detailed lines at a zoom, away from the world's edge. */

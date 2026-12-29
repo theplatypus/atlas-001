@@ -205,30 +205,53 @@ export function digestGeometries(entries: Iterable<readonly [string, Geometry]>)
 	for (const [id, geometry] of entries) {
 		count += 1;
 		hash.string(id);
-		hash.string(geometry.type);
-		switch (geometry.type) {
-			case 'Point':
-				positions(hash, [geometry.coordinates]);
-				break;
-			case 'LineString':
-				positions(hash, geometry.coordinates);
-				break;
-			case 'MultiLineString':
-			case 'Polygon':
-				hash.word(geometry.coordinates.length);
-				for (const ring of geometry.coordinates) positions(hash, ring);
-				break;
-			case 'MultiPolygon':
-				hash.word(geometry.coordinates.length);
-				for (const polygon of geometry.coordinates) {
-					hash.word(polygon.length);
-					for (const ring of polygon) positions(hash, ring);
-				}
-				break;
-		}
+		shape(hash, geometry);
 	}
 	hash.word(count);
 	return hash.digest();
+}
+
+/**
+ * Digest of map features: each one's id, shape and properties, in the order
+ * given. Equal for two collections that a map would draw alike.
+ */
+export function digestFeatures(
+	features: Iterable<{ id: string; geometry: Geometry; properties: Record<string, unknown> }>
+): string {
+	const hash = new Hasher();
+	let count = 0;
+	for (const { id, geometry, properties } of features) {
+		count += 1;
+		hash.string(id);
+		shape(hash, geometry);
+		hash.value(properties);
+	}
+	hash.word(count);
+	return hash.digest();
+}
+
+function shape(hash: Hasher, geometry: Geometry): void {
+	hash.string(geometry.type);
+	switch (geometry.type) {
+		case 'Point':
+			positions(hash, [geometry.coordinates]);
+			break;
+		case 'LineString':
+			positions(hash, geometry.coordinates);
+			break;
+		case 'MultiLineString':
+		case 'Polygon':
+			hash.word(geometry.coordinates.length);
+			for (const ring of geometry.coordinates) positions(hash, ring);
+			break;
+		case 'MultiPolygon':
+			hash.word(geometry.coordinates.length);
+			for (const polygon of geometry.coordinates) {
+				hash.word(polygon.length);
+				for (const ring of polygon) positions(hash, ring);
+			}
+			break;
+	}
 }
 
 /** Reused across rings and calls; grown, never shrunk. */

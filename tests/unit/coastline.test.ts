@@ -28,7 +28,12 @@ import { ringSignedArea, ringSphericalArea } from '../../src/lib/world/geometry/
 import { CubeSphereGrid } from '../../src/lib/world/fields/cubeSphere.js';
 import { landFromElevation } from '../../src/lib/world/generation/land.js';
 import type { CoastlineNodeAttributes } from '../../src/lib/world/generation/steps/coastline.js';
-import { DEFAULT_CONTOURS, traceContours } from '../../src/lib/rendering/contours.js';
+import {
+	contourFeatures,
+	DEFAULT_CONTOURS,
+	traceContourLines,
+	traceContours
+} from '../../src/lib/rendering/contours.js';
 import type { ContourOptions } from '../../src/lib/rendering/contours.js';
 
 async function generate(
@@ -391,6 +396,34 @@ describe('contour lines', () => {
 			expect(whole.length).toBeLessThanOrEqual(stretches.length);
 			expect(segments(whole)).toEqual(segments(stretches));
 		}
+	});
+
+	it('cuts the lines only for a style that shows it, and draws the same ones', async () => {
+		const world = await generate('contours', GLOBE_EXTENT);
+		const lines = traceContourLines(world.fields.get(FIELD_HEIGHT)!, DEFAULT_CONTOURS);
+		const drawn = (byAspect: boolean) =>
+			contourFeatures(lines, byAspect).features.filter((f) => f.properties.label !== true);
+		const [whole, cut] = [drawn(false), drawn(true)];
+		const pieces = (features: typeof whole) =>
+			features.flatMap((f) => (f.geometry as MultiLineStringGeometry).coordinates);
+		// By height: every stretch between two points, and whether it is an index line.
+		const segments = (features: typeof whole) =>
+			features
+				.flatMap(({ properties, geometry }) =>
+					(geometry as MultiLineStringGeometry).coordinates.flatMap((line) =>
+						line
+							.slice(1)
+							.map(
+								(b, i) => `${properties.level} ${properties.index} ${line[i]!.join()} ${b.join()}`
+							)
+					)
+				)
+				.sort();
+		expect(segments(whole)).toEqual(segments(cut));
+		expect(whole.some((f) => 'aspect' in f.properties)).toBe(false);
+		expect(new Set(whole.map((f) => f.properties.level)).size).toBe(whole.length);
+		// Each piece costs MapLibre as much as many points do.
+		expect(pieces(whole).length).toBeLessThan(pieces(cut).length / 5);
 	});
 
 	it('draws whole lines across the edges of faces', async () => {

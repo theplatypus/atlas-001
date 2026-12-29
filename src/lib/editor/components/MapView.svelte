@@ -28,10 +28,11 @@
 		riverNodesToGeoJSON,
 		riversToGeoJSON
 	} from '$rendering/geojson.js';
-	import { DEFAULT_CONTOURS, traceContours } from '$rendering/contours.js';
+	import { DEFAULT_CONTOURS, contourFeatures, traceContourLines } from '$rendering/contours.js';
 	import { contourPaint } from '$rendering/contourPaint.js';
 	import { viewLightDirections, viewLightPaint } from '$rendering/viewLight.js';
 	import type { FeatureCollection } from '$rendering/geojson.js';
+	import { SentData } from '$rendering/sentData.js';
 	import { cutAtRims } from '$rendering/poles/capRim.js';
 	import { PolarCaps } from '$rendering/poles/polarCaps.js';
 	import { TileService } from '$rendering/tiles/tileService.js';
@@ -374,11 +375,11 @@
 	 * way they are drawn changes - not on every selection or edit that bumps
 	 * the world.
 	 */
-	let contourCache: { key: unknown[]; lines: ReturnType<typeof traceContours> } | undefined;
-	const contours = $derived.by(() => {
+	let contourCache: { key: unknown[]; lines: ReturnType<typeof traceContourLines> } | undefined;
+	const contourLines = $derived.by(() => {
 		trackWorld();
 		const field = editor.heightField;
-		if (!editor.showContours || !field) return emptyCollection();
+		if (!editor.showContours || !field) return undefined;
 		const key = [
 			field,
 			editor.world.fields.get(FIELD_LAKES),
@@ -389,7 +390,7 @@
 		if (!contourCache || key.some((k, i) => k !== contourCache!.key[i])) {
 			contourCache = {
 				key,
-				lines: traceContours(
+				lines: traceContourLines(
 					field,
 					{
 						...DEFAULT_CONTOURS,
@@ -404,6 +405,12 @@
 		}
 		return contourCache.lines;
 	});
+	/** The lines as the style draws them: a new style cuts them again, but traces nothing. */
+	const contours = $derived(
+		contourLines
+			? contourFeatures(contourLines, editor.contourStyle === 'illuminated')
+			: emptyCollection()
+	);
 	const rivers = $derived.by(() => {
 		trackWorld();
 		return editor.showRivers ? riversToGeoJSON(editor.world) : emptyCollection();
@@ -583,46 +590,41 @@
 				const { lng, lat } = pointerLngLat(event);
 				const motion = plateMotionAt(dragging.id, lng, lat);
 				if (motion) {
-					(map.getSource('plates') as maplibregl.GeoJSONSource | undefined)?.setData(
-						platesToGeoJSON(editor.world, { plateId: dragging.id, ...motion }) as never
-					);
+					preview('plates', platesToGeoJSON(editor.world, { plateId: dragging.id, ...motion }));
 				}
 				return;
 			}
 			if (dragging.kind === 'skeletonAnchor') {
 				// The anchor follows the cursor, and the curves through it bend to
 				// follow over the terrain as it was; it is carved again on release.
-				const source = map.getSource('skeleton-handles') as maplibregl.GeoJSONSource | undefined;
-				if (source && skeleton && skeletonDrag) {
+				if (skeleton && skeletonDrag) {
 					const { lng, lat } = pointerLngLat(event);
 					const { anchor, incident } = skeletonDrag;
-					source.setData(
-						draggedHandles(skeletonFeatures, skeleton, anchor, incident, lng, lat) as never
+					preview(
+						'skeleton-handles',
+						draggedHandles(skeletonFeatures, skeleton, anchor, incident, lng, lat)
 					);
 				}
 				return;
 			}
 			if (dragging.kind === 'hotspot') {
 				// The hotspot follows the cursor; its track is traced again on release.
-				const source = map.getSource('hotspot-handles') as maplibregl.GeoJSONSource | undefined;
 				const data = structuredClone(hotspotHandles);
 				const feature = data.features.find((f) => f.properties?.hotspotId === dragging!.id);
-				if (source && feature && feature.geometry.type === 'Point') {
+				if (feature && feature.geometry.type === 'Point') {
 					const { lng, lat } = pointerLngLat(event);
 					feature.geometry.coordinates = [lng, lat];
-					source.setData(data as never);
+					preview('hotspot-handles', data);
 				}
 				return;
 			}
 			const sourceId = dragging.kind === 'point' ? 'control-points' : 'river-nodes';
-			const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
-			if (!source) return;
 			const { lng, lat } = pointerLngLat(event);
 			const data = structuredClone(dragging.kind === 'point' ? points : riverNodes);
 			const feature = data.features.find((f) => f.id === dragging!.id);
 			if (feature && feature.geometry.type === 'Point') {
 				feature.geometry.coordinates = [lng, lat];
-				source.setData(data as never);
+				preview(sourceId, data);
 			}
 		};
 
@@ -802,7 +804,13 @@
 			});
 			// Contours, then the coast over them, then rivers over both: each
 			// is drawn on top of what it would cross on a printed map.
-			map.addSource('contours', { type: 'geojson', data: contours });
+			map.addSource('contours', {
+				type: 'geojson',
+				data: contours,
+				// As the close-zoom tiles have. MapLibre's 128 pixels around every tile
+				// more than double what it holds, for lines a few pixels wide.
+				buffer: 8
+			});
 			map.addLayer({
 				id: 'contour-line',
 				type: 'line',
@@ -1491,10 +1499,26 @@
 		};
 	});
 
+	/** What each source was last given. */
+	const sent = new SentData();
+
+	/** Gives a source its data, if that differs from what it has. */
 	function setData(id: string, data: FeatureCollection): void {
 		const source = map?.getSource(id) as maplibregl.GeoJSONSource | undefined;
-		source?.setData((onCubeSphere(editor.extent) ? cutAtRims(data) : data) as never);
+		if (!source) return;
+		// Untracked: `extent` follows the world's version, so every change of the
+		// world would run the effects that call this, whatever they draw.
+		const planet = untrack(() => onCubeSphere(editor.extent));
+		const shown = planet ? cutAtRims(data) : data;
+		if (!sent.take(id, shown)) return;
+		source.setData(shown as never);
 		caps?.changed();
+	}
+
+	/** Shows a drag under way. The source is given its own data again when it ends. */
+	function preview(id: string, data: FeatureCollection): void {
+		sent.forget(id);
+		(map?.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(data as never);
 	}
 
 	$effect(() => {
