@@ -38,7 +38,7 @@ function cutGeometry(geometry: Feature['geometry']): Feature['geometry'] | undef
 		case 'MultiLineString': {
 			const lines = geometry.type === 'LineString' ? [geometry.coordinates] : geometry.coordinates;
 			if (!lines.some((line) => line.some(([, lat]) => capOf(lat) !== 0))) return geometry;
-			const left = lines.flatMap(cutLine);
+			const left = lines.flatMap(cutLineAtRims);
 			if (left.length === 0) return undefined;
 			return left.length === 1
 				? { type: 'LineString', coordinates: left[0]! }
@@ -67,7 +67,7 @@ function cutGeometry(geometry: Feature['geometry']): Feature['geometry'] | undef
 const capOf = (lat: number): Pole | 0 => (lat > CAP_LATITUDE ? 1 : lat < -CAP_LATITUDE ? -1 : 0);
 
 /** The stretches of a line outside the caps. */
-function cutLine(line: Ring): Position[][] {
+export function cutLineAtRims(line: Ring): Position[][] {
 	const out: Position[][] = [];
 	let stretch: Position[] = [];
 	line.forEach((to, i) => {

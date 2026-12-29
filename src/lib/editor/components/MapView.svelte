@@ -28,13 +28,21 @@
 		riverNodesToGeoJSON,
 		riversToGeoJSON
 	} from '$rendering/geojson.js';
-	import { DEFAULT_CONTOURS, contourFeatures, traceContourLines } from '$rendering/contours.js';
+	import {
+		DEFAULT_CONTOURS,
+		contourFeatures,
+		linesNearPoles,
+		stretchFeatures,
+		traceContourLines
+	} from '$rendering/contours.js';
 	import { contourPaint } from '$rendering/contourPaint.js';
 	import { viewLightDirections, viewLightPaint } from '$rendering/viewLight.js';
 	import type { FeatureCollection } from '$rendering/geojson.js';
 	import { SentData } from '$rendering/sentData.js';
+	import { KEPT } from '$rendering/poles/capPicture.js';
 	import { cutAtRims } from '$rendering/poles/capRim.js';
 	import { PolarCaps } from '$rendering/poles/polarCaps.js';
+	import { ContourTiles, STRETCH_LAYER, STRETCH_MAX_ZOOM } from '$rendering/tiles/contourTiles.js';
 	import { TileService } from '$rendering/tiles/tileService.js';
 	import {
 		anchorOf,
@@ -148,6 +156,7 @@
 	};
 	/** Close-zoom tiles from the world's detail; created once the map has loaded. */
 	let tiles: TileService | undefined;
+	let contourTiles: ContourTiles | undefined;
 	/** What covers the globe above the latitude the tiles stop at. */
 	let caps: PolarCaps | undefined;
 	/** Bumped whenever the tiles' world changes, for whatever reads the detail. */
@@ -405,11 +414,14 @@
 		}
 		return contourCache.lines;
 	});
-	/** The lines as the style draws them: a new style cuts them again, but traces nothing. */
-	const contours = $derived(
-		contourLines
-			? contourFeatures(contourLines, editor.contourStyle === 'illuminated')
-			: emptyCollection()
+	const contours = $derived(contourLines ? contourFeatures(contourLines) : emptyCollection());
+	/** The lines when they are drawn illuminated, cut by aspect: see `ContourTiles`. */
+	const litContourLines = $derived(
+		editor.contourStyle === 'illuminated' ? contourLines : undefined
+	);
+	/** Those that the poles' caps draw. */
+	const polarStretches = $derived(
+		litContourLines ? stretchFeatures(linesNearPoles(litContourLines, KEPT)) : emptyCollection()
 	);
 	const rivers = $derived.by(() => {
 		trackWorld();
@@ -817,7 +829,23 @@
 				source: 'contours',
 				// Whole index lines are there only to carry height labels.
 				filter: ['!=', ['get', 'label'], true],
-				// Round caps: lines come in stretches by how they face the light.
+				// Round caps: close up, lines come in stretches by how they face the light.
+				layout: { 'line-join': 'round', 'line-cap': 'round' },
+				paint: contourPaint(editor.contourStyle, bearing)
+			});
+			// The same lines cut by aspect, in place of the whole ones when they are
+			// illuminated.
+			contourTiles = new ContourTiles();
+			map.addSource('contour-stretches', {
+				type: 'vector',
+				tiles: [contourTiles.url],
+				maxzoom: STRETCH_MAX_ZOOM
+			});
+			map.addLayer({
+				id: STRETCHES,
+				type: 'line',
+				source: 'contour-stretches',
+				'source-layer': STRETCH_LAYER,
 				layout: { 'line-join': 'round', 'line-cap': 'round' },
 				paint: contourPaint(editor.contourStyle, bearing)
 			});
@@ -1490,6 +1518,7 @@
 			delete (window as unknown as { __atlas001Caps?: unknown }).__atlas001Caps;
 			caps?.dispose();
 			caps = undefined;
+			contourTiles?.dispose();
 			tiles?.dispose();
 			tiles = undefined;
 			resizeObserver?.disconnect();
@@ -1575,6 +1604,14 @@
 	$effect(() => {
 		if (!ready) return;
 		setData('contours', contours);
+	});
+	$effect(() => {
+		if (!ready || !map || !contourTiles) return;
+		// Untracked: `extent` follows the world's version, as in `setData`.
+		const planet = untrack(() => onCubeSphere(editor.extent));
+		const url = contourTiles.show(litContourLines, planet);
+		(map.getSource('contour-stretches') as maplibregl.VectorTileSource).setTiles([url]);
+		caps?.changed();
 	});
 	$effect(() => {
 		if (!ready) return;
@@ -1846,6 +1883,8 @@
 		'sea-ice-edge': 'seaIce',
 		'biome-ice': 'seaIce'
 	};
+	/** The far-zoom contours cut by aspect; close up, `contour-line`'s twin draws both styles. */
+	const STRETCHES = 'contour-stretches';
 	/** The layers that draw rivers, and that a click on one hits. */
 	const RIVER_LINES = ['rivers', 'rivers-intermittent'];
 	const twinOf = (id: string) => `${id}-detail`;
@@ -1971,6 +2010,7 @@
 			adjacency: () => adjacency,
 			'sea-ice': () => seaIce,
 			contours: () => contours,
+			'contour-stretches': () => polarStretches,
 			plates: () => plates,
 			intraplate: () => intraplate,
 			rivers: () => rivers,
@@ -2020,6 +2060,13 @@
 			target.setLayerZoomRange(id, 0, threshold);
 			target.setLayerZoomRange(twinOf(id), threshold, 24);
 		}
+		// Far out, the whole contours or the stretches: the other is out of its zooms.
+		const [shown, hidden] =
+			editor.contourStyle === 'illuminated'
+				? [STRETCHES, 'contour-line']
+				: ['contour-line', STRETCHES];
+		target.setLayerZoomRange(shown, 0, threshold);
+		target.setLayerZoomRange(hidden, 24, 24);
 	}
 
 	// Keep the tiles on the world on the map: a new version re-points both
@@ -2076,9 +2123,12 @@
 	$effect(() => {
 		if (!ready || !map) return;
 		const paint = contourPaint(editor.contourStyle, bearing);
-		map.setPaintProperty('contour-line', 'line-color', paint['line-color']);
-		map.setPaintProperty('contour-line', 'line-opacity', paint['line-opacity']);
-		map.setPaintProperty('contour-line', 'line-width', paint['line-width']);
+		for (const id of ['contour-line', STRETCHES]) {
+			map.setPaintProperty(id, 'line-color', paint['line-color']);
+			map.setPaintProperty(id, 'line-opacity', paint['line-opacity']);
+			map.setPaintProperty(id, 'line-width', paint['line-width']);
+		}
+		applyDetailZoom(map);
 	});
 	// Height labels shown or hidden, far and close: nothing is traced again.
 	$effect(() => {

@@ -8,7 +8,12 @@ import { LAKE_COLORS } from '../../src/lib/rendering/geojson.js';
 import { aspectOf, splitByAspect } from '../../src/lib/rendering/aspect.js';
 import { contourPaint } from '../../src/lib/rendering/contourPaint.js';
 import { viewLightDirections } from '../../src/lib/rendering/viewLight.js';
-import { DEFAULT_CONTOURS, traceContours } from '../../src/lib/rendering/contours.js';
+import {
+	contourFeatures,
+	DEFAULT_CONTOURS,
+	stretchFeatures,
+	traceContourLines
+} from '../../src/lib/rendering/contours.js';
 import type { World } from '../../src/lib/world/model/types.js';
 import {
 	createWorldDetail,
@@ -336,10 +341,12 @@ describe('water in tiles', () => {
 		expect(beside).toBeGreaterThan(50);
 
 		// Far away: no line further than a cell into the stored lake cells.
-		const far = traceContours(
-			icy.fields.get(FIELD_HEIGHT)!,
-			{ ...DEFAULT_CONTOURS, interval: 10, depthInterval: 10, simplify: 0 },
-			lakes
+		const far = contourFeatures(
+			traceContourLines(
+				icy.fields.get(FIELD_HEIGHT)!,
+				{ ...DEFAULT_CONTOURS, interval: 10, depthInterval: 10, simplify: 0 },
+				lakes
+			)
 		);
 		const inLake = (c: number, r: number) =>
 			c >= 0 && r >= 0 && c < width && r < height && lakes.field.data[r * width + c]! > 0;
@@ -490,12 +497,10 @@ describe('contours in tiles', () => {
 			const aspect = f.properties.aspect as number | undefined;
 			if (aspect !== undefined) expect(aspect % 22.5).toBe(0);
 		}
-		const far = traceContours(world.fields.get(FIELD_HEIGHT)!, {
-			...DEFAULT_CONTOURS
-		});
-		const classes = new Set(
-			far.features.filter((f) => f.properties.label !== true).map((f) => f.properties.aspect)
+		const far = stretchFeatures(
+			traceContourLines(world.fields.get(FIELD_HEIGHT)!, DEFAULT_CONTOURS)
 		);
+		const classes = new Set(far.features.map((f) => f.properties.aspect));
 		expect(classes.size).toBeGreaterThan(5);
 	});
 

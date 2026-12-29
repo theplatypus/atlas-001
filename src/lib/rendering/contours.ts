@@ -111,70 +111,92 @@ export function traceContourLines(
 	return { levels, slope: grid instanceof LonLatGrid ? onMap : onSphere };
 }
 
+/** What a stretch of a contour line is drawn by: `aspect` is missing on flat ground. */
+export interface StretchProperties extends Record<string, unknown> {
+	level: number;
+	kind: ContourLevel['kind'];
+	index: boolean;
+	aspect?: number;
+}
+
 /**
- * Contour lines as shapes to draw, each with its height, whether it is above
- * or below the sea, and whether it is an index line.
- *
- * `byAspect` cuts them by the way their slope falls, a feature for each level
- * and aspect, which illuminated contours are coloured by. Otherwise a level is
- * one feature of whole lines. A planet's lines are cut into some 190,000
- * stretches of two points or so, for which MapLibre takes ten times the memory
- * of whole lines: cut them only for a style that shows it.
- *
- * Each index level also has one feature of its whole lines, marked `label`,
- * that only the height labels draw.
+ * Contour lines cut by the way their slope falls, which illuminated contours
+ * are coloured by: a height at a time, all its stretches of each aspect. A
+ * planet's lines make 170,000 to 900,000 stretches of two points or so, so take
+ * them as they come rather than keeping them all.
  */
-export function contourFeatures(
-	{ levels, slope }: ContourLines,
-	byAspect: boolean
-): FeatureCollection {
-	const features: Feature[] = [];
+export function* stretchesByAspect({
+	levels,
+	slope
+}: ContourLines): Generator<{ properties: StretchProperties; stretches: Position[][] }> {
 	for (const { level, kind, index, lines } of levels) {
-		const magnitude = Math.abs(level);
-		const name = `ct_${kind === 'elevation' ? 'e' : 'd'}${magnitude}`;
-		const add = (contourId: string, coordinates: Position[][], properties: object): void => {
-			features.push({
-				type: 'Feature',
-				id: contourId,
-				geometry: { type: 'MultiLineString', coordinates },
-				properties: { contourId, ...properties }
-			});
-		};
-		const whole = index || !byAspect ? lines.map((line) => quantize(line)) : [];
-		// Index lines also come whole, for their height labels: the aspect
-		// stretches are too short to carry one.
-		if (index) add(`${name}_label`, whole, { label: true, level, kind, height: magnitude });
-		if (!byAspect) {
-			add(name, whole, { level, kind, index });
-			continue;
-		}
 		const cut = new Map<number | undefined, Position[][]>();
 		for (const line of lines) {
 			for (const run of splitByAspect(line, slope)) {
-				const runs = cut.get(run.aspect) ?? [];
-				runs.push(quantize(run.points));
-				cut.set(run.aspect, runs);
+				const stretches = cut.get(run.aspect) ?? [];
+				stretches.push(quantize(run.points));
+				cut.set(run.aspect, stretches);
 			}
 		}
-		for (const [aspect, runs] of [...cut].sort((a, b) => (a[0] ?? -1) - (b[0] ?? -1))) {
-			add(`${name}_a${aspect ?? 'flat'}`, runs, {
-				level,
-				kind,
-				index,
-				...(aspect === undefined ? {} : { aspect })
-			});
+		for (const [aspect, stretches] of [...cut].sort((a, b) => (a[0] ?? -1) - (b[0] ?? -1))) {
+			yield {
+				properties: { level, kind, index, ...(aspect === undefined ? {} : { aspect }) },
+				stretches
+			};
 		}
+	}
+}
+
+/**
+ * Contour lines as shapes to draw, a feature for each height of its whole
+ * lines, with that height, whether it is above or below the sea, and whether
+ * it is an index line. Each index height has the same lines once more, marked
+ * `label`, that only the height labels draw.
+ */
+export function contourFeatures({ levels }: ContourLines): FeatureCollection {
+	const features: Feature[] = [];
+	for (const { level, kind, index, lines } of levels) {
+		const name = nameOf(level);
+		const whole = lines.map((line) => quantize(line));
+		if (index) {
+			features.push(
+				shape(`${name}_label`, whole, { label: true, level, kind, height: Math.abs(level) })
+			);
+		}
+		features.push(shape(name, whole, { level, kind, index }));
 	}
 	return { type: 'FeatureCollection', features };
 }
 
-/** Contour lines traced and cut by aspect, at once. */
-export function traceContours(
-	height: ScalarField,
-	options: ContourOptions,
-	lakes?: DetailLakes
-): FeatureCollection {
-	return contourFeatures(traceContourLines(height, options, lakes), true);
+/**
+ * The lines cut by aspect as shapes to draw, a feature for each height and
+ * aspect. For a few lines only: see `ContourTiles` for those of a whole world.
+ */
+export function stretchFeatures(lines: ContourLines): FeatureCollection {
+	const features: Feature[] = [];
+	for (const { properties, stretches } of stretchesByAspect(lines)) {
+		const id = `${nameOf(properties.level)}_a${properties.aspect ?? 'flat'}`;
+		features.push(shape(id, stretches, properties));
+	}
+	return { type: 'FeatureCollection', features };
+}
+
+const nameOf = (level: number): string => `ct_${level > 0 ? 'e' : 'd'}${Math.abs(level)}`;
+
+const shape = (contourId: string, coordinates: Position[][], properties: object): Feature => ({
+	type: 'Feature',
+	id: contourId,
+	geometry: { type: 'MultiLineString', coordinates },
+	properties: { contourId, ...properties }
+});
+
+/** Those of the lines that come within some degrees of a pole. */
+export function linesNearPoles({ levels, slope }: ContourLines, degrees: number): ContourLines {
+	const near = (line: Position[]) => line.some(([, lat]) => 90 - Math.abs(lat) < degrees);
+	return {
+		levels: levels.map((level) => ({ ...level, lines: level.lines.filter(near) })),
+		slope
+	};
 }
 
 /** The heights with every lake cell at its lake's level. */

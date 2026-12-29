@@ -32,7 +32,7 @@ import {
 	contourFeatures,
 	DEFAULT_CONTOURS,
 	traceContourLines,
-	traceContours
+	stretchFeatures
 } from '../../src/lib/rendering/contours.js';
 import type { ContourOptions } from '../../src/lib/rendering/contours.js';
 
@@ -323,13 +323,12 @@ describe('contour lines', () => {
 		kind: Level['kind'],
 		options: Partial<ContourOptions> = {}
 	): Level[] {
-		const lines = traceContours(world.fields.get(FIELD_HEIGHT)!, {
+		const lines = traceContourLines(world.fields.get(FIELD_HEIGHT)!, {
 			...DEFAULT_CONTOURS,
 			...options
 		});
-		return lines.features
-			.filter((f) => f.properties.label !== true)
-			.map((f) => ({
+		return stretchFeatures(lines)
+			.features.map((f) => ({
 				...(f.properties as Omit<Level, 'coordinates'>),
 				coordinates: (f.geometry as MultiLineStringGeometry).coordinates as [number, number][][]
 			}))
@@ -371,9 +370,9 @@ describe('contour lines', () => {
 
 	it('adds each index level once more as whole lines, labelled with its height', async () => {
 		const world = await generate('contours');
-		const { features } = traceContours(world.fields.get(FIELD_HEIGHT)!, {
-			...DEFAULT_CONTOURS
-		});
+		const lines = traceContourLines(world.fields.get(FIELD_HEIGHT)!, DEFAULT_CONTOURS);
+		const { features } = contourFeatures(lines);
+		const cut = stretchFeatures(lines).features;
 		const segments = (lines: [number, number][][]) =>
 			new Set(lines.flatMap((line) => line.slice(1).map((b, i) => JSON.stringify([line[i], b]))));
 		const labels = features.filter((f) => f.properties.label === true);
@@ -386,8 +385,8 @@ describe('contour lines', () => {
 			const { level, kind, height } = label.properties as Record<string, number | string>;
 			expect(height).toBe(Math.abs(level as number));
 			expect(kind).toBe((level as number) > 0 ? 'elevation' : 'depth');
-			const stretches = features
-				.filter((f) => f.properties.label !== true && f.properties.level === level)
+			const stretches = cut
+				.filter((f) => f.properties.level === level)
 				.flatMap(
 					(f) => (f.geometry as MultiLineStringGeometry).coordinates as [number, number][][]
 				);
@@ -398,12 +397,11 @@ describe('contour lines', () => {
 		}
 	});
 
-	it('cuts the lines only for a style that shows it, and draws the same ones', async () => {
+	it('draws the same lines whole as cut by aspect', async () => {
 		const world = await generate('contours', GLOBE_EXTENT);
 		const lines = traceContourLines(world.fields.get(FIELD_HEIGHT)!, DEFAULT_CONTOURS);
-		const drawn = (byAspect: boolean) =>
-			contourFeatures(lines, byAspect).features.filter((f) => f.properties.label !== true);
-		const [whole, cut] = [drawn(false), drawn(true)];
+		const whole = contourFeatures(lines).features.filter((f) => f.properties.label !== true);
+		const cut = stretchFeatures(lines).features;
 		const pieces = (features: typeof whole) =>
 			features.flatMap((f) => (f.geometry as MultiLineStringGeometry).coordinates);
 		// By height: every stretch between two points, and whether it is an index line.
@@ -432,7 +430,7 @@ describe('contour lines', () => {
 		const grid = field.grid as CubeSphereGrid;
 		const faceAt = ([x, y]: [number, number]) =>
 			Math.floor(grid.cellAt(((x + 540) % 360) - 180, y) / (grid.size * grid.size));
-		const whole = traceContours(field, DEFAULT_CONTOURS)
+		const whole = contourFeatures(traceContourLines(field, DEFAULT_CONTOURS))
 			.features.filter((f) => f.properties.label === true)
 			.flatMap((f) => (f.geometry as MultiLineStringGeometry).coordinates as [number, number][][]);
 		let across = 0;

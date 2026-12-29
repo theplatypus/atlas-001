@@ -12,7 +12,7 @@ import { WIDEST_STEP } from './capRim.js';
  */
 
 /** Shapes are kept from this many degrees from the pole on. */
-const KEPT = CAP_REACH * 1.5;
+export const KEPT = CAP_REACH * 1.5;
 
 interface Shape {
 	/** As MapLibre's filters and expressions read a feature. */
