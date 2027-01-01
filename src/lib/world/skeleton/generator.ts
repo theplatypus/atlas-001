@@ -72,7 +72,7 @@ export function getSkeletonGenerator(): SkeletonGenerator {
 	return cached;
 }
 
-/** Test seam: forget the memoized generator. */
+/** Stops the generator; the next use makes another. */
 export function resetSkeletonGenerator(): void {
 	cached?.dispose?.();
 	cached = undefined;

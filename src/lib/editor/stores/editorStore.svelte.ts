@@ -71,7 +71,8 @@ import { makeEdit, redoEdits, rerunEdited, undoEdits } from '$world/model/undo.j
 import type { ToRerun, UndoableEdit } from '$world/model/undo.js';
 import { ridgeFacts, valleyFacts } from '$world/skeleton/inspect.js';
 import { installBrowserRowPool } from '$world/parallel/browserPool.js';
-import { startStageWorkers } from '$world/pipeline/stageWorkers.js';
+import { isHandheld } from '$world/parallel/device.js';
+import { startStageWorkers, stopStageWorkers } from '$world/pipeline/stageWorkers.js';
 import { STEPS, getStep } from '$world/pipeline/registry.js';
 import {
 	artifactState,
@@ -653,6 +654,9 @@ class EditorStore {
 			this.bump((t) => runError(t, error));
 		} finally {
 			this.busy = false;
+			// Before the map draws the world, which is when the page holds the most.
+			const more = this.#waiting.length > 0 || this.#rerun;
+			if (isHandheld() && !more) stopStageWorkers();
 			this.keeper.runEnded(world, changed);
 			this.version += 1;
 			// Still to come when the world was replaced during the run.

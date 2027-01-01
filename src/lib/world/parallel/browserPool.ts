@@ -1,7 +1,8 @@
 import { createRowPool } from './pool.js';
 import type { PoolPort, PoolReply } from './pool.js';
 import type { ConnectRequest } from './rows.worker.js';
-import { setRowPoolFactory } from './rows.js';
+import { getRowPool, setRowPoolFactory } from './rows.js';
+import type { RowPool } from './rows.js';
 
 /**
  * The browser's row threads: one set for the whole app, started by the page
@@ -33,12 +34,11 @@ function rowThreads(): Worker[] {
 	return threads;
 }
 
-/** Lets the page's own row kernels run on the threads, and starts them: a world made at once then finds them ready. */
-export function installBrowserRowPool(): void {
+/** The page's own line to the threads; none where there are no threads. */
+function pagePool(): RowPool | undefined {
 	const workers = rowThreads();
-	if (workers.length === 0) return;
-	// Listening from the start: a thread that cannot load says so once.
-	const pool = createRowPool(
+	if (workers.length === 0) return undefined;
+	return createRowPool(
 		workers.map((worker) => ({
 			post: (message) => worker.postMessage(message),
 			listen(onMessage, onError) {
@@ -53,7 +53,25 @@ export function installBrowserRowPool(): void {
 			terminate() {}
 		}))
 	);
-	setRowPoolFactory(() => pool);
+}
+
+/** Lets the page's own row kernels run on the threads, and starts them: a world made at once then finds them ready. */
+export function installBrowserRowPool(): void {
+	setRowPoolFactory(pagePool);
+	// Listening from the start: a thread that cannot load says so once.
+	getRowPool();
+}
+
+/**
+ * Stops the threads, with all they hold; new ones start when next needed.
+ * Only while nothing runs on them, and once the stage workers they were lent
+ * to have been stopped as well.
+ */
+export function stopRowThreads(): void {
+	if (!threads?.length) return;
+	for (const thread of threads) thread.terminate();
+	threads = undefined;
+	setRowPoolFactory(pagePool);
 }
 
 /** The first message a stage worker gets, when there are threads for it to use. */

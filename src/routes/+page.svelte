@@ -112,6 +112,8 @@
 			minmax(0, 1fr)
 			clamp(15rem, 23vw, 22rem);
 		height: 100vh;
+		/* Without what a phone's browser lays over the bottom of the page. */
+		height: 100dvh;
 	}
 	aside {
 		background: var(--surface-2);

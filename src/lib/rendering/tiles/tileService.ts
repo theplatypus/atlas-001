@@ -1,5 +1,6 @@
 import * as maplibregl from 'maplibre-gl';
 import type { World } from '$world/model/types.js';
+import { isHandheld } from '$world/parallel/device.js';
 import { createWorldDetail, snapshotForDetail } from '$world/detail/index.js';
 import type { DetailSnapshot, WorldDetail } from '$world/detail/index.js';
 import type { HeightBand, HeightBandRequest } from '../export/heightBand.js';
@@ -21,7 +22,8 @@ export const TILE_PROTOCOL = 'wb';
 
 /**
  * Workers building tiles: as many as the machine has cores to spare, up to
- * this many. Each holds the world and its own caches.
+ * this many. Each holds the world and its own caches, some 260 MB of a planet,
+ * so a phone, whose browser closes a page that takes too much, has one.
  */
 const MAX_TILE_WORKERS = 4;
 
@@ -55,7 +57,7 @@ export class TileService implements HeightSource {
 
 	constructor() {
 		const cores = globalThis.navigator?.hardwareConcurrency ?? 2;
-		const count = Math.max(1, Math.min(MAX_TILE_WORKERS, cores - 2));
+		const count = isHandheld() ? 1 : Math.max(1, Math.min(MAX_TILE_WORKERS, cores - 2));
 		this.#workers = Array.from({ length: count }, () => {
 			const worker = new Worker(new URL('./tile.worker.ts', import.meta.url), { type: 'module' });
 			worker.onmessage = (event: MessageEvent<TileResponse | CapResponse | HeightBandResponse>) => {

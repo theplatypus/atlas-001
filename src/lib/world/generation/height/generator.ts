@@ -120,7 +120,7 @@ export function getHeightGenerator(): HeightGenerator {
 	return cached;
 }
 
-/** Test seam: forget the memoized generator. */
+/** Stops the generator; the next use makes another. */
 export function resetHeightGenerator(): void {
 	cached?.dispose?.();
 	cached = undefined;

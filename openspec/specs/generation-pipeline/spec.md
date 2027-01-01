@@ -119,6 +119,15 @@ The expensive kernels (relief skeleton, height, flow routing, climate) SHALL tak
 - **WHEN** a world is generated in the browser
 - **THEN** the relief skeleton stage reports that it ran in a web worker, and its result is identical to an inline run
 
+### Requirement: Memory on phones and tablets
+
+On a device whose main pointer is a finger, whose browser closes a page that takes too much memory, the workers that run stages and row kernels SHALL be stopped once a run ends with none to follow, before the map draws the world, and started again by the next run. Elsewhere they SHALL be kept between runs.
+
+#### Scenario: A phone lets go of the workers
+
+- **WHEN** a world has been generated on a phone
+- **THEN** no stage worker or row thread is left, and a later edit still regenerates what depends on it
+
 ### Requirement: Detail is resolution independent
 
 Quantities that decide detail SHALL be expressed per unit of world (catchments in square degrees, drying per degree, sizes in world units) so that changing grid resolution changes how finely a world is drawn, not what it contains. Noise octaves finer than the grid can represent SHALL be dropped and reported.
