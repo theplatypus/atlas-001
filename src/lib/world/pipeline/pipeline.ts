@@ -183,17 +183,20 @@ export class StageError extends Error {
 /**
  * Runs one stage, and marks what follows it stale - except after an output
  * that comes out with the hash `unchanged`, the one what follows was made from.
+ * `before` is waited for once the stage is marked as computing.
  */
 export async function runStep(
 	world: World,
 	stepId: StepId,
 	steps: AnyGenerationStep[] = STEPS,
-	unchanged?: string
+	unchanged?: string,
+	before?: () => Promise<void> | void
 ): Promise<StepRunResult> {
 	const step = steps.find((s) => s.id === stepId) ?? getStep(stepId);
 	const params = { ...step.defaultParams, ...(world.pipeline.stepParams[stepId] ?? {}) };
 
 	for (const output of step.outputs) setState(world, output, 'computing');
+	await before?.();
 
 	const inputHashes: Record<ArtifactId, string> = {};
 	for (const input of step.inputs) inputHashes[input] = hashArtifact(world, input, steps);
@@ -246,18 +249,33 @@ export async function runStep(
 	}
 }
 
+/**
+ * Told of each step of a run before it computes, and waited for; `planned` are
+ * the steps the run is made of, in order, some of which may turn out not to
+ * be needed.
+ */
+export type BeforeStep = (stepId: StepId, planned: readonly StepId[]) => Promise<void> | void;
+
+/** Whether an output of a step is still to be made. */
+const isStale = (world: World, step: AnyGenerationStep): boolean =>
+	step.outputs.some((o) => {
+		const state = artifactState(world, o);
+		return state === 'missing' || state === 'dirty' || state === 'error';
+	});
+
 /** Runs every step whose outputs are missing or dirty, in dependency order. */
 export async function runStale(
 	world: World,
-	steps: AnyGenerationStep[] = STEPS
+	steps: AnyGenerationStep[] = STEPS,
+	before?: BeforeStep
 ): Promise<StepRunResult[]> {
+	const ordered = orderedSteps(steps);
+	const planned = ordered.filter((step) => isStale(world, step)).map((step) => step.id);
 	const results: StepRunResult[] = [];
-	for (const step of orderedSteps(steps)) {
-		const needsRun = step.outputs.some((o) => {
-			const state = artifactState(world, o);
-			return state === 'missing' || state === 'dirty' || state === 'error';
-		});
-		if (needsRun) results.push(await runStep(world, step.id, steps));
+	for (const step of ordered) {
+		if (!isStale(world, step)) continue;
+		const tell = before && (() => before(step.id, planned));
+		results.push(await runStep(world, step.id, steps, undefined, tell));
 	}
 	return results;
 }
@@ -266,14 +284,17 @@ export async function runStale(
 export async function runStepAndDownstream(
 	world: World,
 	stepId: StepId,
-	steps: AnyGenerationStep[] = STEPS
+	steps: AnyGenerationStep[] = STEPS,
+	before?: BeforeStep
 ): Promise<StepRunResult[]> {
 	const ordered = orderedSteps(steps);
 	const startIndex = ordered.findIndex((s) => s.id === stepId);
 	if (startIndex < 0) throw new Error(`Unknown generation step: ${stepId}`);
+	const planned = ordered.slice(startIndex).map((step) => step.id);
 	const results: StepRunResult[] = [];
 	for (const step of ordered.slice(startIndex)) {
-		results.push(await runStep(world, step.id, steps));
+		const tell = before && (() => before(step.id, planned));
+		results.push(await runStep(world, step.id, steps, undefined, tell));
 	}
 	return results;
 }

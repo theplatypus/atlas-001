@@ -21,6 +21,8 @@ import type { TopicId } from '../paramLayout.js';
 import { sameParamValue, writeParamValue } from '../paramValues.js';
 import { importError, runError } from '../errorText.js';
 import { writeCounts } from '../stageCounts.js';
+import { drawn, isLong, progressAt } from '../generationProgress.js';
+import type { GenerationProgress } from '../generationProgress.js';
 import { language } from '$i18n/language.svelte.js';
 import { paramTexts } from '$i18n/worldTexts.js';
 import type { Catalogue } from '$i18n/en.js';
@@ -80,7 +82,7 @@ import {
 	runStep,
 	runStepAndDownstream
 } from '$world/pipeline/pipeline.js';
-import type { StepRunResult } from '$world/pipeline/pipeline.js';
+import type { BeforeStep, StepRunResult } from '$world/pipeline/pipeline.js';
 import { compareWithRecorded, worldSerializer } from '$world/serialization/serializer.js';
 import type { LoadedWorld, SaveKind } from '$world/serialization/serializer.js';
 import type { WorldEditDraft } from '$world/model/edits.js';
@@ -159,6 +161,8 @@ class EditorStore {
 	version = $state(0);
 	selection = $state<Selection>(null);
 	busy = $state(false);
+	/** How far the run under way is; none between runs. */
+	progress = $state.raw<GenerationProgress | null>(null);
 	/**
 	 * Whether the map has a world to draw: not before the first one, nor while
 	 * a new one is first being made. An edit's regeneration leaves it true.
@@ -547,7 +551,7 @@ class EditorStore {
 
 	async runDownstream(stepId: StepId): Promise<void> {
 		await this.#guard(async (world) => {
-			const results = await runStepAndDownstream(world, stepId);
+			const results = await runStepAndDownstream(world, stepId, STEPS, this.#beforeStep);
 			const total = results.reduce((sum, r) => sum + r.durationMs, 0);
 			this.bump((t) => t.status.regenerated(results.length, total));
 		});
@@ -563,7 +567,7 @@ class EditorStore {
 			return;
 		}
 		await this.#guard(async (world) => {
-			const results = await runStale(world);
+			const results = await runStale(world, STEPS, this.#beforeStep);
 			const changed = results.length > 0;
 			// Replaced during the run: what the line says is about another world.
 			if (world !== this.#world) return changed;
@@ -641,6 +645,12 @@ class EditorStore {
 		if (this.liveUpdate) void this.runAll();
 	}
 
+	/** Shows how far a run is, before a stage that may hold the page up. */
+	#beforeStep: BeforeStep = async (stepId, planned) => {
+		this.progress = progressAt(stepId, planned);
+		if (isLong(stepId)) await drawn();
+	};
+
 	/** Runs stages on the world on the map. `fn` returns false if it changed nothing. */
 	async #guard(fn: (world: World) => Promise<boolean | void>): Promise<void> {
 		if (this.busy) return;
@@ -654,6 +664,7 @@ class EditorStore {
 			this.bump((t) => runError(t, error));
 		} finally {
 			this.busy = false;
+			this.progress = null;
 			// Before the map draws the world, which is when the page holds the most.
 			const more = this.#waiting.length > 0 || this.#rerun;
 			if (isHandheld() && !more) stopStageWorkers();
@@ -768,7 +779,7 @@ class EditorStore {
 			all ||= this.#rerun;
 			this.#rerun = false;
 		}
-		if (all) await runStale(world);
+		if (all) await runStale(world, STEPS, this.#beforeStep);
 		if (world !== this.#world) return;
 		this.#letGoOfMissing();
 		this.bump(sayAll('done'));

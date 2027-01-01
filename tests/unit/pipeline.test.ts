@@ -31,6 +31,19 @@ describe('pipeline state and invalidation', () => {
 		}
 	});
 
+	it('tells of each step before it runs, and of the whole run', async () => {
+		const world = createWorld({ seed: 'told', extent: { minX: 0, minY: 0, maxX: 24, maxY: 16 } });
+		const order = orderedSteps().map((step) => step.id);
+		const told: string[] = [];
+		await runStale(world, undefined, (stepId, planned) => {
+			expect(planned).toEqual(order);
+			expect(world.pipeline.provenance[stepId]).toBeUndefined();
+			told.push(stepId);
+		});
+		expect(told).toEqual(order);
+		await runStale(world, undefined, () => expect.unreachable());
+	});
+
 	it('orders steps by their declared dependencies', () => {
 		expect(orderedSteps().map((s) => s.id)).toEqual([
 			'controlPoints',

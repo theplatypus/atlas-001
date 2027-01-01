@@ -278,6 +278,7 @@ const texts: Catalogue = {
 	pipeline: {
 		title: 'Étapes',
 		runStale: 'Mettre à jour',
+		progress: 'Génération du monde',
 		stages: 'Étapes',
 		stageState: (stage, state) => `${stage} : ${state}`,
 		inputs: 'Entrées',

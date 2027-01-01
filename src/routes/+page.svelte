@@ -7,6 +7,7 @@
 	import WorldPlaceholder from '$editor/components/WorldPlaceholder.svelte';
 	import ParameterPanel from '$editor/components/ParameterPanel.svelte';
 	import PipelineStrip from '$editor/components/PipelineStrip.svelte';
+	import GenerationProgress from '$editor/components/GenerationProgress.svelte';
 	import GraphInspector from '$editor/components/GraphInspector.svelte';
 	import WorldPanel from '$editor/components/WorldPanel.svelte';
 	import WikiModal from '$editor/components/WikiModal.svelte';
@@ -56,6 +57,7 @@
 	<main>
 		<MapView />
 		<WorldPlaceholder />
+		<GenerationProgress />
 		<UndoButtons />
 		<MapLayers />
 		<PreferencesMenu />

@@ -188,6 +188,7 @@ export const en = {
 	pipeline: {
 		title: 'Pipeline',
 		runStale: 'Run stale',
+		progress: 'World generation',
 		stages: 'Stages',
 		stageState: (stage: string, state: string) => `${stage}: ${state}`,
 		inputs: 'Inputs',
