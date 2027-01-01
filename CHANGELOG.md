@@ -2,6 +2,16 @@
 
 Every release of atlas-001, latest first. Written by git-cliff from the commit messages: do not edit by hand.
 
+## [0.29.0] - 2027-01-01
+
+### Added
+
+- **editor:** show how far generation is ([757dd10](https://github.com/theplatypus/atlas-001/commit/757dd10ff8ff8d1b41051a7e905a1dec37d86103))
+
+### Fixed
+
+- **world:** keep planets within a phone's memory ([fb191cb](https://github.com/theplatypus/atlas-001/commit/fb191cb090a1ba133ece5665fc073847d2cf74ab))
+
 ## [0.28.0] - 2026-12-29
 
 ### Added
@@ -363,6 +373,7 @@ Milestone A, interactive graph geography.
 
 - **world:** milestone A, interactive graph geography ([e97256f](https://github.com/theplatypus/atlas-001/commit/e97256f9ea49dd893313250e4b2aa7ec93c0e4fb))
 
+[0.29.0]: https://github.com/theplatypus/atlas-001/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/theplatypus/atlas-001/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/theplatypus/atlas-001/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/theplatypus/atlas-001/compare/v0.26.0...v0.26.1
