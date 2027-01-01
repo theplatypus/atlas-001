@@ -98,7 +98,11 @@ export const en = {
 			'Continents, plates, mountains, climate, rivers and biomes, generated from a seed and editable as you go.',
 		size: 'Size',
 		generate: 'Generate a world',
-		hint: 'From a random seed. To pick your own, use the World panel.'
+		hint: 'From a random seed. To pick your own, use the World panel.',
+		crashed:
+			'The browser closed this page while it was working on a large world, most likely for lack of memory. Large worlds now start from a coarser grid.',
+		crashedCoarse:
+			'The browser closed this page while it was working on a large world, most likely for lack of memory. Try a smaller size.'
 	},
 	worldPanel: {
 		title: 'World',
@@ -157,6 +161,18 @@ export const en = {
 		height: 'Height',
 		latitude: 'Centre lat',
 		longitude: 'Centre lon'
+	},
+	/** The grid of the next world. */
+	grid: {
+		label: 'Grid',
+		unit: 'cells',
+		hint: 'Cells along the longer side of the world. More cells show finer coasts and relief, and take more time and memory. The same seed, size and grid always give the same world.',
+		lowered: {
+			device: (usual: number) =>
+				`Suited to this device. ${n.field(usual, 0)} is usual for this size.`,
+			crash: (usual: number) =>
+				`Lowered after a crash in this browser. ${n.field(usual, 0)} is usual for this size.`
+		}
 	},
 	page: {
 		hideLeft: 'Hide the world and pipeline panel',

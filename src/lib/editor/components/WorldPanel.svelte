@@ -3,6 +3,7 @@
 	import { importError } from '../errorText.js';
 	import { language } from '$i18n/language.svelte.js';
 	import ExportMenu from './ExportMenu.svelte';
+	import GridPicker from './GridPicker.svelte';
 	import RecentWorlds from './RecentWorlds.svelte';
 	import SizePicker from './SizePicker.svelte';
 
@@ -90,6 +91,10 @@
 		<span>{said.size}</span>
 		<SizePicker testid="world-size" />
 	</div>
+	<div class="choice size">
+		<label for="world-grid">{language.text.grid.label}</label>
+		<GridPicker testid="world-grid" />
+	</div>
 
 	<button onclick={applySeed} data-testid="apply-seed" disabled={editor.busy}>
 		{said.generate}
@@ -161,7 +166,8 @@
 	.choice.size {
 		align-items: start;
 	}
-	.choice.size > span {
+	.choice.size > span,
+	.choice.size > label {
 		padding-top: 0.25rem;
 	}
 	.io {

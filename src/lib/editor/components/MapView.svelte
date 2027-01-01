@@ -2178,6 +2178,16 @@
 			detailVersion += 1;
 		});
 	});
+	// Tells once a large world is drawn, with the layers set above.
+	$effect(() => {
+		if (!ready || !map || !tiles || editor.busy || !editor.undrawn) return;
+		trackWorld();
+		const target = map;
+		const tell = () => editor.worldDrawn();
+		target.once('idle', tell);
+		target.triggerRepaint();
+		return () => void target.off('idle', tell);
+	});
 	// The light that follows the view, over any map in 3D relief.
 	$effect(() => {
 		if (!ready || !map || !tiles) return;

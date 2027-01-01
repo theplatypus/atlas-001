@@ -184,7 +184,11 @@ const texts: Catalogue = {
 			'Continents, plaques, montagnes, climat, cours d’eau et biomes, générés à partir d’une graine et modifiables à tout moment.',
 		size: 'Taille',
 		generate: 'Générer un monde',
-		hint: 'À partir d’une graine au hasard. Pour choisir la vôtre, passez par le panneau Monde.'
+		hint: 'À partir d’une graine au hasard. Pour choisir la vôtre, passez par le panneau Monde.',
+		crashed:
+			'Le navigateur a fermé cette page pendant qu’elle travaillait sur un grand monde, sans doute faute de mémoire. Les grands mondes partent désormais d’une grille plus grossière.',
+		crashedCoarse:
+			'Le navigateur a fermé cette page pendant qu’elle travaillait sur un grand monde, sans doute faute de mémoire. Essayez une taille plus petite.'
 	},
 	worldPanel: {
 		title: 'Monde',
@@ -247,6 +251,17 @@ const texts: Catalogue = {
 		height: 'Hauteur',
 		latitude: 'Lat. du centre',
 		longitude: 'Long. du centre'
+	},
+	grid: {
+		label: 'Grille',
+		unit: 'cellules',
+		hint: 'Nombre de cellules sur le grand côté du monde. Plus il y en a, plus les côtes et le relief sont fins, et plus il faut de temps et de mémoire. Une même graine, une même taille et une même grille donnent toujours le même monde.',
+		lowered: {
+			device: (usual: number) =>
+				`Adaptée à cet appareil. ${n.field(usual, 0)} est la valeur habituelle pour cette taille.`,
+			crash: (usual: number) =>
+				`Réduite après un plantage dans ce navigateur. ${n.field(usual, 0)} est la valeur habituelle pour cette taille.`
+		}
 	},
 	page: {
 		hideLeft: 'Masquer le panneau du monde et des étapes',

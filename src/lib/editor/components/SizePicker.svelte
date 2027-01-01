@@ -24,7 +24,7 @@
 	);
 
 	const set = (key: keyof typeof editor.customSize, value: number) => {
-		editor.customSize = { ...editor.customSize, [key]: value };
+		editor.setCustomSize({ ...editor.customSize, [key]: value });
 	};
 </script>
 

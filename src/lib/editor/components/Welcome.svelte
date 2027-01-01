@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
 	import { language } from '$i18n/language.svelte.js';
+	import GridPicker from './GridPicker.svelte';
 	import LanguagePicker from './LanguagePicker.svelte';
 	import RecentWorlds from './RecentWorlds.svelte';
 	import SizePicker from './SizePicker.svelte';
+	import { MOST_CELLS_WHEN_SHORT } from '../suggestedGrid.js';
 	import { describeSaved } from '../storage/describeSaved.js';
 	import { ARTIFACT_CONTROL_POINTS } from '$world/model/types.js';
 
@@ -26,6 +28,11 @@
 		<div class="language"><LanguagePicker testid="welcome-language" /></div>
 		<h1 id="welcome-title">atlas-001</h1>
 		<p>{said.intro}</p>
+		{#if editor.crash}
+			<p class="crash" role="status" data-testid="welcome-crash">
+				{editor.crash.cells > MOST_CELLS_WHEN_SHORT ? said.crashed : said.crashedCoarse}
+			</p>
+		{/if}
 		{#if last}
 			<button
 				class="primary continue"
@@ -47,6 +54,8 @@
 		<div class="size">
 			<span>{said.size}</span>
 			<SizePicker testid="welcome-size" />
+			<label for="welcome-grid">{language.text.grid.label}</label>
+			<GridPicker testid="welcome-grid" />
 		</div>
 		<button
 			class:primary={!last}
@@ -104,6 +113,13 @@
 		text-align: left;
 		font-size: 0.8rem;
 		color: var(--muted);
+	}
+	.crash {
+		padding: 0.5rem 0.7rem;
+		text-align: left;
+		color: inherit;
+		border: 1px solid #b0884a;
+		border-radius: 4px;
 	}
 	.primary {
 		padding: 0.6rem 1rem;

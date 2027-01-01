@@ -21,6 +21,10 @@ import type { TopicId } from '../paramLayout.js';
 import { sameParamValue, writeParamValue } from '../paramValues.js';
 import { importError, runError } from '../errorText.js';
 import { writeCounts } from '../stageCounts.js';
+import { CrashWatch, thisPage } from '../crashWatch.js';
+import type { Crash } from '../crashWatch.js';
+import { allowedGrid, suggestGrid, thisDevice } from '../suggestedGrid.js';
+import type { SuggestedGrid } from '../suggestedGrid.js';
 import { drawn, isLong, progressAt } from '../generationProgress.js';
 import type { GenerationProgress } from '../generationProgress.js';
 import { language } from '$i18n/language.svelte.js';
@@ -71,6 +75,7 @@ import {
 import type { WorldFootprint } from '$world/model/world.js';
 import { makeEdit, redoEdits, rerunEdited, undoEdits } from '$world/model/undo.js';
 import type { ToRerun, UndoableEdit } from '$world/model/undo.js';
+import { gridResolution } from '$world/generation/gridGeometry.js';
 import { ridgeFacts, valleyFacts } from '$world/skeleton/inspect.js';
 import { installBrowserRowPool } from '$world/parallel/browserPool.js';
 import { isHandheld } from '$world/parallel/device.js';
@@ -229,6 +234,19 @@ class EditorStore {
 	worldPreset = $state<string>('region');
 	/** The footprint a Custom size stands for, as typed; limits apply when it is used. */
 	customSize = $state<WorldFootprint>(footprintOf(WORLD_PRESETS[0]!.extent));
+	/** The grid of the next world: the one suggested for its size, that of the world on the map, or one typed. */
+	gridSize = $state(gridResolution(this.#world));
+	/** The grid the world on the map was last seen on. */
+	#gridSeen = gridResolution(this.#world);
+	/** What closed the page on the last visit, if the browser did. */
+	crash = $state.raw<Crash | null>(null);
+	/** A finer grid than is suggested where memory is short has crashed this browser. */
+	#gridCrashed = $state(false);
+	#watch: CrashWatch | null = null;
+	/** Whether a large world is yet to be drawn for the first time since it was made or opened. */
+	undrawn = $state(false);
+	/** Whether it was made here, and not only opened. */
+	#madeHere = false;
 	/** Regenerate stale stages automatically after an edit (on drag end, not during). */
 	liveUpdate = $state(true);
 	/**
@@ -285,6 +303,7 @@ class EditorStore {
 
 	bump(say?: Say): void {
 		this.version += 1;
+		this.#followGrid();
 		if (say) this.#say = say;
 	}
 
@@ -344,9 +363,12 @@ class EditorStore {
 	 */
 	async newWorld(seed: string, extent?: WorldExtent): Promise<void> {
 		this.#ask();
-		this.#replaceWorld(
-			startAtPreferredDetail(createWorld({ seed, extent: extent ?? this.presetExtent }))
+		const world = startAtPreferredDetail(
+			createWorld({ seed, extent: extent ?? this.presetExtent })
 		);
+		const resolution = extent ? this.#suggestFor(extent).cells : this.gridSize;
+		world.pipeline.stepParams.height = { ...world.pipeline.stepParams.height, resolution };
+		this.#replaceWorld(world);
 		this.selection = null;
 		this.bump((t) => t.status.newWorld(seed));
 		await this.runAll();
@@ -520,6 +542,35 @@ class EditorStore {
 			this.customSize = footprintOf(customExtent(footprintOf(this.presetExtent)));
 		}
 		this.worldPreset = id;
+		this.gridSize = this.suggestedGrid.cells;
+	}
+
+	/** Another custom footprint for the next world. */
+	setCustomSize(size: WorldFootprint): void {
+		this.customSize = size;
+		this.gridSize = this.suggestedGrid.cells;
+	}
+
+	/** The grid to start the next world from: lower than usual where that is likely too much. */
+	get suggestedGrid(): SuggestedGrid {
+		return this.#suggestFor(this.presetExtent);
+	}
+
+	#suggestFor(extent: WorldExtent): SuggestedGrid {
+		return suggestGrid(extent, thisDevice(), this.#gridCrashed);
+	}
+
+	/** Picks the grid of the next world, or the nearest that can be used. */
+	setGridSize(cells: number): void {
+		this.gridSize = allowedGrid(cells);
+	}
+
+	/** The next world's grid follows that of the world on the map, whenever that changes. */
+	#followGrid(): void {
+		const cells = gridResolution(this.#world);
+		if (cells === this.#gridSeen) return;
+		this.#gridSeen = cells;
+		this.gridSize = cells;
 	}
 
 	get extent(): WorldExtent {
@@ -651,6 +702,24 @@ class EditorStore {
 		if (isLong(stepId)) await drawn();
 	};
 
+	/** Notes that the world on the map is being made, or opened, in case that crashes the page. */
+	#watchWorld(made: boolean): void {
+		this.#madeHere = made;
+		this.undrawn = this.#watch?.begin(gridResolution(this.#world)) ?? false;
+	}
+
+	#endWatch(worked: boolean): void {
+		if (!this.undrawn) return;
+		this.undrawn = false;
+		this.#watch?.end(worked);
+		if (this.#watch) this.#gridCrashed = this.#watch.tooFine;
+	}
+
+	/** The map has drawn the world on it, which is when a page holds the most. */
+	worldDrawn(): void {
+		if (!this.busy) this.#endWatch(this.#madeHere);
+	}
+
 	/** Runs stages on the world on the map. `fn` returns false if it changed nothing. */
 	async #guard(fn: (world: World) => Promise<boolean | void>): Promise<void> {
 		if (this.busy) return;
@@ -658,13 +727,17 @@ class EditorStore {
 		const world = this.#world;
 		let changed = true;
 		this.keeper.runStarted(world);
+		this.#watchWorld(true);
+		let failed = false;
 		try {
 			changed = (await fn(world)) !== false;
 		} catch (error) {
+			failed = true;
 			this.bump((t) => runError(t, error));
 		} finally {
 			this.busy = false;
 			this.progress = null;
+			if (failed) this.#endWatch(false);
 			// Before the map draws the world, which is when the page holds the most.
 			const more = this.#waiting.length > 0 || this.#rerun;
 			if (isHandheld() && !more) stopStageWorkers();
@@ -1110,6 +1183,14 @@ class EditorStore {
 	 * Until this is called nothing is saved.
 	 */
 	async keepWorlds(): Promise<void> {
+		const page = thisPage();
+		if (page && !this.#watch) {
+			this.#watch = new CrashWatch(page);
+			const suggested = this.gridSize === this.suggestedGrid.cells;
+			this.crash = await this.#watch.lastCrash();
+			this.#gridCrashed = this.#watch.tooFine;
+			if (suggested) this.gridSize = this.suggestedGrid.cells;
+		}
 		await this.keeper.start(new SavedWorlds());
 	}
 
@@ -1126,6 +1207,7 @@ class EditorStore {
 			this.#show(back.world);
 			this.hasWorld = back.made;
 			this.#followWorld();
+			this.#watchWorld(false);
 			this.bump((t) => t.status.backToWorld(back.world.metadata.name));
 			return;
 		}
@@ -1160,6 +1242,7 @@ class EditorStore {
 			this.customSize = footprintOf(extent);
 			this.worldPreset = 'custom';
 		}
+		this.gridSize = this.#gridSeen = gridResolution(this.#world);
 	}
 
 	/** Regenerates what was just put on the map, if its file asks for it, and says what it is. */
@@ -1174,6 +1257,7 @@ class EditorStore {
 			this.bump((t) => t.status.loadingRecipe(world.metadata.name));
 			await this.runAll();
 		} else {
+			this.#watchWorld(false);
 			this.bump((t) => t.status.loadedWorld(world.metadata.name));
 		}
 	}
