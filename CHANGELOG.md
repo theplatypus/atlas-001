@@ -2,6 +2,12 @@
 
 Every release of atlas-001, latest first. Written by git-cliff from the commit messages: do not edit by hand.
 
+## [0.30.1] - 2027-01-02
+
+### Fixed
+
+- **editor:** pick the grid in steps, in the World panel only ([8566359](https://github.com/theplatypus/atlas-001/commit/85663597d8cda38625f5059cbcb8a17e27fb1a1a))
+
 ## [0.30.0] - 2027-01-02
 
 ### Added
@@ -379,6 +385,7 @@ Milestone A, interactive graph geography.
 
 - **world:** milestone A, interactive graph geography ([e97256f](https://github.com/theplatypus/atlas-001/commit/e97256f9ea49dd893313250e4b2aa7ec93c0e4fb))
 
+[0.30.1]: https://github.com/theplatypus/atlas-001/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/theplatypus/atlas-001/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/theplatypus/atlas-001/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/theplatypus/atlas-001/compare/v0.27.0...v0.28.0
