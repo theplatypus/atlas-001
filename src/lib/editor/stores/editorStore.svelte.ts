@@ -23,7 +23,7 @@ import { importError, runError } from '../errorText.js';
 import { writeCounts } from '../stageCounts.js';
 import { CrashWatch, thisPage } from '../crashWatch.js';
 import type { Crash } from '../crashWatch.js';
-import { allowedGrid, suggestGrid, thisDevice } from '../suggestedGrid.js';
+import { suggestGrid, thisDevice } from '../suggestedGrid.js';
 import type { SuggestedGrid } from '../suggestedGrid.js';
 import { drawn, isLong, progressAt } from '../generationProgress.js';
 import type { GenerationProgress } from '../generationProgress.js';
@@ -234,7 +234,7 @@ class EditorStore {
 	worldPreset = $state<string>('region');
 	/** The footprint a Custom size stands for, as typed; limits apply when it is used. */
 	customSize = $state<WorldFootprint>(footprintOf(WORLD_PRESETS[0]!.extent));
-	/** The grid of the next world: the one suggested for its size, that of the world on the map, or one typed. */
+	/** The grid of the next world: the one suggested for its size, that of the world on the map, or one picked. */
 	gridSize = $state(gridResolution(this.#world));
 	/** The grid the world on the map was last seen on. */
 	#gridSeen = gridResolution(this.#world);
@@ -558,11 +558,6 @@ class EditorStore {
 
 	#suggestFor(extent: WorldExtent): SuggestedGrid {
 		return suggestGrid(extent, thisDevice(), this.#gridCrashed);
-	}
-
-	/** Picks the grid of the next world, or the nearest that can be used. */
-	setGridSize(cells: number): void {
-		this.gridSize = allowedGrid(cells);
 	}
 
 	/** The next world's grid follows that of the world on the map, whenever that changes. */

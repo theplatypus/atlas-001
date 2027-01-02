@@ -1,16 +1,13 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
-	import { GRID_LIMITS } from '../suggestedGrid.js';
+	import { nextGrid } from '../suggestedGrid.js';
 	import { language } from '$i18n/language.svelte.js';
-	import NumberField from './NumberField.svelte';
 
 	/**
-	 * The grid of the next world. Bound to the store, like its size, so that the
-	 * World panel and the welcome card agree. Says why when the one suggested is
-	 * lower than usual. Its label goes by `testid`, which is its id too.
+	 * The grid of the next world, changed a step at a time: only some values are
+	 * of use, so none is typed. Says why when the one suggested is lower than
+	 * usual. Its label goes by the id `world-grid`.
 	 */
-	let { testid }: { testid: string } = $props();
-
 	const said = $derived(language.text.grid);
 	const suggested = $derived(editor.suggestedGrid);
 	const lowered = $derived(
@@ -20,21 +17,29 @@
 	);
 </script>
 
+{#snippet step(towards: 'coarser' | 'finer', sign: string)}
+	{@const next = nextGrid(editor.gridSize, towards)}
+	<button
+		title={said[towards]}
+		aria-label={said[towards]}
+		disabled={next === undefined}
+		onclick={() => next !== undefined && (editor.gridSize = next)}
+		data-testid="world-grid-{towards}"
+	>
+		{sign}
+	</button>
+{/snippet}
+
 <div class="grid-picker">
 	<div class="cells" title={said.hint}>
-		<NumberField
-			min={GRID_LIMITS.min}
-			max={GRID_LIMITS.max}
-			step={GRID_LIMITS.step}
-			digits={0}
-			value={editor.gridSize}
-			onvalue={(cells) => editor.setGridSize(cells)}
-			id={testid}
-			{testid}
-		/>
-		<span>{said.unit}</span>
+		{@render step('coarser', '−')}
+		<span class="value">
+			<output id="world-grid" data-testid="world-grid">{editor.gridSize}</output>
+			{said.unit}
+		</span>
+		{@render step('finer', '+')}
 	</div>
-	{#if lowered}<p data-testid="{testid}-note">{lowered}</p>{/if}
+	{#if lowered}<p data-testid="world-grid-note">{lowered}</p>{/if}
 </div>
 
 <style>
@@ -43,17 +48,31 @@
 	}
 	.cells {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.1rem 0.4rem;
+		gap: 0.3rem;
 	}
-	/* On a line of its own rather than too narrow to read. */
-	.cells > :global(input) {
-		flex: 1 1 3.2rem;
+	button {
+		flex: none;
+		width: 2rem;
+		padding: 0.25rem 0;
+		/* Quick presses are not a double tap to zoom. */
+		touch-action: manipulation;
+	}
+	@media (pointer: coarse) {
+		button {
+			width: 2.6rem;
+			padding-block: 0.5rem;
+		}
+	}
+	.value {
+		flex: 1;
 		min-width: 0;
-	}
-	span {
+		text-align: center;
 		color: var(--muted);
+		font-variant-numeric: tabular-nums;
+	}
+	output {
+		color: var(--text);
 	}
 	p {
 		margin: 0.25rem 0 0;

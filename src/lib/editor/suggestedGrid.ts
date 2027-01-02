@@ -27,8 +27,8 @@ export interface SuggestedGrid {
  */
 export const MOST_CELLS_WHEN_SHORT = 768;
 
-/** As the height stage's parameter allows. */
-export const GRID_LIMITS = { min: 32, max: 2048, step: 32 } as const;
+/** The grids to pick from, each a third or a half finer than the last but for the coarsest. */
+export const GRID_STEPS = [32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048] as const;
 
 export function thisDevice(): Device {
 	const told = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
@@ -52,8 +52,12 @@ export function suggestGrid(extent: WorldExtent, device: Device, crashed: boolea
 	return { cells: MOST_CELLS_WHEN_SHORT, usual, reason };
 }
 
-/** The nearest grid that can be used. */
-export function allowedGrid(cells: number): number {
-	const { min, max, step } = GRID_LIMITS;
-	return Math.max(min, Math.min(max, Math.round(cells / step) * step));
+/**
+ * The next grid to pick, finer or coarser, if there is one. `cells` need not
+ * be among them: a custom size and an imported world have grids of their own.
+ */
+export function nextGrid(cells: number, towards: 'finer' | 'coarser'): number | undefined {
+	return towards === 'finer'
+		? GRID_STEPS.find((step) => step > cells)
+		: GRID_STEPS.findLast((step) => step < cells);
 }

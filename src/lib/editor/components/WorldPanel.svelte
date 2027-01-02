@@ -93,7 +93,7 @@
 	</div>
 	<div class="choice size">
 		<label for="world-grid">{language.text.grid.label}</label>
-		<GridPicker testid="world-grid" />
+		<GridPicker />
 	</div>
 
 	<button onclick={applySeed} data-testid="apply-seed" disabled={editor.busy}>

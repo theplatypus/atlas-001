@@ -166,6 +166,8 @@ export const en = {
 	grid: {
 		label: 'Grid',
 		unit: 'cells',
+		finer: 'Finer grid',
+		coarser: 'Coarser grid',
 		hint: 'Cells along the longer side of the world. More cells show finer coasts and relief, and take more time and memory. The same seed, size and grid always give the same world.',
 		lowered: {
 			device: (usual: number) =>

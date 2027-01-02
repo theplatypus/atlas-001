@@ -255,6 +255,8 @@ const texts: Catalogue = {
 	grid: {
 		label: 'Grille',
 		unit: 'cellules',
+		finer: 'Grille plus fine',
+		coarser: 'Grille plus grossière',
 		hint: 'Nombre de cellules sur le grand côté du monde. Plus il y en a, plus les côtes et le relief sont fins, et plus il faut de temps et de mémoire. Une même graine, une même taille et une même grille donnent toujours le même monde.',
 		lowered: {
 			device: (usual: number) =>

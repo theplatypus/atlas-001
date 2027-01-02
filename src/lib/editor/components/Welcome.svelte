@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { editor } from '../stores/editorStore.svelte.js';
 	import { language } from '$i18n/language.svelte.js';
-	import GridPicker from './GridPicker.svelte';
 	import LanguagePicker from './LanguagePicker.svelte';
 	import RecentWorlds from './RecentWorlds.svelte';
 	import SizePicker from './SizePicker.svelte';
@@ -54,8 +53,6 @@
 		<div class="size">
 			<span>{said.size}</span>
 			<SizePicker testid="welcome-size" />
-			<label for="welcome-grid">{language.text.grid.label}</label>
-			<GridPicker testid="welcome-grid" />
 		</div>
 		<button
 			class:primary={!last}

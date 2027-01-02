@@ -84,8 +84,8 @@ current zoom, so they describe what is drawn: a pin in a bay that only shows
 up close reports sea there, and land again once zoomed out.
 
 Opening the editor offers a world straight away: "Generate a world" picks a
-random, readable seed (`cobalt-fjord-42`) at the chosen size and grid; they show
-in the World panel so the same world can be made again, and the dice beside the
+random, readable seed (`cobalt-fjord-42`) at the chosen size; both show in the
+World panel so the same world can be made again, and the dice beside the
 seed makes another.
 
 Editing - the layers menu's Handles row picks what can be dragged, one kind at
@@ -538,11 +538,12 @@ output hashes, entity counts.
   actually used shown beneath. The welcome card and the World panel share the
   choice, and an imported world shows its own size.
 - "Grid" is the number of cells along the longer side of the next world: 256 for
-  a region, 512 for a continent and 1536 for a planet, unless another is typed.
+  a region, 512 for a continent and 1536 for a planet, unless − or + is pressed.
+  It is set in the World panel only; the welcome card uses it without showing it.
   The same seed, size and grid give the same world everywhere. Where memory is
   short, a planet starts from 768 cells instead, and a note says so: on a device
   that reports 2 GB or less, on a phone or tablet with at most two cores, and
-  after the browser closed the page over a finer world. The field follows the
+  after the browser closed the page over a finer world. The value follows the
   world on the map.
 - "Shape"
   switches between the flat map and a globe; on a globe only the hemisphere

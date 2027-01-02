@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { editor } from '../../src/lib/editor/stores/editorStore.svelte.js';
-import { allowedGrid, isWeak, suggestGrid } from '../../src/lib/editor/suggestedGrid.js';
+import { GRID_STEPS, isWeak, nextGrid, suggestGrid } from '../../src/lib/editor/suggestedGrid.js';
 import { gridResolution } from '../../src/lib/world/generation/gridGeometry.js';
 import { createWorld, customExtent, WORLD_PRESETS } from '../../src/lib/world/model/world.js';
 import { runStale } from '../../src/lib/world/pipeline/pipeline.js';
@@ -51,8 +51,21 @@ describe('the suggested grid', () => {
 		expect(suggestGrid(extentOf('continent'), WEAK, true)).toEqual({ cells: 512, usual: 512 });
 	});
 
-	it('takes the nearest grid allowed', () => {
-		expect([0, 100, 1000, 9999].map(allowedGrid)).toEqual([32, 96, 992, 2048]);
+	it('goes to the next step, from between two as well, and stops at the ends', () => {
+		expect(nextGrid(1536, 'coarser')).toBe(1024);
+		expect(nextGrid(1536, 'finer')).toBe(2048);
+		expect(nextGrid(160, 'coarser')).toBe(128);
+		expect(nextGrid(160, 'finer')).toBe(192);
+		expect(nextGrid(32, 'coarser')).toBeUndefined();
+		expect(nextGrid(2048, 'finer')).toBeUndefined();
+	});
+
+	it('offers every usual and lowered grid as a step', () => {
+		for (const { extent } of WORLD_PRESETS) {
+			for (const device of [WEAK, { handheld: false }]) {
+				expect(GRID_STEPS).toContain(suggestGrid(extent, device, false).cells);
+			}
+		}
 	});
 });
 
@@ -63,7 +76,7 @@ describe('the grid of the next world', () => {
 	});
 
 	it('follows the size selected', () => {
-		editor.setGridSize(128);
+		editor.gridSize = 128;
 		editor.selectSize('continent');
 		expect(editor.gridSize).toBe(512);
 		editor.selectSize('planet');
@@ -79,7 +92,7 @@ describe('the grid of the next world', () => {
 	it('is what the world is made on, and no edit of it', async () => {
 		editor.selectSize('custom');
 		editor.setCustomSize({ width: 24, height: 16, centerLon: 0, centerLat: 40 });
-		editor.setGridSize(64);
+		editor.gridSize = 64;
 		await editor.newWorld('grid');
 		expect(gridResolution(editor.world)).toBe(64);
 		expect(editor.world.edits).toHaveLength(0);
@@ -103,7 +116,7 @@ describe('the grid of the next world', () => {
 		const other = createWorld({ seed: 'from-elsewhere', extent: SMALL });
 		other.pipeline.stepParams.height = { ...other.pipeline.stepParams.height, resolution: 160 };
 		await runStale(other);
-		editor.setGridSize(32);
+		editor.gridSize = 32;
 		await editor.importWorld(await worldSerializer.encode(other, { kind: 'recipe' }));
 		await settled();
 		expect(editor.gridSize).toBe(160);
